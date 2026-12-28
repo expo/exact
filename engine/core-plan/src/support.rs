@@ -328,6 +328,8 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
         .map(|(name, _)| name)
 }
 
+pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
+
 /// The rows that show in a list, which a host answers from its own scroll reports.
 pub(crate) const VISIBLE_KEYS: &str = "resource.exactGeometry.visibleKeys";
 

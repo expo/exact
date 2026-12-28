@@ -4,7 +4,34 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 66] = [
+const SEEDS: [(&str, &str, &str); 93] = [
+    ("mid_selection", "anchor = boundary(start)", "anchor = start"),
+    ("mid_mark", "val high = boundary(maxOf(start, end))", "val high = maxOf(start, end)"),
+    ("mid_replace", "commitRange(boundary(minOf(start, end)),", "commitRange(minOf(start, end),"),
+    ("hide_on_down", "if (!pressing) finishSurfacePress()", "finishSurfacePress()"),
+    ("drag_returns", "0 until event.historySize) {", "0 until 0) {"),
+    ("revive_editor", "!tap && surface !== editor", "false"),
+    ("skip_draft", "if (left != 0 || right != 0)", "if (false)"),
+    ("lose_selection", "to else high", "to else low"),
+    ("lose_selected_text", "null else draft.substring(low, high)", "null else null"),
+    ("surrounding_end", "draft.substring(start, end)", "draft.substring(start)"),
+    ("ignore_replace", "return commitRange(boundary(minOf(start, end)), boundary(maxOf(start, end)), text)", "return true"),
+    ("half_emoji", "if (start < low && splitsPair(start)) start--", ""),
+    ("keep_previous_keyboard", "changed || connection?.composing != true", "changed"),
+    ("lose_live_draft", "changed || connection?.composing != true", "true"),
+    ("resize_each_frame", "page.scene.keyboardMotion.isMoving", "false"),
+    ("paused_editor", "        if (SURFACE_KEYBOARD) for (current in mounted) page.leaveEditor(current.surface)", ""),
+    ("closed_editor", "            retire()\n            super.closeConnection()", "            super.closeConnection()"),
+    ("all_type", "node.flags and OPENS_KEYBOARD == 0", "false"),
+    ("drag_types", "downX.isFinite()", "true"),
+    ("covered_editor", "        editor = null\n", ""),
+    ("no_reveal", "        reveal?.let { page.revealField(it) }", ""),
+    ("stale_connection", "connection === this", "true"),
+    ("lost_range", "mark(draft, low, high)", "mark(draft, 0, high)"),
+    ("split_pair", "start + text.length", "start + Character.codePointCount(text, 0, text.length)"),
+    ("lost_finish", "mark(draft, -1, -1)", "mark(\"\", -1, -1)"),
+    ("wrong_units", "delete(before, after, true)", "delete(after, before, false)"),
+    ("lost_enter", "commitText(\"\\n\", 1)", "true"),
     ("lost_exit", "hovered = at", "hovered = null"),
     ("page_key", "!focused || !page.isFocused", "!page.isFocused"),
     ("back_touch", "page.predictiveBackTakes(event)", "false"),
@@ -14,7 +41,7 @@ const SEEDS: [(&str, &str, &str); 66] = [
     ("contact_returns", "        ended = true\n    }\n}", "    }\n}"),
     ("pause_keeps_contact", "        page.cancelSurfaces()\n        resumed", "        resumed"),
     ("covered_key", "        cancel()\n        releaseKeys()\n    }\n\n", "        cancel()\n    }\n\n"),
-    ("press_keeps_key", "                releaseKeys()\n                return false", "                return false"),
+    ("press_keeps_key", "                releaseKeys(pressing = true)\n                return false", "                return false"),
     ("field_keeps_key", "if (!gained) for (view in surfaces) view.input.releaseKeys()", "Unit"),
     ("window_keeps_key", "            current.view.input.releaseKeys()\n", ""),
     ("released_twice", "        held.clear()\n", ""),
@@ -198,13 +225,14 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
         .args(
             [
-                "Access", "Android", "Clock", "Context", "Graphics", "Layout", "Log", "Surface",
-                "View",
+                "Access", "Android", "Clock", "Context", "Graphics", "Keyboard", "Layout", "Log",
+                "Surface", "View",
             ]
             .map(|n| doubles.join(format!("{n}.kt"))),
         );
     let sources = [
         hybrid.join(HOST),
+        hybrid.join("app/src/main/java/exact/android/world/SurfaceKeyboard.kt"),
         hybrid.join("app/src/main/java/exact/android/texture/TextureHolder.kt"),
         doubles.join("Host.kt"),
         doubles.join("SurfaceHostTest.kt"),
@@ -214,9 +242,15 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         compile.arg(&path);
         (path, source)
     });
-    for (name, from, to) in SEEDS {
+    // Run the host without its editor too. A field can still open the keyboard beside it.
+    let stub = fs::read_to_string(
+        hybrid.join("app/src/main/java/exact/android/world/SurfaceKeyboardStub.kt"),
+    )
+    .unwrap();
+    let without_editor = ("stub", sources[1].1.as_str(), stub.as_str());
+    for (name, from, to) in SEEDS.into_iter().chain([without_editor]) {
         assert_eq!(
-            sources[..2]
+            sources[..3]
                 .iter()
                 .map(|(_, s)| s.matches(from).count())
                 .sum::<usize>(),
@@ -228,12 +262,17 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         fs::create_dir(&copies).unwrap();
         for (index, (path, source)) in sources.iter().enumerate() {
             let package = format!("package exact.android.{name}\n");
-            let mut seeded = source.replacen("package exact.android\n", &package, 1);
-            if index < 2 {
-                seeded = seeded.replacen(from, to, 1);
-            }
+            let seeded = if index < 3 {
+                source.replacen(from, to, 1)
+            } else {
+                source.clone()
+            };
             let staged = copies.join(path.file_name().unwrap());
-            fs::write(&staged, seeded).unwrap();
+            fs::write(
+                &staged,
+                seeded.replacen("package exact.android\n", &package, 1),
+            )
+            .unwrap();
             compile.arg(staged);
         }
     }
@@ -246,8 +285,10 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
             .arg(format!("{package}.SurfaceHostTestKt"));
         java
     };
-    let output = run_checked(&mut run("exact.android"), "java SurfaceHostTest");
-    assert!(output.contains("SurfaceHostTest passed"), "{output}");
+    for package in ["exact.android", "exact.android.stub"] {
+        let output = run_checked(&mut run(package), "java SurfaceHostTest");
+        assert!(output.contains("SurfaceHostTest passed"), "{output}");
+    }
     for (name, ..) in SEEDS {
         let output = run(&format!("exact.android.{name}")).output().unwrap();
         let why = tools::diagnostic(&output.stderr);
@@ -277,6 +318,7 @@ fn surface_glyphs_use_the_page_fonts_and_encode_the_bitmap() {
                     "Android",
                     "Context",
                     "Graphics",
+                    "Keyboard",
                     "Log",
                     "Surface",
                     "View",

@@ -44,15 +44,25 @@ pub(super) fn product(
 }
 
 /// The view and the calls of an app's own surfaces are in that app alone.
-pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
-    let fix = if required { "add" } else { "remove" };
-    for class in [super::APP_SURFACE_CLASS, "exact.android.SurfaceNative"] {
-        if dex.contains(class) != required {
-            return Err(format!(
-                "{fix} DEX class {class} for the surfaces of app.json"
-            ));
+pub(crate) fn surfaces(
+    required: bool,
+    plan: &Plan,
+    dex: &HashSet<String>,
+    symbols: &str,
+) -> Result<()> {
+    let editor = required && crate::plan::surface_keyboard(plan);
+    for (class, needed) in [
+        (super::APP_SURFACE_CLASS, required),
+        ("exact.android.SurfaceNative", required),
+        ("dev.exact.shell.ExactSurfaceText", editor),
+        ("exact.android.SurfaceKeyboard", editor),
+    ] {
+        if dex.contains(class) != needed {
+            let fix = if needed { "add" } else { "remove" };
+            return Err(format!("{fix} DEX class {class} for this app's surfaces"));
         }
     }
+    let fix = if required { "add" } else { "remove" };
     for method in ["takeShown", "report"] {
         let name = format!("Java_exact_android_SurfaceNative_{method}");
         let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
