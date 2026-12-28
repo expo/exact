@@ -522,8 +522,9 @@ pub(crate) fn stage_or_check(
     let config = crate::hybrid_verify::app_config(app)?;
     let icons = app_icon::read(app, &config)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
-    let surfaces = crate::world_table::surfaces::admit(&config, plan)?;
-    let draws = world.is_some() || !surfaces.is_empty();
+    crate::world_table::surfaces::admit(&config, plan)?;
+    // A shader canvas runs on every Android version that an app without one does.
+    let draws = world.is_some() || !crate::world_table::surfaces::declared(&config)?.is_empty();
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, draws)?;
     let packages = local::native_packages(plan)?;
     let mut providers = String::new();

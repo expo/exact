@@ -191,6 +191,62 @@ A `buttonStyle` with a `background-color` is refused on every host (`lower-butto
 
 ## Text fields
 
+On standalone iOS, [add the system Clear button](access-hatches.md) to a plain field with `input bind=reading hatch="clear-reading"`.
+
+To paste text on iOS while the keyboard is closed, copy [the text-paste module](../../@main/apple/tool/tests/native_views/widgets/modules/text-paste) into `modules/text-paste/`. Add `"local/text-paste"` to `packages` in `app.json` and build the app with its Swift code. UIKit supplies the Paste label and decides when the button is available. The module uses `.labelOnly` and declares one event.
+
+```contract modules/text-paste/module.contract
+module:
+  view text-paste:
+    event pasted(value: string)
+```
+
+Your action receives the first text item and can trim or validate it. This example targets iOS only. On a shared screen, put the widget under `if page.platform == "ios":` as in the [feed form](../../@main/apple/tool/tests/native_views/widgets/app.contract). Without the guard, `exact check` refuses `local/text-paste` on other hosts.
+
+```contract
+use text-paste from "local/text-paste"
+
+component Feed:
+  state address = ""
+  action acceptURL(value: string):
+    address = value.trim()
+  view:
+    row:
+      input bind=address aria-label="Feed URL" placeholder="Feed URL" flex=1
+      text-paste(pasted=acceptURL, width=100, height=44)
+```
+
+For a bordered field on iOS and macOS, copy [the answer-field module](../../@main/apple/tool/tests/native_views/widgets/modules/answer-field) into `modules/answer-field/` and add `"local/answer-field"` to `packages`. Omit `shape` or set it to `"automatic"` for the system default. Give the field a width and leave `height` unset for its natural height. On other hosts, `exact check` refuses `local/answer-field`.
+
+```contract modules/answer-field/module.contract
+enum AnswerShape = "automatic" | "capsule" | "rounded-rectangle"
+
+module:
+  view answer-field:
+    prop value: string
+    prop request: number = 0
+    prop shape: AnswerShape = "automatic"
+    prop placeholder: string = "Answer"
+    event changed(value: string)
+```
+
+On macOS 26.1 or later, use `shape="capsule"` for a short answer or `shape="rounded-rectangle"` for the editor. On iOS 27 the module passes the same choice to SwiftUI, but the iOS 27.3 simulator draws the same rounded rectangle for both. On earlier versions the module uses SwiftUI’s `.roundedBorder` on iOS and leaves the AppKit border unchanged.
+
+```contract
+use answer-field from "local/answer-field"
+
+component Quiz:
+  state answer = ""
+  action edit(value: string):
+    answer = value
+  view:
+    answer-field(value=answer, shape="capsule", changed=edit, width="100%")
+```
+
+Assign each accepted edit to `answer`. To reject an edit or reset the field immediately, declare `state request = 0`, pass `request=request` and set `request = request + 1` in the action. This tells the field to apply `value` even when it has the same text as before. Without that signal, an unchanged value takes effect when editing ends.
+
+To choose a shape for several fields, pass it through a [form component](../../@main/apple/tool/tests/native_views/widgets/answers.contract) and set `shape` directly on any field that needs an override.
+
 An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
 
 ```contract

@@ -1185,6 +1185,14 @@ fn check_report(
                     );
                 }
             }
+            for (node, message) in exact_android_tool::shader_refusals(&plan, app_dir) {
+                refuse(
+                    message,
+                    Some("surface.shader".into()),
+                    Some(exact_android_tool::SHADER_FIX.into()),
+                    [AdmissionSite::Node(node)].into(),
+                );
+            }
             if let Err(message) = exact_android_tool::check_videos(app_dir, &plan) {
                 refuse(message, None, None, [].into());
             }

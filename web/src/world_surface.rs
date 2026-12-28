@@ -109,8 +109,8 @@ impl super::Worlds {
         for (site, _, name, _) in &sites {
             let why = if static_only || census.embed.is_some() {
                 "a surface needs a live standalone document"
-            } else if shader::read_from_two_places(plan, *site, name) {
-                super::bundle::ONE_PLACE
+            } else if exact_shader_build::read_from_two_places(plan, *site, name) {
+                exact_shader_build::ONE_PLACE
             } else {
                 continue;
             };

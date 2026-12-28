@@ -220,6 +220,7 @@ members = [
     "text/typeset",
     "toolchain",
     "toolchain/api",
+    "toolchain/shader",
     "toolchain/surfaces",
     "toolchain/web-bake",
     "trust",
