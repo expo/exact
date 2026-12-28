@@ -36,7 +36,7 @@ This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows
 | `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web, iOS, macOS and Linux |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
 | `langOf(id)` | The language of the text there. See [the language of a section](contract.md#the-language-of-a-section) | All six |
-| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web, iOS and macOS |
+| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web, iOS, Android, macOS and Linux |
 | `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web |
 | `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web |
 
@@ -61,7 +61,7 @@ On the web, `measure` gives the height the element would have if its `height` we
 
 ## Is there more below?
 
-`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on the web, iOS and macOS. Here `resize` runs once when the feed appears, and again when its size changes:
+`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on the web, iOS, Android, macOS and Linux. Here `resize` runs once when the feed appears, and again when its size changes:
 
 ```contract
 component App:
@@ -83,7 +83,7 @@ component App:
 - At the end, `scrollTop + clientHeight` is exactly `scrollHeight`. In a `scroll` event the sum can differ from it by less than 1, because a browser or a device can stop a fraction of a pixel before or after the end. Allow for that when you compare them there.
 - A virtualized list answers with its whole height, the rows it has measured and its estimate for the rest.
 - On iOS and macOS, the part of a scroller behind a bar or the keyboard counts neither as content nor as `clientHeight`. The `scroll` event counts it in both, so do not compare a height from one with a height from the other.
-- On iOS and macOS, a scroller that moves both down and across always answers 0 for `scrollLeft`, as its `scroll` event does.
+- Everywhere except on the web, a scroller that moves both down and across answers with one offset, as its `scroll` event does, and 0 for the other. It answers `scrollTop`, unless it sets only `overflow-x` or lays its content out in a row.
 - To follow the position while it changes, use the `scroll` event.
 
 ## What is under the pointer?

@@ -305,7 +305,7 @@ impl crate::Session {
         )?;
         install_with_bridge(&mut engine, Some(&decoded_plan), bridge);
         Self::open_window(
-            engine,
+            engine.into(),
             viewport,
             insets,
             crate::BootInputs {

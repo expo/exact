@@ -1013,6 +1013,13 @@ pub fn needs_color_well(p: &Plan) -> bool {
     p.nodes.iter().any(|n| color_input(p, &n))
 }
 
+/// Whether a colour input edits opacity.
+pub fn color_alpha(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| color_input(p, &n) && node_bindings(p, &n).any(|b| b.is_prop(PropId::Alpha)))
+}
+
 /// Whether a native host can offer `node` as the app's own spinbutton. Assistive technology
 /// changes the value with the arrow keys, so the box needs `tabindex` and a `keydown` handler.
 pub fn hosts_spinbutton(p: &Plan, node: &NodesRow) -> bool {

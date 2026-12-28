@@ -1,5 +1,5 @@
 //! A state part (LLP 1121 D8, stage 8 A): `:active`, `:hover`,
-//! `:focus-visible`, `:disabled` or `:checked` on its own line, then an
+//! `:focus-visible`, `:disabled`, `:destructive` or `:checked` on its own line, then an
 //! indented block of the state's rows, in a `style` (literal) or under a
 //! node (computed, as its own attributes are). Each row is carried as an
 //! attribute named for the state and the property (`:disabled
@@ -176,7 +176,7 @@ impl Parser<'_> {
         if state == ":has(:active)" {
             return refuse(format!("`{state}` paints the container. Put `background-color` directly in its block, or give `{child}` its own `:active` block."));
         }
-        if matches!(state, ":disabled" | ":checked") {
+        if crate::state::folded(state.trim_start_matches(':')) {
             return refuse(format!("`{child}` in `{state}`: the app knows this state, so choose the value on the child, as `opacity=(on ? 1 : 0.5)`. A name goes in `:active`, `:hover` or `:focus-visible`"));
         }
         let rows = self.block_or_brace(|p| {

@@ -280,6 +280,12 @@ fn a_named_child_takes_what_its_parents_state_can_apply() {
             "choose the value on the child",
         ),
         (
+            ":destructive:\n  #dot:\n    opacity=0.5\n",
+            "view#dot\n",
+            "syntax-state",
+            "choose the value on the child",
+        ),
+        (
             ":hover:\n  #dot:\n    :active:\n      opacity=0.5\n",
             "view#dot\n",
             "syntax-state",
