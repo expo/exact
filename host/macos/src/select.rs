@@ -194,6 +194,7 @@ macro_rules! selection_flags {
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
                 let media = self.archive_plan.playback;
+                add("audio_level", media.audio_level);
                 add("audio_reports", media.audio_reports);
                 add("audio_ticks", media.audio_ticks);
                 add("audio_part", media.audio_part);
@@ -317,6 +318,7 @@ selection_flags! {
         invokers: true,
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
+        show_picker: true from exact_core_plan::any_command(plan, |name, _| name == "showPicker"),
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
@@ -542,13 +544,15 @@ selection_flags! {
         menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
         embedded_routes: false from embeds_routes(plan),
+        mac_file_open: false from !config.viewers.is_empty(),
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan)
+            || !config.viewers.is_empty()
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
-            || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
+            || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
         indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
@@ -1133,6 +1137,7 @@ pub(crate) fn select_with_modules(
             config.store_sources.clone()
         },
         playback: exact_apple_tool::admit::Playback {
+            audio_level: exact_apple_tool::admit::reads_audio_level(plan).unwrap_or(false),
             video_seek: s.video && s.video_seeks,
             part: s.video_part,
             picture: s.video_picture,
@@ -1155,6 +1160,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.archive_plan.playback.audio_level
         && release
         && s.scroll
         && !s.no_std

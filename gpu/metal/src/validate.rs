@@ -25,6 +25,11 @@ pub(super) struct Checks<'a, F> {
     max_threads: [u32; 3],
     max_total_threads: u64,
     modules: BTreeMap<u32, ShaderKey>,
+    #[cfg(target_os = "macos")]
+    mesh_programs: &'static [MeshProgram],
+    /// The frame's own pipelines that a mesh program replaces.
+    #[cfg(target_os = "macos")]
+    meshes: std::collections::BTreeSet<u32>,
     pub minimums: BTreeMap<u32, BindingSizes>,
     pub compute_minimums: BTreeMap<u32, BindingSizes>,
     pipeline: Option<u32>,
@@ -69,6 +74,10 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
             max_threads: [1024, 1024, 1024],
             max_total_threads: 1024,
             modules: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            mesh_programs: &[],
+            #[cfg(target_os = "macos")]
+            meshes: Default::default(),
             minimums: BTreeMap::new(),
             compute_minimums: BTreeMap::new(),
             pipeline: None,
@@ -94,6 +103,25 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
         self
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn with_mesh_programs(mut self, programs: &'static [MeshProgram]) -> Self {
+        self.mesh_programs = programs;
+        self
+    }
+
+    #[cfg(target_os = "macos")]
+    fn mesh_draw(&self) -> Result<(), String> {
+        if self.mesh_programs.is_empty() {
+            return Ok(());
+        }
+        let mesh = self.pipeline.is_some_and(|index| {
+            self.meshes.contains(&index)
+                || matches!(self.existing.get(&(Kind::RenderPipeline as u32, index)),
+                    Some(Object::Pipeline(p)) if p.mesh.is_some())
+        });
+        require(!mesh, "mesh pipeline requires DrawIndirect")
+    }
+
     fn shader_key(&self, index: u32) -> Option<ShaderKey> {
         self.modules.get(&index).copied().or_else(|| {
             match self.existing.get(&(Kind::ShaderModule as u32, index)) {
@@ -105,6 +133,17 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
 
     pub fn command(&mut self, c: &Command, view: ValidationView<'_, '_>) -> Result<(), String> {
         use Command::*;
+        #[cfg(target_os = "macos")]
+        if matches!(
+            c,
+            Draw(..)
+                | DrawIndexed(..)
+                | DrawIndexedIndirect(..)
+                | MultiDrawIndirectCount(..)
+                | MultiDrawIndexedIndirectCount(..)
+        ) {
+            self.mesh_draw()?;
+        }
         match c {
             // The executor keeps 8 bind group and 16 vertex buffer slots.
             SetBindGroup(slot, _) if *slot as usize >= self.groups.len() => {
@@ -160,6 +199,17 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 self.check_compute_state(&view)?;
             }
             CreateRenderPipeline(h, d) => {
+                #[cfg(target_os = "macos")]
+                if !self.mesh_programs.is_empty() {
+                    let vertex = arena(self.frame, d.vertex_entry)?;
+                    if self
+                        .mesh_programs
+                        .iter()
+                        .any(|p| p.vertex.as_bytes() == vertex)
+                    {
+                        self.meshes.insert(h.index);
+                    }
+                }
                 if let Some(key) = self.shader_key(d.shader.index) {
                     let layouts = vertex_layouts_digest(&d.vertices);
                     let variant = (self.variants)(key, Some(&layouts)).ok_or_else(|| {
@@ -265,7 +315,10 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                     });
                 }
             }
-            DrawIndirect(..) | DrawIndexedIndirect(..) => self.check_draw_state(&view)?,
+            DrawIndirect(..)
+            | DrawIndexedIndirect(..)
+            | MultiDrawIndirectCount(..)
+            | MultiDrawIndexedIndirectCount(..) => self.check_draw_state(&view)?,
             Present { target } => {
                 let texture = match target {
                     PresentTarget::Surface { texture, .. }

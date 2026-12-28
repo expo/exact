@@ -650,3 +650,28 @@ fn a_column_as_wide_as_its_content_breaks_and_joins_its_line() {
     ];
     assert_fresh(page, &edits);
 }
+
+/// An item with a percentage padding is as wide as its content in a wrapping column of 70 px, also
+/// under a maximum height. The general solver lays out the lanes and the column around both, and
+/// asks for the wrapping one again at its content's height. The width is Chromium's and Firefox's.
+#[test]
+fn an_item_wider_than_its_wrapping_column_keeps_its_width_under_a_maximum_height() {
+    let wraps = BoxStyle {
+        size: [px(70.), LengthValue::Auto],
+        ..limited(wrapping(vec![]).0)
+    };
+    let mut padded = style(Display::Block);
+    padded.padding[1] = LengthValue::Percent(0.1);
+    let item = node(padded, vec![rigid(75., 20.)]);
+    let lanes = |height| BoxStyle {
+        size: [LengthValue::Auto, height],
+        ..style(Display::GridLanes)
+    };
+    let beside = node(lanes(LengthValue::Auto), vec![]);
+    let page = node(column(), vec![beside, node(wraps, vec![item])]);
+    let edits = [
+        Edit::Style(1, lanes(px(5.))),
+        Edit::Style(4, rigid(75., 22.).0),
+    ];
+    assert_widths(&page, &edits, 3, &[82.; 3]);
+}

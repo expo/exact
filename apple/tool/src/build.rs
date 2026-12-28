@@ -392,7 +392,7 @@ fn build_at(
         own.config.share_results = commands.share_results;
         own.config.share_html = commands.share_html;
         own.config.share_preview = commands.share_preview;
-        own.config.uikit.show_picker = commands.show_picker;
+        own.config.show_picker = commands.show_picker;
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
@@ -724,6 +724,7 @@ fn build_at(
             development,
             dynamic_core,
         );
+        own.config.uikit.sheet_stops = hooks.sheet_stops;
         own.config.uikit.activities &= declares_activities;
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,

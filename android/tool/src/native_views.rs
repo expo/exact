@@ -563,6 +563,7 @@ pub(crate) fn stage_or_check(
         .map_err(|(key, message)| format!("{key}: {message}"))?;
     let captures = crate::canvas_capture(plan, app)
         .map_err(|refusal| format!("{}: {}", refusal.key, refusal.message))?;
+    let shown = crate::show_file(plan, app).map_err(|e| format!("{}: {e}", crate::SHOW_FILE))?;
     let orientation = crate::activity::orientation(app)?;
     let document = protocol::validate(plan, &routes)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
@@ -1058,6 +1059,13 @@ pub(crate) fn stage_or_check(
         libraries.declare(sharing::provider());
         write(dir, "SharedPngs.kt", sharing::PROVIDER)?;
     }
+    if shown.is_some() {
+        libraries.declare(sharing::shown_provider());
+        write(dir, "ShownFiles.kt", sharing::SHOWN_PROVIDER)?;
+    }
+    if sharing::used(plan) || shown.is_some() {
+        write(dir, "LentFiles.kt", sharing::LENT_FILES)?;
+    }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
     }
@@ -1198,6 +1206,12 @@ pub(crate) fn stage_or_check(
         );
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
+    }
+    // An app that shows a file also has the URL grants, so the folder is there.
+    if let Some(folders) = shown {
+        let folders = kotlin_literals(&folders)?;
+        let grants = format!("package exact.android\n\ninternal val showFileGrants: List<String> = listOf({folders})\n");
+        write(dir, "url/ShowFileGrants.kt", &grants)?;
     }
     if let Some(folders) = captures {
         let folders = kotlin_literals(&folders)?;

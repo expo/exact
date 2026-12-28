@@ -73,6 +73,23 @@ impl ReorderSession {
             .step_pointer_root(id, phase, y, x, now, hits, slop, engine)
     }
 
+    fn step_pointer_with_copy(
+        &mut self,
+        id: u32,
+        phase: PointerPhase,
+        x: f64,
+        y: f64,
+        now: f64,
+        hits: &[u64],
+        slop: f64,
+        engine: &mut Engine,
+        copy: bool,
+    ) -> (bool, Vec<GestureProgramEvent>) {
+        self.runtime
+            .reorder_mut()
+            .step_pointer_with_copy(id, phase, y, x, now, hits, slop, engine, copy)
+    }
+
     fn measure_armed_row(&mut self, measure: impl FnOnce(u64) -> Option<ReorderViewport>) -> bool {
         self.runtime
             .reorder_mut()

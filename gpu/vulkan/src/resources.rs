@@ -86,7 +86,41 @@ resources! {
     ComputePipeline(compute_pipeline, ComputeState),
 }
 
+pub(super) struct Specialization {
+    entries: Vec<vk::SpecializationMapEntry>,
+    data: Vec<u8>,
+}
+
+impl Specialization {
+    pub(super) fn new(constants: &exact_gpu_manifest::PipelineConstants) -> Option<Arc<Self>> {
+        if constants.values().len() == 0 {
+            return None;
+        }
+        let mut data = Vec::new();
+        let mut entries = Vec::new();
+        for (id, value) in constants.values() {
+            entries.push(vk::SpecializationMapEntry {
+                constant_id: u32::from(id),
+                offset: data.len() as u32,
+                size: 4,
+            });
+            // Vulkan bool constants use VkBool32.
+            data.extend(value.bits().to_ne_bytes());
+        }
+        Some(Arc::new(Self { entries, data }))
+    }
+
+    fn info(&self) -> vk::SpecializationInfo<'_> {
+        vk::SpecializationInfo::default()
+            .map_entries(&self.entries)
+            .data(&self.data)
+    }
+}
+
+pub(crate) type MeshModule = (vk::ShaderStageFlags, ffi::Owned<vk::ShaderModule>);
 pub(super) struct Shader {
+    pub constants: Option<Arc<Specialization>>,
+    pub mesh_modules: Option<(&'static str, Vec<MeshModule>)>,
     pub artifact: BakedVulkanShader,
     /// The module of each reflected entry, in the reflection's order.
     pub modules: Vec<ffi::Owned<vk::ShaderModule>>,
@@ -187,11 +221,11 @@ impl Texture {
         let usage = cv::texture_usage(desc, presents);
         let format = cv::format(desc.format);
         let samples = cv::samples(desc.samples);
-        let layers = desc.layers.max(1);
+        let layers = desc.array_layers();
         let info = vk::ImageCreateInfo::default()
-            .image_type(vk::ImageType::TYPE_2D)
+            .image_type(cv::image_type(desc))
             .format(format)
-            .extent(extent(desc.size))
+            .extent(extent(desc.size).depth(desc.depth(0)))
             .mip_levels(levels)
             .array_layers(layers)
             .samples(samples)
@@ -237,17 +271,13 @@ impl View {
         counters: &mut Counters,
     ) -> Result<Self, ffi::Error> {
         let usage = texture.desc.usage;
-        let layers = texture.desc.layers;
+        let layers = texture.desc.array_layers();
         let create = |levels, counters: &mut Counters| {
             let info = vk::ImageViewCreateInfo::default()
-                .view_type(if layers == 0 {
-                    vk::ImageViewType::TYPE_2D
-                } else {
-                    vk::ImageViewType::TYPE_2D_ARRAY
-                })
+                .view_type(cv::view_type(&texture.desc))
                 .image(texture.raw.raw())
                 .format(cv::format(texture.desc.format))
-                .subresource_range(texture.range(0, levels, 0, layers.max(1)));
+                .subresource_range(texture.range(0, levels, 0, layers));
             let view = cx.view(&info)?;
             counters.views(1);
             Ok::<_, ffi::Error>(view)
@@ -284,16 +314,12 @@ impl View {
         id: legacy::ViewId,
         counters: &mut Counters,
     ) -> Result<Self, ffi::Error> {
-        let layers = texture.desc.layers;
+        let layers = texture.desc.array_layers();
         let info = vk::ImageViewCreateInfo::default()
-            .view_type(if layers == 0 {
-                vk::ImageViewType::TYPE_2D
-            } else {
-                vk::ImageViewType::TYPE_2D_ARRAY
-            })
+            .view_type(cv::view_type(&texture.desc))
             .image(texture.raw.raw())
             .format(cv::format(texture.desc.format))
-            .subresource_range(texture.range(base_mip, mip_count, 0, layers.max(1)));
+            .subresource_range(texture.range(base_mip, mip_count, 0, layers));
         let view = cx.view(&info)?;
         counters.views(1);
         Ok(Self {
@@ -360,17 +386,22 @@ impl Sampler {
 pub(super) struct GroupLayout {
     raw: ffi::Owned<vk::DescriptorSetLayout>,
     entries: BTreeMap<u32, BindingLayout>,
+    storage: Option<MeshStorage>,
 }
 
 impl GroupLayout {
     fn new(cx: &Rc<ffi::Context>, entries: &[BindingLayout]) -> Result<Self, ffi::Error> {
-        let slots: Vec<_> = entries
+        let mut slots: Vec<_> = entries
             .iter()
             .map(|e| {
                 vk::DescriptorSetLayoutBinding::default()
                     .binding(e.binding)
                     .descriptor_type(cv::binding(e.kind))
-                    .descriptor_count(1)
+                    .descriptor_count(if e.kind == BindingKind::TextureHeap {
+                        4
+                    } else {
+                        1
+                    })
                     .stage_flags(cv::stages(e.visibility))
             })
             .collect();
@@ -381,9 +412,34 @@ impl GroupLayout {
         #[cfg(test)]
         crate::model::matched()
             .log(|| format!("set layout: flags none, nothing chained, {slots:?}"));
+        let storage = cx
+            .mesh_program()
+            .and_then(|p| p.storage)
+            .filter(|s| s.matches(entries));
+        if let Some(s) = storage {
+            let mut flags = vk::ShaderStageFlags::MESH_EXT;
+            if cx.mesh_program().is_some_and(|p| p.task.is_some()) {
+                flags |= vk::ShaderStageFlags::TASK_EXT;
+            }
+            for slot in &mut slots {
+                if s.direct.contains(&slot.binding) {
+                    slot.stage_flags |= flags;
+                }
+            }
+            if let Some(array) = s.array {
+                slots.push(
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(array.binding)
+                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                        .descriptor_count(array.windows.len() as u32)
+                        .stage_flags(flags),
+                );
+            }
+        }
         let raw = cx.set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&slots))?;
         Ok(Self {
             raw,
+            storage,
             entries: entries.iter().map(|e| (e.binding, e.clone())).collect(),
         })
     }
@@ -404,7 +460,7 @@ pub(super) struct SampledImage {
 pub(super) struct Group {
     _pool: ffi::Owned<vk::DescriptorPool>,
     pub set: vk::DescriptorSet,
-    pub buffers: Vec<(u32, Scope, bool)>,
+    pub buffers: Vec<(u32, std::ops::Range<u64>, Scope, bool)>,
     pub images: Vec<SampledImage>,
     #[cfg(test)]
     pub linear_sampler: bool,
@@ -430,7 +486,13 @@ impl Group {
         for entry in entries {
             let binding = &layout.entries[&entry.binding];
             let kind = binding.kind;
-            let stages = shader_stages(binding.visibility);
+            let mut stages = shader_stages(binding.visibility);
+            if layout.storage.is_some_and(|s| s.reads(entry.binding)) {
+                stages |= Stage::MESH_SHADER_EXT;
+                if cx.mesh_program().is_some_and(|p| p.task.is_some()) {
+                    stages |= Stage::TASK_SHADER_EXT;
+                }
+            }
             let descriptor_type = cv::binding(kind);
             *counts.entry(descriptor_type.as_raw()).or_insert(0) += 1;
             let descriptor = match entry.resource {
@@ -448,21 +510,37 @@ impl Group {
                         ),
                         _ => (Access::SHADER_STORAGE_READ, false),
                     };
-                    buffers.push((h.index, Scope(stages, access), write));
+                    buffers.push((h.index, offset..offset + size, Scope(stages, access), write));
                     #[cfg(all(test, feature = "surface-tests"))]
                     if cx.trace.borrow().seed == crate::trace::Seed::RetainBinding {
                         retained_buffers.push(b.clone());
                     }
                     ffi::Descriptor::Buffer(info)
                 }
+                BindingResource::TextureHeap(views) => {
+                    *counts.entry(descriptor_type.as_raw()).or_insert(0) += 3;
+                    ffi::Descriptor::Heap(views.map(|h| {
+                        let view = r.view(h.index);
+                        images.push(SampledImage {
+                            texture: view.texture_index,
+                            base_mip: view.base_mip,
+                            mip_count: view.mip_count,
+                            storage: false,
+                            stages,
+                            #[cfg(test)]
+                            format: view.desc.format,
+                            #[cfg(all(test, feature = "surface-tests"))]
+                            _retained: (cx.trace.borrow().seed == crate::trace::Seed::RetainView)
+                                .then(|| view.clone()),
+                        });
+                        vk::DescriptorImageInfo::default()
+                            .image_view(view.sampled.as_ref().expect("validated image view").raw)
+                            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                    }))
+                }
                 BindingResource::Texture(h) => {
                     let view = r.view(h.index);
-                    let storage = matches!(
-                        kind,
-                        BindingKind::StorageTextureWriteRgba16Float
-                            | BindingKind::StorageTextureWriteR32Float
-                            | BindingKind::StorageTextureWriteRgba8Unorm
-                    );
+                    let storage = kind.storage_format().is_some();
                     let image_layout = if storage {
                         vk::ImageLayout::GENERAL
                     } else {
@@ -497,6 +575,30 @@ impl Group {
                 }
             };
             slots.push((entry.binding, descriptor_type, descriptor));
+        }
+        if let Some(array) = layout.storage.and_then(|s| s.array) {
+            let mut infos = Vec::with_capacity(array.windows.len());
+            for window in array.windows {
+                let Some(BindingResource::Buffer(h, offset, size)) = entries
+                    .iter()
+                    .find(|e| e.binding == window.binding)
+                    .map(|e| &e.resource)
+                else {
+                    return Err("mesh storage source missing".to_string().into());
+                };
+                let length = window
+                    .range(*size)
+                    .ok_or("mesh window outside bound slice".to_string())?;
+                infos.push(
+                    vk::DescriptorBufferInfo::default()
+                        .buffer(r.buffer(h.index).raw())
+                        .offset(offset + window.offset)
+                        .range(length),
+                );
+            }
+            let ty = vk::DescriptorType::STORAGE_BUFFER;
+            *counts.entry(ty.as_raw()).or_insert(0) += infos.len() as u32;
+            slots.push((array.binding, ty, ffi::Descriptor::Buffers(infos)));
         }
         let counts: Vec<_> = counts
             .into_iter()
@@ -544,6 +646,7 @@ impl PipelineLayout {
 }
 
 pub(super) struct Pipeline {
+    pub mesh: bool,
     pub raw: ffi::Owned<vk::Pipeline>,
     pub layout: Rc<PipelineLayout>,
     pub minimums: BTreeMap<(u32, u32), u64>,
@@ -575,6 +678,7 @@ const PIPELINE_BATCH: usize = 8;
 /// A pipeline's create record as plain data of its own, which any thread assembles and
 /// compiles: it borrows nothing of the frame or the device.
 struct Prepared {
+    constants: Option<Arc<Specialization>>,
     desc: PipelineDesc,
     stages: Vec<(vk::ShaderStageFlags, vk::ShaderModule, CString)>,
     layout: vk::PipelineLayout,
@@ -601,6 +705,11 @@ struct Pending {
 }
 
 impl Prepared {
+    fn mesh(&self) -> bool {
+        self.stages
+            .iter()
+            .any(|(s, _, _)| *s == vk::ShaderStageFlags::MESH_EXT)
+    }
     /// The record, and the least binding sizes its entries reflect.
     fn new(
         frame: &Frame,
@@ -630,10 +739,19 @@ impl Prepared {
                 CString::new(name).expect("preflight refused a null byte"),
             ));
         }
+        if let Some((vertex, modules)) = &shader.mesh_modules
+            && arena(frame, desc.vertex_entry)? == vertex.as_bytes()
+        {
+            stages = modules
+                .iter()
+                .map(|(stage, m)| (*stage, m.raw, CString::new("main").unwrap()))
+                .collect();
+        }
         let minimums = crate::preflight::minimums(&entries);
         #[cfg(all(test, feature = "corpus"))]
         let fresh = probe::words(&stages, shader);
         let prepared = Self {
+            constants: shader.constants.clone(),
             desc: desc.clone(),
             stages,
             layout,
@@ -682,14 +800,20 @@ impl Prepared {
         create: impl FnOnce(vk::GraphicsPipelineCreateInfo<'_>, &[vk::Format]) -> T,
     ) -> (T, Feedback) {
         let desc = &self.desc;
+        let constants = self.constants.as_deref().map(Specialization::info);
         let stages: Vec<_> = self
             .stages
             .iter()
             .map(|(stage, module, name)| {
-                vk::PipelineShaderStageCreateInfo::default()
+                let stage = vk::PipelineShaderStageCreateInfo::default()
                     .stage(*stage)
                     .module(*module)
-                    .name(name)
+                    .name(name);
+                if let Some(info) = &constants {
+                    stage.specialization_info(info)
+                } else {
+                    stage
+                }
             })
             .collect();
         let mut bindings = Vec::new();
@@ -813,9 +937,10 @@ impl Prepared {
         };
         #[cfg(test)]
         self.matched.log(|| {
+            let specialization=if constants.is_some(){"native"}else{"no"};
             let entries: Vec<_> = self.stages.iter().map(|(stage, _, name)| (stage, name)).collect();
             format!(
-                "pipeline: flags {:?}, stages {entries:?} with no specialization, vertex bindings {bindings:?}, attributes {attributes:?}, {assembly:?}, {viewport:?}, {raster:?}, {sample:?}, {depth:?}, blend attachments {blends:?}, dynamic states {:?}, render pass {:?}, rendering formats {formats:?}, creation feedback chained {}",
+                "pipeline: flags {:?}, stages {entries:?} with {specialization} specialization, vertex bindings {bindings:?}, attributes {attributes:?}, {assembly:?}, {viewport:?}, {raster:?}, {sample:?}, {depth:?}, blend attachments {blends:?}, dynamic states {:?}, render pass {:?}, rendering formats {formats:?}, creation feedback chained {}",
                 info.flags,
                 &states[..count],
                 self.pass,
@@ -1039,16 +1164,31 @@ impl<M: Mode> GraphicsQueue<M> {
                     let layout = r.pipeline_layout(d.layout.index).clone();
                     let shader = r.shader(d.shader.index);
                     let name = arena(frame, d.entry).map_err(|e| fail(e.into()))?;
+                    let name = if let Some((from, to)) = cx.mesh_program().and_then(|p| p.compute)
+                        && name == from.as_bytes()
+                    {
+                        to.as_bytes()
+                    } else {
+                        name
+                    };
                     let reflected = &shader.artifact.reflection.entries;
                     let idx = reflected
                         .iter()
                         .position(|e| e.stage == Stages::Compute && e.name.as_bytes() == name)
-                        .expect("preflight matched compute entry");
+                        .ok_or_else(|| {
+                            fail("missing replacement compute shader".to_string().into())
+                        })?;
                     let cname = CString::new(name).expect("preflight refused a null byte");
                     let stage = vk::PipelineShaderStageCreateInfo::default()
                         .stage(vk::ShaderStageFlags::COMPUTE)
                         .module(shader.modules[idx].raw)
                         .name(&cname);
+                    let constants = shader.constants.as_deref().map(Specialization::info);
+                    let stage = if let Some(info) = &constants {
+                        stage.specialization_info(info)
+                    } else {
+                        stage
+                    };
                     let info = vk::ComputePipelineCreateInfo::default()
                         .stage(stage)
                         .layout(layout.raw.raw);
@@ -1138,7 +1278,14 @@ fn finish_pipelines<W: crate::presentation_mode::Warmth>(
             let mut tasks = Vec::with_capacity(jobs.len());
             for (at, (p, dealt)) in jobs.into_iter().zip(dealt).enumerate() {
                 let (job, compiler, said) = (p.job, compiler.clone(), said.clone());
-                waiting.push((p.command, p.id, p.layout, p.minimums, p.constant));
+                waiting.push((
+                    p.command,
+                    p.id,
+                    p.layout,
+                    p.minimums,
+                    p.constant,
+                    job.mesh(),
+                ));
                 tasks.push(Box::new(move || {
                     let made = job.compile(&compiler, dealt);
                     // A batch that no longer listens releases the pipeline here.
@@ -1157,7 +1304,16 @@ fn finish_pipelines<W: crate::presentation_mode::Warmth>(
     };
     let waiting = jobs
         .into_iter()
-        .map(|p| (p.command, p.id, p.layout, p.minimums, p.constant))
+        .map(|p| {
+            (
+                p.command,
+                p.id,
+                p.layout,
+                p.minimums,
+                p.constant,
+                p.job.mesh(),
+            )
+        })
         .collect();
     let made = made.into_iter().map(Some).collect();
     stage_made(cx, counters, report, staged, waiting, made)
@@ -1170,6 +1326,7 @@ type Waiting = (
     u32,
     Rc<PipelineLayout>,
     BTreeMap<(u32, u32), u64>,
+    bool,
     bool,
 );
 
@@ -1184,11 +1341,12 @@ fn stage_made(
 ) -> Result<(), Unstaged> {
     let mut failure: Option<Unstaged> = None;
     let mut lost = false;
-    for ((command, id, layout, minimums, constant), made) in waiting.into_iter().zip(made) {
+    for ((command, id, layout, minimums, constant, mesh), made) in waiting.into_iter().zip(made) {
         let (made, read) = made.unwrap_or_else(|| (Err(panicked()), Feedback::default()));
         match made {
             Ok(made) => {
                 let pipeline = Pipeline {
+                    mesh,
                     raw: cx.own_pipeline(made),
                     layout,
                     minimums,
@@ -1249,4 +1407,20 @@ fn probe_made<W: crate::presentation_mode::Warmth>(
     });
     cx.trace.borrow_mut().warming += warming;
     Some(made)
+}
+
+#[test]
+fn specialization_offsets_and_boolean_width() {
+    use exact_gpu_manifest::{ConstantValue, PipelineConstants};
+    let constants =
+        PipelineConstants::new(&[(5, ConstantValue::I32(-3)), (2, ConstantValue::Bool(true))])
+            .unwrap();
+    let data = Specialization::new(&constants).unwrap();
+    let info = data.info();
+    assert_eq!((info.map_entry_count, info.data_size), (2, 8));
+    assert_eq!(data.entries[1].offset, 4);
+    assert_eq!(
+        data.data,
+        [1u32.to_ne_bytes(), (-3i32).to_ne_bytes()].concat()
+    );
 }

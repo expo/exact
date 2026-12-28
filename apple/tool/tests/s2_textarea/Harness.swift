@@ -97,6 +97,7 @@ final class SessionView: UIView {
   let textAreaSelections = TextAreaSelections()
   var commits: [String] = []
   var selections: [(UInt32, UInt64, String)] = []
+  var edits: [String] = []
   var acknowledgement: CFRunLoopObserver?
 
   var writes: [UInt32: Int] = [:]
@@ -155,6 +156,13 @@ final class SessionView: UIView {
     if kind == .selectionchange { selections.append((target.target.node, request, value)) }
     if kind == .compositionend { commits.append("\(request) \(value)") }
     if kind == .markedinput { posts.append((target.target, value, .marked)) }
+    return true
+  }
+  func postNativeInput(
+    _ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String,
+    reportError: Bool
+  ) -> Bool {
+    edits.append(value)
     return true
   }
   func nativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent) {
@@ -920,6 +928,9 @@ struct TextAreaProbeMain {
       host.selections.count == 2 && host.selections[1].1 > host.selections[0].1
         && host.selections[1].2 == "3 3 none change\nB🌊c",
       "caret must advance the selection revision")
+    host.edits.removeAll()
+    host.textViewDidChange(area)
+    check(host.edits == ["3 3"], "an edit must bring its selection, not \(host.edits)")
     area.text = s.texts[2]
     area.selectedRange = NSRange(location: area.text.utf16.count, length: 0)
     settleSelection()

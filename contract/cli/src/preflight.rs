@@ -920,7 +920,12 @@ impl ModuleRequirements {
                                         )
                                     }) =>
                             {
-                                check_temporary_files(issues, call, manifest, access);
+                                if access != "fs.read"
+                                    || targets != ["macos"]
+                                    || !local::permits_launch_file(manifest)
+                                {
+                                    check_temporary_files(issues, call, manifest, access);
+                                }
                             }
                             _ => check_grant(
                                 issues,

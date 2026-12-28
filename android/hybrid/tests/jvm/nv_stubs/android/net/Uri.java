@@ -5,6 +5,10 @@ public class Uri implements android.os.Parcelable {
     public void writeToParcel(android.os.Parcel out, int flags) { throw new UnsupportedOperationException(); }
     public String getAuthority() { return uri.getAuthority(); }
     public java.util.List<String> getPathSegments() { return java.util.List.of(uri.getPath().substring(1).split("/")); }
+    public String getLastPathSegment() { var parts = getPathSegments(); return parts.get(parts.size() - 1); }
+    public static String encode(String text) {
+        return java.net.URLEncoder.encode(text, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+    }
     public Uri normalizeScheme() { return this; }
 
     private final java.net.URI uri;
