@@ -3,7 +3,7 @@
 //! [`Draft`] stays with the editor and [`Ledger`] with the engine. An edit
 //! carries the whole text and the last app write its author had seen, so
 //! neither side has to agree on positions with the other.
-use crate::Field;
+use crate::{Edit, Field};
 use std::ops::Range;
 
 /// What the editor sends. The text can be a password, so it has no Debug form.
@@ -33,6 +33,7 @@ struct Splice {
     suffix: usize,
     removed: usize,
     inserted: String,
+    marked: bool,
 }
 
 /// The editor's record of the changes the app has not taken yet.
@@ -97,14 +98,26 @@ impl Draft {
 
     /// Record one change of the text the editor shows, in UTF-16 units.
     pub fn edit(&mut self, replaced: Range<usize>, inserted: &str) -> Sent {
+        self.splice(replaced, inserted.into(), false)
+    }
+
+    /// Retain marked updates separately until the app says which it took.
+    pub fn record(&mut self, edit: Edit) -> Sent {
+        self.splice(edit.replaced, edit.inserted, edit.composing)
+    }
+
+    fn splice(&mut self, replaced: Range<usize>, inserted: String, marked: bool) -> Sent {
         self.revision += 1;
+        let suffix = self.text.len() - replaced.end;
+        let removed = replaced.len();
+        self.text.splice(replaced, inserted.encode_utf16());
         self.waiting.push(Splice {
             revision: self.revision,
-            suffix: self.text.len() - replaced.end,
-            removed: replaced.len(),
-            inserted: inserted.into(),
+            suffix,
+            removed,
+            inserted,
+            marked,
         });
-        self.text.splice(replaced, inserted.encode_utf16());
         self.sent()
     }
 
@@ -136,25 +149,27 @@ impl Draft {
         let submit = self.submitted.take() == Some(self.revision);
         self.revision += u64::from(!self.waiting.is_empty());
         self.submitted = submit.then_some(self.revision);
-        // A commit can trim several marked insertions. Apply the trim
-        // backwards to those insertions before fitting them to the app's
-        // text, or it can delete part of the app's write.
-        self.waiting.reverse();
-        self.waiting.dedup_by(|earlier, later| {
-            if earlier.suffix != later.suffix || later.removed == 0 {
+        // Fit one prefix of the composition. A trim at commit belongs
+        // to the marked insertion and cannot delete the app's text.
+        self.waiting.dedup_by(|next, previous| {
+            if !previous.marked
+                || previous.suffix != next.suffix
+                || (!next.marked && next.removed == 0)
+            {
                 return false;
             }
-            while later.removed > 0 {
-                let Some(ch) = earlier.inserted.pop() else {
+            let mut left = next.removed;
+            while left > 0 {
+                let Some(ch) = previous.inserted.pop() else {
                     break;
                 };
-                later.removed -= ch.len_utf16();
+                left -= ch.len_utf16();
             }
-            later.removed += earlier.removed;
-            later.inserted.insert_str(0, &earlier.inserted);
+            previous.removed += left;
+            previous.inserted.push_str(&next.inserted);
+            previous.marked = next.marked;
             true
         });
-        self.waiting.reverse();
         for splice in &mut self.waiting {
             let end = boundary(text, text.len().saturating_sub(splice.suffix));
             let mut start = boundary(text, end.saturating_sub(splice.removed));
@@ -165,6 +180,7 @@ impl Draft {
                 splice.inserted.clear();
                 start = end;
             }
+            splice.marked = false;
             splice.suffix = text.len() - end;
             splice.removed = end - start;
             splice.revision = self.revision;

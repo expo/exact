@@ -711,16 +711,17 @@ impl FieldHost for Window<'_> {
     }
 
     fn edit(&self, edit: Edit) -> Result<()> {
+        let composing = edit.composing;
         let sent = {
             let mut kept = self.editor.kept.borrow_mut();
             let kept = kept.get_mut(&edit.field).ok_or(E_UNEXPECTED)?;
-            kept.draft.edit(edit.replaced, &edit.inserted)
+            kept.draft.record(edit)
         };
         if let Some(open) = self.editor.current() {
             open.follow.set(true);
         }
         self.port
-            .post_field(self.port.targets.field_input(sent, edit.composing))
+            .post_field(self.port.targets.field_input(sent, composing))
     }
 
     fn submit(&self, field: Field, displayed: u64, _: u64) -> Result<()> {

@@ -102,35 +102,35 @@ fn seeded_a_repeated_deletion_stays_on_whole_characters() {
 
 #[test]
 fn seeded_a_write_replays_only_the_fitting_part_of_a_paste_or_commit() {
-    for (parts, expected) in [
-        (&["bcdef"][..], "1234bc"),
-        (&["bcdefg"], "1234bc"),
-        (&["b😀😀gh"], "1234b"),
-        (&["bcdef", "g", "h"], "1234bc"),
+    for (parts, limit, marked, expected) in [
+        (&["bcdef"][..], 6, false, "1234bc"),
+        (&["bcdefg"], 6, false, "1234bc"),
+        (&["b😀😀gh"], 6, false, "1234b"),
+        (&["bcdefg"], 6, true, "1234bc"),
+        (&["b😀😀gh"], 6, true, "1234b"),
+        (&["bcdef", "g", "h"], 6, true, "1234bc"),
+        (&["😀", "x"], 5, true, "1234"),
+        (&["😀", "x"], 5, false, "1234x"),
     ] {
-        for composing in [false, true] {
-            let mut ledger = Ledger::new(Some("a"));
-            let mut editor = Editor::open(&ledger);
-            let mut doc = Document::new(FIELD, 0, "a").unwrap().with_limit(6);
-            if composing {
-                doc.mark(Some(1..1)).unwrap();
-            }
-            for part in parts {
-                let at = doc.units();
-                if let Ok(Some(edit)) = doc.replace(at..at, part) {
-                    editor.0.edit(edit.replaced, &edit.inserted);
-                }
-            }
-            if let Some(trim) = doc.mark(None).unwrap() {
-                editor.0.edit(trim.replaced, &trim.inserted);
-            }
-            ledger.observe(Some("1234"));
-            let answer = editor.0.receive(&ledger.publish(), 6).unwrap();
-            assert_eq!(answer.text, expected, "{parts:?}, composing={composing}");
-            assert_eq!(answer.caret, expected.encode_utf16().count());
-            assert!(ledger.take(&answer.sent.unwrap()));
-            assert_eq!(ledger.text(), expected);
+        let mut ledger = Ledger::new(Some("a"));
+        let mut editor = Editor::open(&ledger);
+        let mut doc = Document::new(FIELD, 0, "a").unwrap().with_limit(limit);
+        if marked {
+            doc.mark(Some(1..1)).unwrap();
         }
+        for part in parts {
+            let at = doc.units();
+            editor.0.record(doc.replace(at..at, part).unwrap().unwrap());
+        }
+        if let Some(trim) = doc.mark(None).unwrap() {
+            editor.0.record(trim);
+        }
+        ledger.observe(Some("1234"));
+        let answer = editor.0.receive(&ledger.publish(), limit).unwrap();
+        assert_eq!(answer.text, expected, "{parts:?}, marked={marked}");
+        assert_eq!(answer.caret, expected.encode_utf16().count());
+        assert!(ledger.take(&answer.sent.unwrap()));
+        assert_eq!(ledger.text(), expected);
     }
 }
 
