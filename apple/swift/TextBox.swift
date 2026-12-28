@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 // Keep the same first baseline as the native paragraph. Only the first and last

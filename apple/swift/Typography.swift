@@ -154,6 +154,20 @@ extension SessionView {
   return text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
 }
 
+@MainActor private func alignTail(_ label: UILabel, _ content: inout CGRect) {
+  // UIKit centres the shortened string. Keep the original line’s leading edge.
+  if content.width > 0, label.numberOfLines == 1, label.lineBreakMode == .byTruncatingTail,
+    label.textAlignment == .center, label.intrinsicContentSize.width > content.width
+  {
+    let shown = label.textRect(forBounds: content, limitedToNumberOfLines: 1)
+    let direction = firstParagraph(label)?.baseWritingDirection ?? .natural
+    let rtl =
+      direction == .rightToLeft
+      || (direction == .natural && label.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+    content.origin.x += rtl ? content.maxX - shown.maxX : content.minX - shown.minX
+  }
+}
+
 // UIKit centers a label's text in extra block height. Keep the original
 // hit area but draw from the top of the content box, like a CSS paragraph.
 // A fitted single line does not need another text layout.
@@ -163,17 +177,6 @@ extension SessionView {
   let scale = label.traitCollection.displayScale
   guard scale > 0, content.width > 0 else { return nil }
   let paragraph = firstParagraph(label)
-  // UIKit centres the shortened string. Keep the original line’s leading edge.
-  if label.numberOfLines == 1, label.lineBreakMode == .byTruncatingTail,
-    label.textAlignment == .center, label.intrinsicContentSize.width > content.width
-  {
-    let shown = label.textRect(forBounds: content, limitedToNumberOfLines: 1)
-    let direction = paragraph?.baseWritingDirection ?? .natural
-    let rtl =
-      direction == .rightToLeft
-      || (direction == .natural && label.effectiveUserInterfaceLayoutDirection == .rightToLeft)
-    content.origin.x += rtl ? content.maxX - shown.maxX : content.minX - shown.minX
-  }
   let line = paragraph?.maximumLineHeight ?? 0
   let gap = paragraph.map { lineRoom($0) } ?? 0
   let tolerance = 1 / scale + 1.0 / 64
@@ -205,6 +208,7 @@ class PlainTypographyLabel: UILabel {
   var textContentBounds: CGRect { bounds }
   func selectionBounds(for display: UILabel) -> CGRect {
     var content = textContentBounds
+    alignTail(display, &content)
     _ = fitParagraph(display, &content)
     return content
   }
@@ -212,13 +216,14 @@ class PlainTypographyLabel: UILabel {
     drawParagraph(nil, in: rect)
   }
   fileprivate func drawParagraph(_ projected: UILabel?, in rect: CGRect) {
-    var content = rect
+    var rect = rect
     let shown = projected ?? self
+    alignTail(shown, &rect)
     if let lines = normalLines(self, shown, rect.width) {
       drawInlinePills(self, 0)
       return lines.draw(rect.origin)
     }
-    let offset = fitParagraph(shown, &content)
+    let offset = fitParagraph(shown, &rect)
     drawInlinePills(self, offset ?? 0)
     let context = offset == nil ? nil : UIGraphicsGetCurrentContext()
     if let offset, let context {
@@ -227,9 +232,9 @@ class PlainTypographyLabel: UILabel {
     }
     defer { context?.restoreGState() }
     if let projected {
-      projected.drawText(in: content)
+      projected.drawText(in: rect)
     } else {
-      super.drawText(in: content)
+      super.drawText(in: rect)
     }
   }
 }
