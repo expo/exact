@@ -1,12 +1,14 @@
 package exact.android
 
 import android.app.Activity
+import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View.MeasureSpec
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,6 +70,23 @@ class LineFontsTest {
             assertTrue("limit $limit", shape(48f, 600f, limit, wraps = true).first > shape(16f, 600f, limit, wraps = true).first)
         }
         assertEquals(shape(48f, 600f, 1, wraps = false), shape(48f, 80f, 1, wraps = false))
+    }
+
+    @Test
+    fun aClampedLineEndsInAnEllipsisAndHasNoCarriageReturn() {
+        val draw = CanvasPrimitives(1f, measurer, ExactVectorRenderer(activity.assets), ExactThemeState())
+        fun draw(source: String, room: Float) = SceneNode(1).apply {
+            kind = KIND_TEXT
+            fontSize = 16f
+            maxLines = 1
+            textFlags = 128
+            text = source
+            val width = measurer.drawPaintFor(this, Color.BLACK).measureText(source)
+            draw.drawTextFast(Canvas(), this, width + room, Color.BLACK)
+        }.cachedLayout
+        assertNull(draw("Several words", 0f))
+        assertEquals("\u2026", draw("Several words", -1f)!!.run { text.substring(getEllipsisStart(0)).take(1) })
+        assertEquals("One two", draw("One\rtwo", 20f)!!.text.toString())
     }
 
     @Test

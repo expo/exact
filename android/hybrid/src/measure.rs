@@ -1,4 +1,5 @@
 //! Android Tier-1 styled text measurement trait, session-local cache, and fallback double (`P12`).
+use exact_core::style_ir::named::line_and_room;
 use exact_engine_api::{Measurement, Metrics, StyledPlatform};
 use exact_scene::text::{AxisOffer, OverflowWrap, ResolvedStyle, WhiteSpace};
 use std::borrow::Cow;
@@ -304,8 +305,9 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
                 let width = line.width.min(w.max(0.0));
                 // Only another font behind the ellipsis can change the height of the line.
                 let mixed = r.runs.len() > 1 || r.runs.iter().any(|run| !run.text.is_ascii());
-                // `-exact-gap()` alone is less than zero and leaves the height to the font.
-                let natural = p.strut.line_height.is_none_or(|height| height <= 0.0);
+                let natural = (p.strut.line_height)
+                    .and_then(|height| line_and_room(height).0)
+                    .is_none_or(|line| line <= 0.0);
                 let hides = line.width > w && w > 0.0 && natural && mixed;
                 let wraps =
                     wraps_into_one_line(p.white_space as u32, p.line_clamp, p.text_overflow as u32);

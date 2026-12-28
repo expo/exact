@@ -246,8 +246,10 @@ internal fun checkEditors(
             val own = family == 8 && lineHeight == 0f
             if (edit.paddingBottom < 0 || edit.paddingTop < 0) failures.add("$name has a negative inset")
             val tall = text.length > 5
-            if (own && !tall && edit.canScrollVertically(1)) {
-                failures.add("$name scrolls ${edit.layout.height} px in ${edit.height}, insets ${edit.paddingTop} and ${edit.paddingBottom}")
+            // Android 15 gives Myanmar letters their full height. Before, they can fit the font's own line.
+            val overflows = tall && size == 32f && Build.VERSION.SDK_INT >= 35
+            if (own && (overflows || !tall) && edit.canScrollVertically(1) != overflows) {
+                failures.add("$name has ${edit.layout.height} px in ${edit.height}, insets ${edit.paddingTop} and ${edit.paddingBottom}")
             }
             val top = (padding * density).roundToInt()
             for (line in 0 until 3) {
@@ -276,7 +278,8 @@ internal fun checkTallGlyphs(
     context: Context, fonts: ExactFontRegistry, draw: CanvasPrimitives, measurer: TextMeasurer, density: Float,
     failures: MutableList<String>,
 ) {
-    for (family in listOf(8, 0)) for (size in listOf(16f, 32f)) {
+    // The host replaces the text of a focused editor in place, and sets that of another one.
+    for (focused in listOf(false, true)) for (family in listOf(8, 0)) for (size in listOf(16f, 32f)) {
         val node = SceneNode(1).apply {
             kind = KIND_FIELD
             flags = FLAG_EDITABLE or FLAG_FIELD_MULTILINE
@@ -304,6 +307,10 @@ internal fun checkTallGlyphs(
             scene.revision++
             editors.layout()
             val edit = editors.view(node.id)
+            if (focused) {
+                check(edit.requestFocus())
+                edit.setSelection(edit.length())
+            }
             val label = SceneNode(2).apply {
                 kind = KIND_TEXT
                 this.text = text
@@ -313,7 +320,7 @@ internal fun checkTallGlyphs(
             }
             var shift = 0f
             val lines = draw.linesOf(label.apply { width = 300f }, Color.BLACK) { _, y -> shift = y }
-            val name = "density=$density content-sized editor of $size in $family, line $line, ${text.length}"
+            val name = "density=$density content-sized editor of $size in $family, focused=$focused, line $line, ${text.length}"
             val plain = height(text.replace(tall, ""), line)
             // At 16 dp the taller glyph can round to the font's own line.
             val grows = tall in text && line == 0f

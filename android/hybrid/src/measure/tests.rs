@@ -556,6 +556,15 @@ fn a_clamped_line_is_as_high_as_the_words_that_wrap_into_it() {
     ] {
         assert_eq!(measure(&styled, 100., runs_on), (100., 60., 30.));
     }
+    // `-exact-gap(4px)` alone, and below with a `line-height` of 20px. An authored height is the
+    // same for all words, so that line is measured once.
+    fn gap(line: u32) -> Option<f32> {
+        Some(f32::from_bits(1 << 31 | (line * 64) << 15 | 4 * 64))
+    }
+    let natural = measure(&styled, 100., |p| p.strut.line_height = gap(0));
+    assert_eq!(natural, (100., 20., 10.));
+    let authored = measure(&styled, 100., |p| p.strut.line_height = gap(20));
+    assert_eq!(authored, (100., 60., 30.));
 }
 
 #[test]
