@@ -36,53 +36,112 @@ fn near(got: [f32; 4], want: [f32; 4]) {
     );
 }
 
-#[test]
-fn a_resize_moves_every_layer_and_one_linear_gradient_drops_them() {
-    let host = HostInputs {
-        column: StyleColumn::Ios,
-        platform: Box::new(Text),
-        viewport: Viewport {
-            width: 390.,
-            height: 844.,
-            font: 16.,
-        },
-    };
-    let mut engine = CoreEngine::new(contract::compile(APP).unwrap(), 1, host).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    let mut publish = |engine: &mut CoreEngine| {
-        let revision = engine.take_revision().unwrap().unwrap();
-        scene.apply(&revision).unwrap();
+/// An app and the scene of its last revision.
+struct App {
+    engine: CoreEngine,
+    scene: Snapshot,
+}
+
+impl App {
+    fn open(source: &str) -> Self {
+        let host = HostInputs {
+            column: StyleColumn::Ios,
+            platform: Box::new(Text),
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            },
+        };
+        let mut engine = CoreEngine::new(contract::compile(source).unwrap(), 1, host).unwrap();
+        engine.open("/").unwrap();
+        let scene = Snapshot::default();
+        let mut app = Self { engine, scene };
+        app.publish();
+        app
+    }
+
+    fn publish(&mut self) {
+        let revision = self.engine.take_revision().unwrap().unwrap();
+        self.scene.apply(&revision).unwrap();
         assert_eq!(
-            engine.acknowledge(Acknowledgement {
+            self.engine.acknowledge(Acknowledgement {
                 session: revision.header.session,
                 generation: revision.header.generation,
                 revision: revision.header.revision,
             }),
             Verdict::Accepted
         );
-        scene.clone()
-    };
-    let first = publish(&mut engine);
-    let mut find = |name: &str| match engine.sync(Question::Find {
-        test_id: name.into(),
-    }) {
-        Ok(Answered::Node(Some(id))) => id,
-        _ => panic!("missing {name}"),
-    };
-    let [next, panel, flat] = ["next", "panel", "flat"].map(&mut find);
+    }
 
+    fn next(&mut self) {
+        let node = self.find("next");
+        assert_eq!(self.engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+        self.publish();
+    }
+
+    fn find(&mut self, name: &str) -> u32 {
+        match self.engine.sync(Question::Find {
+            test_id: name.into(),
+        }) {
+            Ok(Answered::Node(Some(id))) => id,
+            _ => panic!("missing {name}"),
+        }
+    }
+
+    fn row(&mut self, name: &str) -> Option<LinearGradient> {
+        let node = self.find(name);
+        self.scene.row::<LinearGradient>(node).map(|row| row.0)
+    }
+}
+
+#[test]
+fn a_border_moves_every_layer_to_the_padding_box() {
+    // `inner` has the size of the padding box of `framed`.
+    let mut app = App::open(
+        r##"component App:
+  state wide = false
+  action next:
+    wide = true
+  view:
+    column:
+      button "Next" testId="next" press=next
+      view testId="framed" box-sizing="border-box" width=(wide ? 260 : 180) height=(wide ? 140 : 120) border-style="solid" border-color="black" border-width="10px 20px 30px 40px" background-image="linear-gradient(45deg, red, blue), linear-gradient(to top left, red, blue), radial-gradient(circle at 25% 10px, lime, blue)"
+      view testId="inner" width=(wide ? 200 : 120) height=(wide ? 100 : 80) background-image="linear-gradient(45deg, red, blue), linear-gradient(to top left, red, blue), radial-gradient(circle at 25% 10px, lime, blue)"
+"##,
+    );
+    for outer @ [w, h] in [[180., 120.], [260., 140.]] {
+        let inner = [w - 60., h - 40.];
+        let [framed, plain] = ["framed", "inner"].map(|name| app.row(name).unwrap());
+        let ends = |row: LinearGradient| {
+            let above = row.above.map(|l| [l.start_x, l.start_y, l.end_x, l.end_y]);
+            let bottom = [row.start_x, row.start_y, row.end_x, row.end_y];
+            [bottom, above[0], above[1]]
+        };
+        for (framed, plain) in ends(framed).into_iter().zip(ends(plain)) {
+            let [x, y, u, v] = points(plain, inner);
+            near(points(framed, outer), [x + 40., y + 10., u + 40., v + 10.]);
+        }
+        if w == 180. {
+            app.next();
+        }
+    }
+}
+
+#[test]
+fn a_resize_moves_every_layer_and_one_linear_gradient_drops_them() {
+    let mut app = App::open(APP);
     // An ellipse without a width paints its last colour across the box.
-    let row = first.row::<LinearGradient>(flat).unwrap().0;
+    let row = app.row("flat").unwrap();
     assert_eq!((row.radial, row.above_count), (1, 0));
     near(
         points([row.start_x, row.start_y, row.end_x, row.end_y], [40., 20.]),
         [20., 10., 20.001, 10.001],
     );
 
-    let mut scene = first;
     for size @ [w, h] in [[120., 80.], [200., 100.]] {
-        let row = scene.row::<LinearGradient>(panel).unwrap().0;
+        let row = app.row("panel").unwrap();
         // The last declared layer is at the bottom, and the first one paints last.
         assert_eq!((row.radial, row.above_count), (0b011, 2));
         let far = f32::hypot(w / 2., h / 2.);
@@ -115,17 +174,14 @@ fn a_resize_moves_every_layer_and_one_linear_gradient_drops_them() {
         );
         assert_eq!(top.light.stops[0].rgba, 0xff0000ff);
         assert_eq!(unused.light.count, 0);
-        assert_eq!(engine.post(Event::Press { node: next }), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Accepted);
-        scene = publish(&mut engine);
+        app.next();
     }
-    let row = scene.row::<LinearGradient>(panel).unwrap().0;
+    let row = app.row("panel").unwrap();
     assert_eq!((row.radial, row.above_count), (0, 0));
     near(
         [row.start_x, row.start_y, row.end_x, row.end_y],
         [0., 0.5, 1., 0.5],
     );
-    assert_eq!(engine.post(Event::Press { node: next }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Accepted);
-    assert!(publish(&mut engine).row::<LinearGradient>(panel).is_none());
+    app.next();
+    assert!(app.row("panel").is_none());
 }

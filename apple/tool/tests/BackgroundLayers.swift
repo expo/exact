@@ -150,23 +150,33 @@ func differs(
   if masked[(30 * 160 + 120) * 4..<(30 * 160 + 120) * 4 + 3] != [255, 255, 255] {
     failures.append("mask")
   }
-  // One linear gradient at `45deg`, whose ends reach the corners.
-  var row = ExactSceneLinearGradient()
-  row.start_x = 0.5 - 55 / 160
-  row.start_y = 0.5 + 55 / 60
-  row.end_x = 0.5 + 55 / 160
-  row.end_y = 0.5 - 55 / 60
-  row.light = ramp(teal, sand)
-  snapshot.row = row
-  NativeGradient.configure(view, snapshot, 1)
-  NativeGradient.current(view)!.paint(owner, dark: false)
-  let diagonal = Layer(from: rgba(teal), to: rgba(sand)) { ($0 + 60 - $1) / 220 }
-  if differs(screen.draw(owner), 160, 60, { diagonal.over([1, 1, 1, 1], $0, $1) }) {
-    failures.append("diagonal")
+  // One linear gradient at `45deg`, whose ends reach the corners of the box, then of the padding
+  // box inside a border.
+  for (name, inner) in [
+    ("diagonal", CGRect(x: 0, y: 0, width: 160, height: 60)),
+    ("border", CGRect(x: 40, y: 10, width: 100, height: 20)),
+  ] {
+    let reach = (inner.width + inner.height) / 4
+    var row = ExactSceneLinearGradient()
+    row.start_x = Float((inner.midX - reach) / 160)
+    row.start_y = Float((inner.midY + reach) / 60)
+    row.end_x = Float((inner.midX + reach) / 160)
+    row.end_y = Float((inner.midY - reach) / 60)
+    row.light = ramp(teal, sand)
+    snapshot.row = row
+    NativeGradient.configure(view, snapshot, 1)
+    NativeGradient.current(view)!.paint(owner, dark: false)
+    let diagonal = Layer(from: rgba(teal), to: rgba(sand)) {
+      ($0 - inner.minX + inner.maxY - $1) / (inner.width + inner.height)
+    }
+    if differs(screen.draw(owner), 160, 60, { diagonal.over([1, 1, 1, 1], $0, $1) }) {
+      failures.append(name)
+    }
   }
   if owner.sublayers?.first !== bottom { failures.append("layer") }
   if bottom.type != .axial || bottom.sublayers?.isEmpty == false { failures.append("leftover") }
   // A count past the row's end paints the three it holds, and an added layer is left alone.
+  var row = snapshot.row!
   row.above_count = 9
   snapshot.row = row
   NativeGradient.configure(view, snapshot, 1)

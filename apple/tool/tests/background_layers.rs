@@ -9,7 +9,9 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
     let (header, swift) = exact_scene::ADMISSION_HEADERS[0];
     fs::write(dir.path().join("Scene.h"), header).unwrap();
     fs::write(dir.path().join("Scene.swift"), swift).unwrap();
-    let reader = fs::read_to_string(root().join("apple/gradient/BackgroundLayers.swift")).unwrap();
+    let sources = ["NativeGradient.swift", "BackgroundLayers.swift"];
+    let readers =
+        sources.map(|name| fs::read_to_string(root().join("apple/gradient").join(name)).unwrap());
     let cases = [
         ("", "", ""),
         (
@@ -38,19 +40,19 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
             "Int(row.above_count)",
             "count",
         ),
+        ("(start.x + end.x) / 2", "0.5", "border"),
     ];
     std::thread::scope(|scope| {
         for (i, (from, to, failures)) in cases.into_iter().enumerate() {
-            let (dir, reader) = (dir.path(), &reader);
+            let (dir, readers) = (dir.path(), &readers);
             scope.spawn(move || {
-                assert!(reader.contains(from));
+                let changed = readers.iter().rposition(|r| r.contains(from)).unwrap();
                 let case = dir.join(i.to_string());
                 fs::create_dir(&case).unwrap();
-                fs::write(
-                    case.join("BackgroundLayers.swift"),
-                    reader.replace(from, to),
-                )
-                .unwrap();
+                for (index, (name, reader)) in sources.iter().zip(readers).enumerate() {
+                    let to = if index == changed { to } else { from };
+                    fs::write(case.join(name), reader.replace(from, to)).unwrap();
+                }
                 fs::copy(
                     root().join("apple/tool/tests/BackgroundLayers.swift"),
                     case.join("main.swift"),
@@ -60,8 +62,8 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
                     .args(["swiftc", "-swift-version", "5", "-Xcc"])
                     .arg("-DEXACT_BACKGROUND_LAYERS")
                     .args(["-import-objc-header", "../Scene.h", "../Scene.swift"])
-                    .arg(root().join("apple/gradient/NativeGradient.swift"))
-                    .args(["BackgroundLayers.swift", "main.swift", "-o", "draw"])
+                    .args(sources)
+                    .args(["main.swift", "-o", "draw"])
                     .current_dir(&case)
                     .output()
                     .unwrap();

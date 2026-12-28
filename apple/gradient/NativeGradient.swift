@@ -84,7 +84,8 @@ import QuartzCore
 
 extension CAGradientLayer {
   /// Sets the ends, given as fractions of the box. Core Animation measures along the line in
-  /// the unit square, so turn a diagonal one until its stops cross the box at right angles.
+  /// the unit square, so turn a diagonal one about its middle until its stops cross the box at
+  /// right angles.
   func aim(_ x: Float, _ y: Float, _ u: Float, _ v: Float) {
     var start = CGPoint(x: CGFloat(x), y: CGFloat(y))
     var end = CGPoint(x: CGFloat(u), y: CGFloat(v))
@@ -93,8 +94,9 @@ extension CAGradientLayer {
       let (dx, dy) = ((end.x - start.x) * size.width, (end.y - start.y) * size.height)
       let (a, b) = (dx * size.width, dy * size.height)
       let half = (dx * dx + dy * dy) / (a * a + b * b) / 2
-      start = CGPoint(x: 0.5 - a * half, y: 0.5 - b * half)
-      end = CGPoint(x: 0.5 + a * half, y: 0.5 + b * half)
+      let (midX, midY) = ((start.x + end.x) / 2, (start.y + end.y) / 2)
+      start = CGPoint(x: midX - a * half, y: midY - b * half)
+      end = CGPoint(x: midX + a * half, y: midY + b * half)
     }
     startPoint = start
     endPoint = end
