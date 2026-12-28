@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseAst } from 'rolldown/parseAst';
-import { RESUME } from './resume.mjs';
 import { validName } from './store.mjs';
 import { DEVICE_PAGE, deviceSeams } from './device-seams.mjs';
 
@@ -109,14 +108,15 @@ export function assertTierLinks(page, rows) {
   const fits = Object.keys(TIERS).find(tier => linked.every(({ kind }) => TIERS[tier].admits.includes(kind)));
   assert(!outside.length, `${page.name}'s page links ${outside.map(({ crate, kind }) => `${crate} (${kind})`).join(', ')}, which its tier ${page.tier} does not admit; fix: write tier: '${fits}' in ${page.dir}/page.mjs`);
 }
+/** The save a page opens with, its bytes checked before conversion could make them another save's. */
+const SLOT = `const slot = options.resume, bytes = away ? slot?.bytes : slot; if (away && !(Number.isSafeInteger(slot?.wall) && slot.wall >= 0)) throw Error('invalid resume; fix: pass the { bytes, wall } pair from save()'); if (!(bytes instanceof Uint8Array || (Array.isArray(bytes) && Array.from(bytes).every(n => Number.isInteger(n) && n >= 0 && n <= 255)))) throw Error('invalid resume; fix: pass the bytes from save()');`;
 export function pageSeams(sources, game) {
   const keys = `{ ${Object.entries(game.keys ?? {}).map(([code, action]) => `${code}: '${action}'`).join(', ')} }`;
-  const setup = game.store ? `const keeper = await import('./store.mjs').then(m => m.default('page', ${keys}, ${JSON.stringify(game.store)})).catch(error => { ${game.away ? 'abort.abort(); ' : ''}worker.terminate(); throw error; }), keys = keeper.keys; ${game.embed ? `mountClose.storeClose = () => keeper.close(); if (options.signal?.aborted) { keeper.close(); throw Error('mount cancelled'); }` : ''} if (keeper.error) report(String(keeper.error));` : game.devices ? DEVICE_PAGE(game) : `const keys = ${keys};`;
-  const seams = [['./host.mjs', 'PAGE_KEYS_SETUP', setup], ['./host.mjs', '/* PAGE_STORE_OPTIONS */', (game.store ? 'workerOptions.stored = keeper.stored; ' : '') + (game.away ? 'workerOptions.hidden = document.hidden;' : '')], ['./host.mjs', '/* PAGE_STORE_STARTED */', game.store ? 'if (started.storeError) { report(started.storeError); await keeper.reject(report); }' : ''], ['./host.mjs', '/* PAGE_STORE_API */', game.store ? '...keeper.controls({ request, release, stop: () => worker.terminate() }), record: keeper.stored?.resume?.page,' : ''], ['./host.mjs', '/* PAGE_STORE_CLOSE */', game.store ? 'keeper.close();' : ''], ['./worker.mjs', '/* PAGE_STORE_RESTORE */', game.store ? "startRefusal = await wait(import('./store.mjs').then(m => m.default('restore', options.stored, { put, invoke }))); current();" : game.resume ? RESUME : ''], ['./worker.mjs', 'PAGE_START', game.startText]];
-  // Before the first frame the bridge counts pending messages, but resume_live owns the releases.
-  if (game.resume) seams.push(['./worker.mjs', '/* PAGE_LIVE_INPUT */', 'if (!submission) return;']);
+  const setup = game.store ? `const keeper = await import('./store.mjs').then(m => m.default('page', ${keys}, ${JSON.stringify(game.store)})).catch(error => { ${game.away ? 'abort.abort(); ' : ''}worker.terminate(); throw error; }), keys = keeper.keys; ${game.embed ? `mountClose.storeClose = () => keeper.close(); if (options.signal?.aborted) { keeper.close(); throw Error('mount cancelled'); }` : ''} if (keeper.error) report(String(keeper.error)); if (keeper.holding) report(keeper.holding);` : game.devices ? DEVICE_PAGE(game) : `const keys = ${keys};`;
+  const seams = [['./host.mjs', 'PAGE_KEYS_SETUP', setup], ['./host.mjs', '/* PAGE_STORE_OPTIONS */', (game.store ? 'workerOptions.stored = keeper.stored; ' : '') + (game.away ? 'workerOptions.hidden = document.hidden;' : '')], ['./host.mjs', '/* PAGE_STORE_STARTED */', game.store ? 'if (started.storeError) { report(started.storeError); await keeper.reject(report); }' : ''], ['./host.mjs', '/* PAGE_STORE_API */', game.store ? '...keeper.controls({ request, release, stop: () => worker.terminate() }), record: keeper.stored?.resume?.page,' : ''], ['./host.mjs', '/* PAGE_STORE_CLOSE */', game.store ? 'keeper.close();' : ''], ['./worker.mjs', '/* PAGE_STORE_RESTORE */', game.store ? "startRefusal = await wait(import('./store.mjs').then(m => m.default('restore', options.stored, { put, invoke }))); current();" : game.resume ? `if (options.resume !== undefined) { ${SLOT} put(bytes); invoke('load'); invoke('resume_live'); if (away) options.stored = { resume: slot }; }` : ''], ['./worker.mjs', 'PAGE_START', game.startText]];
   if (sources['./store.mjs']) seams.push(['./store.mjs', '/* PAGE_AWAY_ENABLED */ true', String(!!game.away)]);
-  seams.push(['./worker.mjs', '/* PAGE_AWAY */ null', JSON.stringify(game.away ?? null)], ['./host.mjs', '/* PAGE_SAVE */', '']);
+  // Before the first frame the bridge counts pending messages, but resume_live owns the releases.
+  seams.push(...(game.resume ? [['./worker.mjs', 'for (const name of new Set(', 'if (submission) for (const name of new Set(']] : []), ['./worker.mjs', '/* PAGE_AWAY */ null', JSON.stringify(game.away ?? null)], ['./host.mjs', '/* PAGE_SAVE */', '']);
   if (game.away) seams[0][2] = `let frozen = false, ready = false;
   const visibility = () => { if (ready) { if (document.hidden || frozen) release(); request('suspend', { value: resting() }).catch(failure); } };
   listen(document, 'visibilitychange', visibility);
