@@ -39,6 +39,7 @@ mod child_state_lifetime;
 mod class_choice;
 mod clock_timeline;
 mod collection_bounds;
+mod color_alpha;
 mod color_scheme;
 mod color_spaces;
 mod compose;

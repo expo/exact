@@ -1269,20 +1269,10 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
-                if prop == PropId::Alpha
-                    && tag == "input"
-                    && siblings.iter().any(|s| {
-                        s.name == "type" && matches!(&s.value, Expr::Str(t, _) if t == "color")
-                    })
-                {
-                    if self
-                        .cx
-                        .named_host
-                        .is_some_and(|h| !matches!(h, "ios" | "macos"))
-                        || matches!(self.profile, crate::Profile::Terminal)
-                    {
-                        return err("lower-attr-tag", "Only iOS and macOS support `alpha` on a color input. Remove `alpha` and use a six-digit color.", a.span);
-                    }
+                if prop == PropId::Alpha && tag == "input" && siblings.iter().any(|s| {
+                    s.name == "type"
+                        && matches!(&s.value, Expr::Str(t, _) if t.eq_ignore_ascii_case("color"))
+                }) {
                     let Expr::Bool(alpha, _) = a.value else {
                         return err(
                             "lower-attr-value",
@@ -1291,6 +1281,9 @@ impl Lowerer<'_> {
                         );
                     };
                     if alpha {
+                        if let Some(sites) = &mut self.sites {
+                            sites.color_alpha.get_or_insert(a.span);
+                        }
                         let mut asm = Asm::new();
                         asm.str(self.b.str("true"));
                         bindings.push(prop_row(prop, self.b.code(asm), a.written));

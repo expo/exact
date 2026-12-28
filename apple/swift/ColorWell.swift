@@ -14,6 +14,7 @@ final class SceneColorWell: ScenePickerButton, UIColorPickerViewControllerDelega
   func apply(_ view: SessionView, _ id: UInt32) {
     guard let snapshot = view.snapshot, let node = snapshot.node(id) else { return }
     if host == nil {
+      well.supportsAlpha = false
       well.isUserInteractionEnabled = false
       well.accessibilityElementsHidden = true
       addSubview(well)

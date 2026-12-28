@@ -194,7 +194,7 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
             .unwrap()
             .0
             .flags,
-        1 << 11
+        exact_scene::FormControl::COLOR_ALPHA
     );
     let text = |scene: &Snapshot, id| scene.row::<exact_scene::Text>(id).unwrap().1.clone();
     let node = scene.item(tint).unwrap().node;
@@ -241,9 +241,10 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
         format!("{drag}input #00ff00;change #00ff00;")
     );
     for (value, verdict) in [
-        ("#ffff00", Verdict::CommitRefused),
         ("#FFFF0099", Verdict::CommitRefused),
+        ("#ffff0", Verdict::CommitRefused),
         ("#ffff0000", Verdict::Accepted),
+        ("#ffff00", Verdict::Accepted),
     ] {
         assert_eq!(
             engine.post(Event::Text {
@@ -255,7 +256,9 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
         assert_eq!(engine.run(), verdict);
     }
     apply_next(&mut engine, &mut scene);
-    assert!(text(&scene, log).ends_with("input #ffff0000;change #ffff0000;"));
+    // Six digits are an opaque colour, and the well answers with eight.
+    let faded = "input #ffff0000;change #ffff0000;input #ffff00ff;change #ffff00ff;";
+    assert!(text(&scene, log).ends_with(faded));
 }
 
 #[test]

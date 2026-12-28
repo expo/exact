@@ -22,6 +22,7 @@ final class SceneColorWellView: MacFormView {
   private var choice = ColorChoice()
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
+    if #available(macOS 14, *) { well.supportsAlpha = false }
     super.init(nodeId: nodeId, frame: frame, control: well, action: #selector(picked))
   }
 

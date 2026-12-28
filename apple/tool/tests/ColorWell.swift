@@ -35,6 +35,15 @@ final class Observe: XCTestCase {
     let azure = well.value as? String
     shows("No preview")
 
+    // Six digits are an opaque colour at first, too.
+    let slider = app.sliders["sliderAlpha"].firstMatch
+    app.buttons["Solid"].firstMatch.tap()
+    XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(slider.value as? String, "100%")
+    app.buttons["close"].firstMatch.tap()
+    closed()
+    shows("Solid #ffff00")
+
     // The page has the colour while the picker is open. It keeps white in place of black, which
     // the open picker and the well show too.
     choose("black 0", in: "Highlight color")
@@ -81,7 +90,6 @@ final class Observe: XCTestCase {
     XCTAssertEqual(strict.value as? String, before)
 
     app.buttons["Opacity"].firstMatch.tap()
-    let slider = app.sliders["sliderAlpha"].firstMatch
     XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
     slider.adjust(toNormalizedSliderPosition: 0)
     shows("Highlight #ffff0000")
@@ -89,5 +97,16 @@ final class Observe: XCTestCase {
     app.buttons["close"].firstMatch.tap()
     closed()
     shows("Saved #ffffff;#ff8c82;#ffff0000;")
+
+    // The app has set six digits, an opaque colour. The picker answers with eight.
+    shows("Solid #00ff00")
+    app.buttons["Solid"].firstMatch.tap()
+    XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(slider.value as? String, "100%")
+    slider.adjust(toNormalizedSliderPosition: 0)
+    shows("Solid #00ff0000")
+    app.buttons["close"].firstMatch.tap()
+    closed()
+    shows("Saved #ffffff;#ff8c82;#ffff0000;#00ff0000;")
   }
 }

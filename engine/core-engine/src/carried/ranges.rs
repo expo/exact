@@ -141,9 +141,14 @@ pub(in super::super) fn form_control_row(
             Some(FormControl::new(node, 1 << 9, 0., 0., 0., 0.))
         }
         #[cfg(any(not(exact_core_product), exact_color_input))]
-        Kind::Color if crate::input::controls::color_alpha(properties) => {
-            Some(FormControl::new(node, 1 << 11, 0., 0., 0., 0.))
-        }
+        Kind::Color if crate::input::controls::color_alpha(properties) => Some(FormControl::new(
+            node,
+            FormControl::COLOR_ALPHA,
+            0.,
+            0.,
+            0.,
+            0.,
+        )),
         Kind::Checkbox | Kind::Switch => {
             let crate::forms::FormState::Toggle { checked, mixed } =
                 crate::forms::FormState::read(kind, properties)?

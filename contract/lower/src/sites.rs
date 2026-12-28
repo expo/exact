@@ -270,6 +270,8 @@ pub struct Sites {
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
     pub button_value: Option<Span>,
+    /// First colour input that edits opacity.
+    pub color_alpha: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First select that shows a wheel.

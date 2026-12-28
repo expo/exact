@@ -18,15 +18,16 @@ extension ExactMacAppDelegate {
     func require(_ ready: Bool, _ reason: String) {
       if !ready { fatalError(reason) }
     }
-    require(until { wells().count == 3 }, "missing wells")
+    require(until { wells().count == 4 }, "missing wells")
     func find(_ name: String) -> NSColorWell {
       wells().first { $0.accessibilityLabel() == name }!
     }
     let (well, fixed) = (find("Highlight color"), find("Fixed color"))
+    let (highlight, solid) = (find("Opacity"), find("Solid"))
     let panel = NSColorPanel.shared
     var log = ""
     func color(_ well: NSColorWell) -> String {
-      ColorChoice.text(well.color.cgColor, alpha: well === find("Opacity"))!
+      ColorChoice.text(well.color.cgColor, alpha: well === highlight || well === solid)!
     }
     func check(_ added: String, _ shown: String, _ of: NSColorWell, line: Int = #line) {
       log += added
@@ -47,7 +48,6 @@ extension ExactMacAppDelegate {
     func choose(_ hex: String) {
       panel.color = NSColor(cgColor: ColorChoice.color(hex, alpha: true))!
     }
-    let highlight = find("Opacity")
     highlight.activate(true)
     require(panel.showsAlpha, "missing opacity slider")
     check("", "#ffff004d", highlight)
@@ -70,6 +70,20 @@ extension ExactMacAppDelegate {
     check("", "#ffff0000", highlight)
     require(panelValue() == "#ffff0000", "panel missed reset")
     panel.close()
+    // Six digits are an opaque colour. The picker answers with eight.
+    check("", "#ffff00ff", solid)
+    solid.activate(true)
+    require(panel.showsAlpha && panelValue() == "#ffff00ff", "the panel is not opaque")
+    choose("#ffff0099")
+    check("input #ffff0099;", "#ffff0099", solid)
+    press("Spell")
+    check("", "#00ff00ff", solid)
+    require(panelValue() == "#00ff00ff", "the panel missed six digits")
+    panel.close()
+    check("change #00ff00ff;", "#00ff00ff", solid)
+    press("Spell")
+    // A malformed value is opaque black.
+    check("", "#000000ff", solid)
     let size = well.superview!.frame.size
     require(size == well.intrinsicContentSize, "the well is laid out at \(size)")
     check("", "#336699", well)

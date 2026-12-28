@@ -841,6 +841,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if props.as_ref().is_some_and(read_only) {
             return Verdict::Dropped;
         }
+        let alpha = exact_core_plan::COLOR_WELLS
+            && kind == Kind::Color
+            && props.as_ref().is_some_and(color_alpha);
+        let opaque;
+        let text = if alpha && text.len() == 7 {
+            // `#rrggbb` is opaque.
+            opaque = alloc::format!("{text}ff");
+            &opaque
+        } else {
+            text
+        };
         if !valid_settled_text(kind, text, props.as_ref()) {
             // Earlier work can narrow the bounds after AppKit checks the displayed picker.
             // Drop the stale edit before calling a handler. A handler refusal stays fatal.
@@ -854,8 +865,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Kind::Date => {
                         "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
                     }
-                    Kind::Color if props.as_ref().is_some_and(color_alpha) => {
-                        "a colour with alpha takes `#rrggbbaa` in lower case"
+                    Kind::Color if alpha => {
+                        "a colour with alpha takes `#rrggbbaa` or `#rrggbb` in lower case"
                     }
                     Kind::Color => "a colour takes `#rrggbb` in lower case",
                     _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",

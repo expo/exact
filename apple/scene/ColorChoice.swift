@@ -6,9 +6,7 @@ struct ColorChoice {
 
   init(alpha: Bool = false) { self.alpha = alpha }
 
-  static func supportsAlpha(_ row: ExactSceneFormControl?) -> Bool {
-    (row?.flags ?? 0) & (1 << 11) != 0
-  }
+  static func supportsAlpha(_ row: ExactSceneFormControl?) -> Bool { row?.colorAlpha ?? false }
 
   private(set) var current = ""
   /// The last value of the scene. The person's colour stays until the app writes another one.
