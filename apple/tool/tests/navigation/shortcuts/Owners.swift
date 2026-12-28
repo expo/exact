@@ -11,6 +11,8 @@ final class Observe: XCTestCase {
     // XCTest can lose the first chord on relaunch. Send it before the editor takes focus.
     app.typeKey("j", modifierFlags: .command)
     app.textFields["Editor"].tap()
+    let status = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Owner '"))
+      .firstMatch
     var heard = ""
     for (owner, sound) in [(0, "S"), (1, "B"), (2, "G"), (3, ""), (0, "S"), (1, "B")] {
       func shows(_ step: String, line: UInt = #line) {
@@ -18,7 +20,8 @@ final class Observe: XCTestCase {
         let text = app.staticTexts[expected]
         XCTAssertTrue(
           text.exists || text.waitForExistence(timeout: 5),
-          "\(step) expected \(expected)", line: line)
+          "\(step) expected \(expected), got \(status.exists ? status.label : "no owner status")",
+          line: line)
       }
       shows("Before Command-Shift-S")
       app.typeKey("s", modifierFlags: [.command, .shift])
