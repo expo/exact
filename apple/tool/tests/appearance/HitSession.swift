@@ -733,6 +733,7 @@ final class SessionView: UIView {
     hold(0, 2)
     grow(80, 0)
     grow(160, 40)
+    CATransaction.flush()
     let started = copies(2)
     hold(0, 2.4)
     grow(80, 0)

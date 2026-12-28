@@ -575,6 +575,9 @@ private final class PresentationPolicy {
         if !layout && timing.curve != 5 && from == value { return cancel() }
         let animation = timing.animation(
           key, from: from, to: value, now: now, replacing: layout || !reverses ? nil : previous)
+        // Core Animation substitutes the transaction duration for a zero-length reversal.
+        guard animation.duration > 0 else { return cancel() }
+        if (transformsOnly || key == "opacity") && timing.delay == 0 { animation.beginTime = 0 }
         layer.add(animation, forKey: name)
         for shadow in mirrors { shadow.add(animation, forKey: name) }
       }
