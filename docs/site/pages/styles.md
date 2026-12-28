@@ -517,11 +517,18 @@ A `:hover` look appears and goes away at once, unless the element has a [`transi
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
 
 ```contract
-row height=60 background-color="#ffffff":
-  :has(:active):
-    background-color="#b9ddff"
-  button "Pie" press=mark width=60 appearance="none"
-  button "Entry" press=openEntry flex=1 appearance="none"
+component App:
+  state chosen = "none"
+  action mark:
+    chosen = "pie"
+  action openEntry:
+    chosen = "entry"
+  view:
+    row height=60 background-color="#ffffff":
+      :has(:active):
+        background-color="#b9ddff"
+      button "Pie" press=mark width=60 appearance="none"
+      button "Entry" press=openEntry flex=1 appearance="none"
 ```
 
 On iOS the fill follows the buttons as you drag out and back in. It clears when the last press leaves, ends or is cancelled. The web uses the browser’s `:has(:active)` selector.

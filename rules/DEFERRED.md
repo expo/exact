@@ -382,6 +382,11 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web. Muting on Android remains outside it.
 
+- **Focused text on macOS** (LLP 1172.008.003 D1). The owner waiver of
+  2026-12-23 for requested improvements admits the installable
+  `desktop-accessibility` provider for dictation. A shortcut press can
+  read up to 32 UTF-16 units before the selection in a verified field.
+
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with

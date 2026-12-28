@@ -336,7 +336,7 @@ in its colours.
 
 | Direction | With | What it is for |
 |---|---|---|
-| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number`, `Arg::string` or `Arg::boolean`, and the `canvas` passes all of them by name. |
+| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number`, `Arg::string`, `Arg::boolean` or `Arg::color`, and the `canvas` passes all of them by name. |
 | In | `postMessage(text, "meter")` | An event, which arrives as `Input::Message`. Send it once the canvas is on the screen; a message sent earlier is dropped. |
 | Out | `cx.send(text)`, or `waker.send(text)` from another thread | An event. Each text runs the action that `message=` names, in the order sent. |
 | Out | `cx.publish(json)` | The current state: one JSON object of up to 64 KiB, which `exactSurface("meter")` reads. The app sees the newest object. |
@@ -354,6 +354,36 @@ options. If the app also runs on iOS, macOS or Android, put that `canvas` under
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
 small events such as a new title or an ended session.
+
+### Pass a colour of the design
+
+On the web and Android a canvas can pass a colour with `color("…")`, which takes a token of
+`app.forma`, a colour role such as `-exact-label`, or a CSS colour:
+
+```text
+canvas surface=board(background=color("surface.board"), dot=color("board.dot"))
+```
+
+Declare `Arg::color("background")` in `ARGS`. `args.color("background")?` answers red, green, blue
+and alpha as four `u8` in sRGB, not multiplied by alpha:
+
+```rust
+self.background = args.color("background")?.map(|channel| f32::from(channel) / 255.0);
+// In draw:
+gpu.pass(self.background, |pass| { /* … */ })?;
+```
+
+The colour is the one that a box in the canvas's place shows. `light-dark()`, the nearest
+`color-scheme` and `setScheme` all count. When one of them changes the colour, `args` runs once
+with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
+is the nearest `accent-color`, else the design's colour for it, else the system's.
+
+`color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
+runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
+meaning. A token that follows a mode or a run-time dial is refused.
+
+`exact check` refuses `color(…)` for iOS, macOS, Linux and Windows. Keep the colours in the crate
+there, and pass a boolean that picks one.
 
 ## Hear fingers, the mouse and keys
 
@@ -590,6 +620,9 @@ that `device` makes everything again.
 | `surface "garden" is a game, which takes no arguments. …` | Remove the arguments and send the values with `postMessage`. |
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
+| ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
+| ``dot=color(…)` passes a colour to a surface, which macos does not do yet. …` | Pass a boolean or a number for that host. |
+| `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |
 | `The app's surfaces use wasm-bindgen, whose tool did not run. …` | Run the `cargo install` command that the message ends with. |

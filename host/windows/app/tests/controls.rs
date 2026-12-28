@@ -419,3 +419,64 @@ fn a_long_title_of_a_right_to_left_select_is_cut_at_its_left() {
     let ([first, _], [start, _]) = (shown("Small", "ltr"), shown(long, "ltr"));
     assert!(first == start, "the other direction keeps the left edge");
 }
+
+#[test]
+fn a_reopened_select_tracks_the_bound_value_and_only_accepts_live_choices() {
+    let mut display = open(
+        r#"component App:
+  state deck = "b"
+  state decks = ["a", "b"]
+  action reorder:
+    decks = ["b", "c"]
+  action replace:
+    decks = ["d", "e"]
+  view:
+    column:
+      select bind=deck aria-label="Deck" testId="deck":
+        for d in decks key=d:
+          option d value=d
+      button "Reorder" press=reorder testId="reorder"
+      button "Replace" press=replace testId="replace"
+      text deck
+"#,
+    );
+    let watch = read(&mut display);
+    let tree = watch.tree();
+    let id = tree
+        .items
+        .iter()
+        .find(|e| e.kind == Kind::Choice)
+        .unwrap()
+        .id;
+    let reopen = |display: &mut Display<Standard>| {
+        click(display, "deck");
+        assert_eq!(display.host.take_opened(), Some(id.node));
+        display.host.choices(id.node).unwrap()
+    };
+    let first = reopen(&mut display);
+    assert_eq!(first.selected, Some(1));
+    click(&mut display, "reorder");
+    let next = reopen(&mut display);
+    assert_eq!(next.selected, Some(0));
+    assert_eq!(next.options[1].title, "c");
+    click(&mut display, "replace");
+    let last = reopen(&mut display);
+    assert_eq!(last.selected, None);
+    assert_eq!(last.options[0].title, "d");
+    let choose = |display: &mut Display<Standard>, action: Action| {
+        let message = display.targets().act(id, action);
+        display.deliver(message, |frame, _| Ok(frame)).unwrap();
+        show(display);
+        said(&watch)
+    };
+    assert_eq!(
+        choose(&mut display, Action::Choose(next.options[1].clone())),
+        "b"
+    );
+    key(&mut display, "ArrowDown");
+    assert_eq!(said(&watch), "d");
+    assert_eq!(
+        choose(&mut display, Action::Choose(last.options[1].clone())),
+        "e"
+    );
+}

@@ -997,6 +997,13 @@ impl PlanBuilder {
         SurfacesId(self.plan.surfaces.len() as u32 - 1)
     }
 
+    /// Mark an argument of a surface as a colour, whose expression is its constant text.
+    /// Mark the arguments in their order.
+    #[cfg(exact_surface_colors)]
+    pub fn surface_color(&mut self, arg: SurfaceArgsId) {
+        self.plan.surface_colors.push(SurfaceColorsRow { arg });
+    }
+
     /// A node with its bindings, handlers, and (for a canvas) its surface.
     #[allow(clippy::too_many_arguments)]
     pub fn node(

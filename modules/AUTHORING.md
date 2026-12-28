@@ -154,6 +154,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
+| `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
@@ -218,6 +219,47 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+For dictation on a Mac, run `exact module install desktop-accessibility` and
+add `device.global-shortcuts` and `device.desktop-accessibility` to
+`grants` in `app.json`. The built-in device grant table omits
+`device.desktop-accessibility` because this grant belongs to the
+installed module. Allow the built app in System Settings under
+Privacy & Security → Accessibility. Enable the shortcut, focus a text field
+in another app and press Control-Shift-F8. Choose a different function key
+from 1 through 12 if another app uses that shortcut.
+
+```contract
+use FocusedTextContext, focusedTextContext from "local/desktop-accessibility"
+
+component App:
+  state listening = false
+  resource caret = focusedTextContext(functionKey=8) when listening as shape FocusedTextContext else empty()
+  action toggle:
+    listening = !listening
+  view:
+    column:
+      button (listening ? "Stop" : "Enable Control-Shift-F8") press=toggle
+      if listening:
+        text caret.reason
+        if caret.editable:
+          text caret.app
+          text (caret.selectionLength > 0 ? "Replace selection" : "Insert at caret")
+          text (caret.prefix.endsWith(" ") ? "Space already present" : "Check spacing")
+```
+
+Opening the stream registers the shortcut. Each press reads the focused
+field once, wherever the pointer is. Stopping the stream releases the key.
+The latest result counts `presses`. A nonempty `reason` tells the user
+what to do next and carries no text from the field.
+
+On success, `app` is the bundle ID and `role` is the accessibility role.
+Compare `control` only across consecutive reads in this subscription.
+It grants no access. `editable` reports whether the field allows replacing
+the selection. Both `selectionLength` and the limit of 32 on `prefix` count
+UTF-16 code units. The prefix ends where the selection starts and drops
+a split surrogate at either edge. Secure or unverifiable fields give no
+context. Avoid logging or saving the prefix.
 
 ### Schedule short sounds
 
@@ -5095,6 +5137,27 @@ warning.
 On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.
 Return cleanup code that unregisters the callback or dismisses the view.
+
+`ExactAudioHold` is available only on iOS. In a Swift provider that imports
+`ExactModules`, guard its use when sharing code with other Apple platforms.
+
+```swift
+#if os(iOS)
+let hold = try ExactAudioHold(.voicePrompt)
+#endif
+```
+
+Keep one hold per player or utterance. Use `.voicePrompt` for a spoken
+prompt and `.ambient` for autoplay that follows the silent switch. Stop the player
+before calling `hold.end()` in cancellation and completion callbacks. Capture
+that player's hold in each callback so a late reply cannot end the next one.
+Dropping the last reference also ends the hold.
+
+Equal policies share the session. A conflicting policy, including an active
+media recording, throws `ModuleCallError.busy`. Skip autoplay in that case.
+The last release notifies other apps and restores the previous category,
+mode and options. If another player has changed these settings directly,
+the release leaves them alone.
 
 On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a

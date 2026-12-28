@@ -1194,7 +1194,7 @@ fn a_miss_points_at_what_it_means() {
     );
     // `random` is a refused idiom, whose refusal names the recipe's section.
     let err = refused("random");
-    assert!(err.contains("docs/recipes/random-rolls.md"), "{err}");
+    assert!(err.contains("contract vocab random-rolls"), "{err}");
     assert!(refused("dates").contains("`contract vocab date` (a concept)"));
     assert!(refused("storage").contains("`contract vocab persist` (a concept)"));
     assert!(refused("checkbox").contains("`input type=\"checkbox\""));
