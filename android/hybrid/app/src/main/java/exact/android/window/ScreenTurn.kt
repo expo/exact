@@ -21,68 +21,86 @@ private const val WIDE = 4
 // Android gives a turned window its new size well within this time.
 private const val SETTLE_MS = 1000L
 
-/** How the screen was turned when a window had this size. */
-internal open class TurnSample {
-    var turn = 0
+internal data class WindowSample(
+    val width: Float, val height: Float, val font: WindowFont, val top: Float, val right: Float,
+    val bottom: Float, val left: Float, val keyboard: Float,
+    val turn: Int = 0,
+)
 
-    /** The window kept its size through a quarter turn. */
-    var settled = false
-}
-
-/** Android turns the display before the window has its new size, so a quarter turn waits for that size. */
-internal fun WindowSample.readTurn(activity: Activity, last: WindowSample?) {
-    val now = activity.screenTurn()
-    val waits = last != null && !last.settled && width == last.width && height == last.height &&
-        isLandscape(now) != isLandscape(last.turn)
-    turn = if (waits) last.turn else now
-}
-
-internal fun WindowSample.turnedFrom(last: WindowSample) = turn != last.turn
-
+// The low bit carries the colour scheme on every launch path.
+typealias WindowPreferences = Int
+internal fun WindowSample.preferences(dark: Boolean): WindowPreferences = (turn shl 1) or if (dark) 1 else 0
 internal fun WindowSample.sendTurn(handle: Long) = ScreenTurnNative.set(handle, turn)
 
-/** Follow the display while the activity is started. */
-internal fun ExactWindowInsets.watchTurn(activity: Activity) =
-    activity.registerActivityLifecycleCallbacks(TurnWatch(this, activity.getSystemService(DisplayManager::class.java)))
-
 @Suppress("DEPRECATION")
-private fun Activity.screenTurn(): Int {
-    val screen = (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay) ?: return 0
-    val wide = screen.mode.physicalWidth > screen.mode.physicalHeight
-    return screen.rotation + if (wide) WIDE else 0
-}
+private fun Activity.screen() = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
 
 private fun isLandscape(turn: Int) = (turn % 2 == 1) != (turn >= WIDE)
 
+internal open class TurnInsets : CornerInsets() {
+    var watch: TurnWatch? = null
+
+    fun readTurn(activity: Activity, width: Float, height: Float, last: WindowSample?): Int {
+        val screen = activity.screen() ?: return last?.turn ?: 0
+        val mode = screen.mode
+        val now = screen.rotation + if (mode.physicalWidth > mode.physicalHeight) WIDE else 0
+        // Android can turn the display before layout gives the window its new size.
+        if (last == null) return now
+        val waits = width == last.width && height == last.height &&
+            isLandscape(now) != isLandscape(last.turn)
+        return if (watch?.waitForSize(now, waits) ?: waits) last.turn else now
+    }
+}
+
+internal fun ExactWindowInsets.watchTurn(activity: Activity) {
+    activity.registerActivityLifecycleCallbacks(TurnWatch(this, activity))
+}
+
 // A half turn changes the display and sends no configuration change.
-private class TurnWatch(private val window: ExactWindowInsets, private val displays: DisplayManager) :
+internal class TurnWatch(private val window: ExactWindowInsets, private val activity: Activity) :
     Application.ActivityLifecycleCallbacks, DisplayManager.DisplayListener, Runnable {
+    private val displays = activity.getSystemService(DisplayManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
+    private var pending = -1
+    private var settling = -1
 
     override fun onActivityStarted(activity: Activity) {
+        window.watch = this
         displays.registerDisplayListener(this, handler)
-        look()
+        window.resample()
     }
 
     override fun onActivityStopped(activity: Activity) {
         displays.unregisterDisplayListener(this)
+        window.watch = null
         handler.removeCallbacks(this)
+        pending = -1
     }
 
-    override fun onDisplayChanged(id: Int) = look()
-
-    private fun look() {
-        window.resample()
-        handler.removeCallbacks(this)
-        handler.postDelayed(this, SETTLE_MS)
+    override fun onDisplayChanged(id: Int) {
+        if (activity.screen()?.displayId == id) window.resample()
     }
 
-    /** A floating window can keep its size, and then has no new one to wait for. */
+    fun waitForSize(turn: Int, waits: Boolean): Boolean {
+        val next = if (waits && turn != settling) turn else -1
+        if (pending != next) {
+            if (pending != -1) handler.removeCallbacks(this)
+            pending = next
+            if (pending != -1) handler.postDelayed(this, SETTLE_MS)
+        }
+        return pending != -1
+    }
+
+    /** A floating window can keep its size through a quarter turn. */
     override fun run() {
-        val last = window.current
-        last.settled = true
+        settling = pending
+        pending = -1
         window.resample()
-        last.settled = false
+        settling = -1
+    }
+
+    override fun onActivityDestroyed(activity: Activity) {
+        activity.unregisterActivityLifecycleCallbacks(this)
     }
 
     override fun onDisplayAdded(id: Int) {}
@@ -91,5 +109,4 @@ private class TurnWatch(private val window: ExactWindowInsets, private val displ
     override fun onActivityResumed(activity: Activity) {}
     override fun onActivityPaused(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
-    override fun onActivityDestroyed(activity: Activity) {}
 }

@@ -409,6 +409,8 @@ pub struct BootInputs<'a> {
     pub source_provider: Option<(SourceWake, SourceFactory)>,
     #[cfg(any(test, exact_reduced_motion))]
     pub reduced_motion: bool,
+    #[cfg(any(test, exact_screen_turn))]
+    pub screen_turn: u32,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
@@ -550,6 +552,8 @@ impl Session {
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
         let preferences = preferences | u32::from(inputs.reduced_motion);
+        #[cfg(any(test, exact_screen_turn))]
+        let preferences = preferences | window::screen_bits(inputs.screen_turn);
         if preferences != 0
             && !matches!(
                 engine.resize_preferences(preferences),
@@ -668,7 +672,7 @@ impl Session {
             leaving: Vec::new(),
             dark,
             #[cfg(any(test, exact_screen_turn))]
-            screen_turn: 0,
+            screen_turn: preferences & exact_plan::orientation::SCREEN,
             #[cfg(any(exact_sounds, not(target_os = "android")))]
             sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]

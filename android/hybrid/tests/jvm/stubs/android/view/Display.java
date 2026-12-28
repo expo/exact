@@ -22,5 +22,6 @@ public final class Display {
 
     public Mode getMode() { return current; }
     public Mode[] getSupportedModes() { return modes; }
+    public int getDisplayId() { return 0; }
     public int getRotation() { return rotation; }
 }

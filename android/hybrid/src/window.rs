@@ -128,6 +128,11 @@ macro_rules! window_constructor {
     (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
 }
 
+#[cfg(any(test, exact_screen_turn))]
+pub(super) fn screen_bits(turn: u32) -> u32 {
+    exact_plan::orientation::screen(turn, turn & 4 != 0)
+}
+
 impl Session {
     /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
     /// so the next report tries again. Returns whether the owner must drain.
@@ -155,7 +160,7 @@ impl Session {
     /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
     #[cfg(any(test, exact_screen_turn))]
     pub(crate) fn set_screen_turn(&mut self, turn: u32) {
-        self.screen_turn = exact_plan::orientation::screen(turn, turn & 4 != 0);
+        self.screen_turn = screen_bits(turn);
     }
 
     // A reused task can receive its URL while the activity is still stopped.

@@ -6,8 +6,8 @@ use super::{
     call_void_method_a, clear_exception, create_jni, delete_global_ref, delete_local_ref, env_fn,
     get_method_id, get_object_class, new_global_ref, new_string_array, read_jstring, safe_area,
     try_read_jstring, JBoolean, JByteArray, JClass, JFloat, JInt, JLong, JMethodId, JNIEnv,
-    JObject, JObjectArray, JString, JWindowFont, JavaVM, ScopedEnv, WindowArgs, FN_GET_JAVA_VM,
-    JNI_OK,
+    JObject, JObjectArray, JString, JWindowFont, JWindowPreferences, JavaVM, ScopedEnv, WindowArgs,
+    FN_GET_JAVA_VM, JNI_OK,
 };
 use crate::Session;
 use std::ptr;

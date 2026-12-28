@@ -20,4 +20,7 @@ public class Activity extends android.content.Context {
     }
 
     public void registerActivityLifecycleCallbacks(Application.ActivityLifecycleCallbacks next) { callbacks = next; }
+    public void unregisterActivityLifecycleCallbacks(Application.ActivityLifecycleCallbacks old) {
+        if (callbacks == old) callbacks = null;
+    }
 }

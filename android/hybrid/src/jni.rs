@@ -113,11 +113,15 @@ pub mod source_jni {
     pub use super::window::Java_exact_android_Native_createInApp;
     pub use super::{
         JBoolean, JByteArray, JClass, JDouble, JFloat, JLong, JNIEnv, JObject, JString,
-        JWindowFont, Java_exact_android_RustSources_createStandalone,
+        JWindowFont, JWindowPreferences, Java_exact_android_RustSources_createStandalone,
     };
 }
 
 pub type JBoolean = u8;
+#[cfg(exact_screen_turn)]
+pub type JWindowPreferences = JInt;
+#[cfg(not(exact_screen_turn))]
+pub type JWindowPreferences = JBoolean;
 type JByte = i8;
 type JInt = i32;
 pub type JLong = i64;
@@ -658,7 +662,7 @@ macro_rules! create_jni {
             inset_right: JFloat,
             inset_bottom: JFloat,
             inset_left: JFloat,
-            dark: JBoolean,
+            preferences: JWindowPreferences,
             measurer: JObject,
             $($wake: JObject,)?
         ) with sources {
@@ -674,7 +678,7 @@ macro_rules! create_jni {
                     height,
                     font,
                     insets: safe_area(inset_top, inset_right, inset_bottom, inset_left),
-                    dark,
+                    preferences,
                     measurer,
                     #[cfg(exact_rust_sources)]
                     sources,
@@ -718,7 +722,7 @@ struct WindowArgs {
     height: JFloat,
     font: JWindowFont,
     insets: SafeAreaInsets,
-    dark: JBoolean,
+    preferences: JWindowPreferences,
     measurer: JObject,
     #[cfg(exact_rust_sources)]
     sources: crate::SourceRegistration,
@@ -743,7 +747,12 @@ impl WindowArgs {
         #[cfg(not(exact_material_type))]
         let font = self.font;
         let inputs = crate::BootInputs {
-            dark: self.dark != 0,
+            #[cfg(not(exact_screen_turn))]
+            dark: self.preferences != 0,
+            #[cfg(exact_screen_turn)]
+            dark: self.preferences & 1 != 0,
+            #[cfg(exact_screen_turn)]
+            screen_turn: self.preferences as u32 >> 1,
             #[cfg(exact_wall_clock)]
             wall_clock: self.wall_clock,
             kept: (!kept.is_empty()).then_some(kept),

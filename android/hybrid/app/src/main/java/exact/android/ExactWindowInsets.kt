@@ -11,11 +11,6 @@ import android.view.WindowInsetsController
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal data class WindowSample(
-    val width: Float, val height: Float, val font: WindowFont, val top: Float, val right: Float,
-    val bottom: Float, val left: Float, val keyboard: Float,
-) : TurnSample()
-
 internal fun keyboardHeight(imeBottom: Int, navigationBottom: Int, height: Float, top: Float, density: Float): Float {
     val available = ((height - top) * density).roundToInt()
     return if (imeBottom > navigationBottom && imeBottom < available) imeBottom / density else 0f
@@ -26,7 +21,7 @@ internal open class ExactWindowInsets(
     private val activity: Activity,
     val density: Float,
     private val onResize: (WindowSample) -> Unit,
-) : CornerInsets() {
+) : TurnInsets() {
     private var top = 0f
     private var right = 0f
     private var bottom = 0f
@@ -108,7 +103,7 @@ internal open class ExactWindowInsets(
 
     open fun resample(width: Float = current.width, height: Float = current.height) {
         val next = sample(width, height, current)
-        if (next == current && !(SCREEN_TURN && next.turnedFrom(current))) return
+        if (next == current) return
         current = next
         onResize(next)
     }
@@ -116,9 +111,8 @@ internal open class ExactWindowInsets(
     private fun sample(width: Float, height: Float, previous: WindowSample? = null): WindowSample {
         val font = windowFont(activity.resources.displayMetrics, previous)
         val keyboard = keyboardHeight(imeBottom, navigationBottom, height, top, density)
-        val next = WindowSample(width, height, font, top, right, bottom, left, keyboard)
-        if (SCREEN_TURN) next.readTurn(activity, previous)
-        return next
+        val turn = if (SCREEN_TURN) readTurn(activity, width, height, previous) else 0
+        return WindowSample(width, height, font, top, right, bottom, left, keyboard, turn)
     }
 
     fun pad(root: View, sample: WindowSample, background: Int) {
