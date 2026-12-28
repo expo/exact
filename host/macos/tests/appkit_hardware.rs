@@ -455,7 +455,7 @@ fn build_window_fixture(
             .replace("app.run()", exercise)
             .replace("RunLoop.main.run()", exercise)
     };
-    let fixture = if name == "ListWindows" {
+    let fixture = if matches!(name, "ListWindows" | "Links") {
         fixture.replace("NSApplication.shared", "PageApplication.shared")
     } else {
         fixture
