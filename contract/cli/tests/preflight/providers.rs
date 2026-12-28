@@ -974,6 +974,32 @@ component App:
 }
 
 #[test]
+fn an_aliased_read_names_the_platform_that_has_it() {
+    let app = App::new();
+    app.manifest(&json!({
+        "app": {"id": "example.exits", "name": "Exits"},
+        "packages": ["@exact/device"]
+    }));
+    let path = app.0.join("app.contract");
+    let source = r#"use exitReasons as history, ExitReason from "@exact/device"
+fn exitReasons() -> string = "Exits"
+component App:
+  resource exits = history() as shape ExitReason[] else empty()
+  view:
+    text `${exitReasons()} ${exits.length}`
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
+    for host in ["linux", "windows", "tvos"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
+        assert_eq!(errors[0].span.line, 1, "{errors:?}");
+        assert!(
+            errors[0].message.contains("exitReasons works on Android"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_refused_device_app_reads_only_about_the_calls_it_makes() {
     let app = App::new();
     let network = r#"use networkChanges, NetworkState from "@exact/device"

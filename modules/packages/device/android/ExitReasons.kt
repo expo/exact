@@ -19,10 +19,10 @@ private const val NEWEST = 16
 internal suspend fun exitReasons(context: ExactModuleContext): List<ExitReason> {
     if (Build.VERSION.SDK_INT < 30) return emptyList()
     val app = checkNotNull(context.androidContext)
+    val manager = app.getSystemService(ActivityManager::class.java) ?: return emptyList()
     val installed = app.packageManager.getPackageInfo(app.packageName, 0)
     val process = Application.getProcessName()
-    return app.getSystemService(ActivityManager::class.java)
-        .getHistoricalProcessExitReasons(app.packageName, 0, 0)
+    return manager.getHistoricalProcessExitReasons(app.packageName, 0, 0)
         .filter { it.processName == process }
         .take(NEWEST)
         .map { exit ->

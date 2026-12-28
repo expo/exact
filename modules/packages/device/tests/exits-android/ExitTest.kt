@@ -36,7 +36,8 @@ private fun read(android: Context): List<Exit> {
 
 fun main() {
     val android = Context()
-    val exits = android.activity.exits
+    val exits = checkNotNull(android.activity).exits
+    check(read(Context(null)).isEmpty())
     fun expect(vararg expected: Exit) = read(android).let {
         check(it == expected.toList()) { "expected ${expected.toList()}, got $it" }
     }

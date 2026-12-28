@@ -404,8 +404,8 @@ impl Loader<'_, '_> {
                 std::iter::once(name.clone()).chain(members.into_iter().flatten())
             })
             .collect();
+        let file = &self.units[unit].file;
         if name.starts_with("local/") {
-            let file = &self.units[unit].file;
             if let Some(missing) = imported
                 .into_iter()
                 .flat_map(|bindings| &bindings.types)
@@ -434,18 +434,18 @@ impl Loader<'_, '_> {
                     ),
                 )]);
             }
-            let members = imported.into_iter().flat_map(|bindings| &bindings.members);
-            if let Some(member) = names.iter().chain(members).find(|n| {
-                modules
-                    .iter()
-                    .any(|m| m.declared == **n && m.kind == contract_syntax::ModuleKind::Source)
-            }) {
-                return Err(vec![locate(member, super::name_error(
-                    "contract-module-kind",
-                    format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` and `present` operations."),
-                    span,
-                ))]);
-            }
+        }
+        let members = imported.into_iter().flat_map(|bindings| &bindings.members);
+        if let Some(member) = names.iter().chain(members).find(|n| {
+            file.modules
+                .iter()
+                .any(|m| m.declared == **n && m.kind == contract_syntax::ModuleKind::Source)
+        }) {
+            return Err(vec![locate(member, super::name_error(
+                "contract-module-kind",
+                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` and `present` operations."),
+                span,
+            ))]);
         }
         // A press reaches a Contract call. It is spent before TypeScript runs.
         let presses: BTreeSet<&str> = declaration
@@ -479,14 +479,10 @@ impl Loader<'_, '_> {
         for module in &mut self.units[unit].file.modules {
             if linked || !name.starts_with("local/") || !module.declared.contains('.') {
                 // A whole-module import brings in only what TypeScript can call.
-                let stream = (declaration.as_ref())
-                    .is_some_and(|d| !d["streams"][module.declared.as_str()].is_null());
                 let callable = linked
-                    || !stream
+                    || module.kind != contract_syntax::ModuleKind::Source
                         && !unread.contains(module.declared.as_str())
-                        && !presses.contains(module.declared.as_str())
-                        && (!name.starts_with("local/")
-                            || module.kind != contract_syntax::ModuleKind::Source);
+                        && !presses.contains(module.declared.as_str());
                 module.imported |= all && callable || names.contains(&module.declared);
             }
             module.view_only |= view_only;
