@@ -818,7 +818,7 @@ fn shown_rows_on_appkit() {
     // The views draw this page themselves.
     parts.push(
         "let macosIsCanonical = false\n\
-         @MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: CGPoint) {}",
+         @MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: NSView) {}",
     );
     // No reveal here names an action with `then=`.
     parts.push(

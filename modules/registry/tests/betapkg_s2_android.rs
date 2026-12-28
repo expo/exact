@@ -950,7 +950,7 @@ const SEEDS: &[Seed] = &[
         dir: "background",
         edits: &[(
             "            scheduler.enqueueUniqueOneTimeWork(\n                ExactBackgroundSession.uniqueOneShotWorkName(taskId),\n                ExistingWorkPolicy.REPLACE,\n                next.work,\n            )\n",
-            "            clearSuccessorLocked(taskId)\n            scheduler.enqueueUniqueOneTimeWork(\n                ExactBackgroundSession.uniqueOneShotWorkName(taskId),\n                ExistingWorkPolicy.REPLACE,\n                next.work,\n            )\n",
+            "            owners.edit().also { removeSuccessorKeys(it, taskId) }.commitPreservingInterrupt()\n            scheduler.enqueueUniqueOneTimeWork(\n                ExactBackgroundSession.uniqueOneShotWorkName(taskId),\n                ExistingWorkPolicy.REPLACE,\n                next.work,\n            )\n",
         )],
         test: "aFailedSuccessorEnqueuePreservesDurableSuccessorDemand",
         message: "failed follow-up enqueue dropped durable successor demand",

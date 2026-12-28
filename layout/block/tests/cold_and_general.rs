@@ -45,12 +45,16 @@ mod lane_items;
 mod lanes;
 #[path = "cold_and_general/nests.rs"]
 mod nests;
+#[path = "cold_and_general/photo_grids.rs"]
+mod photo_grids;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
 #[path = "cold_and_general/ratios.rs"]
 mod ratios;
 #[path = "cold_and_general/scroll.rs"]
 mod scroll;
+#[path = "cold_and_general/sheets.rs"]
+mod sheets;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
 #[path = "cold_and_general/unread_ratios.rs"]

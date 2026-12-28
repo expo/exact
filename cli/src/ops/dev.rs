@@ -831,7 +831,12 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
 fn report_macos_error(request: &Request, error: BuildError) {
     if matches!(
         error,
-        BuildError::Source(_) | BuildError::Presentation(_) | BuildError::Tool(_)
+        BuildError::Source(_)
+            | BuildError::Presentation(_)
+            | BuildError::Tool(_)
+            | BuildError::GroupIdentity(_)
+            | BuildError::GroupProfile(_)
+            | BuildError::ExternalSigning
     ) {
         for refusal in macos_refusals(request, error) {
             eprint!("{}", exact_diag::render(&refusal));
@@ -844,8 +849,11 @@ fn report_macos_error(request: &Request, error: BuildError) {
 fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
     match error {
         BuildError::Source(findings) => findings,
-        BuildError::Presentation(failure) => {
-            super::release::macos_build_refusal(&request.cwd, *failure).findings
+        error @ (BuildError::Presentation(_)
+        | BuildError::GroupProfile(_)
+        | BuildError::GroupIdentity(_)
+        | BuildError::ExternalSigning) => {
+            super::release::macos_refusal(request, true, error).findings
         }
         BuildError::Tool(log) => {
             vec![crate::module_error(&request.cwd, &log, &request.argv)

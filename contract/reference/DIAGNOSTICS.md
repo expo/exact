@@ -1656,6 +1656,7 @@ component Group:
 ```text
 Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
+Move `readonly` from the `api` to each source that is safe to repeat and asks for no change.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
 unexpected … in `api` header
@@ -6987,7 +6988,6 @@ component A:
 ```text
 A field draws either `atoms` or `decorations`. Remove one
 `decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
-`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.
 ```
 
 ### `lower-decoration-style`
@@ -8608,13 +8608,27 @@ component A:
 ```
 
 ```text
-8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
+8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router and does not say `persist`. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
 ```
 
 ### `lower-resource-keep-method`
 
+```contract
+type Note = {
+  title: string,
+}
+source find(text: string) -> Note:
+  url "https://notes.example/find"
+  method "POST"
+  body json
+component A:
+  resource note = find("milk") as shape Note else empty() keep
+  view:
+    text "a"
+```
+
 ```text
-`…` cannot say `keep`: its source `…` uses `…` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`
+9:3 [lower-resource-keep-method] `note` cannot say `keep`: its source `find` sends a `POST`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request is safe to repeat and asks for no change, or remove `keep`
 ```
 
 ### `lower-resource-keep-secret`
@@ -9652,6 +9666,26 @@ a tip needs its element's `id`: the platform remembers by it whether the person 
 
 ```text
 this heading says …, as the route's `header` heading does, so the title shows twice: on iOS … and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, "Results") — the bar's title already names the screen (docs/recipes/navigation-stack.md)
+```
+
+### `lower-toolbar-order`
+
+```contract
+routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1:
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Delete" commandfor="confirm" command="show-modal"
+          dialog id="confirm" aria-label="Delete draft?":
+            button "Cancel" commandfor="confirm" command="close"
+```
+
+```text
+8:11 warning [lower-toolbar-order] iOS leaves these actions inline because the bottom toolbar must be the last child of the route. Move the `dialog` above this row.
 ```
 
 ### `lower-transform-drag-handlers`
@@ -10755,7 +10789,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10960,7 +10994,7 @@ Write a nonempty usage description for `…`.
 
 ```text
 Add the required array entries.
-Choose one of … instead of ….
+Choose one of … instead of …. …
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
 Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
 Remove U+…. An associated domain cannot contain this character.
@@ -12124,7 +12158,7 @@ unterminated escape in JSON string
 ### `source-image-target`
 
 ```text
-`…` cannot show the picture that `…` answers yet. Only the web takes `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
+`…` cannot show the picture that `…` answers yet. The web, iOS and macOS take `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
 ```
 
 ### `source-line`

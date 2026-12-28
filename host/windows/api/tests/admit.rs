@@ -119,6 +119,16 @@ fn the_page_scroller_of_the_web_is_an_ordinary_scroller() {
 }
 
 #[test]
+fn a_container_sets_the_text_wrap_of_its_paragraphs() {
+    for style in ["auto", "balance", "pretty"] {
+        let page = view(&format!(
+            "column text-wrap=\"{style}\":\n        text \"A short heading\""
+        ));
+        assert_eq!(refused(&page), "", "{style}");
+    }
+}
+
+#[test]
 fn a_list_of_each_style_is_accepted() {
     for style in ["plain", "grouped", "inset-grouped"] {
         let list = view(&format!(
@@ -1209,5 +1219,68 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     assert!(
         refusals.contains("Sample rows cannot answer a stream"),
         "{refusals}"
+    );
+}
+
+#[test]
+fn field_range_in_an_action() {
+    for tag in ["textarea", "input"] {
+        let source = format!(
+            r#"component App:
+  state draft = "😀猫B"
+  action choose:
+    focus("draft")
+    setSelectionRange("draft", 2, 3)
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=choose
+"#
+        );
+        assert_eq!(
+            admit(&plan(&source), &App::default()).unwrap(),
+            Runner::Standard
+        );
+        let answer = source.replace("2, 3)", "2, 3, then=selected)\n  action selected(outcome: string, start: number, end: number):\n    draft = outcome");
+        let refusal = refused(&plan(&answer));
+        assert!(
+            refusal.contains("setSelectionRange") && refusal.contains("then="),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn a_password_cannot_start_a_composition() {
+    let field = plan(
+        r#"component App:
+  state count = 0
+  action begin(value: string):
+    count = count + 1
+  view:
+    input type="password" compositionstart=begin aria-label="Secret"
+"#,
+    );
+    let message = refused(&field);
+    assert!(
+        message.contains("compositionstart") && message.contains("password"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_range_needs_a_field() {
+    let page = plan(
+        r#"component App:
+  action choose:
+    setSelectionRange("draft", 2, 3)
+  view:
+    button "Select word" press=choose
+"#,
+    );
+    let message = refused(&page);
+    assert!(
+        message.contains("setSelectionRange") && message.contains("input"),
+        "{message}"
     );
 }

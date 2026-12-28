@@ -255,6 +255,7 @@ open class ExactActivity : CaptureActivity() {
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
                 if (VIDEO_PICTURE) offerPicture(h)
+                if (FRAME_COUNTS) countFrames(h)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
@@ -530,6 +531,7 @@ open class ExactActivity : CaptureActivity() {
             }
         }.also { it.start() }
         if (EXACT_PAGE) bindPage(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
+        if (FRAME_COUNTS) bindFrameCounts(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         windowInsets.attach(rootLayout)
         window.applySystemBarAppearance(darkMode)
     }
@@ -957,6 +959,7 @@ open class ExactActivity : CaptureActivity() {
     private fun resizeSession(h: Long) {
         val z = sized
         if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
+        if (SCREEN_TURN) z.sendTurn(h)
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )

@@ -185,7 +185,13 @@ fn apply_question(
     if let Some(old) = member.asked.active.take() {
         cancel.push(old);
     }
-    member.asked.in_flight_http = None;
+    member.asked.http = match &question {
+        Question::Ask {
+            work: Work::Http(work),
+            ..
+        } => member.asked.http.ask(work),
+        _ => Http::Idle,
+    };
     member.asked.closed = matches!(question, Question::Close | Question::Unmount(_));
     member.asked.unmounted = matches!(question, Question::Unmount(_));
     member.failure = None;
@@ -199,9 +205,6 @@ fn apply_question(
             Some(args)
         }
         Question::Ask { args, work, .. } => {
-            if let Work::Http(http) = &work {
-                member.asked.in_flight_http = Some(http.request.clone());
-            }
             calls.insert(id, work);
             Some(args)
         }
@@ -307,6 +310,7 @@ impl Live {
             if let Some(value) = update.value {
                 member.value = value;
             }
+            member.asked.http.finish(update.answered);
             if update.answered {
                 member.asked.answered = member.asked.asked.clone();
                 #[cfg(exact_shared_answers)]
@@ -322,7 +326,6 @@ impl Live {
                 continue;
             }
             member.asked.active = None;
-            member.asked.in_flight_http = None;
         }
     }
 }

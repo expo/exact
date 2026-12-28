@@ -1004,13 +1004,15 @@ describe('cold shell', () => {
     test(`${mode} resumes held adoption once on a persisted Back`, async () => {
       for (const seed of [undefined, 'resumeTwice']) {
         await journey(mode, {preAdopt:true, leave:true, seed, variant:'pending', countAdoption:true},
-          async ({page, received, click, wait, receipt, settle}) => {
+          async ({page, received, click, wait, receipt, settle, address}) => {
+            await wait('initial pageshow', 'startup.shown.length === 1');
             const identity = await page.evaluate('startup.identity');
             await click('exit');
-            await wait('outside document', 'document.title === "Outside page"');
+            await wait('outside document', 'document.title === "Outside page" && startup.shown.length === 1');
             expect(received).toHaveLength(0);
             await page.evaluate('history.back()');
-            await wait('original document showed', 'startup.shown.includes(true)');
+            await wait('return pageshow', `location.origin === ${JSON.stringify(address.origin)} && (startup.identity !== ${JSON.stringify(identity)} || startup.shown.includes(true))`);
+            expect(await page.evaluate('startup.shown'), 'persisted pageshow').toEqual([false, true]);
             expect(await page.evaluate('startup.identity')).toBe(identity);
             expect(await page.evaluate('startup.exited')).toBe(true);
             (await receipt(0)).reply();
@@ -1147,7 +1149,7 @@ describe('cold shell', () => {
           await wait('outside document', 'document.title === "Outside page"');
           expect(received).toHaveLength(0);
           await page.evaluate('history.back()');
-          await wait('returned shell', `!!${read('mark')}?.onclick && startup.shown.length > 0`);
+          await wait('returned shell', `!!${read('mark')}?.onclick && (startup.identity !== ${JSON.stringify(identity)} || startup.shown.includes(true))`);
           expect(await page.evaluate('startup.identity'), 'original document identity').toBe(identity);
           expect(await page.evaluate('startup.shown'), 'persisted pageshow').toEqual([false, true]);
           expect(await page.evaluate('startup.exited')).toBe(true);

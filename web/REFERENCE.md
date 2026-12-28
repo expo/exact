@@ -1019,7 +1019,9 @@ A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `hover: string` and `anyHover: string` follow the `(hover: hover)` and `(any-hover: hover)`
 media queries, and `anyPointer: string[]` lists the `any-pointer` keywords that match.
 `visualViewport` is a record of `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, read
-from `window.visualViewport` at most once a frame. A page with no read adds no listener.
+from `window.visualViewport` at most once a frame. `orientationType: string` and
+`orientationAngle: number` are `screen.orientation.type` and `.angle`, and follow its `change`
+event in the same update as the new `width` and `height`. A page with no read adds no listener.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 `arrangementAvailable: bool` is false. Use the authored pane layout in a browser.
 `differentiateWithoutColor: bool` and `showBorders: bool` are false. Browsers have no such

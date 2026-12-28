@@ -167,6 +167,12 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - A percentage height without a basis gives a flex container or a grid with a ratio no minimum height
   from its content. This follows Chromium, as blocks do. CSS Sizing 4 §4.3 gives the minimum, and so
   does Firefox for blocks and grids.
+- In a block in a grid's row, a grid with `min-height: 100%` gives a box with a ratio in it its width
+  from the row's height. In a 320px grid of two `auto` columns, 40px by 60px beside such a block around
+  a square, the second column is 210px wide here and 140px in both browsers. CSS Grid 2 §12.1 step 3
+  sizes the columns again, once, if the rows change what an item contributes, and its note names an item
+  whose child has an `aspect-ratio`. Chromium does so with `height: 100%` in place of the minimum, and
+  gives the 210px then. Firefox gives no grid a width from its height.
 - Without a width, a grid takes the percentages of repeated tracks from its minimum width, as
   Chromium does. CSS Grid 2 §7.2.3.2 names no basis, and Firefox takes none.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
