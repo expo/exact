@@ -38,7 +38,8 @@ extension TextInputView {
     objc_getAssociatedObject(field, SearchTokens.key) != nil
   else { return }
   objc_setAssociatedObject(field, SearchTokens.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  field.tokens = []
+  // UIKit may still own a candidate in the editor it just replaced.
+  if field.markedTextRange == nil { field.tokens = [] }
   field.allowsDeletingTokens = true
 }
 
@@ -130,14 +131,21 @@ extension TextInputView {
   }
 
   @objc private func changed() {
-    guard let field, let host, let scene, composition == nil else { return }
+    guard let field, let host, let scene else { return }
     let values = keys(field)
     guard values != shown.map(\.key) else { return }
     guard scene.acceptsTarget(binding.0, generation: binding.1) else { return apply() }
     let selected = Set(values)
-    let next = scene.searchFilters(binding.0).filter { selected.contains($0.key) }
-    guard next.map(\.key) != shown.map(\.key) else { return apply() }
-    shown = next
+    let options = scene.searchFilters(binding.0)
+    let visible = options.filter { selected.contains($0.key) }
+    guard visible.map(\.key) != shown.map(\.key) else { return apply() }
+    var next = visible
+    if composition != nil {
+      // Apply just the user's change to the selection waiting for the mark to clear.
+      let changed = selected.symmetricDifference(shown.map(\.key))
+      next = options.filter { changed.contains($0.key) ? selected.contains($0.key) : $0.selected }
+    }
+    shown = visible
     pending += 1
     let finish = { [weak self] (_: Bool) in
       guard let self else { return }

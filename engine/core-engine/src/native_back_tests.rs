@@ -624,9 +624,9 @@ component App:
 }
 
 #[test]
-fn search_tokens_refuse_ambiguous_values_before_publishing_options() {
+fn search_tokens_allow_one_empty_id_and_refuse_ambiguous_values() {
     let source = r#"component App:
-  state other = "b"
+  state other = ""
   state result = ""
   action edit(value: string):
     other = value
@@ -638,8 +638,23 @@ fn search_tokens_refuse_ambiguous_values_before_publishing_options() {
       select multiple change=filters aria-controls="q" toolbarPlacement="search" testId="tokens":
         option "Study" value="a" selected=true
         option "Study" value=other selected=false
-      text result
+      text result testId="result"
 "#;
+    let mut host = presented(source);
+    let tokens = host.node("tokens");
+    assert_eq!(
+        host.apply(&Op::Type("tokens", "a\0\0".into())),
+        "(Queued, Accepted)"
+    );
+    host.apply(&Op::Present);
+    let result = host.node("result");
+    assert_eq!(host.scene.row::<exact_scene::Text>(result).unwrap().1, "a,");
+    assert!(
+        host.scene
+            .row::<exact_scene::Authored>(tokens)
+            .is_some_and(|r| r.0.state & exact_scene::state::HIDDEN != 0),
+        "exposed inline picker"
+    );
     let results = ["a", "b\0c"].map(|invalid| {
         let mut host = presented(source);
         let edit = host.apply(&Op::Type("q", invalid.into()));

@@ -155,7 +155,9 @@ final class SessionView: UIView {
     choices.append(value)
     if !decline, let scene = snapshot {
       if scene.filters != nil {
-        scene.filters = Set(value.split(separator: "\0").map(String.init))
+        scene.filters = Set(
+          value.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
+        )
       } else {
         scene.selected = value
       }
@@ -451,6 +453,31 @@ func checkSearchTokens() {
     bar, shouldChangeTextIn: NSRange(location: end, length: 0),
     replacementText: "abc")
   precondition(host.proposal == NSRange(location: 4, length: 0), "header replacement range")
+
+  // A key can come after unmarking but before the pending projection runs.
+  host.decline = false
+  field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  scene.filters = ["current", "all", "tag"]
+  sync()
+  field.unmarkText()
+  field.selectedTextRange = field.textRange(
+    from: field.positionOfToken(at: 0), to: field.positionOfToken(at: 1))
+  field.deleteBackward()
+  precondition(
+    host.choices.count == count + 1 && host.choices.last == "all\0tag\0",
+    "lost deletion before the run loop settled")
+
+  let replacement = UISearchBar()
+  let events = bar.delegate as! SearchEvents
+  precondition(events.current(replacement) === host)
+  precondition(
+    field.tokens.isEmpty && replacement.searchTextField.tokens.count == 2,
+    "tokens stayed on the replaced editor")
+
+  let outgoing = replacement.searchTextField
+  outgoing.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  precondition(events.current(bar) === host)
+  precondition(outgoing.markedTextRange != nil, "detaching tokens committed marked text")
 
   let inline = UISearchTextField()
   inline.tag = 12

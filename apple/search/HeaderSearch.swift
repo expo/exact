@@ -72,6 +72,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 
   func unbindEditor() {
     if let editor, let host {
+      retireSearchTokens(editor)
       retireSuggestions(host, editor)
       host.forgetMarkedRange(editor)
     }
@@ -597,6 +598,7 @@ func restoreSearchEditorAfterHatchEnd(
 
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
 
+@inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
 
 @MainActor func completeSearchSuggestion(_ field: UITextField) -> Bool {

@@ -128,6 +128,10 @@ pub(in super::super) fn form_control_row(
         Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
             let multiple = cfg!(any(not(exact_core_product), exact_search_tokens))
                 && properties.flag(PropId::Multiple as u16) == Some(true);
+            if multiple {
+                // The field presents the tokens. Its sibling is only their event target.
+                authored_state.0 |= exact_scene::state::HIDDEN;
+            }
             let flags = (1 << 8) | (u32::from(multiple) << 5);
             Some(FormControl::new(node, flags, 0., 0., 0., 0.))
         }
