@@ -141,10 +141,7 @@ fn only_a_text_surface_selects_both_halves_of_the_editor() {
         .unwrap()..build.find("if [ \"$has_set_scheme\"").unwrap()];
     let sources = &build[build
         .find("if [ -n \"$world_game\" ]; then\n    set --")
-        .unwrap()
-        ..build
-            .rfind("if [ -f \"$nv_stage/src/ExactProtocol.kt\"")
-            .unwrap()];
+        .unwrap()..build.find("[ \"$has_quiet_push\" = 0 ]").unwrap()];
     let providers = include_str!("../../provider-flags.sh");
     let probe = format!(
         r#"set -eu
