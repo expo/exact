@@ -493,6 +493,8 @@ fn declarations(path: &Path, command: &str, sources: bool) -> Result<String, Str
     .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// `contract types` (TypeScript) or `contract rust` (Rust structs): the
+/// data seam's shapes, derived from the plan.
 fn types(command: &str, args: &[String]) -> ExitCode {
     let (out, flag) = if command == "rust" {
         ("shapes.rs", "--sources")
@@ -519,6 +521,8 @@ fn types(command: &str, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Shapes are all a declaration file needs: a game's surface arguments never stop it, and
+    // are named as warnings.
     let path = Path::new(input);
     if let Ok(surfaces) = contract::surface_findings(path) {
         surface_warnings(&surfaces);
