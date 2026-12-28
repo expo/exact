@@ -24,6 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod protocol;
 mod scenes;
 
 const HARNESS: &str = r#"
