@@ -46,7 +46,14 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
         "linux" => "Linux",
         _ => return uses,
     };
-    let silent = |prop| match target {
+    let silent = |prop, tree_item: bool| match target {
+        "macos" if prop == PropId::AccessibilityPosInSet => !tree_item,
+        "macos" => !matches!(
+            prop,
+            PropId::AccessibilityRowCount
+                | PropId::AccessibilityColCount
+                | PropId::AccessibilityRowIndex
+        ),
         // Android has no field for it.
         "android" => prop == PropId::AccessibilityReadOnly,
         // Neither GTK nor AccessKit passes these numbers to AT-SPI.
@@ -66,7 +73,26 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             else {
                 continue;
             };
-            if let Some(attr) = prop.widget_aria().filter(|_| silent(prop)) {
+            let Some(attr) = prop.widget_aria() else {
+                continue;
+            };
+            let tree_item = target == "macos"
+                && prop == PropId::AccessibilityPosInSet
+                && node.bindings.iter().any(|id| {
+                    let role = plan.binding(id);
+                    if !role.is_prop(PropId::AccessibilityRole) {
+                        return false;
+                    }
+                    let mut item = false;
+                    exact_core_plan::closed_string_words(plan, &role, |raw| {
+                        item |= matches!(
+                            exact_scene::Role::authored(raw),
+                            Ok(Some(exact_scene::Role::Treeitem))
+                        );
+                    });
+                    item
+                });
+            if silent(prop, tree_item) {
                 let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
                 uses.push((site, format!("{reader} does not tell its screen reader about `{}`. What people need to know there belongs in the `aria-label` of the element.", attr.name)));
             }

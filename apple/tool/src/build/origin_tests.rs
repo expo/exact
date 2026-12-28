@@ -1289,6 +1289,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
             access_focus: bound,
+            access_disabled: bound,
             images: bound,
             ..Default::default()
         };
@@ -1308,6 +1309,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             access_options: false,
             accessibility_actions: false,
             access_focus: hooks.access_focus,
+            access_disabled: hooks.access_disabled,
             live_options: false,
         };
         let (_, account) =
@@ -1370,6 +1372,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_list_selection", selects.contains(&"-list-selection")),
                 ("exact_geometry_observers", geometry),
                 ("exact_access_focus", bound),
+                ("exact_access_disabled", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),
                 ("exact_canvas_images", bound),

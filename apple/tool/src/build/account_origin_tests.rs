@@ -260,6 +260,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             access_options: false,
             accessibility_actions: false,
             access_focus: false,
+            access_disabled: false,
             press_detail: false,
             pointer_events: false,
             pointer_samples: false,

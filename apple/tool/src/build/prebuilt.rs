@@ -207,6 +207,7 @@ impl Recipe {
                 "exact_accessibility_actions",
             ),
             (shared || app.access_focus, "exact_access_focus"),
+            (shared || app.access_disabled, "exact_access_disabled"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),

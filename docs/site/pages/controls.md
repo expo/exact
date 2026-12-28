@@ -754,7 +754,7 @@ A `keydown`, `keycapture` or `keyup` action on the group or on an element inside
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys. Put each `gridcell` in a plain layout row and omit `role="row"` on iOS. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 
@@ -935,12 +935,13 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 
 | Roles | Refused on |
 | --- | --- |
-| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, `treegrid`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `complementary`, `gridcell`, `main`, `meter`, `navigation`, `note`, `row`, `table`, `toolbar`, `tooltip`, `tree` and `treeitem` | iOS |
+| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
+| `article`, `complementary`, `main`, `meter`, `navigation`, `note`, `row`, `table`, `toolbar` and `tooltip` | iOS |
+| `treegrid` | macOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
 | `img` | macOS |
 
-These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `list`, `listbox`, `listitem`, `log`, `progressbar`, `radiogroup`, `search`, `separator`, `status`, `tablist` and `tabpanel`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`. `searchbox` passes on an `input` on every host.
+These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `list`, `listbox`, `listitem`, `log`, `progressbar`, `radiogroup`, `search`, `separator`, `status`, `tablist`, `tabpanel`, `tree`, `treeitem`, `gridcell` and `option`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`. `searchbox` passes on an `input` on every host.
 
 ## Accent colour on controls
 

@@ -216,6 +216,7 @@ selection_flags! {
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
+        mac_access_sets: false [hint] from selection::has_role(plan, &["tree", "treeitem"]) || selection::native_property(plan, &[PropId::AccessibilityRowCount, PropId::AccessibilityColCount, PropId::AccessibilityRowIndex]),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),

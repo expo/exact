@@ -143,6 +143,7 @@ import UIKit
       if n.flags & SceneFlag.disabled != 0 {
         traits.insert(.notEnabled)
       }
+      if role == .option && n.kind == SceneKind.button.rawValue { traits.insert(.button) }
       let passive = passiveGroup(id, in: snapshot)
       if passive { traits.insert(.staticText) }
       lazy var name = snapshot.name(id)

@@ -189,8 +189,8 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit_press_activation(&self, out: &mut String) {
-        return_if!(!self.press_detail);
-        let press = format!("final class PressControl: {}", self.plain_control());
+        return_if!(!self.press_activation);
+        let press = format!("class PressControl: {}", self.plain_control());
         let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
             Some(control),

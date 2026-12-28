@@ -42,6 +42,7 @@ pub(super) struct SessionArchive {
     pub access_options: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub access_disabled: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
     pub modal_panels: bool,
@@ -121,6 +122,7 @@ impl SessionArchive {
             access_options: exact_core_plan::access_options(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
+            access_disabled: crate::selection::access_disabled(plan),
             press_detail: plan.reads_mouse_record(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
             modal_panels: crate::selection::modal_panels(plan),
@@ -232,6 +234,11 @@ impl SessionArchive {
                 "exact_accessibility_actions",
             ),
             (self.access_focus, "-access-focus", "exact_access_focus"),
+            (
+                self.access_disabled,
+                "-access-disabled",
+                "exact_access_disabled",
+            ),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (
                 self.apple_backdrop,

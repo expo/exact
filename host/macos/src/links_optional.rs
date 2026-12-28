@@ -340,6 +340,10 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    swift_sources!(swift; selected.archive_plan.mac_access_sets => [
+        &format!("private let macTreeExpanded: UInt32 = {}\n", exact_scene::state::EXPANDED),
+        include_str!("../swift/AccessSets.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.mac_key_groups => [
         &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
         r#"/// The engine marks a toolbar with `aria-orientation="vertical"`.

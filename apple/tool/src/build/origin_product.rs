@@ -217,6 +217,7 @@ pub(super) fn account_archive<'a>(
         access_options: hooks.access_options,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
+        access_disabled: hooks.access_disabled,
         press_detail: hooks.press_detail,
         pointer_events: hooks.pointer_events,
         pointer_samples: hooks.pointer_samples,
@@ -311,6 +312,9 @@ pub(super) fn command(
     if hooks.accessibility_actions {
         directory.as_mut_os_string().push("-access-actions");
     }
+    if hooks.access_disabled {
+        directory.as_mut_os_string().push("-access-disabled");
+    }
     if hooks.access_focus {
         directory.as_mut_os_string().push("-access-focus");
     }
@@ -373,6 +377,7 @@ pub(super) fn command(
         (hooks.access_options, "exact_access_options"),
         (hooks.accessibility_actions, "exact_accessibility_actions"),
         (hooks.access_focus, "exact_access_focus"),
+        (hooks.access_disabled, "exact_access_disabled"),
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
         (selected.box_edges, "exact_box_edges"),

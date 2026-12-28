@@ -373,7 +373,11 @@
     },
     {
       "name": "gridcell",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "source": "UIKit reads the name and state of a selectable item without a role trait."
+      },
       "appkit": "",
       "name_from": "content",
       "control": true
@@ -540,10 +544,7 @@
       "uikit": {
         "feature": "accessibility",
         "element": true,
-        "traits": [
-          "button"
-        ],
-        "source": "A list option exposes a button with the selected trait while its key belongs to the selection."
+        "source": "UIKit reads the name and selection of a list option."
       },
       "appkit": "button",
       "name_from": "content",
@@ -853,7 +854,12 @@
     },
     {
       "name": "tree",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "container": "list",
+        "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/list"
+      },
       "appkit": "",
       "name_from": "author",
       "control": false,
@@ -864,7 +870,12 @@
     },
     {
       "name": "treegrid",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "container": "semanticGroup",
+        "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/semanticgroup"
+      },
       "name_from": "author",
       "control": false,
       "contains": [
@@ -874,7 +885,11 @@
     },
     {
       "name": "treeitem",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "source": "UIKit reads the name and state of a selectable item without a role trait."
+      },
       "appkit": "",
       "name_from": "content",
       "control": true
@@ -1062,6 +1077,12 @@
       "word": "escape",
       "uikit": "",
       "source": "The button that handles accessibilityPerformEscape or AppKit accessibilityPerformCancel."
+    },
+    {
+      "name": "ariaDisabled",
+      "prop": "accessibilityDisabled",
+      "uikit": "notEnabled",
+      "source": "aria-disabled adds UIAccessibilityTraits.notEnabled without changing hit testing."
     }
   ],
   "relations": [

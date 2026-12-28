@@ -489,6 +489,12 @@ fn main() {
         }
         let id = PropId::ALL.into_iter().find(|p| p.name() == prop);
         let id = id.expect("a state's property is in the kernel schema") as u16;
+        if id == PropId::AccessibilityDisabled as u16
+            && !opens_any_plan()
+            && env::var_os("CARGO_CFG_EXACT_ACCESS_DISABLED").is_none()
+        {
+            continue;
+        }
         let word = state["word"].as_str().unwrap_or_default();
         if id == PropId::AccessibilityAction as u16 {
             assert!(exact_schema::AccessibilityAction::from_name(word).is_some());
