@@ -23,7 +23,7 @@ import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
 import {registerPointerGeometry} from './pointer-geometry.mjs';
 import { registerTileReorder } from './support/tile-reorder.mjs';
-import { appShortcuts, shortcutLabels, platformShortcuts, padShortcuts, gamepadHints, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
+import { appShortcuts, shortcutLabels, platformShortcuts, fieldShortcuts, padShortcuts, gamepadHints, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
 import { registerPressRoles } from './support/press-roles.mjs';
 import { registerChildLooks } from './support/child-looks.mjs';
 
@@ -33,6 +33,7 @@ test('computed shortcuts discard Mod in key position', () => invalidCommandKey(b
 test('embedded shortcuts resolve on mount', () => embeddedKeys(build, visit));
 test("shortcut labels use the reader’s keyboard", () => shortcutLabels(build, visit));
 test('shortcuts use the reader’s command key', () => platformShortcuts(build, visit));
+test('a field keeps the keys that edit it and passes on other chords', () => fieldShortcuts(build, visit));
 test('a button of a game controller presses its page button', () => padShortcuts(build, visit));
 test('game controller hints follow the available buttons without grading', () => gamepadHints(build, visit));
 

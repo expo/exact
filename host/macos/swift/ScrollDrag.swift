@@ -65,7 +65,7 @@ final class MacScrollDrag {
     if let previous = drag.owner { finish(previous) }
     guard host.views[view.nodeId] === view, let scene = host.snapshot,
       let row: ExactSceneScrollExtent = scene.row(view.nodeId, .scrollextent),
-      row.drag_start != 0
+      row.scroll_events & 1 != 0
     else { return }
     drag.owner = view
     drag.lift = nil

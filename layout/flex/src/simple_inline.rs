@@ -1017,6 +1017,10 @@ fn solve_simple_flex_items(
                 match it.align {
                     AlignItems::Center => free_cross() / 2,
                     AlignItems::End | AlignItems::FlexEnd => free_cross(),
+                    AlignItems::SafeCenter if SAFE_ALIGNMENT => free_cross().max(0) / 2,
+                    AlignItems::SafeEnd | AlignItems::SafeFlexEnd if SAFE_ALIGNMENT => {
+                        free_cross().max(0)
+                    }
                     _ => 0,
                 }
             };

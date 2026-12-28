@@ -162,6 +162,9 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if exact_core_plan::snap_changes(plan) {
+            return Err(Failure::check(sharing::SNAP_CHANGE_REFUSAL));
+        }
         if let Some(row) = crate::admit::keyboard_context_refusal(plan) {
             return Err(Failure::check(row.message));
         }
@@ -368,6 +371,7 @@ impl Host {
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
+        let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
@@ -401,6 +405,7 @@ impl Host {
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (scroll_clip, "exact_scroll_clip"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
@@ -460,6 +465,10 @@ impl Host {
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        if scroll_clip {
+            super::scroll_clip::emit(false, header, swift);
+            files.swift(true, "clip/ScrollPaint");
+        }
         super::text_size_limit::emit(hooks, false, header, swift);
 
         let submit = selection::field_submit(plan);

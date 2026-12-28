@@ -321,6 +321,7 @@ fn build_at(
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
+        owner.snap_changes |= reloadable && !canvas && origin.is_none();
         owner.scroll_drag_start |= owner.scroll_drag_end;
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         hooks.viewport =
@@ -805,6 +806,10 @@ fn build_at(
         hooks.emit_field_strings(companion, &mut header, &mut registry);
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
+        }
+        if own.config.scroll_clip {
+            scroll_clip::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "clip/ScrollPaint");
         }
         text_size_limit::emit(&hooks, companion, &mut header, &mut registry);
         registry += frame_health;

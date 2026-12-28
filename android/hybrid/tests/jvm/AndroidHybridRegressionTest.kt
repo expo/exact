@@ -572,7 +572,7 @@ object AndroidHybridRegressionTest {
             val alignment = (if (spacing != 0f) 0x81 else 1) or (if (middle) 0x40 else 0) or
                 (if (language.isNotEmpty()) 0x20 else 0)
             buf.put(alignment.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
-            if (lines > 1) buf.putInt(lines)
+            if (lines > 0) buf.putInt(lines)
             if (spacing != 0f) buf.putFloat(spacing)
             if (language.isNotEmpty()) buf.putInt(language.length).put(language.toByteArray())
             repeat(4) { buf.putInt(0) }
@@ -593,6 +593,9 @@ object AndroidHybridRegressionTest {
         requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")
         style(0x4f)
         check(label.singleLine && !label.ellipsize)
+        style(0x8f, 1)
+        check(!label.singleLine && label.ellipsize)
+        requireHybridEquals("A line with several words", label.layoutText(label.text), "one clamped line")
         style(0x8f, 2)
         style(0x8f, 3)
         style(0x8f, 3, 6f)

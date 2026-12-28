@@ -20,7 +20,7 @@ The hourly unit `android-hybrid-jvm` runs the first command, then the field and 
 On API 29, `WindowEdgesTest` changes the mode of a paused activity. Both hosts wait for the
 scene in the new mode.
 
-`MinContentTest`, `LanguageTest` and `SpacedLettersTest` measure text here too, because they need
+`MinContentTest`, `LineFontsTest`, `LanguageTest` and `SpacedLettersTest` measure text here too, because they need
 Android's own line breaker, shaper and fonts.
 `DocumentsTest` runs the installed `documents` module here, because it needs Android's own document contract
 and URI grants.

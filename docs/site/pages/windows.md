@@ -53,7 +53,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 In a shared app, put links with `window="tab"` or `window="separate"` under `if page.platform == "macos":` where `page` reads `exactPage()`. In a Mac app with an [account collection](#share-an-account-between-windows), use `target="_blank"` instead.
 
-Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in an app that ships there. `openWindow` itself does not run in the Windows preview.
+Linux and Windows refuse `window` on a link, and `target` on a link into the app, so use `openWindow` in an app that ships there. They accept `target="_blank"` on a link whose `href` starts with `https://`. It opens in the person's browser, and the app stays where it is. `openWindow` itself does not run in the Windows preview.
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 

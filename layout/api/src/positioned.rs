@@ -40,7 +40,7 @@ pub fn abspos_self_alignment(style: &BoxStyle, axis: usize) -> GridAlignment {
     } else if style.grid_item.align_self != GridAlignment::default() {
         style.grid_item.align_self
     } else {
-        GridAlignment::Standard(style.align_self)
+        style.align_self.into()
     }
 }
 

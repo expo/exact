@@ -426,8 +426,8 @@ pub(crate) fn default_item_alignment(parent: &BoxStyle) -> [(AlignSelf, bool); 2
     let container = &parent.grid_container;
     let w = parent.writing;
     [
-        resolve_alignment(container.justify_items, AlignSelf::Normal, 0, w, w),
-        resolve_alignment(container.align_items, as_self(parent.align_items), 1, w, w),
+        resolve_alignment(container.justify_items, 0, w, w),
+        resolve_alignment(given_or(container.align_items, parent.align_items), 1, w, w),
     ]
 }
 
@@ -439,21 +439,29 @@ pub(crate) fn item_alignment(
     let container = &parent.grid_container;
     let item = &child.grid_item;
     let auto = GridAlignment::default();
-    let inherit = |own, default| if own == auto { default } else { own };
-    let (value, fallback) = if axis == 0 {
-        (
-            inherit(item.justify_self, container.justify_items),
-            AlignSelf::Normal,
-        )
-    } else if item.align_self == auto && child.align_self != AlignSelf::Auto {
-        (GridAlignment::Standard(child.align_self), AlignSelf::Normal)
+    let value = if axis == 0 {
+        if item.justify_self == auto {
+            container.justify_items
+        } else {
+            item.justify_self
+        }
+    } else if item.align_self != auto {
+        item.align_self
+    } else if child.align_self != AlignSelf::Auto {
+        child.align_self.into()
     } else {
-        (
-            inherit(item.align_self, container.align_items),
-            as_self(parent.align_items),
-        )
+        given_or(container.align_items, parent.align_items)
     };
-    resolve_alignment(value, fallback, axis, parent.writing, child.writing)
+    resolve_alignment(value, axis, parent.writing, child.writing)
+}
+
+/// A grid's own `align-items`, or the one it shares with flex containers.
+fn given_or(own: GridAlignment, shared: AlignItems) -> GridAlignment {
+    if own == GridAlignment::default() {
+        as_self(shared)
+    } else {
+        own
+    }
 }
 
 pub(crate) fn prefers_intrinsic_endpoint(size: LengthValue) -> bool {

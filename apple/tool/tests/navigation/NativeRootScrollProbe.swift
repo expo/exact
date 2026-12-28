@@ -2,6 +2,15 @@ import Foundation
 import UIKit
 
 struct ExactSceneRemoval { let table: UInt32, key: UInt64 }
+struct ExactSceneAuthored {
+  static let displayNone: UInt32 = 1
+  let node, state: UInt32
+}
+struct Revision {
+  let header = (whole: 0, revision: 1)
+  let roles: [ExactSceneAuthored] = []
+  let removals: [ExactSceneRemoval] = []
+}
 enum SceneTable: UInt32 {
   case node = 0
   case chrome = 1
@@ -10,6 +19,7 @@ enum SceneTable: UInt32 {
   case paint = 4
   case nativeviewdata = 5
   case cliprect = 6
+  case authored = 7
 }
 enum SceneKind: UInt32 { case button, field, box, image, text }
 enum SceneRole: UInt32 {
@@ -74,7 +84,12 @@ func exact_snapshot_side_text(
 
 func exact_session_run(_ session: UnsafeMutableRawPointer) -> Bool { true }
 
+@MainActor func coveredArrangementRoots(_ host: SessionView) -> Set<UInt32>? {
+  host.snapshot?.covered
+}
+
 final class Snapshot {
+  var covered = Set<UInt32>()
   var raw: UnsafeMutableRawPointer? = nil
   let header = (revision: UInt64(1), generation: UInt32(1))
   var entries: [ExactSceneEntry] = []
@@ -82,6 +97,10 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func children(_ id: UInt32) -> [UInt32] { [] }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
+  var parentOfSketch: Int64 = -1
+  func parent(_ id: UInt32) -> Int64 { id == 102 ? parentOfSketch : -1 }
+  func displayNone(_ id: UInt32) -> Bool { id == 30 }
   func name(_ id: UInt32) -> String { "" }
   func text(_ id: UInt32) -> String { "" }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
@@ -237,6 +256,42 @@ struct NativeRootScrollProbeMain {
     routeRoot.addSubview(cPlain)
     try! cPlain.configure(
       nodeId: 102, payload: "listtest.plain\0{}", sessionView: host, accepted: true)
+    // UIKit keeps the same window when a drawing moves between two attached parents.
+    let window = UIWindow(frame: host.bounds)
+    let folded = UIView()
+    window.addSubview(routeRoot)
+    window.addSubview(folded)
+    window.isHidden = false
+    host.views[102] = cPlain
+    var strokes = 0
+    let ticket = cPlain.instance!.events.frames { _ in strokes += 1 }
+    func move(to parent: UIView, _ id: Int64) {
+      let changes = nativeDisplayChanges(host, snap, Revision(), [])
+      snap.parentOfSketch = id
+      parent.addSubview(cPlain)
+      refreshNativeFrames(host, false, changes, [102])
+      AppModuleHost.attached(to: host)?.forEachModule { $0.context.tick() }
+    }
+    move(to: routeRoot, 10)
+    check(strokes == 1, "the drawing did not start")
+    move(to: folded, 30)
+    check(strokes == 1, "a widget moved under display none kept drawing")
+    move(to: routeRoot, 10)
+    check(strokes == 2, "a widget moved out of display none stayed paused")
+    func overlay(_ covered: Set<UInt32>) {
+      snap.covered = covered
+      nativeViewsShown(host)
+      AppModuleHost.attached(to: host)?.forEachModule { $0.context.tick() }
+    }
+    overlay([10])
+    check(strokes == 2, "a pane under an opaque overlay kept drawing")
+    overlay([])
+    check(strokes == 3, "the uncovered pane stayed paused")
+    ticket.stop()
+    host.views[102] = nil
+    window.isHidden = true
+    routeRoot.removeFromSuperview()
+
     let cm = SceneNativeViewContainer()
     modalRoot.addSubview(cm)
     try! cm.configure(nodeId: 103, payload: "listtest.list\0{}", sessionView: host, accepted: true)

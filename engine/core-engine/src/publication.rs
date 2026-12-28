@@ -527,6 +527,25 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
         #[cfg(exact_native)]
         if kind == Kind::Select || cfg!(exact_host_appkit) && kind == Kind::Field {
+            #[cfg(any(not(exact_core_product), exact_search_tokens))]
+            if kind == Kind::Select && row.properties.flag(PropId::Multiple as u16) == Some(true) {
+                // The label row and the edit both use NUL to separate strings.
+                let reader = core.reader();
+                let order = reader.child_order(row.id);
+                let mut seen = alloc::collections::BTreeSet::new();
+                for option in (0..order.len()).filter_map(|i| reader.get(order.get(i)?)) {
+                    let value = option
+                        .properties
+                        .owned(StringProperty::Value)
+                        .map_err(fault)?;
+                    if !value.is_some_and(|id| !id.contains('\0') && seen.insert(id)) {
+                        return Err(
+                            "Give each search option a distinct value without NUL characters"
+                                .into(),
+                        );
+                    }
+                }
+            }
             if let Some(control_size) = computed_style
                 .as_deref()
                 .map(|s| s.button_configuration()[1])
@@ -670,7 +689,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             _ => 0,
         };
         let mut listeners = 0;
-        let mut drags = false;
+        let mut scroll_events = 0;
         if SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && kind == Kind::Scroll
             && site.declaration != exact_core_plan::lists::VIEW
@@ -679,9 +698,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             for id in declaration.handlers.iter() {
                 match self.plan.handler(id).event {
                     exact_plan::EventKind::Scrolldragstart
-                    | exact_plan::EventKind::Scrolldragend => drags = true,
+                    | exact_plan::EventKind::Scrolldragend => scroll_events |= 1,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
-                    exact_plan::EventKind::Scrollend | exact_plan::EventKind::Scrollsnapchange => {
+                    exact_plan::EventKind::Scrollsnapchange => {
+                        scroll_events |= 2;
+                        listeners |= exact_scene::flag::SCROLLCOMPLETION
+                    }
+                    exact_plan::EventKind::Scrollend => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
@@ -920,7 +943,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 &host,
                 clips,
-                drags,
+                scroll_events,
                 extended,
                 &item,
                 computed_style.as_deref(),
