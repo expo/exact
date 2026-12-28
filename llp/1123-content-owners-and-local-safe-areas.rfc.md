@@ -336,7 +336,9 @@ and the resulting insets from the controller. A compression request
 does not predict the side or size of the bar.
 
 On iOS a final direct row with `role="toolbar"` and literal
-`toolbarPlacement="bottom"` supplies the page’s toolbar items. A plain
+`toolbarPlacement="bottom"` supplies the page’s toolbar items. When another direct element
+follows the row, the iOS check warns at the row. Even a closed dialog
+counts as the last child, so put it above the toolbar. A plain
 empty view between or beside actions denotes flexible space. Use
 `view flex=1` to keep that spacing in the authored layout. Preserve
 the row when any visible child cannot project or there is neither an

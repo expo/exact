@@ -462,3 +462,33 @@ fn walk<'a>(parent: &'a Node, bar: &mut Bar<'a>, styles: &[StyleDecl]) {
 fn has_press(node: &Node) -> bool {
     matches!(node, Node::Element { attrs, .. } if has(attrs, "press"))
 }
+
+/// iOS tests the last child even when a dialog takes no space (LLP 1123).
+pub(super) fn toolbar_order(children: &[Node], out: &mut Vec<LowerError>) {
+    let Some(last) = children
+        .iter()
+        .rposition(|n| matches!(n, Node::Element { .. }))
+    else {
+        return;
+    };
+    for (index, child) in children[..last].iter().enumerate() {
+        let Node::Element { attrs, .. } = child else {
+            continue;
+        };
+        if literal(attrs, "role") != Some("toolbar")
+            || literal(attrs, "toolbarPlacement") != Some("bottom")
+            || nested_header::no_bar(attrs)
+        {
+            continue;
+        }
+        let fix = match &children[index + 1..] {
+            [Node::Element { tag, .. }] if tag == "dialog" => "Move the `dialog` above this row.",
+            _ => "Move this row below the other content to use the native toolbar.",
+        };
+        out.push(LowerError {
+            id: "lower-toolbar-order",
+            message: format!("iOS leaves these actions inline because the bottom toolbar must be the last child of the route. {fix}"),
+            span: child.span(),
+        });
+    }
+}

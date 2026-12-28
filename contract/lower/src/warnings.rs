@@ -113,6 +113,7 @@ pub(crate) fn with_text_styles(
 ) -> Vec<LowerError> {
     let root = &checked.expanded.root;
     let controlled = roles::controlled(&root.view);
+    let back_root = matches!(root.view.first(), Some(Node::Element { attrs, .. }) if has(attrs, "navigationBack"));
     let ios = crate::icons::concerns_ios(cx);
     if ios {
         routeless_header::check(checked, &mut out);
@@ -171,9 +172,14 @@ pub(crate) fn with_text_styles(
                     miswiring::navigation_keys(attrs, children, declared, fresh, &mut out);
                 }
                 miswiring::navigation_split(tag, attrs, keyed, keyed && !in_root, fresh, &mut out);
-                let route = in_root && keyed && !has(attrs, "navigationBack");
+                let screen = keyed && !has(attrs, "navigationBack");
+                let route = in_root && screen;
                 // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
                 let no_bar = literal(attrs, "navigationBar") == Some("none");
+                // A stack can put only navigationBack on main and key each screen.
+                if ios && screen && (in_root || back_root) && !no_bar {
+                    header_bar::toolbar_order(children, &mut out);
+                }
                 if ios && route && !no_bar {
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);

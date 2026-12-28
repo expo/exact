@@ -605,3 +605,30 @@ fn a_header_can_require_the_navigation_bar() {
         assert!(error.message.contains("declares no `routes`"), "{error}");
     }
 }
+
+#[test]
+fn a_bottom_toolbar_needs_to_end_the_route() {
+    let page = route("  h1 \"Edit\"");
+    let row = "          row role=\"toolbar\" toolbarPlacement=\"bottom\" aria-label=\"Actions\"\n            button \"Delete\" press=go\n";
+    let dialog = "          dialog aria-label=\"Delete draft?\"\n            text \"Confirm\"\n";
+    let footer = "          text \"Footer\"\n";
+    let warn = |source: String| {
+        let (plan, warnings) = contract::compile_warned(&source);
+        plan.unwrap();
+        warnings
+            .into_iter()
+            .filter(|w| w.id == "lower-toolbar-order")
+            .collect::<Vec<_>>()
+    };
+    let unkeyed = page.replace("navigationKey=`${top(nav).id}`", "navigationBack=\"back\"");
+    let warnings = warn(format!("{unkeyed}{row}{dialog}"));
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(contract::warning_rank(&warnings[0]), 0);
+    assert_eq!(warnings[0].span.line, page.lines().count() as u32 + 1);
+    assert!(warnings[0].message.contains("Move the `dialog` above"));
+    let warnings = warn(format!("{page}{row}{footer}"));
+    assert_eq!(warnings.len(), 1);
+    assert!(!warnings[0].message.contains("dialog"));
+    assert!(warn(format!("{page}{dialog}{row}")).is_empty());
+    assert!(warn(format!("{page}{row}          if n > 0\n  {footer}")).is_empty());
+}
