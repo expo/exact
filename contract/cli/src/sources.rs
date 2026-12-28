@@ -62,6 +62,8 @@ pub(crate) struct Sources {
     pub(crate) allow_web_options: bool,
     /// Compiled for a session that has neither a host nor a target.
     pub(crate) hostless: bool,
+    /// The target of a session that runs as a platform without its host.
+    pub(crate) tested: Option<String>,
     /// Watch plans share GUI lowering but have their own root and tools.
     pub(crate) watch_entry: bool,
     paths: Vec<PathBuf>,
@@ -392,15 +394,15 @@ impl Loader<'_, '_> {
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                // A test without a target answers `exactPage().platform` as the web.
-                let tested = self.cx.authored_test.then_some("web");
+                // A session without a host or a target answers `exactPage().platform` as the web.
+                let hostless = self.cx.hostless.then_some("web");
                 let manifest = self.sources.manifest.as_ref();
                 let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
                 let mut selected = self
                     .cx
                     .page_target
                     .as_deref()
-                    .or(tested)
+                    .or(hostless)
                     .and_then(|target| {
                         contract_syntax::select_platform(
                             &file,
@@ -774,6 +776,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             .as_deref()
             .map_or_else(Default::default, |cache| cache.file_load());
         let hostless = cx.hostless && cx.page_target.is_none();
+        let tested = cx.page_target.clone().filter(|_| cx.authored_test);
         Loader {
             cx,
             file_load,
@@ -783,6 +786,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             sources: Sources {
                 allow_web_options: false,
                 hostless,
+                tested,
                 watch_entry: false,
                 paths: vec![first],
                 origins: vec![Origin::App],
@@ -1265,8 +1269,7 @@ impl Loader<'_, '_> {
                 .collect());
         }
         if let Some(s) = (self.units.iter().skip(1)).find_map(|u| u.file.sources.first()) {
-            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are", s.name);
-            return Err(vec![name_error("contract-source-root", why, s.span)]);
+            return Err(vec![helpers::source_outside_root(&s.name, s.span)]);
         }
         let mut shared = HashSet::new();
         // Leave records for optional map layers out of plans that never name them.

@@ -991,8 +991,13 @@ class GestureController : CanvasGestureState() {
     fun reorderAvailableActions(id: Int): Array<String>? = null
     fun performReorderAction(id: Int, kind: Int, target: Long): Boolean = false
 }
+internal const val APP_SURFACES = false
+internal typealias CanvasOwner = MotionOwner
+internal fun SceneState.isSurface(node: SceneNode) = false
 typealias SurfaceCanvas = android.view.View
 class ExactCanvasView(context: android.content.Context) : InterestCanvas(context) {
+    internal fun hasSurface(node: SceneNode) = false
+    internal fun describeSurface(node: SceneNode, info: android.view.accessibility.AccessibilityNodeInfo) {}
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.isFocusable = true
@@ -1003,7 +1008,9 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
     internal val edges = ScrollEdges(context)
     val touchSlop = 16
     internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
-    internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
+    val density = 2f
+    internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?, origin: Int = 0) =
+        if (origin == 0) fieldTouch(event, hit) else nativeTouch(origin, event)
     override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
     internal fun oldPageTakes(event: android.view.MotionEvent) = false
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
@@ -1107,6 +1114,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/GestureTransform.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CornerRadii.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoAlphaStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoPartStub.kt"))

@@ -376,7 +376,7 @@ fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
 
 /// The iOS and web tools name these with their own keys.
 fn drag_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    if target != "android" {
+    if !matches!(target, "android" | "linux") {
         return Vec::new();
     }
     let refusals = crate::drags::refusals(plan).into_iter();
@@ -630,6 +630,7 @@ pub(crate) fn check_saved_host_support(
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
+    errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
@@ -887,6 +888,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
+        errors.extend(crate::pictures::refusals(full, target, Some(map)));
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
@@ -1032,16 +1034,14 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if let Some(span) = sites.pan_start {
-            let instead = if matches!(target, "ios" | "macos" | "android") {
-                " and put `pan` on a narrow box along that side"
-            } else {
-                ""
-            };
+        if let Some(span) = sites
+            .pan_start
+            .filter(|_| !matches!(target, "ios" | "macos" | "android"))
+        {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
+                format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`, or target web, iOS, macOS or Android."),
             ));
         }
         if let Some(span) = sites.pan_switch.filter(|_| target == "android") {
@@ -1056,7 +1056,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`.".into(),
+                "`android` draws `atomFaces` in a plain `textarea`. Remove `markup=\"markdown\"` and `atompress` from the field.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {

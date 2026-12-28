@@ -18,9 +18,11 @@ pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod android_streams;
 mod assets;
+mod car;
 mod channels;
 mod television;
 pub use activities::Activity;
+pub use car::CarAppService;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 

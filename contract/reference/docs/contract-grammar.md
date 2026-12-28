@@ -504,9 +504,10 @@ Exact 3 runtimes do not yet execute all of them:
   wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS and macOS.
   `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
   and Linux, `langOf` reads the nearest
-  [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
-  refuses `lang` for Windows and tvOS. Leave it out for those hosts, where `langOf` then
-  gives the page's language.
+  [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text).
+  `exact check windows` and `contract build --target tvos` refuse `lang`. Omit it in
+  [platform-specific files](../../../docs/site/pages/contract.md#use-another-file-on-one-platform).
+  On Windows, `langOf` gives the page's language.
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber`, `formatDay`
   and `relativeTime` use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
@@ -557,8 +558,11 @@ plan; a host carries none.
   `en-GB` prints `26 Sep 2026` and `13:02`, `de-CH` `1'234.5`. An app that wants a
   region's formats ships that region's table, which may be `{}` (it reads the base).
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
-  `-u-hc-h12` or `-u-hc-h23`, which Apple's hosts tell when the person set one. The
-  viewer's region does not otherwise change a format.
+  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS and Android the tag has it when the person's
+  setting differs from the hours of the locale: `en-US-u-hc-h23` on a phone in the
+  United States that is set to 24-hour time. Linux, Windows, the web and a macOS app
+  with an account collection leave it out. The viewer's region does not otherwise
+  change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
@@ -708,13 +712,14 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | --- | --- | --- |
 | `tap "<id>" [contextmenu] [expect refusal]` | Presses the control, or opens its context menu. In a hostless test, a press on a control without a `press` handler toggles a checkbox or switch that has `bind`, `input` or `change`, or selects a radio that has `input` or `change`. With no such `testId`, a press takes the one control with that accessible name. A disabled control, one with `aria-disabled` on it or around it, or a refused action fails the step, or passes it with `expect refusal`. | `tap "save" expect refusal` |
 | `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS]` | One finger's drag, from the node's middle or a point from its top left, for a node with its own `pointerdown`, `pointermove` or `pointerup` action. The elements around the node hear the touch too, until a handler calls `stopPropagation()`. Without such an action, a `scroll`, a `list` or a box that scrolls by its `overflow` scrolls by a drag that names no point and no time, if a finger in its middle would scroll it and do nothing else. Each axis moves by its part of the drag and stops at its end, and an axis that does not scroll stays in place. The box would not scroll if its overflow on the axis of the drag is `hidden`, `clip` or `visible`, if another element covers the box or takes the drag inside it, or if the box or an element under the finger has a drag, pan or pointer action, `refresh`, `scrollsnapchange`, `scroll-snap-type`, `touch-action` or `keyboardDismissMode`. The clock moves by `press` and `over` before the move and by `hold` before the release. Any other drag makes the test `unknown`. | `tap "talk" drag 0 -80 press 1500 hold 100` |
+| `tap "<id>" action "<name>" [expect refusal]` | Runs an action that the element offers to a screen reader, by the name that it speaks. These are the buttons of `aria-actions` and, in a hostless test, the buttons of the swipe row around the element. The focus stays where it was, and nothing has to be in view. A name that the element does not offer fails the step, also with `expect refusal`, and the message lists the names that it does. The action of a disabled button or one that the app refuses fails the step, or passes it with `expect refusal`. | `tap "qty" action "Reset quantity"` |
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
-| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
+| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls and for a date or time input, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
 | `type "<id>" key "<key>"` | Runs the `keycapture` handlers around the focused control, then its `keydown` handler and those around it, each once. A `keydown` handler that takes only the key’s name ends the route, as on iOS and macOS. So does `stopPropagation()`. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
-| `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
+| `pick "<id>" "<path>"…`, `pick "<id>" cancel`, `pick "<id>" error` | Chooses JPEG or PNG files under the test file's directory for a file input, cancels its picker, or fails the copy of the chosen files, which runs only the input's `error` action. `error` needs a hostless test. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending, in every component that declares one with that name. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending until the source's `timeout`, which ends the send. | `defer send saved` |
@@ -757,7 +762,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
-| `expect request METHOD "<url>" [JSON]` | The app released exactly this request since the last launch, input or check of this kind. | `expect request GET "https://api.example.com/meals"` |
+| `expect request METHOD "<url>" [JSON]`, `expect request METHOD "<url>" file "<path>" [bytes START END]` | The app released exactly this request since the last launch, input or check of this kind. With `file`, its body is the bytes of a file under the test file's directory, from `START` up to but not including `END`, or all of them. | `expect request GET "https://api.example.com/meals"` |
 | `expect stored secret "<name>" none` | Check that the case's secret store lacks this declared name. | `expect stored secret "auth.token" none` |
 | `expect no requests` | The app released none since then. | `expect no requests` |
 | `expect fetch "<prefix>" [method METHOD] times == N` | Counts the app's matching requests. | `expect fetch "https://api.example.com/" method GET times == 1` |

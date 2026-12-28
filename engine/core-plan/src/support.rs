@@ -235,6 +235,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             None
         }
         "command.showPopover" | "command.hidePopover" if !apple => None,
+        "style.symbol_effect" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"
@@ -242,6 +243,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
+        // The text of a Mac app does not follow a size of the reader, so no limit is reached there.
+        "style.max_text_size" if appkit => Some(Metadata),
+        "style.max_text_size" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips))]
@@ -264,17 +268,17 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
-        // The Android canvas follows a drag but no scroller.
+        // The Android canvas and the GTK window follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"
         | "style.timeline_scope"
         | "style.drag_timeline"
-            if !uikit && !canvas =>
+            if !uikit && !canvas && host != crate::AdmissionHost::Gtk =>
         {
             None
         }
-        "style.scroll_snap_stop" if !uikit && !canvas => None,
+        "style.scroll_snap_stop" if !apple_canvas => None,
         "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),
     }

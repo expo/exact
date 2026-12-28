@@ -79,7 +79,9 @@ pub use hosts::Hosts;
 use serve::serve;
 pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
-pub use startup::{compiles, start_app, start_app_verifying, start_app_with_data, start_deferred};
+pub use startup::{
+    compiles, start_app, start_app_for, start_app_verifying, start_app_with_data, start_deferred,
+};
 use test_driver::CompileMode;
 use waiting::{admission_answer, missed, next_live_reading, Waiting};
 /// The verifier reads the app from disk and cannot move the session's checkpoint.
@@ -167,6 +169,11 @@ pub trait Resolved {
     /// The controls with this accessible name that a person could press now.
     fn named(&self, name: &str) -> Result<Vec<u32>, String> {
         self.read_engine().named_controls(name)
+    }
+    /// The name, the button and whether it is disabled, of each action offered on this node.
+    fn element_actions(&self, node: u32) -> Result<Vec<(String, u32, bool)>, String> {
+        let actions = self.read_engine().element_actions(node)?;
+        Ok((actions.into_iter().map(|a| (a.name, a.button, a.disabled))).collect())
     }
     /// The scene as a whole snapshot would carry it; none before the app has a root.
     fn resolved(&self) -> Result<Option<Tables>, String> {
@@ -535,11 +542,12 @@ impl Begun {
         carried: Option<carried::Hostless>,
     ) -> Live {
         let name = self.dir.file_name().unwrap_or_default().to_string_lossy();
-        let new = match self.compile_mode {
-            CompileMode::Development => state::State::new,
-            _ => state::State::with_lazy_sources,
-        };
-        let mut state = new(engine, make, self.app.as_deref(), name.into_owned());
+        let mut state =
+            state::State::with_lazy_sources(engine, make, self.app.as_deref(), name.into_owned());
+        state.mode = self.compile_mode;
+        if let CompileMode::Development | CompileMode::DevelopmentFor(_) = self.compile_mode {
+            state.read_sources();
+        }
         if let Some(faults) = &self.test_faults {
             state.enable_test_work(&faults.lock());
         }
@@ -872,10 +880,15 @@ fn is_ios(name: &str) -> bool {
     name.split('#').next() == Some("ios")
 }
 
-/// The target whose files a page on `host` is built from. The portable preview has none.
-fn target_of(host: Option<&str>) -> Option<&str> {
-    let name = host?.split('#').next()?;
-    contract::MODULE_TARGETS.contains(&name).then_some(name)
+/// The platform by this name, if `use … by platform` can name it.
+pub fn platform(name: &str) -> Option<&'static str> {
+    let mut known = contract::MODULE_TARGETS.iter().copied();
+    known.find(|&known| known == name)
+}
+
+/// The target whose files a page on `host` is built from.
+fn target_of(host: &str) -> Option<&'static str> {
+    platform(host.split('#').next()?)
 }
 
 fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Hostless {

@@ -80,7 +80,7 @@ pub(super) fn finish(command: &mut Command) -> Vec<u8> {
 }
 
 /// An empty class file. The names have slashes: `app/User` or `app/User extends app/Base`.
-pub(super) fn class_file(name: &str) -> Vec<u8> {
+pub(crate) fn class_file(name: &str) -> Vec<u8> {
     let (name, base) = name
         .split_once(" extends ")
         .unwrap_or((name, "java/lang/Object"));
@@ -1027,12 +1027,60 @@ const RECORDER: &str = r#"<service android:name="exact.local.one.Recorder$Servic
 
 /// Write the manifest of module one and the one of the app.
 fn declare_service(root: &Path, module: &str, app: &str) {
-    for (file, service) in [("modules/one/android", module), ("android", app)] {
+    declare_components(
+        root,
+        &format!("{module}</service>"),
+        &format!("{app}</service>"),
+    );
+}
+
+fn declare_components(root: &Path, module: &str, app: &str) {
+    for (file, elements) in [("modules/one/android", module), ("android", app)] {
         let xml = format!(
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>{service}</service></application></manifest>"#
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>{elements}</application></manifest>"#
         );
         fs::create_dir_all(root.join(file)).unwrap();
         fs::write(root.join(file).join("AndroidManifest.xml"), xml).unwrap();
+    }
+}
+
+const PHOTO: &str = r#"<provider android:name="exact.local.one.Photo" android:authorities="${applicationId}.photo"
+    android:exported="false" android:grantUriPermissions="true"/>"#;
+
+#[test]
+fn seeded_a_private_provider_needs_the_apps_approval_to_grant_uris() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let check = |module: &str, app: &str| {
+        declare_components(&root, module, app);
+        crate::check_manifests(&plan, &root, 29)
+    };
+    check(PHOTO, PHOTO).unwrap();
+    for approval in [
+        String::new(),
+        PHOTO.replace("true", "false"),
+        PHOTO.replace(".photo", ".other"),
+    ] {
+        let error = check(PHOTO, &approval).unwrap_err();
+        assert!(
+            error.contains("Approve application/provider exact.local.one.Photo"),
+            "{error}"
+        );
+        assert!(
+            error.contains("modules/one/android/AndroidManifest.xml"),
+            "{error}"
+        );
+    }
+    for refused in [
+        PHOTO.replace("local.one", "local.two"),
+        PHOTO.replace("true", "false").replace(
+            r#"android:exported="false""#,
+            r#"android:exported="true" android:permission="android.permission.DUMP""#,
+        ),
+        PHOTO.replace(r#"android:exported="false""#, ""),
+        PHOTO.replace("true", "maybe"),
+    ] {
+        assert!(check(&refused, &refused).is_err(), "{refused}");
     }
 }
 
@@ -1090,7 +1138,11 @@ fn seeded_the_build_creates_the_service_of_a_module() {
         + r#"<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the user's &quot;ride&quot; &amp; map"/>"#;
     // The app adds the types and the text to what the module declares.
     let types = r#" android:foregroundServiceType="location|mediaPlayback""#;
-    declare_service(&root, &RECORDER.replace(types, ""), &service);
+    declare_components(
+        &root,
+        &format!("{}</service>{PHOTO}", RECORDER.replace(types, "")),
+        &format!("{service}</service>{PHOTO}"),
+    );
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     let tree = linked_manifest(&out, &package);
@@ -1108,6 +1160,16 @@ fn seeded_the_build_creates_the_service_of_a_module() {
     assert!(source.contains(created), "{source}");
     let keep = fs::read_to_string(out.join("activities.pro")).unwrap();
     assert!(keep.contains("-keep class exact.local.one.Recorder$Service "));
+    assert!(tree.contains("dev.exact.sdk.photo"), "{tree}");
+    assert!(
+        tree.contains("grantUriPermissions(0x0101001b)=true"),
+        "{tree}"
+    );
+    assert!(
+        source.contains("listOf<android.content.ContentProvider>(`exact`.`local`.`one`.`Photo`())"),
+        "{source}"
+    );
+    assert!(keep.contains("-keep class exact.local.one.Photo "));
 }
 
 pub(crate) fn linked_manifest(out: &Path, package: &str) -> String {
@@ -1240,6 +1302,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
         ),
         ("Install", "sdk", "private Install() {}"),
         ("Hidden", "sdk", "private Hidden() {}"),
+        ("Holder", "sdk", "private Holder() {}"),
         ("Init", "sdk", &format!("{init_access} Init() {{}}")),
     ] {
         fs::write(
@@ -1257,6 +1320,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
             "Sync.java",
             "Install.java",
             "Hidden.java",
+            "Holder.java",
             "Init.java",
             "InitializationProvider.java",
             "Callback.java",
@@ -1277,6 +1341,7 @@ fn seeded_components_require_public_no_argument_constructors() {
         r#"
         <provider android:name="sdk.Sync" android:exported="false" android:authorities="sdk.sync"/>
         <receiver android:name="sdk.Install" android:exported="false" android:permission="android.permission.DUMP"/>
+        <service android:name="sdk.Holder" android:enabled="false" android:exported="false" android:process=""/>
         <provider android:name="androidx.startup.InitializationProvider"
             android:authorities="sdk.startup" android:exported="false">
             <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
@@ -1298,7 +1363,10 @@ fn seeded_components_require_public_no_argument_constructors() {
             "{error}"
         );
     }
-    assert!(!error.contains("InitializationProvider"), "{error}");
+    // Android creates no disabled service.
+    for name in ["InitializationProvider", "sdk.Holder"] {
+        assert!(!error.contains(name), "{error}");
+    }
 }
 
 #[test]

@@ -858,6 +858,20 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
 }
 
 #[test]
+fn embedded_hosts_refuse_scroll_drag_release() {
+    let plan = plan("scroll height=80 scrolldragend=go:\n      text \"A\"");
+    let error = host_without("")
+        .emit(&plan)
+        .err()
+        .expect("the embedded host cannot deliver drag release")
+        .to_string();
+    assert!(
+        error.contains("scrolldragend") && error.contains("scrollend"),
+        "{error}"
+    );
+}
+
+#[test]
 fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
     let plan = plan(r#"text "Page" accessibilityfocuschange=over"#);
     let error = host_without("")
@@ -973,5 +987,38 @@ fn embedded_layout_joins_link_their_presenter() {
             joins,
             "{view}"
         );
+    }
+}
+
+#[test]
+fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
+    let page = |limit: &str| {
+        plan(&format!(
+            "button \"1x\" appearance=\"auto\" -exact-control-size=\"large\"{limit}"
+        ))
+    };
+    for (limit, sizes) in [
+        ("", vec![]),
+        (" -exact-max-text-size=\"none\"", vec![]),
+        (" -exact-max-text-size=\"xxx-large\"", vec![7]),
+        (
+            r#" -exact-max-text-size=(open ? "accessibility-5" : "none")"#,
+            vec![12],
+        ),
+        (" -exact-max-text-size=text", (1..=12).collect()),
+    ] {
+        let page = page(limit);
+        let linked = !limit.is_empty();
+        let host = host_without("").emit(&page).unwrap();
+        assert_eq!(host.swift.contains("limitTextSize(id)"), linked, "{limit}");
+        assert_eq!(host.header.contains("text_size_limit"), linked, "{limit}");
+        let cfg = host.required_cfgs.contains(&"exact_text_size_limit");
+        assert_eq!(cfg, linked, "{limit}");
+        let source = |path: &std::path::PathBuf| path.ends_with("text-size/TextSizeLimit.swift");
+        assert_eq!(host.required_sources.iter().any(source), linked, "{limit}");
+        let found: Vec<_> = super::super::button_metrics::limits(&page)
+            .into_iter()
+            .collect();
+        assert_eq!(found, sizes, "{limit}");
     }
 }

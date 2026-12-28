@@ -908,9 +908,9 @@ pub(crate) fn split(
             ..mouse
         };
         let guarded = !plan.route_guards.is_empty() && {
-            use crate::routes::requests::{GUARDED_HEAD, GUARDED_REQUEST_HEAD};
             let markup = String::from_utf8_lossy(markup);
-            markup.contains(GUARDED_HEAD) || markup.contains(GUARDED_REQUEST_HEAD)
+            let mut heads = crate::routes::requests::GUARDED_HEADS.iter();
+            heads.any(|head| markup.contains(head))
         };
         let boot = if let Some(codec) = &census.shell_codec {
             let codec = if cold.launch { LAUNCH_CODEC } else { codec };

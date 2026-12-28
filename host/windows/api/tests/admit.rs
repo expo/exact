@@ -182,7 +182,15 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "`border-style-top` only as a literal `solid`, `none`",
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
+        (
+            r#"image "symbol:play-fill" -exact-symbol-effect="replace""#,
+            "Remove `-exact-symbol-effect`",
+        ),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        (
+            "row -exact-max-text-size=\"xxx-large\"",
+            "Omit `-exact-max-text-size`",
+        ),
         ("text \"a\" text-fit=\"shrink 90%\"", "Put `text-fit`"),
         (
             "button \"a\" white-space=\"nowrap\" text-fit=\"shrink 90%\"",
@@ -305,6 +313,21 @@ fn seeded_hover_press_and_links_work_inside_a_paragraph() {
         ));
         admit(&page, &App::default()).unwrap();
     }
+}
+
+#[test]
+fn decimal_binding_names_the_missing_blur_and_a_working_draft() {
+    let source = r#"component App:
+  state speed = 1.25
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed"
+"#;
+    let why = refused(&plan(source));
+    for word in ["`blur`", "`bind`", "decimal", "string", "`parseNumber`"] {
+        assert!(why.contains(word), "{why}");
+    }
+    let draft = plan(&source.replace("1.25", r#""1.25""#));
+    admit(&draft, &App::default()).unwrap();
 }
 
 #[test]

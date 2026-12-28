@@ -275,8 +275,8 @@ impl MacosAppConfig {
         let names = |value: &serde_json::Value, key: &str| {
             Vec::<String>::deserialize(value).map_err(|e| format!("invalid {key}: {e}"))
         };
-        if let Some(launch) = value.get("launch") {
-            config.launch = names(launch, "launch")?;
+        for launch in [&value, macos].into_iter().filter_map(|v| v.get("launch")) {
+            config.launch.extend(names(launch, "launch")?);
         }
         if let Some(policy) = macos.get("activationPolicy") {
             let policy = policy.as_str();
@@ -442,6 +442,8 @@ pub struct MacosProduct {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entitlements_path: Option<PathBuf>,
     pub dsym_archive: Option<PathBuf>,
+    /// Where the build compiled, which `--out` does not choose.
+    pub compiler_work: PathBuf,
     pub executable_bytes: u64,
     pub bundle_bytes: u64,
     pub plan_digest: String,

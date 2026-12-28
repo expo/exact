@@ -100,10 +100,14 @@ impl swift_hooks::SwiftHooks {
         crate::swift_sources! { out;
             self.typography => ["@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self || type == PlainTypographyLabel.self }\n"]
                 else "@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self }\n";
-            self.owner.scroll_drag_start => [r#"@MainActor func scrollDragStartHook(_ view: SessionView, _ id: UInt32) {
-  guard let snapshot = view.snapshot, let row: ExactSceneScrollExtent = snapshot.row(id, .scrollextent),
-    row.drag_start != 0, let target = snapshot.nativeTarget(id) else { return }
-  view.nativeInput(target, .scrolldragstart)
+            self.owner.scroll_drag_start => [include_str!("../../../scroll/DragStart.swift")];
+            self.owner.scroll_drag_end && !self.snap => [r#"extension SessionView {
+  @objc func scrollViewWillEndDragging(
+    _ scroll: UIScrollView, withVelocity velocity: CGPoint,
+    targetContentOffset target: UnsafeMutablePointer<CGPoint>
+  ) {
+    projectScrollDrag(self, scroll, velocity, target.pointee)
+  }
 }
 "#];
             self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]
@@ -313,6 +317,10 @@ pub(super) fn context_sources(
     tier2: bool,
 ) {
     sources.swift(hooks.pointer_events, "swift/PointerInput");
+    sources.swift(
+        hooks.pointer_events && hooks.pointer_samples,
+        "pointer/PointerSamples",
+    );
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {
@@ -504,6 +512,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
     let suggests = |kind| !canvas && (reloadable || exact_core_plan::suggests(plan, kind));
     let fields = suggests(exact_core_plan::SuggestionKind::Text);
+    sources.swift(hooks.date_picker.multiple, "calendar/MultipleDates");
     hooks.date_suggestions = suggests(exact_core_plan::SuggestionKind::Date);
     hooks.suggestions = fields || hooks.date_suggestions;
     sources.swift(fields, "search/FieldSuggestions");
@@ -512,7 +521,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
-        hooks.file_picker || hooks.date_picker.any() || hooks.color_well,
+        hooks.file_picker || hooks.date_picker.button() || hooks.color_well,
         "swift/PickerButton",
     );
     sources.swift(hooks.color_well, "scene/ColorChoice");
@@ -582,10 +591,13 @@ pub(super) fn select_opt_in_hosts(
     hooks.custom_fonts =
         hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
     hooks.face_options = reloadable || selection::face_options(plan);
+    hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
+    sources.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+    sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");

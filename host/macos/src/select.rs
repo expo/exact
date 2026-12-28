@@ -162,6 +162,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
+                    // A Mac app's text has one size, so no limit is reached.
+                    text_size_limit: _,
                     // The shared text session is a build choice. Development hosts
                     // and releases with signed updates keep the general readers.
                     text_root: _, uikit: _, quick: _,
@@ -220,6 +222,7 @@ selection_flags! {
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
+        scroll_drags: true [input] from exact_core_plan::scroll_drags(plan),
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
@@ -233,6 +236,7 @@ selection_flags! {
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
+        box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
@@ -387,8 +391,9 @@ selection_flags! {
         accessory: true from config.accessory,
         image_data: true,
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
-        image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
+        image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),
         item_order: true from has_style(plan, StyleId::Order),
@@ -401,7 +406,7 @@ selection_flags! {
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
-        field_atoms: false from exact_core_plan::field_atoms(plan),
+        field_atoms: false [hint, standard_library] from exact_core_plan::field_atoms(plan),
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),

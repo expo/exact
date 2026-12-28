@@ -1,6 +1,6 @@
 //! Target-host plan-admission diagnostics with source ranges for native checks and builds.
 
-use exact_core_plan::AdmissionSite;
+use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_diag::{ids, Applicability, Diagnostic, Fix, Range};
 use exact_op::Outcome;
 use exact_plan::Plan;
@@ -27,6 +27,28 @@ pub(super) fn read_entry(root: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+pub(super) fn android_queries(
+    ctx: &AdmissionContext<'_>,
+    request: &exact_op::Request,
+    pack: bool,
+    origin: bool,
+) -> Result<(), String> {
+    if let Some((manifest, _)) = ctx.map.admitted_manifest() {
+        let standalone = !pack
+            && request.flags.get("export-host-pack") != Some(&true)
+            && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
+            && !(cfg!(windows) && request.verb == "build");
+        exact_android_tool::queries::select(
+            ctx.map.compiled_app_root(),
+            manifest,
+            ctx.plan,
+            standalone,
+            origin,
+        )?;
+    }
+    Ok(())
+}
+
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
 pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
@@ -38,14 +60,6 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     let root = ctx.map.compiled_app_root();
     let entry = root.join("app.ts");
     if !entry.is_file() {
-        if ctx.host == "android" {
-            let (manifest, _) = ctx.map.admitted_manifest()?;
-            let package = exact_apple_tool::build::queries::package(root, manifest)?;
-            let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
-            return Some(Diagnostic::new(ids::CHECK_FINDING, format!(
-                "Android cannot answer app sources from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module."
-            )).actual("rust.module.package"));
-        }
         return None;
     }
     let file = rel_display(ctx.cwd, &entry.to_string_lossy());
@@ -111,9 +125,11 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
     ])
 }
 
-pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
+pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web and in Linux windows only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
 
 pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS or macOS.";
+
+const DROP_ACCEPT: &str = "value.prop.dropAccept";
 
 /// Only expand the link refusal the presenter actually returned. An earlier
 /// packaging error (for example an invalid app id) keeps its own diagnostic.
@@ -133,7 +149,7 @@ pub(super) fn linux_findings(
             linux::account::links(plan),
             linux::delivery::live_links(),
         ];
-        let Some((mut missing, sites)) = links.into_iter().find_map(|links| {
+        let Some((mut missing, mut sites)) = links.into_iter().find_map(|links| {
             let mut sites = Sites::new();
             let missing = links
                 .admit_with_sites(plan, |id, key| {
@@ -146,6 +162,21 @@ pub(super) fn linux_findings(
         }) else {
             return false;
         };
+        if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
+            // Admission names the `drop` handler, and the repair is for the attribute beside it.
+            *drops = std::mem::take(drops)
+                .into_iter()
+                .map(|site| {
+                    let AdmissionSite::Handler(node, _) = site else {
+                        return site;
+                    };
+                    let mut bindings = plan.node(node).bindings.iter();
+                    bindings
+                        .find(|&id| plan.binding(id).is_prop(exact_schema::PropId::DropAccept))
+                        .map_or(site, |id| AdmissionSite::NodeBinding(node, id))
+                })
+                .collect();
+        }
         if has_video {
             // The player and its picture-in-picture controls have one repair.
             let controls = missing
@@ -167,6 +198,9 @@ pub(super) fn linux_findings(
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                if key == DROP_ACCEPT {
+                    return Some(linux::DROP_REPAIR.into());
                 }
                 binding_repair(key).is_none().then(remove)
             },
@@ -281,9 +315,9 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
         "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
-        "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
-        "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",
-        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Windows and Android do. Here use `press` for a tap or `longpress` for a hold.",
+        "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
+        "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
+        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "Only the web and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
         "resource.exactGeometry.visibleKeys" => "Only the web and Android report which rows of a list show. On iOS and macOS, put `intersect` on each row and keep the keys whose last entry had `isIntersecting`. On Linux, `scroll` on the list reports the first row as `firstVisibleKey`.",
@@ -297,6 +331,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
@@ -626,7 +661,10 @@ pub(super) fn push_admission_missing(
             };
             let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
-                true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
+                true => Some(match hint {
+                    Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
+                    None => omit_call(host),
+                }),
                 false => hint,
             };
             let what = match names.as_str() {

@@ -42,7 +42,7 @@ component Detail(visitId: string):
   inject:
     goBack: action()
   view:
-    column navigationKey=visitId navigationBar="none" position="absolute" inset=0 background-color="#ffffff":
-      row background-color="#808080":
+    column navigationKey=visitId navigationBar="none" position="absolute" inset=0 overflow-y="auto" background-color="#ffffff":
+      row background-color="#808080" transform="translateX(40px)":
         text "Grey"
       button "Back" id="back" press=goBack testId="back"

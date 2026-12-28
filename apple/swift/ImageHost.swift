@@ -235,6 +235,8 @@ extension SessionView {
     #if VECTORS
       view.templateCatalogue = vectorCatalogue
     #endif
+    let replace = imageReplacement(view, style, source)
+    defer { replace?() }
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,
@@ -330,6 +332,10 @@ extension SessionView {
 ) {}
 @MainActor private func refreshChromeImage(_: some UIView, _: UInt32, _: UInt32) {}
 @MainActor private func resetImageLoadHook(_: some UIView, _: UInt32) {}
+
+@MainActor @inline(__always) private func imageReplacement<T: UIView>(
+  _: T, _: ExactSceneImageStyle?, _: String
+) -> (() -> Void)? { nil }
 
 private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
   .SymbolConfiguration?

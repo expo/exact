@@ -24,6 +24,8 @@ fn panes_bar_and_margins_follow_the_fold() -> Result<()> {
     for name in [
         "testShortcuts",
         "testDialogShortcut",
+        "testFixedPad",
+        "testFoldedPad",
         "testPanes",
         "testLooks",
         "testStripOverPlayer",

@@ -18,7 +18,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-backdrop-blur", link::plan_uses_progressive_blur),
     ("--has-background-layers", link::plan_uses_background_layers),
     ("--has-border-patterns", link::plan_uses_border_patterns),
-    ("--has-box-shadows", link::plan_uses_box_shadow),
+    ("--has-box-shadows", link::plan_uses_canvas_shadow),
     (
         "--has-bundle-version",
         features::host_facts::reads_bundle_version,

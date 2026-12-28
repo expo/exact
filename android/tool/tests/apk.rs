@@ -981,3 +981,149 @@ fn viewport_scheme_selection_matches_the_plan_and_the_packaged_bridge() {
         assert!(plan::check_scene_wire(&plan, &stub, "").is_err());
     }
 }
+
+#[test]
+#[ignore = "requires the Android SDK, NDK, Kotlin and JDK"]
+fn hourly_hybrid_offline_permissions() {
+    let root = workspace().unwrap();
+    let sdk = sdk::Sdk::resolve(&root, false).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(root.join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    let apk = scratch.path().join("app.apk");
+    let build = |offline: bool| {
+        let mut cmd = std::process::Command::new(root.join("android/hybrid/build.sh"));
+        cmd.arg(&app)
+            .args(["--profile", "release", "--out"])
+            .arg(&apk);
+        if offline {
+            cmd.arg("--offline");
+        }
+        sdk::run(&mut cmd, "build hybrid APK")
+    };
+    let check = |network: bool| {
+        let permissions = sdk::run(
+            sdk.command(&sdk.aapt2)
+                .args(["dump", "permissions"])
+                .arg(&apk),
+            "read packaged permissions",
+        )
+        .unwrap();
+        for name in ["INTERNET", "ACCESS_NETWORK_STATE"] {
+            assert_eq!(
+                permissions.contains(&format!("android.permission.{name}")),
+                network,
+                "{permissions}"
+            );
+        }
+    };
+    let source = app.join("app.contract");
+    fs::copy(root.join("apps/hello/app.contract"), &source).unwrap();
+    build(true).unwrap();
+    check(false);
+    fs::write(source, "component App:\n  view:\n    image \"https://cdn.invalid/card.png\" width=96 height=48 alt=\"\"\n").unwrap();
+    let error = build(true).unwrap_err();
+    assert!(
+        error.contains("--offline") && error.contains("image"),
+        "{error}"
+    );
+    build(false).unwrap();
+    check(true);
+}
+
+#[test]
+fn offline_build_refuses_conflicting_inputs_before_compiling() {
+    let root = workspace().unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let check = |args: &[&str], reason: &str| {
+        let out = std::process::Command::new(root.join("android/hybrid/build.sh"))
+            .arg(app.path())
+            .arg("--offline")
+            .args(args)
+            .env("EXACT_ANDROID_TOOLS", "/usr/bin/false")
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{message}");
+        assert!(
+            message.contains("--offline") && message.contains(reason),
+            "{message}"
+        );
+    };
+    for flag in ["--allow-cleartext", "--all-features"] {
+        check(&[flag], flag);
+    }
+    check(&["--play-input", "play"], "--play-input");
+    fs::write(
+        app.path().join("delivery.json"),
+        r#"{"target":"android-arm64"}"#,
+    )
+    .unwrap();
+    check(&[], "delivery.json");
+}
+
+#[test]
+fn offline_build_checks_event_streams_and_signed_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = workspace().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let tool = dir.path().join("aapt2");
+    fs::write(
+        &tool,
+        r#"#!/bin/sh
+[ "$*" = "dump permissions ./signed.apk" ] || exit 3
+echo "uses-permission: name='$permission'"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let probe = |script: &str, permission: &str, reason: Option<&str>| {
+        let out = std::process::Command::new("sh")
+            .current_dir(dir.path())
+            .env("root", &root)
+            .env("permission", permission)
+            .args(["-ec", script])
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), reason.is_none(), "{message}");
+        if let Some(reason) = reason {
+            assert!(
+                message.contains(reason) && message.contains("--offline"),
+                "{message}"
+            );
+        }
+    };
+    let setup = r#"offline=1 stage=. app_dir=. build_tools=. allow_cleartext=0 all_features=0 play_input=
+. "$root/android/hybrid/offline.sh""#;
+    probe(
+        &format!("{setup}\nhost_tool() {{ echo stream; }}\nstage_event_streams"),
+        "",
+        Some("event_streams"),
+    );
+    // Run the verification step after signing, through the handoff to the host verifier.
+    let package = include_str!("../../hybrid/package-apk.sh");
+    let verify = package
+        .split_once("[6/6]")
+        .unwrap()
+        .1
+        .split_once('\n')
+        .unwrap()
+        .1
+        .split_once("host_tool exact-android-tool")
+        .unwrap()
+        .0;
+    let check = format!("{setup}\n{verify}");
+    for name in [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+    ] {
+        probe(&check, name, Some("signed APK"));
+    }
+    probe(
+        &check,
+        "com.example.android.permission.INTERNET_EXTRA",
+        None,
+    );
+}

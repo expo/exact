@@ -333,7 +333,11 @@ component App:
         text "New"
 ```
 
-The web and iOS draw both shadows. `exact check` refuses them on macOS, Android, Linux and Windows, and a terminal app cannot draw them. On macOS and Android, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
+The web and iOS draw both shadows. Android draws one `text-shadow` on a standalone `text` with visible overflow and no filter. The shadow follows the letters without changing line breaks or the size of the label. Android refuses `drop-shadow()`.
+
+If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
+
+On macOS, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -964,9 +968,9 @@ Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They chan
 - The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
 - On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
 
-## Pin a header or button on the web
+## Pin a header or button to the window
 
-Use `position="fixed"` to keep a box in view while the document scrolls. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
+Use `position="fixed"` to keep a box in view while the page, or a `scroll` around it, moves. It works on the web and in Linux windows. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
 
 ```contract
 component App:
@@ -981,9 +985,9 @@ component App:
 
 A fixed box creates a stacking context. Set `z-index` on the box to place it above other content. Use `inset=0` to fill the viewport or `inset-inline-end=16` to follow the reading direction.
 
-A transform, perspective, filter, backdrop filter or a transition of a transform or filter on an ancestor pins the box to that ancestor. A dialog, popover or sheet also pins its fixed descendants. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
+An ancestor with a transform (`translate`, `scale`, `rotate` or `transform`) or a transition of one contains its fixed descendants. So does a dialog, popover or sheet. The fixed boxes move with that ancestor when the page scrolls. On the web, perspective, filters, backdrop filters and transitions of filters also contain fixed boxes. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
 
-Native hosts refuse `position="fixed"`. Use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
+iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
 
 ## Safe areas and layout regions
 
@@ -1041,7 +1045,7 @@ These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 
 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 
-An iPhone or iPad app also continues the root's opaque, square-cornered background behind the status bar and the home indicator. Without one, those strips show the system's background, white or black.
+An iPhone or iPad app also continues the root's background behind the status bar and the home indicator. The background must be opaque with square corners, and the root must cover the screen. On the same conditions, a [`background-color` on a route's outer element](navigation.md#hide-the-bar-or-make-it-clear) takes the place of the root's, except on a `fullscreen` route. Without either, those strips show the system's background, white or black.
 
 ## Foldables
 
@@ -1068,7 +1072,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 ### Let iOS arrange two panes
 
-On iOS 27.1 and later, UIKit can arrange two panes and move them apart when the device folds. Inside a route, give a `column` the `arranged-panes` hatch and exactly two direct `scroll` children, and choose a layout with `data-pane-layout`:
+On iOS 27.1 and later, UIKit can arrange two panes and move them apart when the device folds. Inside a route, give a `column` the `arranged-panes` hatch and exactly two direct children. Use a `column`, `row` or `view` for a fixed pane and a `scroll` for a scrolling pane. For example, a drawing pad in a fixed pane receives drags without a parent scroller. Choose a layout with `data-pane-layout`:
 
 ```contract
 routes nav:
@@ -1099,16 +1103,30 @@ Declare the hatch and the data key in `app.json`:
 
 - `automatic` and `split` divide the box between the panes, and UIKit chooses the axis. Leaving out `data-pane-layout` does the same.
 - `horizontal` places the panes side by side, and `vertical` stacks them.
-- `split fit` and `vertical-fit` ask for the content height of the second pane where the panes are stacked. `split fit` lets UIKit choose the axis, and `vertical-fit` only stacks.
+- `split fit` and `vertical-fit` require a `scroll` as the second pane and ask for its content height where the panes are stacked. `split fit` lets UIKit choose the axis, and `vertical-fit` only stacks.
 - `overlay` places the first pane over the second, and separates them in a partial fold. `overlay horizontal` separates them only in a fold like a book, and `overlay vertical` only in a fold like a laptop. While the panes overlap, an opaque first pane hides the second.
 - `css` keeps the app's own layout.
 
 To adapt the transcript to its position, read `exactGeometry("transcript")`. When UIKit arranges the panes, `arrangement.inFront` tells you whether the transcript overlaps the player from above. In a split, `arrangement.axis` is `"horizontal"` or `"vertical"`. In an overlay the axis is `none`. Without a mounted arrangement, `arrangement` is `none`.
 
-To position a bar, read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` reports `"leading"`, `"trailing"` or `"unspecified"`. On iOS 27.2 and later, with the iOS 27.2 SDK or later, `observations.barGuide` gives the four insets from the page edges to the space UIKit reserves for the bar. The guide sits at the bottom when the side is unspecified. If the guide is absent, use the safe area.
+Read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` gives UIKit’s [preferred edge](https://developer.apple.com/documentation/uikit/uitraitcollection/verticalbaredge), even when the bar is hidden. Resolve it in the controller view’s effective layout direction.
 
-Build with Xcode 27.1 or later. The prebuilt iOS host cannot hold this hatch, so `exact build ios` stops with `build.stamp-refused`. Use `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or [build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app).
+| Preferred edge | Left to right | Right to left |
+| --- | --- | --- |
+| `"leading"` | Left | Right |
+| `"trailing"` | Right | Left |
+| `"unspecified"` | No preference | No preference |
+
+On [iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Vertical-controls), keep the same pose and switch from English to Arabic. A rail on the right stays there as the preferred edge changes from `"trailing"` to `"leading"`. Read `observations.bar.left` and `observations.bar.right` for the width in points of the tab rail or sidebar beside the page. Both are zero if there is none. An absent measurement means the width is unknown.
+
+Use the safe area to keep content clear. Unequal insets alone cannot tell you whether a bar is visible. Adding the bar width to the safe area can count the same space twice.
+
+To position your own bar on iOS 27.2 or later with the iOS 27.2 SDK or later, use `observations.barGuide`. Its four insets measure from the page edges to the space UIKit reserves for a bar, even when no bar is visible. The guide sits at the bottom when the side is unspecified. If the guide is absent, use the safe area.
+
+Build on a Mac with Xcode 27.1 or later and a CLI built from an Exact checkout. There, `exact build ios --sdk simulator` and `exact build ios --sdk device --unsigned` link the whole app with the hatch. The Simulator app is written to `.exact/build/ios/simulator/`.
+
+The prebuilt iOS hosts cannot hold this hatch. With an installed toolchain or `--host-pack`, both builds stop with `build.stamp-refused`. The hatch alone does not make `exact dev ios` [link the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout). It opens this app in its prebuilt development host, which lacks the hatch.
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. Earlier iOS versions and the other four hosts use the app's own layout. Windows refuses `hatch` and `data-pane-layout`. To support it too, put the panes in a component and [give Windows its own file](#give-a-platform-its-own-styles) without the two attributes.
 
-`exact check ios` warns (`analyze-arranged-panes`) about an unknown layout name written in the source, a direct child other than `scroll`, or a box that cannot have two panes. In those cases iOS uses the app's own layout. It does the same in an app without `routes`, without warning about the missing `routes`.
+`exact check ios` warns (`analyze-arranged-panes`) about an unknown layout name written in the source, an unsupported pane type, a fixed second pane in a fitted layout, or a box that cannot have two panes. In those cases iOS uses the app's own layout. It does the same in an app without `routes`, without warning about the missing `routes`.

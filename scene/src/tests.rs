@@ -660,6 +660,18 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     trailing.push(0);
     assert!(decode_wire(&trailing).is_err());
     assert!(timeline.is_none());
+    let mut turn = valid_enter[0].clone();
+    turn.easing = WireEasing::Steps { count: 9, position: 1 };
+    let mut stepped = encode_wire(&[turn.clone()], &[]).unwrap();
+    assert_eq!(decode_wire(&stepped).unwrap().enter, [turn.clone()]);
+    // The step position follows the easing tag and the two-byte count.
+    assert_eq!(&stepped[36..40], &[7, 9, 0, 1]);
+    stepped[39] = 4;
+    assert!(decode_wire(&stepped).is_err());
+    for (count, position) in [(0, 1), (1, 2), (9, 4), (crate::motion::MAX_STEPS + 1, 0)] {
+        turn.easing = WireEasing::Steps { count, position };
+        assert!(encode_wire(&[turn.clone()], &[]).is_err());
+    }
     let mut scroll = valid_enter[0].clone();
     scroll.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
     let entries = vec![scroll; crate::motion::MAX_ANIMS];

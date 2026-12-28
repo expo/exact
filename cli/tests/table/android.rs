@@ -620,26 +620,24 @@ export function save() { return fetch("https://api.example.test", "POST"); }"#,
 }
 
 #[test]
-fn check_accepts_initial_end_only_on_the_standalone_host() {
+fn check_accepts_a_list_that_opens_at_its_end_with_and_without_a_collection() {
     let source =
         include_bytes!("../../../android/hybrid/tests/fixtures/list-placement/app.contract");
     let (checked, _) = run("exact check android", &[("app.contract", source)]);
     assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("virtualized=true", "virtualized=true scroll-start=\"end\"");
-    let (refused, _) = run(
+    let (kept, _) = run(
         "exact check android",
-        &[("app.contract", origin.as_bytes())],
+        &[
+            ("app.contract", origin.as_bytes()),
+            (
+                "app.json",
+                br#"{"app":{"id":"com.example.notes","name":"Notes"}}"#,
+            ),
+        ],
     );
-    assert!(
-        refused.exit_code != 0
-            && refused
-                .findings
-                .iter()
-                .any(|d| d.message.contains("lower-collection-port")),
-        "{:?}",
-        refused.findings
-    );
+    assert_eq!(kept.exit_code, 0, "{:?}", kept.findings);
 }
 
 #[test]
@@ -689,7 +687,7 @@ fn inactive_dialog_cannot_mask_an_ordinary_popover() {
     main:
       button "Go" press=go
       if show:
-        dialog id="m":
+        dialog id="m" aria-label="Dialog":
           text "Dialog"
       else:
         column id="m" popover="auto":
@@ -911,8 +909,8 @@ fn mobile_paragraphs_admit_text_runs_and_locate_a_non_text_arm() {
 "#;
     let bad = format!(
         r#"{source}        else:
-          image "https://example.com/icon.png" width=16 height=16
-          image "https://example.com/flag.png" width=16 height=16
+          image "https://example.com/icon.png" alt="" width=16 height=16
+          image "https://example.com/flag.png" alt="" width=16 height=16
 "#
     );
     for command in ["exact check ios", "exact check android"] {
@@ -939,7 +937,7 @@ fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
     column:
       text:
         if on:
-          image "https://example.com/icon.png" width=16 height=16
+          image "https://example.com/icon.png" alt="" width=16 height=16
       if on:
         text "Lake" filter=(on ? "none" : "blur(65px)")
 "#;
@@ -952,6 +950,37 @@ fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
         finding(&out, "regions.style-binding.computed").is_some(),
         "{out:?}"
     );
+}
+
+#[test]
+fn android_text_shadow_needs_a_label_with_visible_overflow() {
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let check = |node: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    {node} text-shadow="0 1px 3px #000000CC"
+"##
+            );
+            run(command, &[("app.contract", source.as_bytes())]).0
+        };
+        let out = check(r#"text "78" font-size=26"#);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        for (node, key) in [
+            ("column", "value.style.text_shadow"),
+            (r#"text "78" overflow="hidden""#, "value.style.shadow_clip"),
+        ] {
+            let out = check(node);
+            assert_eq!(finding_sites(&out, key), [("app.contract", 3)], "{out:?}");
+            assert!(finding(&out, key)
+                .unwrap()
+                .message
+                .contains("visible overflow"));
+        }
+    }
 }
 
 #[test]

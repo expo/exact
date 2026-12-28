@@ -1,54 +1,10 @@
 //! The values that the app saves for its placed widgets (LLP 1126.000 D8).
-use crate::{CoreEngine, Session};
+use crate::Session;
 use exact_core_plan::host_facts::placed_widgets;
 use exact_plan::{Plan, TypesId, Value};
 use std::ffi::c_void;
-use std::fmt::Write as _;
 
-const ENTRIES: usize = 100;
 const BYTES: usize = 256 * 1024;
-
-/// The type and the value of a `derive`, `state` or `resource` of the root component.
-fn named<'a>(engine: &'a CoreEngine, name: &str) -> Option<(TypesId, &'a Value)> {
-    let plan = engine.plan();
-    let derive = plan.derives.iter().filter(|row| row.owner.is_none());
-    let slot = plan.slots.iter().filter(|row| row.owner.is_none());
-    let types = derive.map(|row| (row.name, row.ty));
-    let types = types.chain(slot.map(|row| (row.name, row.ty)));
-    let mut types = types.chain(plan.resources.iter().map(|row| (row.name, row.ty)));
-    let (_, ty) = types.find(|(row, _)| plan.str(*row) == name)?;
-    let value = engine.derive_by_name(name);
-    let value = value.or_else(|| engine.slot_by_name(name));
-    Some((ty, value.or_else(|| engine.resource_by_name(name))?))
-}
-
-/// A line for each entry, in the order of their dates: the date and the props as saved text.
-fn lines(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
-    let entry = plan.type_(plan.type_(ty).elem?);
-    let mut fields = entry.fields.iter().map(|id| plan.field(id));
-    let props = fields.position(|field| plan.str(field.name) == "props")?;
-    let ty = plan.field(entry.fields.iter().nth(props)?).ty;
-    let Value::List(rows) = value else {
-        return None;
-    };
-    let mut entries = Vec::new();
-    for row in rows.iter() {
-        let Value::Record(values) = row else {
-            return None;
-        };
-        let (Value::Number(date), props) = (&values[1 - props], &values[props]) else {
-            return None;
-        };
-        let line = exact_plan_observe::save(plan, ty, props)?;
-        entries.push((*date, line));
-    }
-    entries.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut text = String::new();
-    for (date, line) in &entries {
-        let _ = writeln!(text, "{date} {line}");
-    }
-    (entries.len() <= ENTRIES && text.len() <= BYTES).then_some(text)
-}
 
 /// The rows of the Edit Widget sheet as JSON. A row without an `id` or with that of an earlier
 /// one cannot be chosen.
@@ -102,18 +58,19 @@ pub unsafe extern "C" fn exact_session_widget_values(
     let (Ok(names), Ok(loaded)) = (crate::read(names, len), session.engine()) else {
         return 0;
     };
-    let mut names = names.split('\0');
-    let name = names.next().unwrap_or_default();
     let engine = &loaded.engine;
-    let answered = names.all(|name| engine.resource_is_current(name));
-    let Some((ty, value)) = answered.then(|| named(engine, name)).flatten() else {
+    let Some((ty, value)) = engine.answered_value(names) else {
         return 0;
     };
     let plan = engine.plan();
     let entry = plan.type_(ty).elem.map(|elem| plan.type_(elem));
     let mut fields = entry.into_iter().flat_map(|entry| entry.fields.iter());
     let dated = fields.any(|id| plan.str(plan.field(id).name) == "props");
-    let save = if dated { lines } else { rows };
+    let save = if dated {
+        exact_plan_observe::save_entries
+    } else {
+        rows
+    };
     let Some(saved) = save(plan, ty, value) else {
         return -1;
     };
