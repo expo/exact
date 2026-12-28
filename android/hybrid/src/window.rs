@@ -309,9 +309,6 @@ impl Session {
         Self::open_window(engine, viewport, insets, inputs, url, saved_nav)
     }
 
-    /// Run the tasks that the change makes due, drain the owner for changed subscriptions and
-    /// report any refusal. The host's timer stops before the page is hidden and starts after it
-    /// is shown, so a task left to that timer would miss a change or see two as none.
     #[cfg(any(exact_page, not(exact_core_product)))]
     pub fn set_window_visibility(
         &mut self,
@@ -319,14 +316,41 @@ impl Session {
         hidden: bool,
         loader_now_ms: u64,
     ) -> bool {
-        match self.engine.set_window_visibility(focused, hidden) {
+        let changed = self.engine.set_window_visibility(focused, hidden);
+        self.settle_window(changed, "window visibility", loader_now_ms)
+    }
+
+    /// The counter of this window, when the app reads `exactFrames()`.
+    #[cfg(any(exact_frame_counts, not(exact_core_product)))]
+    pub fn frame_counts(&mut self) -> Option<exact_core_plan::host_facts::FrameCounts> {
+        self.engine.frame_counts()
+    }
+
+    /// Give `exactFrames()` its current counts as the window leaves the screen or returns.
+    #[cfg(any(exact_frame_counts, not(exact_core_product)))]
+    pub fn refresh_frame_counts(&mut self, loader_now_ms: u64) -> bool {
+        let changed = self.engine.refresh_frame_counts();
+        self.settle_window(changed, "frame counts", loader_now_ms)
+    }
+
+    /// Run the tasks that the change makes due, drain the owner for changed subscriptions and
+    /// report any refusal. The host's timer stops before the page is hidden and starts after it
+    /// is shown, so a task left to that timer would miss a change or see two as none.
+    #[cfg(any(exact_page, exact_frame_counts, not(exact_core_product)))]
+    fn settle_window(
+        &mut self,
+        changed: Result<bool, exact_core_plan::ActionError>,
+        what: &str,
+        loader_now_ms: u64,
+    ) -> bool {
+        match changed {
             Ok(true) => {
                 self.pump_loader(loader_now_ms);
                 #[cfg(any(exact_clock, not(exact_core_product)))]
                 self.run_due(loader_now_ms);
             }
             Ok(false) => return false,
-            Err(error) => self.error = format!("window visibility refused: {error:?}"),
+            Err(error) => self.error = format!("{what} refused: {error:?}"),
         }
         true
     }

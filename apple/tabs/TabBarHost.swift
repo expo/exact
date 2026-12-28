@@ -94,7 +94,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   private(set) var tabController: PageTabController?
   private var appliedMinimize: UInt32 = 0
   private weak var mountParent: UIView?
-  private var underKeyboard: CGFloat = 0
+  private(set) var underKeyboard: CGFloat = 0
   private(set) var barNode: UInt32 = 0
   private var outletNode: UInt32 = 0
   var currentItems: [ItemSpec] = []
@@ -364,12 +364,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       if session.viewportCover || usesOwnerViewport(session) { area = root.bounds }
     #endif
     return max(0, area.maxY - top)
-  }
-
-  private func fitPage(_ page: UIView, in container: UIView) {
-    var frame = container.bounds
-    frame.size.height = max(0, frame.height - underKeyboard)
-    if page.frame != frame { page.frame = frame }
   }
 
   func layout(on session: SessionView) {

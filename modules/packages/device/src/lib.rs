@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub use exact_module_schema::local::device::*;
-/// The Android provider's sources, by staged file name.
+/// The Android sources of `core`, by staged file name.
 pub const ANDROID_SOURCES: [(&str, &str); 2] = [
     ("ExactDevice.kt", include_str!("../android/ExactDevice.kt")),
     (
@@ -25,6 +25,7 @@ pub const ANDROID_SOURCES: [(&str, &str); 2] = [
         include_str!("../android/DeviceProvider.kt"),
     ),
 ];
+pub const ANDROID_EXIT_SOURCE: &str = include_str!("../android/ExitReasons.kt");
 /// Longest a network read waits for the monitor's first callback (fixes the Apple hang).
 pub const NETWORK_SETTLE_BOUND_MS: u64 = 500;
 
@@ -174,6 +175,71 @@ impl DeviceMonitorSession {
     }
 }
 
+/// Why a target serves only `core`, or nothing.
+fn refusal(target: Target) -> Option<&'static str> {
+    match target {
+        Target::Android => None,
+        Target::Ios | Target::Macos => Some(
+            "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
+        ),
+        Target::Web => {
+            Some("exitReasons works on Android. A browser keeps no such record for an app.")
+        }
+        Target::Linux | Target::Windows | Target::Tvos => {
+            Some("Read the device and its network on iOS, Android, macOS or the web.")
+        }
+    }
+}
+
+/// How one earlier process ended, as the system recorded it.
+fn exit_reason() -> ShapeDecl {
+    let text = |name: &str, max_bytes, doc: &str| FieldDecl {
+        name: name.into(),
+        ty: TypeRef::String { max_bytes },
+        optional: false,
+        doc: doc.into(),
+    };
+    ShapeDecl {
+        name: "ExitReason".into(),
+        fields: vec![
+            FieldDecl {
+                name: "at".into(),
+                ty: TypeRef::Int {
+                    min: Some(0),
+                    max: None,
+                },
+                optional: false,
+                doc: "When it ended, in milliseconds since 1970.".into(),
+            },
+            text(
+                "reason",
+                Some(32),
+                "crash, native-crash, not-responding, memory, system, user or other.",
+            ),
+            FieldDecl {
+                name: "foreground".into(),
+                ty: TypeRef::Option {
+                    inner: Box::new(TypeRef::Bool),
+                },
+                optional: true,
+                doc: "Whether the app was in the foreground, or none if the system does not say."
+                    .into(),
+            },
+            text(
+                "version",
+                None,
+                "The version of the app that ended, or empty if it is not known.",
+            ),
+            text(
+                "detail",
+                Some(64),
+                "The platform's own code, such as SIGABRT or REASON_ANR.",
+            ),
+        ],
+        doc: "How an earlier process of the app ended.".into(),
+    }
+}
+
 pub fn schema() -> ModuleSchema {
     let mut supported = Vec::new();
     // `ConnectivityManager` network callbacks need it on Android.
@@ -203,11 +269,15 @@ pub fn schema() -> ModuleSchema {
                 target,
                 supported: served,
                 min_os: None,
-                refusal_reason: (!served).then(|| {
-                    "Read the device and its network on iOS, Android, macOS or the web.".into()
-                }),
+                refusal_reason: refusal(target).map(String::from),
                 binding: served.then(|| format!("device_{}", target.as_str())),
-                predicates: vec![],
+                predicates: match target {
+                    Target::Ios | Target::Macos | Target::Web => vec![SupportPredicate {
+                        field: SLICE_PREDICATE.into(),
+                        allowed_values: vec![CORE.into()],
+                    }],
+                    _ => vec![],
+                },
                 receipt_class: ReceiptClass::Unattended,
             }
         })
@@ -289,6 +359,7 @@ pub fn schema() -> ModuleSchema {
                 ],
                 doc: "Current network state.".into(),
             },
+            exit_reason(),
         ],
         enums: vec![EnumDecl {
             name: "ConnectionKind".into(),
@@ -301,16 +372,31 @@ pub fn schema() -> ModuleSchema {
             ],
             doc: "Network transport category.".into(),
         }],
-        slices: vec![SliceDecl {
-            name: CORE.into(),
-            link_unit: "exact_device_core".into(),
-            shared_rust_core: Some("exact_pkg_device".into()),
-            host_services: vec![],
-            grants: vec![],
-            contributions,
-            required_config_keys: vec![],
-            doc: "Device info, battery, and network monitor.".into(),
-        }],
+        slices: vec![
+            SliceDecl {
+                name: CORE.into(),
+                link_unit: "exact_device_core".into(),
+                shared_rust_core: Some("exact_pkg_device".into()),
+                host_services: vec![],
+                grants: vec![],
+                contributions,
+                required_config_keys: vec![],
+                doc: "Device info, battery, and network monitor.".into(),
+            },
+            SliceDecl {
+                name: EXITS.into(),
+                link_unit: "exact_device_exits".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![],
+                contributions: vec![BundleContribution::AdapterSources {
+                    target: Target::Android,
+                    paths: vec!["android/ExitReasons.kt".into()],
+                }],
+                required_config_keys: vec![],
+                doc: "How earlier processes of the app ended.".into(),
+            },
+        ],
         providers: vec![ProviderDecl {
             name: "default".into(),
             default_for_targets: supported,
@@ -362,6 +448,20 @@ pub fn schema() -> ModuleSchema {
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Read settled network state.".into(),
+            },
+            OperationDecl {
+                doc: "Read how earlier processes ended, newest first.".into(),
+                ..OperationDecl::reading(
+                    EXIT_REASONS,
+                    EXITS,
+                    vec![],
+                    TypeRef::List {
+                        item: Box::new(TypeRef::Named {
+                            name: "ExitReason".into(),
+                        }),
+                        max_len: Some(16),
+                    },
+                )
             },
         ],
         published_values: vec![],
@@ -428,6 +528,16 @@ impl L1Reducer for DeviceReducer {
                 effects.push(ReducerEffect::Reply {
                     request_id: *request_id,
                     result: Ok(next.session.clone()),
+                });
+            }
+            ReducerInput::Call {
+                request_id,
+                operation,
+                ..
+            } if operation == EXIT_REASONS => {
+                effects.push(ReducerEffect::Reply {
+                    request_id: *request_id,
+                    result: Ok(json!([])),
                 });
             }
             ReducerInput::Stimulus { kind, payload } if kind == "network-change" => {
