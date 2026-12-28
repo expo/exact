@@ -83,6 +83,20 @@ pub(crate) fn control_args(
             let files = picked_files(value, true).ok_or(Verdict::CommitRefused)?;
             (files, control_event(&Value::str(""), false))
         }
+        #[cfg(any(not(exact_core_product), exact_multiple_dates))]
+        Some(Kind::Date) => {
+            let props = properties();
+            let days = props.as_ref().is_some_and(multiple_dates);
+            let payload = if days {
+                if !valid_settled_text(Kind::Date, value, props.as_ref()) {
+                    return Err(Verdict::Dropped);
+                }
+                day_list(value)
+            } else {
+                Value::str(value)
+            };
+            (payload, control_event(&Value::str(value), false))
+        }
         Some(Kind::Range | Kind::Stepper) => {
             let parsed = value
                 .trim()
@@ -226,6 +240,16 @@ pub(crate) fn simple_color(text: &str) -> bool {
     })
 }
 
+#[cfg(any(not(exact_core_product), exact_multiple_dates))]
+fn multiple_dates(props: &Properties) -> bool {
+    props.flag(PropId::Multiple as u16) == Some(true)
+}
+
+#[cfg(any(not(exact_core_product), exact_multiple_dates))]
+fn day_list(text: &str) -> Value {
+    Value::list(text.split_terminator(',').map(Value::str).collect())
+}
+
 #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
 fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
     if exact_core_plan::COLOR_WELLS && kind == Kind::Color {
@@ -234,7 +258,18 @@ fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -
     #[cfg(any(not(exact_core_product), exact_date_input))]
     return {
         let carried = properties.and_then(|p| p.carried());
-        accepts_time(kind, text, |id| limit(kind, carried.as_deref()?, id))
+        let accepts =
+            |day: &str| accepts_time(kind, day, |id| limit(kind, carried.as_deref()?, id));
+        #[cfg(any(not(exact_core_product), exact_multiple_dates))]
+        if kind == Kind::Date && properties.is_some_and(multiple_dates) && !text.is_empty() {
+            let mut previous = "";
+            return text.split(',').all(|day| {
+                let valid = day > previous && accepts(day);
+                previous = day;
+                valid
+            });
+        }
+        accepts(text)
     };
     #[cfg(not(any(not(exact_core_product), exact_date_input)))]
     {
@@ -825,7 +860,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_core_product))]
         if self.hostless_input()
             && events != (false, false)
-            && props.is_some_and(|p| shows(kind, &p, &value))
+            && props.as_ref().is_some_and(|p| shows(kind, p, &value))
         {
             #[cfg(exact_engine_development)]
             if let Some(detail) = detail {
@@ -834,6 +869,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Accepted;
         }
         let record = control_event(&value, false);
+        #[cfg(any(not(exact_core_product), exact_multiple_dates))]
+        let value = if kind == Kind::Date && props.as_ref().is_some_and(multiple_dates) {
+            day_list(text)
+        } else {
+            value
+        };
         self.deliver_input_then_change(
             id,
             events,

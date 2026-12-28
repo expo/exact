@@ -1033,7 +1033,7 @@ object PlainStubParityTest {
     image_kt.push(java.join("images/AppFiles.kt"));
     image_kt.push(java.join("images/AppImages.kt"));
     image_kt.retain(|p| !p.ends_with("ImageSizesStub.kt"));
-    // This app reads the clock but no UTC offset.
+    // This app reads the clock but no UTC offset or format locale.
     image_kt.retain(|p| !p.ends_with("ExactWallClockStub.kt"));
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
@@ -1058,10 +1058,18 @@ object PlainStubParityTest {
     let clock = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
-            .arg(image_classes.join("exact/android/ExactWallClock.class")),
+            .arg(image_classes.join("exact/android/ExactWallClock.class"))
+            .arg(image_classes.join("exact/android/ExactWallClock$Companion.class")),
         "javap ExactWallClock",
     );
-    for absent in ["OffsetWake", "Offset(", "WallClockSnapshot.copy"] {
+    for absent in [
+        "OffsetWake",
+        "Offset(",
+        "WallClockSnapshot.copy",
+        "ChosenHours",
+        "Settings",
+        "DateFormat",
+    ] {
         assert!(!clock.contains(absent), "{absent} in {clock}");
     }
     let image_cp =
@@ -1479,46 +1487,20 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
     provider::check("WidgetsTest", "exact.android", &sources);
 }
 
-/// The writer's JNI object is in its file. The test has its own, so that no library is needed.
 #[test]
 #[ignore = "compiles the writer of `copyText` against a stand-in activity, clipboard and session"]
 fn a_copy_that_is_too_large_is_refused_once_and_keeps_the_clipboard() {
-    let root = repo_root();
-    let hybrid = root.join("android/hybrid");
-    let writer = hybrid.join("app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt");
-    let source = fs::read_to_string(writer).unwrap();
-    let class = source.find("internal class ExactClipboardWriter").unwrap();
-    let object = source.find("internal object ClipboardNative").unwrap();
-    let stage = TempDir(
-        std::env::temp_dir().join(format!("exact-clipboard-writer-{}", std::process::id())),
-    );
-    fs::create_dir(&stage.0).unwrap();
-    let staged = stage.0.join("ExactClipboardWriter.kt");
-    fs::write(&staged, [&source[..object], &source[class..]].concat()).unwrap();
-    let doubles = root.join("modules/packages/clipboard/tests/android-write");
-    let sources = [
-        staged,
-        root.join("modules/packages/clipboard/android/ClipboardText.kt"),
-        doubles.join("Content.kt"),
-        doubles.join("Framework.kt"),
-        hybrid.join("tests/jvm/url/Log.kt"),
-        hybrid.join("tests/jvm/clipboard/ClipboardWriterTest.kt"),
-    ];
-    provider::check("ClipboardWriterTest", "exact.android", &sources);
+    provider::clipboard_writer();
 }
 
 #[test]
 #[ignore = "compiles the installed camera with a stand-in lens"]
 fn camera_waits_for_close_and_keeps_review_until_retake() {
-    let root = repo_root();
-    let mut sources =
-        vec![root
-            .join("android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt")];
-    for path in [
-        "modules/schema/src/local/install/camera",
-        "android/hybrid/tests/jvm/camera",
-    ] {
-        collect_files(&root.join(path), "kt", None, &mut sources);
-    }
-    provider::check("CameraTest", "exact.local.camera", &sources);
+    provider::camera();
+}
+
+#[test]
+#[ignore = "compiles the installed gallery provider against a controllable MediaStore"]
+fn gallery_publishes_only_complete_images() {
+    provider::run("gallery", "Gallery");
 }

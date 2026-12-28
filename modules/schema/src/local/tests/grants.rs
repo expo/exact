@@ -739,3 +739,38 @@ fn seeded_a_grant_writes_an_optional_text_only_if_the_app_gives_one() {
         assert_eq!(record(&with), record(&without));
     }
 }
+
+#[test]
+fn gallery_requires_a_press_and_only_add_access() {
+    let app = App::new();
+    for (path, source) in install::files("gallery").unwrap() {
+        app.file(&format!("modules/gallery/{path}"), &source);
+    }
+    let mut doc = serde_json::json!({
+        "packages":["local/gallery"], "grants":["device.photos-add"],
+        "apple":{"permissions":{"NSPhotoLibraryAddUsageDescription":"Save an edited copy."}}
+    });
+    app.file("app.json", &doc.to_string());
+    for target in [Target::Ios, Target::Android] {
+        let schema = load(&app.0, "local/gallery", target).unwrap();
+        let [save] = schema.operations.as_slice() else {
+            panic!("expected only saveImage")
+        };
+        assert_eq!(save.name, "saveImage");
+        // A press runs in Contract, where the app can pass a path but not raw bytes.
+        assert_eq!(save.args.len(), 1);
+        assert_eq!(save.args[0].name, "path");
+        assert!(matches!(save.args[0].ty, TypeRef::String { .. }));
+        assert!(matches!(save.result, TypeRef::String { .. }));
+        assert!(save.requires_user_activation && save.requires_foreground);
+        release_for(&app.0, target, "camera", &["local/gallery"]).unwrap();
+    }
+    assert!(load(&app.0, "local/gallery", Target::Web).is_err());
+    doc["apple"]["permissions"] = serde_json::json!({});
+    app.file("app.json", &doc.to_string());
+    let error = release_for(&app.0, Target::Ios, "camera", &["local/gallery"]).unwrap_err();
+    assert!(
+        error.contains("NSPhotoLibraryAddUsageDescription"),
+        "{error}"
+    );
+}
