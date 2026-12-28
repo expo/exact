@@ -655,6 +655,65 @@ fn a_press_or_key_opens_one_picker_and_only_its_mount_gets_the_result() {
     }
 }
 
+#[cfg(any(exact_show_picker, not(exact_core_product)))]
+#[test]
+fn one_press_opens_one_picker_when_its_action_also_mounts_an_input() {
+    use exact_core_engine::HostCommand::ShowPicker;
+    for (commands, before, after) in [
+        (["late", "gone"], None, Some("late")),
+        (["late", "file"], Some("file"), None),
+    ] {
+        let [first, second] = commands;
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state shown = false
+  action choose(prefix: string):
+    shown = true
+    showPicker(prefix + "{first}")
+    showPicker(prefix + "{second}")
+  view:
+    column:
+      button "Choose" press=choose("") testId="choose"
+      input type="file" id="file" display="none" aria-label="File" testId="file"
+      if shown:
+        input type="file" id="late" display="none" aria-label="Late" testId="late"
+"#
+        ))
+        .unwrap();
+        let (mut engine, mut scene, nodes) = mount(plan, &["choose"]);
+        assert_eq!(
+            engine.post(Event::Press { node: nodes[0] }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let opened = |commands: Vec<_>| match commands[..] {
+            [] => None,
+            [ShowPicker { id, .. }] => Some(id),
+            _ => panic!("{commands:?}"),
+        };
+        let find = |engine: &mut CoreEngine, name: &str| {
+            let test_id = name.into();
+            match engine.sync(Question::Find { test_id }).unwrap() {
+                Answered::Node(Some(id)) => id,
+                _ => panic!("missing {name}"),
+            }
+        };
+        let before = before.map(|name| find(&mut engine, name));
+        assert_eq!(opened(engine.take_host_commands()), before, "{commands:?}");
+        let revision = engine.take_revision().unwrap().unwrap();
+        scene.apply(&revision).unwrap();
+        let shown = Acknowledgement {
+            session: revision.header.session,
+            generation: revision.header.generation,
+            revision: revision.header.revision,
+        };
+        assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        let after = after.map(|name| find(&mut engine, name));
+        let commands_after = engine.take_acknowledged_host_commands(shown);
+        assert_eq!(opened(commands_after), after, "{commands:?}");
+    }
+}
+
 #[test]
 fn multiple_dates_round_trip_local_days_in_range() {
     let plan = contract::compile(r#"component App:

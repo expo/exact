@@ -33,6 +33,8 @@ pub(in crate::desktop) enum Request {
     Scroll(Widget, bool),
     ScrollBy(ScrolledWindow, [f32; 2]),
     #[cfg(feature = "commands")]
+    Open(Widget, Option<forms::picker::Field>),
+    #[cfg(feature = "commands")]
     Edit(Box<Write>),
 }
 
@@ -64,6 +66,8 @@ pub(in crate::desktop) fn mount(
                 Aimed::Focus | Aimed::Reveal => {
                     Request::Scroll(native.widget.clone(), matches!(action, Aimed::Focus))
                 }
+                #[cfg(feature = "commands")]
+                Aimed::Picker => Request::Open(native.widget.clone(), native.picker.clone()),
                 #[cfg(feature = "commands")]
                 Aimed::Edit(command) => Request::Edit(Box::new(Write {
                     command,
@@ -100,6 +104,13 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
         match request {
             Request::Scroll(widget, focus) => scroll::reveal(&widget, focus),
             Request::ScrollBy(port, delta) => scroll::scroll_by(&port, delta),
+            #[cfg(feature = "commands")]
+            Request::Open(_, Some(field)) => field.open(),
+            // A `GtkDropDown` opens its list.
+            #[cfg(feature = "commands")]
+            Request::Open(select, None) => {
+                select.activate();
+            }
             #[cfg(feature = "commands")]
             Request::Edit(mut write) => {
                 if let Some(edit) = write.waits() {

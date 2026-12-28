@@ -633,11 +633,15 @@ impl Display {
         self.presented = Some(painted);
         self.held = false;
         if let Some(revision) = self.revision.take() {
-            engine.acknowledge(Acknowledgement {
+            let shown = Acknowledgement {
                 session: self.scene.header.session,
                 generation: self.scene.header.generation,
                 revision,
-            });
+            };
+            engine.acknowledge(shown);
+            // A command on something that this scene was the first to show.
+            let commands = engine.take_host_commands(Some(shown));
+            self.obey(commands);
         }
     }
     /// Read the status items of the applied revision.
@@ -663,8 +667,8 @@ impl Display {
         self.placed = Some(placed);
     }
 
-    pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
-        for command in engine.take_host_commands(None) {
+    fn obey(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
+        for command in commands {
             use exact_core_engine::HostCommand::*;
             match command {
                 #[cfg(feature = "tray")]
@@ -672,9 +676,19 @@ impl Display {
                 #[cfg(feature = "tray")]
                 HideWindow => self.asks.push_back(tray::Ask::Hide),
                 Fullscreen(full) => self.fill = Some(full),
+                #[cfg(feature = "commands")]
+                ShowPicker { id, .. } => {
+                    self.aim.push((id, crate::host::Aimed::Picker));
+                    self.dirty = true;
+                }
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        let commands = engine.take_host_commands(None);
+        self.obey(commands);
         self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]

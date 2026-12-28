@@ -355,7 +355,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+                    // It resolves against the next scene, for `take_host_commands`.
+                    #[cfg(exact_show_picker)]
+                    ShowPicker { .. } => {
+                        self.window.pending_host_commands.push(cmd);
+                        continue;
+                    }
+                    #[cfg(not(any(exact_show_picker, exact_core_product)))]
                     ShowPicker { .. } => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,

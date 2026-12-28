@@ -513,8 +513,11 @@ enum Phase {
     Stopping,
 }
 
+/// The dialog of one file input. An input that the page does not show has no button.
+#[derive(Default)]
 pub(super) struct Chooser {
     button: glib::WeakRef<Button>,
+    parent: glib::WeakRef<Window>,
     name: RefCell<String>,
     options: RefCell<Option<FileInput>>,
     selected: RefCell<String>,
@@ -526,12 +529,13 @@ impl Chooser {
     pub(super) fn new(button: &Button) -> Self {
         Self {
             button: button.downgrade(),
-            name: Default::default(),
-            options: Default::default(),
-            selected: Default::default(),
-            active: Default::default(),
-            phase: Default::default(),
+            ..Default::default()
         }
+    }
+
+    /// Whether its dialog is open or its import runs.
+    pub(super) fn busy(&self) -> bool {
+        self.active.borrow().is_some()
     }
 
     /// `options` count for the next dialog. An open one keeps its own.
@@ -551,7 +555,7 @@ impl Chooser {
         };
         let name = self.name.borrow();
         let selected = self.selected.borrow();
-        let busy = self.active.borrow().is_some();
+        let busy = self.busy();
         let caption = if busy {
             "Cancel selection"
         } else if selected.is_empty() {
@@ -593,12 +597,7 @@ impl Chooser {
         }
         self.caption();
         if let Err(message) = result {
-            if let Some(window) = self
-                .button
-                .upgrade()
-                .and_then(|b| b.root())
-                .and_downcast::<Window>()
-            {
+            if let Some(window) = self.parent.upgrade() {
                 gtk4::AlertDialog::builder()
                     .message(message)
                     .build()
@@ -665,6 +664,7 @@ impl Chooser {
         let Some(options) = self.options.borrow().clone() else {
             return;
         };
+        self.parent.set(Some(parent));
         // GTK shows a folder's files whole, so the walk filters them.
         let accept = if options.folder { "" } else { &options.accept };
         let dialog = dialog(accept, &self.name.borrow());
@@ -733,6 +733,55 @@ impl Chooser {
             cancel.connect_cancelled(move |_| stop.cancel());
             glib::ControlFlow::Break
         });
+    }
+}
+
+/// A file input that the page does not show, once a `showPicker` has named it.
+pub(in crate::desktop) struct Unshown {
+    pub target: Target,
+    pub field: Arc<Picker>,
+    pub options: FileInput,
+    pub name: String,
+    /// An action asks for its dialog now.
+    pub opens: bool,
+}
+
+/// The one dialog that a window opens for its unshown inputs.
+#[derive(Default)]
+pub(in crate::desktop) struct UnshownDialog(Option<Box<(Rc<Chooser>, Target)>>);
+
+impl UnshownDialog {
+    /// `inputs` are those that can still take files. The dialog of another one closes.
+    pub(in crate::desktop) fn follow(
+        &mut self,
+        parent: &Window,
+        inputs: Vec<Unshown>,
+        tx: &Sender<Action>,
+    ) {
+        if let Some((chooser, target)) = self.0.as_deref() {
+            if !inputs.iter().any(|input| input.target == *target) {
+                chooser.cancel();
+            }
+        }
+        let Some(input) = inputs.into_iter().find(|input| input.opens) else {
+            return;
+        };
+        let (chooser, target) = &mut **self.0.get_or_insert_with(|| {
+            let chooser = Rc::<Chooser>::default();
+            let owner = Rc::downgrade(&chooser);
+            parent.connect_unmap(move |_| {
+                if let Some(chooser) = owner.upgrade() {
+                    chooser.cancel();
+                }
+            });
+            Box::new((chooser, input.target))
+        });
+        if chooser.busy() || !parent.is_mapped() {
+            return;
+        }
+        *target = input.target;
+        chooser.update(&input.name, &input.options);
+        chooser.open(parent, input.field, input.target, tx.clone());
     }
 }
 

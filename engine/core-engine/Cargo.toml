@@ -66,6 +66,8 @@ socket-streams = ["event-streams"]
 typed-drag = []
 form-controls = []
 painted-range = ["form-controls"]
+# `showPicker` for a host in the engine's process that takes the resolved host commands.
+show-picker = []
 color-wells = ["form-controls", "exact-core-plan/color-wells"]
 # The pointer events, for a host that takes them from its native widgets.
 contact-input = ["form-controls", "pointer-events", "exact-engine-api/contact-input"]
