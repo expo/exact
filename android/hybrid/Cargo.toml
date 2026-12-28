@@ -63,7 +63,7 @@ exact-schema = { path = "../../kernel/schema" }
 [target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
 exact-stdlib = { path = "../../engine/stdlib" }
 
-[target.'cfg(exact_inline_atoms)'.dependencies]
+[target.'cfg(any(exact_inline_atoms, exact_markdown_field))'.dependencies]
 exact-markdown = { path = "../../markdown" }
 
 [target.'cfg(exact_canvas_images)'.dependencies]
@@ -200,6 +200,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_pointer_events)',
   'cfg(exact_pull_refresh)',
   'cfg(exact_scroll_zoom)',
+  'cfg(exact_image_fade)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
   'cfg(exact_selection_events)',
@@ -253,6 +254,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_rust_sources)',
   'cfg(exact_field_length)',
   'cfg(exact_field_decorations)',
+  'cfg(exact_markdown_field)',
   'cfg(exact_field_sizing)',
   'cfg(exact_vertical_input)',
   'cfg(exact_composition)',

@@ -146,6 +146,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    clearMacCollection()
     applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.
     autoresizingMask = []
@@ -413,7 +414,8 @@ class SceneBoxView: SceneLayerNode {
 
   override func isAccessibilityElement() -> Bool {
     guard !axHidden else { return false }
-    return isPressable || axRole == .list || axRole == .button || axRole == .checkBox
+    return isPressable || macCollectionElement(axRole) || axRole == .list || axRole == .button
+      || axRole == .checkBox
       || axRole == .radioButton || isMacHeading(axRole)
       || !axLabel.isEmpty
   }
@@ -950,3 +952,5 @@ final class SceneProgressView: SceneBoxView {
 
 // An app with a heading links the concrete overload.
 @inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }
+
+@inline(__always) private func macCollectionElement<T>(_: T) -> Bool { false }

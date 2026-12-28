@@ -27,6 +27,7 @@ for f in "$host_dir"/*.kt; do
         ScreenTurnStub.kt) [ "$has_screen_turn" = 0 ] || f="$host_dir/window/ScreenTurn.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
+        ImageFadeStub.kt) [ "$has_image_fade" = 0 ] || f="$host_dir/paint/ImageFade.kt" ;;
         ImageBlurStub.kt) [ "$has_image_blur" = 0 ] || f="$host_dir/paint/ImageBlur.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         ContextPressStub.kt) [ "$has_context" = 0 ] || f="$host_dir/press/ContextPress.kt" ;;
@@ -207,6 +208,7 @@ for f in "$host_dir"/*.kt; do
         "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
         "$has_field_decorations:fields/FieldDecorations.kt" \
+        "$has_markdown_field:fields/MarkdownField.kt" \
         "$has_vertical_input:fields/VerticalInput.kt" \
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \

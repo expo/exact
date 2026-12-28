@@ -337,7 +337,7 @@ fn android_open_url_and_share_need_the_command_drain() {
 fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
+            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"\n"
         ))
         .unwrap();
         let mut links = DYNAMIC;
@@ -358,11 +358,16 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             ("command.scrollBy.page", "scrollBy(0, 200)"),
             ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
             ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
+            ("command.showPicker", "showPicker(\"docs\")"),
         ] {
             let missing = missing(host, call);
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
                 "command.scrollBy.page" => page,
+                "command.showPicker" => {
+                    matches!(host, AdmissionHost::UIKit | AdmissionHost::Gtk)
+                        || (host == AdmissionHost::AndroidCanvas && support::PICKER_ROWS)
+                }
                 _ => apple || page,
             };
             assert_eq!(missing.contains_key(key), !reads, "{missing:?}");

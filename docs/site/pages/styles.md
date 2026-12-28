@@ -369,6 +369,37 @@ component App:
 - To blur a background on iOS or Android, blur an `image` behind the content.
 - `exact check` refuses `filter` on macOS, Linux and Windows, and a terminal app cannot draw it. On macOS, Linux and Windows, use a picture file that is already blurred.
 
+### Show something while a picture loads
+
+Give an `image` a `placeholder`, and it shows that picture until its own has loaded. With `fadeDuration`, its own picture then fades in over this many milliseconds:
+
+```contract
+component App:
+  view:
+    column padding=16:
+      image "https://example.com/cover.jpg" placeholder="https://example.com/cover-small.jpg" fadeDuration=250 alt="A lake at dawn" width=320 height=180 object-fit="cover"
+```
+
+- `placeholder` takes what the image takes: a file of the app, an `https:` address or, on the web and Android, a `data:` address. A tiny blurred copy of the picture as a `data:` address needs no second request. A `symbol:` icon is ready at once, so it takes neither attribute.
+- Both pictures have the same box and `object-fit`. Give a small copy the proportions of the picture. On the web, a stand-in with `none` or `scale-down` fits inside the box until the size of the picture is known.
+- A picture that is still in memory shows at once, without the stand-in and without a fade. So does the picture for a person who prefers reduced motion, once it has loaded.
+- `load` runs for the picture, not for the stand-in. If the picture fails, the stand-in stays and `error` runs.
+- An `image` with either attribute takes no `background-image`. Put it on a box around the image.
+- Firefox replaces the stand-in without a fade, and fades in a picture that has none.
+
+The web and Android do all of this. Linux shows the stand-in and then the picture, without a fade. `exact check` refuses both attributes for iOS, macOS and Windows. There, put a smaller `image` under the picture. On iOS and macOS, the upper one can fade in from its `load`:
+
+```contract
+component App:
+  state ready = false
+  action shown:
+    ready = true
+  view:
+    view width=320 height=180:
+      image "https://example.com/cover-small.jpg" alt="" width=320 height=180 object-fit="cover"
+      image "https://example.com/cover.jpg" alt="A lake at dawn" position="absolute" top=0 left=0 width=320 height=180 object-fit="cover" opacity=(ready ? 1 : 0) transition="opacity 250ms" load=shown
+```
+
 ### Layer gradients behind a container
 
 `background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:

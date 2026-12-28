@@ -337,6 +337,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
+    println!("cargo:rustc-check-cfg=cfg(exact_access_disabled)");
+    println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
@@ -408,6 +410,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
@@ -494,6 +497,12 @@ fn main() {
         }
         let id = PropId::ALL.into_iter().find(|p| p.name() == prop);
         let id = id.expect("a state's property is in the kernel schema") as u16;
+        if id == PropId::AccessibilityDisabled as u16
+            && !opens_any_plan()
+            && env::var_os("CARGO_CFG_EXACT_ACCESS_DISABLED").is_none()
+        {
+            continue;
+        }
         let word = state["word"].as_str().unwrap_or_default();
         if id == PropId::AccessibilityAction as u16 {
             assert!(exact_schema::AccessibilityAction::from_name(word).is_some());

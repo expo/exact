@@ -1134,12 +1134,9 @@ open class ExactActivity : FileInputActivity() {
                                     val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
-                                    }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
-                                        fields?.applyFieldCommand(id, blur)
-                                        if (KEY_SURFACES || SURFACE_KEYBOARD) {
-                                            (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
-                                        }
-                                    }
+                                    }, { id, anchor, edge -> fields.inOrder(id) { fields?.selectRange(id, anchor, edge) } }, { id, blur ->
+                                        fields.moveFocus(if (sheet) sheetCanvas else canvasView, id, blur)
+                                    }) { id, words -> fields.inOrder(id) { fields?.formatField(id, words) } }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
                                 }

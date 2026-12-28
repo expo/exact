@@ -211,7 +211,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut drags = false;
     let commands = presenter::commands(plan);
-    let mut collection_commands = commands.editor || exact_core_plan::pointer_events(plan);
+    let mut collection_commands =
+        commands.editor || presenter::shows_picker(plan) || exact_core_plan::pointer_events(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
@@ -1198,6 +1199,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityLive
                         | Scope
                         | ImageSource
+                        | ImagePlaceholder
+                        | FadeDuration
                         | Href
                         | Id
                         | AccessibilityExpanded

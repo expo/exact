@@ -23,7 +23,7 @@ mod atoms;
 // A host made for one app links this crate too, without the readers of features it lacks.
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
 pub mod command;
-pub use atoms::{check_atoms, check_canvas_atoms};
+pub use atoms::{check_atoms, check_canvas_atoms, plan_uses_markdown_field};
 mod decorations;
 pub use decorations::check_decorations;
 mod development;
@@ -580,7 +580,7 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends = has("send.sources") || activity;
+            let call_sends = has("send.sources") || has("send.@share") || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -760,7 +760,7 @@ fn link_product<const EMIT: bool>(
                     || has("command.motion")
                     || has("command.requestPictureInPicture")
                     || has("command.exitPictureInPicture"))
-            || apple && has("send.commitTextRange")
+            || apple && (has("send.commitTextRange") || has("send.@share"))
             || apple && plan::document_commands_required(p)
             || host == AdmissionHost::AppKit
                 && (has("command.saveFile.text")

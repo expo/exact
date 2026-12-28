@@ -1,6 +1,9 @@
 //! Self-framing `FieldHints` wire packing, captured-shown field submit/text helpers,
 //! and lossless UTF-16 JNI decoding (`LLP 1246.000`).
 
+#[cfg(all(exact_native, exact_markdown_field))]
+pub mod markdown;
+
 #[cfg(exact_native)]
 use crate::delta::rgba_to_argb;
 #[cfg(exact_select_control)]
@@ -23,6 +26,7 @@ use exact_scene::Snapshot;
 /// - bit  `21`     (1 bit):  effective dark scheme for the native editor
 /// - bit  `22`     (1 bit):  compositionend reader
 /// - bit  `23`     (1 bit):  compositionstart reader
+/// - bit  `24`     (1 bit):  the text is Markdown source
 pub const CAP_MASK: u32 = 0x7;
 pub const KEYBOARD_SHIFT: u32 = 3;
 pub const KEYBOARD_MASK: u32 = 0x7;
@@ -37,6 +41,7 @@ pub const PLACEHOLDER_COLOURED_BIT: u32 = 1 << 18;
 pub const CONTENT_SIZING_BIT: u32 = 1 << 19;
 pub const CARET_COLOURED_BIT: u32 = 1 << 20;
 pub const DARK_FIELD_BIT: u32 = 1 << 21;
+pub const MARKDOWN_BIT: u32 = 1 << 24;
 
 /// Unpacked editor traits carried over `delta_buf` (`MASK_META_STR`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -478,6 +483,8 @@ pub fn encode_field_hints(
                 #[cfg(exact_composition)]
                 let packed = packed | ((h.editor_events & 2) << 21) | ((h.editor_events & 8) << 20);
                 let packed = packed | (u32::from(caret.is_some()) * CARET_COLOURED_BIT);
+                #[cfg(exact_markdown_field)]
+                let packed = packed | (u32::from(h.markdown != 0) * MARKDOWN_BIT);
                 #[cfg(any(exact_field_scheme, not(target_os = "android")))]
                 let packed = packed | (u32::from(dark) * DARK_FIELD_BIT);
                 let argb = if coloured {

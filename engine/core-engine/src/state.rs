@@ -73,7 +73,7 @@ pub(super) struct WindowState {
     /// The foreground interval of the press being dispatched, consumed by its first save.
     #[cfg(exact_mac_text_export)]
     pub(super) export_activation: u32,
-    /// Only a product that links showPicker keeps a press across turns.
+    /// Only a host that links `showPicker` keeps a press across turns.
     #[cfg(all(
         not(exact_core_no_std),
         any(
@@ -96,12 +96,12 @@ pub(super) struct WindowState {
     /// The motions that the host has yet to answer for.
     #[cfg(exact_motion_results)]
     pub(super) motions: Vec<super::motion_results::Motion>,
-    /// The mutations that wait for the host's answer to a [`HostCommand::CommitRange`].
+    /// Only the command that issued a ticket may answer it.
     #[cfg(all(
         not(exact_core_no_std),
-        any(not(exact_core_product), exact_text_ranges)
+        any(not(exact_core_product), exact_text_ranges, exact_share_results)
     ))]
-    pub(super) range_commits: Vec<Capability>,
+    pub(super) command_calls: Vec<(&'static str, Capability)>,
     /// The sends of Live Activities that a carrier would have taken.
     #[cfg(exact_activities)]
     pub(super) activity_sends: Vec<ActivitySend>,

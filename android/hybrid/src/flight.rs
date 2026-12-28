@@ -146,6 +146,8 @@ impl Session {
                 Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => {
                     self.host_commands.push(command)
                 }
+                #[cfg(all(exact_field_commands, exact_markdown_field))]
+                Format(..) => self.host_commands.push(command),
                 // The engine has stored it.
                 SetScheme(_) => {}
                 _ => {}

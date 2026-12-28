@@ -215,7 +215,17 @@ fn write_host_headers(
     template: bool,
 ) -> Result<(), String> {
     let plan = &selected.archive_plan;
-    let (c, swift_scene) = if plan.playback.audio || plan.field_decorations {
+    let (c, swift_scene) = if plan.mac_access_sets {
+        exact_scene::OptionalHeaders::Collections(
+            plan.playback.audio,
+            plan.field_decorations,
+            selected.scene_admission,
+            plan.catalogue.starts_with("rust-vectors"),
+            plan.images,
+            plan.tier2,
+        )
+        .headers()
+    } else if plan.playback.audio || plan.field_decorations {
         exact_scene::OptionalHeaders::Native(
             plan.playback.audio,
             false,

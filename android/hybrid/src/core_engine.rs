@@ -283,6 +283,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
     } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
         "Android atompress requires --cfg exact_native --cfg exact_atom_press"
+    } else if !(native && cfg!(exact_markdown_field)) && link::plan_uses_markdown_field(plan) {
+        "Android markup in a textarea requires --cfg exact_native --cfg exact_markdown_field"
     } else if let Err(error) = link::check_canvas_atoms(plan, cfg!(exact_tier2_text)) {
         error
     } else if !(native && cfg!(exact_backdrop_blur)) && link::plan_uses_progressive_blur(plan) {
