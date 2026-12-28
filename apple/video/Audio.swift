@@ -7,7 +7,14 @@ final class SceneAudioView: UIView {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    if configureAudioSession { audio.activate = Self.activate }
+    guard configureAudioSession else { return }
+    audio.activate = {
+      do {
+        try activateSoundSession(longForm: true)
+      } catch {
+        NSLog("Could not configure audio playback: %@", error.localizedDescription)
+      }
+    }
   }
 
   @available(*, unavailable)
@@ -53,14 +60,6 @@ final class SceneAudioView: UIView {
   @objc func resume(_ notification: Notification? = nil) { audio.resume() }
 
   func stop() { audio.stop() }
-
-  private static func activate() {
-    do {
-      try activateSoundSession(longForm: true)
-    } catch {
-      NSLog("Could not configure audio playback: %@", error.localizedDescription)
-    }
-  }
 }
 
 extension SessionView {

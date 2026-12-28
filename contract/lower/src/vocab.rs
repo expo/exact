@@ -100,7 +100,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-bar-axis" => Some(r#"On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default."#),
         "-exact-button-role" => Some(
-            r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens. The web, Android, Linux and Windows show an ordinary button with its title, or with its `-exact-fallback-title`, and refuse a role without either."#,
+            r#"On a button directly in a `dialog role="alertdialog"`, "cancel" keeps a closing button with `press` as Cancel. Escape and Back run the same action. Leave `cancel` off the dialog.
+
+On a button directly in a route's `header`, "close", "cancel" or "confirm" on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens. The web, Android, Linux and Windows show an ordinary button with its title, or with its `-exact-fallback-title`, and refuse a role without either."#,
         ),
         "-exact-fallback-title" => Some(
             r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,

@@ -487,34 +487,6 @@ pub struct Playback {
 }
 
 impl Playback {
-    /// Both Apple hosts use the same audio player and optional observers.
-    pub fn foreground_audio(plan: &Plan, seeks: bool) -> Self {
-        use exact_core_plan::native_tables::{buffer_event, is_audio, uses_audio};
-        if !uses_audio(plan) {
-            return Self::default();
-        }
-        let players = || plan.nodes.iter().filter(|n| is_audio(plan, n));
-        let audio_part = exact_core_plan::native_tables::media_parts(plan, true)
-            .next()
-            .is_some();
-        let ticks = |n: &_| exact_core_plan::handles(plan, n, exact_plan::EventKind::Timeupdate);
-        Self {
-            audio: true,
-            audio_part,
-            audio_reports: audio_part
-                || seeks
-                || players().any(|n| {
-                    !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
-                }),
-            audio_ticks: players().any(|n| ticks(&n)),
-            audio_buffering: players()
-                .flat_map(|n| n.handlers.iter())
-                .map(|id| plan.handler(id))
-                .any(|h| buffer_event(h.event) || h.event == exact_plan::EventKind::Playing),
-            ..Self::default()
-        }
-    }
-
     /// Whether an action moves a video or hears of its playback.
     pub(crate) fn drives_video(self) -> bool {
         self.video_seek || self.video_reports

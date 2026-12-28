@@ -1,5 +1,5 @@
 use super::*;
-use exact_core::style_ir::Language;
+use exact_core::style_ir::{Language, TextFace};
 
 /// Numbers the languages it is asked for, as a platform's shaper does, and keeps what it shapes.
 #[derive(Default)]
@@ -75,7 +75,7 @@ fn a_paragraph_and_each_of_its_runs_are_shaped_in_their_language() {
 }
 
 #[test]
-fn only_letter_spaced_text_is_shaped_without_optional_ligatures() {
+fn a_text_is_shaped_with_the_features_that_its_style_asks_for() {
     let features = Rc::default();
     let (mut session, root) = label_session_with(Languages {
         features: Rc::clone(&features),
@@ -97,17 +97,26 @@ fn only_letter_spaced_text_is_shaped_without_optional_ligatures() {
     seen("office", FeatureSetId(0));
     let text = label(&mut session, root, "efficient", [spacing(-0.25)]);
     seen("efficient", FeatureSetId::SPACED);
+    let tabular = (StylePropId::FONT_VARIANT_NUMERIC, StyleValue::Keyword(1));
+    let both = FeatureSetId::SPACED.with(FeatureSetId::TABULAR);
+    label(&mut session, root, "0123", [spacing(1.), tabular]);
+    seen("0123", both);
 
-    // A run has its own spacing, whatever the paragraph around it has.
-    for (word, letter_spacing, set) in [
-        ("plain", 0., FeatureSetId(0)),
-        ("wide", 3., FeatureSetId::SPACED),
+    // A run has its own spacing and digits, whatever the paragraph around it has.
+    for (word, letter_spacing, numeric, set) in [
+        ("plain", 0., 0, FeatureSetId(0)),
+        ("wide", 3., 0, FeatureSetId::SPACED),
+        ("4567", 0., 1, FeatureSetId::TABULAR),
     ] {
         let run = OwnedTextRun {
             text: word.into(),
             size: 16.,
             weight: 400,
             letter_spacing,
+            face: TextFace {
+                numeric,
+                ..Default::default()
+            },
             ..Default::default()
         };
         session

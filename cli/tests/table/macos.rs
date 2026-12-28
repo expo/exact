@@ -1322,3 +1322,44 @@ fn native_checks_and_builds_refuse_an_icon_that_cannot_be_decoded() {
     let found = findings("exact build ios --plan", &alternate, &icon(253));
     assert!(found[0].message.contains("filter method"), "{found:?}");
 }
+
+#[test]
+fn macos_cargo_helper_modes_and_manifest_only_plans() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.client","name":"Client"},"rust":{"module":{"package":"data"}},"host":{"macos":{"resources":[{"bin":"companion","to":"Helpers/mcp"}]}}}"#),
+        ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
+        ("Cargo.toml", b"[workspace]\n[package]\nname='data'\nversion='0.1.0'\n"),
+        ("src/lib.rs", b""),
+        ("src/bin/companion.rs", b"fn main() {}"),
+    ];
+    let manifest = &files[..2];
+    for flags in ["", "--release --profile direct"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), manifest);
+        assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+        let (check, _) = run(&format!("exact check macos {flags}"), files);
+        assert_eq!(check.exit_code, 0, "{check:?}");
+    }
+    let (missing, _) = run("exact check macos", &files[..4]);
+    assert!(missing.findings[0].message.contains("companion"));
+    for flags in ["--release --unsigned", "--release --profile app-store"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), manifest);
+        assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+        let (check, _) = run(&format!("exact check macos {flags}"), manifest);
+        assert!(check.findings[0].message.contains("resources[].bin"));
+        assert_eq!(plan.result["blockers"][0], check.findings[0].message);
+    }
+    for flags in ["--host-pack absent", "--export-host-pack"] {
+        let (plan, _) = run(
+            &format!("exact build macos --plan --release {flags}"),
+            manifest,
+        );
+        let reason = &plan.findings[0].message;
+        for option in ["resources[].bin", "--host-pack", "--export-host-pack"] {
+            assert!(reason.contains(option), "{plan:?}");
+        }
+    }
+    if cfg!(target_os = "macos") {
+        let (build, _) = run("exact build macos --release --unsigned", manifest);
+        assert_eq!(build.findings[0].id, "check.finding");
+    }
+}
