@@ -74,7 +74,7 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub field_policy: bool,
     #[cfg(exact_native)]
-    pub selectable_paragraphs: bool,
+    pub selectable_paragraphs: Option<Box<Vec<u32>>>,
     #[cfg(not(exact_core_no_std))]
     pub focus_bubbles: bool,
     #[cfg(exact_native)]
@@ -590,6 +590,19 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 side(sides, face);
             }
+        }
+        // A menu stacks the two texts of a row unless its author wrote a horizontal direction.
+        // The image placement cannot say so: a block with a trailing symbol has one too.
+        #[cfg(exact_native)]
+        if self.dialogs
+            && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
+            && matches!(kind, Kind::Button | Kind::Pressable)
+            && computed_style.as_deref().is_some_and(helpers::written_row)
+            && helpers::in_popover(core, row.id)
+        {
+            let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
+            face.node = node;
+            face.flags |= 1 << 8;
         }
         #[cfg(not(exact_native))]
         let has_material = carried_ref

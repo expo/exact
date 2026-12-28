@@ -965,6 +965,12 @@ pub fn touch_action_refusal(
     Some((id, message))
 }
 
+pub fn url_results(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| {
+        name == "canOpenURL" || name == "openURL" && n == 2
+    })
+}
+
 fn classify_plan(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -980,6 +986,13 @@ fn classify_plan(
             reasons,
             "scroll_features_unlinked",
             "For scroll.phase or flashScrollIndicators, update the iOS host pack or build the app from source.",
+        );
+    }
+    if !template.url_results && url_results(plan) {
+        contract_reason(
+            reasons,
+            "url_results_unlinked",
+            "For canOpenURL or openURL(url, id), update the iOS host pack or build the app from source.",
         );
     }
     if !template.show_picker && exact_core_plan::any_command(plan, |name, _| name == "showPicker") {
