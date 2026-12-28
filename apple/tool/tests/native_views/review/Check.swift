@@ -16,7 +16,7 @@ struct Check {
       let deadline = Date(timeIntervalSinceNow: 2)
       while history.groupingLevel > 0 {
         precondition(Date() < deadline)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.001))
+        _ = RunLoop.main.run(mode: .default, before: deadline)
       }
     }
 
@@ -43,6 +43,7 @@ struct Check {
       review.update(.init(actionName: "Grade", available: available, token: "first"))
     }
     update(true)
+    update(true)
     finishEvent(history)
     update(true)
     review.request("old")
@@ -55,17 +56,38 @@ struct Check {
     editor.undoManager!.undo()
     precondition(editor.string.isEmpty && requests.isEmpty)
     precondition(first.makeFirstResponder(nil))
+    precondition(review.keyView === review.view)
     history.undo()
-    update(true)
-    precondition(requests.count == 1 && requests[0].contains("first") && !history.canUndo)
+    precondition(review.keyView === review.view && !history.canRedo)
+    // Contract declines the first request without sending another update.
+    let deadline = Date(timeIntervalSinceNow: 2)
+    while !history.canUndo {
+      precondition(Date() < deadline)
+      _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
+    finishEvent(history)
+    history.undo()
+    update(false)
+    precondition(review.keyView == nil)
+    precondition(requests.count == 2 && requests.allSatisfy { $0.contains("first") })
+    precondition(!history.canUndo)
     precondition(second.undoManager!.undoActionName == "Grade")
     other.view.removeFromSuperview()
     precondition(!second.undoManager!.canUndo)
     second.contentView!.addSubview(other.view)
     second.undoManager!.undo()
-    precondition(requests.count == 2 && requests[1].contains("second"))
+    precondition(requests.count == 3 && requests[2].contains("second"))
 
     let unrelated = NSObject()
+    update(true)
+    finishEvent(history)
+    var edits = 0
+    history.registerUndo(withTarget: unrelated) { _ in edits += 1 }
+    update(false)
+    finishEvent(history)
+    history.undo()
+    precondition(edits == 1 && !history.canUndo)
+
     history.registerUndo(withTarget: unrelated) { _ in }
     history.setActionName("Edit")
     finishEvent(history)
