@@ -577,7 +577,7 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends = has("send.sources") || activity;
+            let call_sends = has("send.sources") || has("send.@share") || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -757,7 +757,7 @@ fn link_product<const EMIT: bool>(
                     || has("command.motion")
                     || has("command.requestPictureInPicture")
                     || has("command.exitPictureInPicture"))
-            || apple && has("send.commitTextRange")
+            || apple && (has("send.commitTextRange") || has("send.@share"))
             || apple && plan::document_commands_required(p)
             || host == AdmissionHost::AppKit
                 && (has("command.saveFile.text")

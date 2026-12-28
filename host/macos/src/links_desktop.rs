@@ -558,6 +558,17 @@ struct NativeGradient {
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),
+        optional(selected.archive_plan.share_results, include_str!("../../../apple/share-outcome/ShareAnswer.swift")),
+        if selected.archive_plan.share_results {
+            include_str!("../swift/ShareResult.swift")
+        } else {
+            r#"
+struct MacShareResults {
+  @inline(__always) func observe(_: SessionView, _: UInt64?, _: NSSharingServicePicker) -> NSSharingServicePickerDelegate? { nil }
+  @inline(__always) func refuse(_: SessionView, _: UInt64?) {}
+}
+"#
+        },
         optional(selected.nav_chrome, include_str!("../swift/ShareToolbar.swift")),
         if selected.archive_plan.share_html {
             include_str!("../../../apple/excerpt/Excerpt.swift")

@@ -89,6 +89,51 @@ extension ExactMacAppDelegate {
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
 
+    func result(_ expected: String) {
+      until(expected) { host.snapshot!.text(find("result")!) == expected }
+    }
+    func ask(_ name: String = "link") {
+      precondition(host.performAccessiblePress(find(name)!))
+    }
+    func open(_ answers: Int) -> NSSharingServicePicker {
+      ask()
+      result("\(answers) waiting")
+      until("share link") { host.sharing.picker != nil }
+      let picker = host.sharing.picker!
+      precondition(picker.source === host.views[find("link")!])
+      precondition((picker.items.first as? URL)?.absoluteString == "https://example.org/word")
+      return picker
+    }
+    let dismissed = open(0)
+    dismissed.delegate!.sharingServicePicker?(dismissed, didChoose: nil)
+    result("1 cancelled")
+    ask("bad")
+    result("1 failed")
+
+    let service = NSSharingService(title: "Copy", image: image, alternateImage: nil) {}
+    func choose(_ answers: Int) -> NSSharingServiceDelegate {
+      let picker = open(answers)
+      let observer = picker.delegate!
+      service.delegate = observer.sharingServicePicker?(picker, delegateFor: service) ?? nil
+      observer.sharingServicePicker?(picker, didChoose: service)
+      precondition(service.subject == "Review")
+      precondition(host.sharing.picker == nil)
+      return service.delegate!
+    }
+    let copy = choose(1)
+    copy.sharingService?(service, didShareItems: [])
+    result("2 completed")
+    ask("missing")
+    result("2 failed")
+    let composer = choose(2)
+    copy.sharingService?(service, didShareItems: [])
+    composer.sharingService?(service, didFailToShareItems: [], error: CocoaError(.userCancelled))
+    result("3 cancelled")
+    let error = choose(3)
+    error.sharingService?(service, didFailToShareItems: [], error: CocoaError(.fileWriteUnknown))
+    error.sharingService?(service, didShareItems: [])
+    result("3 failed")
+
     let actions = host.views[find("actions")!] as! NSScrollView
     let send = host.views[find("send")!]!
     let hero = host.views[find("hero")!]!

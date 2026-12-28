@@ -96,12 +96,12 @@ pub(super) struct WindowState {
     /// The motions that the host has yet to answer for.
     #[cfg(exact_motion_results)]
     pub(super) motions: Vec<super::motion_results::Motion>,
-    /// The mutations that wait for the host's answer to a [`HostCommand::CommitRange`].
+    /// Only the command that issued a ticket may answer it.
     #[cfg(all(
         not(exact_core_no_std),
-        any(not(exact_core_product), exact_text_ranges)
+        any(not(exact_core_product), exact_text_ranges, exact_share_results)
     ))]
-    pub(super) range_commits: Vec<Capability>,
+    pub(super) command_calls: Vec<(&'static str, Capability)>,
     /// The sends of Live Activities that a carrier would have taken.
     #[cfg(exact_activities)]
     pub(super) activity_sends: Vec<ActivitySend>,

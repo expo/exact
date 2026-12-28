@@ -1,5 +1,13 @@
 component App:
   state rows = range(80)
+  state answers = 0
+  mutation outcome as shape string then answered
+  action answered:
+    answers = answers + 1
+  action ask(link: string):
+    send outcome = share(title="Review", url=link)
+  action missing(id: string):
+    send outcome = share(files=[id])
   state wide = false
   state quote = "日本"
   state head = "<meta name=a content=charset>"
@@ -37,6 +45,10 @@ component App:
         text "Share with a preview"
       button height=40 flex-shrink=0 press=excerpt testId="excerpt":
         text `Quote ${quote}` testId="quote"
+      button "Link" testId="link" press=ask("https://example.org/word")
+      button "Bad" testId="bad" press=ask("relative")
+      button "Missing" testId="missing" press=missing("#absent")
+      text `${answers} ${pending(outcome) ? "waiting" : failed(outcome) ? "failed" : outcome ?? "none"}` testId="result"
       view id="chart" width=20 height=20 background-color="blue"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:

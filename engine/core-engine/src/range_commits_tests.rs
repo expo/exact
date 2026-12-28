@@ -109,7 +109,11 @@ impl App {
 }
 
 fn open() -> App {
-    let plan = contract::compile(APP).unwrap();
+    open_with(APP)
+}
+
+fn open_with(source: &str) -> App {
+    let plan = contract::compile(source).unwrap();
     let mut app = App {
         host: grid_engine(&plan, 7, 180.),
         revision: 0,
@@ -117,6 +121,49 @@ fn open() -> App {
     app.host.open("/").unwrap();
     app.show();
     app
+}
+
+#[test]
+fn only_the_matching_command_can_settle_a_share() {
+    let mut app = open_with(
+        r#"component App:
+  state log = ""
+  mutation outcome as shape string then landed
+  action landed(value: string):
+    log = `${log}${value}`
+  action send:
+    send outcome = share(text="Review", html="<b>Review</b>")
+  view:
+    button "Share" press=send id="send"
+"#,
+    );
+    let send = |app: &mut App| {
+        let commands = app.post("send", NativeEvent::Activate, 0, "").1;
+        let [HostCommand::ShareTicket(ticket), HostCommand::Share(Some(item))] = &commands[..]
+        else {
+            panic!("{commands:?}")
+        };
+        assert_eq!(item.origin, Some(app.node("send")));
+        assert_eq!(item.html, "<b>Review</b>");
+        assert!(app.host.take_calls().is_empty());
+        *ticket
+    };
+    let ticket = send(&mut app);
+    let answer = |app: &mut App, ticket, value: &str| {
+        app.post("send", NativeEvent::ShareEnd, ticket, value).0
+    };
+    assert_eq!(
+        app.post("send", NativeEvent::RangeCommit, ticket, "stale")
+            .0,
+        Verdict::Dropped
+    );
+    assert_eq!(answer(&mut app, ticket, "chosen"), Verdict::AppRefused);
+    assert_eq!(answer(&mut app, ticket, "completed"), Verdict::Accepted);
+    assert_eq!(answer(&mut app, ticket, "cancelled"), Verdict::Dropped);
+    let ticket = send(&mut app);
+    app.host.discard_window_launches();
+    assert_eq!(answer(&mut app, ticket, "completed"), Verdict::Dropped);
+    assert_eq!(app.log(), "completed");
 }
 
 #[test]

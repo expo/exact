@@ -127,6 +127,22 @@ pub fn paste_html_required(plan: &Plan) -> bool {
 /// after it counts too, because it always has the place of `html`.
 pub fn share_html_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "share" && n >= 5)
+        || share_results_required(plan)
+            && plan.actions.iter().any(|row| {
+                // A send wraps each supplied argument in Some. HTML comes last, before
+                // the optional parallel key. Keep the decoder if a key hides the argument.
+                let mut omitted = false;
+                for op in Scan::instructions(&plan.code_at(row.body)) {
+                    if op.op == Opcode::Send
+                        && plan.str(StrId(op.args[1] as u32)) == exact_plan::SHARE_SEND
+                        && !omitted
+                    {
+                        return true;
+                    }
+                    omitted = op.op == Opcode::None;
+                }
+                false
+            })
 }
 
 /// Whether an action writes `preview=` for `share`, the only call with a sixth argument.
@@ -138,8 +154,16 @@ pub fn open_url_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "openURL" && n == 1)
 }
 
+pub fn share_results_required(plan: &Plan) -> bool {
+    plan.sources
+        .iter()
+        .any(|s| plan.str(s.name) == exact_plan::SHARE_SEND)
+}
+
 pub fn share_required(plan: &Plan) -> bool {
-    plan.strings.iter().any(|name| name == "share") && any_command(plan, |name, _| name == "share")
+    share_results_required(plan)
+        || plan.strings.iter().any(|name| name == "share")
+            && any_command(plan, |name, _| name == "share")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.

@@ -813,6 +813,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::RangeCommit {
             return self.finish_range_commit(request, value, writes);
         }
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_share_results)
+        ))]
+        if kind == NativeEvent::ShareEnd {
+            let result = match value.as_str() {
+                "completed" | "cancelled" => Ok(Value::str(value).to_bytes()),
+                "failed" => Err(CallFailure::new(
+                    CallFailureKind::Unavailable,
+                    "Share failed",
+                )),
+                _ => return Verdict::AppRefused,
+            };
+            return self.finish_command_call(exact_plan::SHARE_SEND, request, result, writes);
+        }
         #[cfg(exact_canvas_capture)]
         if kind == NativeEvent::Capture {
             return self.finish_capture(target, value, writes);

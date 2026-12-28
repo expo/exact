@@ -483,7 +483,10 @@ impl Host {
             player: self.command_drain,
             ..commands
         };
-        let answers = commands.reveal_results || commands.selection_results || commands.text_ranges;
+        let answers = commands.reveal_results
+            || commands.selection_results
+            || commands.text_ranges
+            || commands.share_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

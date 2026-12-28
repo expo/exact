@@ -731,12 +731,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
         fn keep<I, T, F>(command: &crate::HostCommand<I, T, F>) -> bool {
             use crate::HostCommand::{OpenUrl, Share};
+            #[cfg(any(not(exact_core_product), exact_share_results))]
+            if matches!(command, crate::HostCommand::ShareTicket(_)) {
+                return false;
+            }
             !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
         if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
             return;
         }
         let window = &mut self.window;
+        #[cfg(any(not(exact_core_product), exact_share_results))]
+        window
+            .command_calls
+            .retain(|(source, _)| *source != exact_plan::SHARE_SEND);
         window.pending_host_commands.retain(keep);
         window.resolved_host_commands.retain(keep);
         if let Some((_, commands)) = &mut window.in_flight_host_commands {

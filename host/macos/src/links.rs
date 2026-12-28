@@ -562,6 +562,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             let answers = [
                 (plan.reveal_results, "revealend"),
                 (plan.text_ranges, "rangecommit"),
+                (plan.share_results, "shareend"),
             ];
             let taken = answers.into_iter().filter(|(linked, _)| *linked);
             let taken = taken
