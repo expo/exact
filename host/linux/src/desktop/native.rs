@@ -591,6 +591,8 @@ impl Native {
         let motion = tx.clone();
         #[cfg(feature = "context-menus")]
         let context = tx.clone();
+        #[cfg(feature = "commands")]
+        let contacts = tx.clone();
         let drag = (tx.clone(), serial);
         let scroll = c
             .port
@@ -606,7 +608,7 @@ impl Native {
             .as_ref()
             .map(|_| forms::picker::Field::new(target, tx.clone()));
         #[cfg(feature = "commands")]
-        let kept = forms::Kept::new(c.kind, target, &tx, &applying);
+        let kept = forms::Kept::new(c, &tx, &applying);
         #[cfg(feature = "providers")]
         let mut child = None;
         let fresh = revealed.is_none();
@@ -808,6 +810,14 @@ impl Native {
             });
             widget.add_controller(controller);
         }
+        #[cfg(feature = "commands")]
+        if c.meta.pointer.any() {
+            let slider = match &kept {
+                Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
+                _ => None,
+            };
+            contacts::attach(&widget, target, c.meta.pointer, slider, contacts);
+        }
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
@@ -874,7 +884,9 @@ impl Native {
             if !rows::plain(c) {
                 group.imp().bound.set(true);
             }
-            group.imp().passive.set(c.passive);
+            // What such an element holds can still tell it of the pointer.
+            let ignored = c.meta.pointer_ignored && layers::hears_pointer(&c.meta);
+            group.imp().passive.set(c.passive || ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
             w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {

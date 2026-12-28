@@ -71,6 +71,8 @@ pub use settings::account_settings;
 #[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 #[doc(hidden)]
 pub use settings::store as root_settings;
+#[cfg(exact_box_edges)]
+mod box_edges;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
@@ -1132,6 +1134,7 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+pub use core_product::LAUNCH_TABLES;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
 /// Give the engine what the host knows. Answers 1 when the session has something to take, 0 when
 /// nothing it reads changed or it is not open yet, and -1 with the session's error when it refuses.

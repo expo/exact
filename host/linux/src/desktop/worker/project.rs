@@ -624,6 +624,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !hovered
                     && !owners.contains(&node)
                     && !meta.has_hover
+                    && !layers::hears_pointer(&meta)
                     && !layers::asks_context(&meta)
                     && !bound
                     && meta.id.is_none()

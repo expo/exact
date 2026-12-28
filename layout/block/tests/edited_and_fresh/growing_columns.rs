@@ -556,3 +556,32 @@ fn repeated_rows_fill_the_height_that_a_basis_of_0px_makes_definite() {
         }
     }
 }
+
+/// The last edit leaves the text on one line at the page's first width, and takes five of its six
+/// lines at the second.
+#[test]
+fn an_edit_of_a_text_is_read_at_the_width_that_it_has_now() {
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let mut edited = style(Display::Block);
+    edited.margin[0] = LengthValue::Auto;
+    let mut around = flex(FlexDirection::Column);
+    around.flex_basis = LengthValue::Percent(0.);
+    let mut screen = flex(FlexDirection::Column);
+    screen.size[1] = px(20.);
+    let texts = vec![text(edited, 6), text(style(Display::Block), 6)];
+    let inside = node(flex(FlexDirection::Column), texts);
+    let tree = node(
+        page(300.),
+        vec![node(screen, vec![node(around, vec![inside])])],
+    );
+    let edits = [
+        Edit::Style(0, page(70.)),
+        Edit::Text(5, 12),
+        Edit::Style(2, flex(FlexDirection::Column)),
+        Edit::Text(4, 1),
+    ];
+    assert_fresh(tree, &edits);
+}

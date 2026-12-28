@@ -3,6 +3,8 @@ use exact_apple_tool::simulator::Simulator;
 
 #[path = "scanner.rs"]
 mod scanner;
+#[path = "still.rs"]
+mod still;
 
 pub(super) fn check_keychain_sections(
     executable: &Path,
