@@ -91,7 +91,9 @@ class GlyphTextRenderer {
                     var to = from + 1
                     while (to < count && run.ink(to, inks, defaultArgb) == color) to++
                     paint.color = color
-                    canvas.drawGlyphs(run.glyphIds, from, pos, from * 2, to - from, font, paint)
+                    scene.drawInk(node, canvas, paint, density) {
+                        canvas.drawGlyphs(run.glyphIds, from, pos, from * 2, to - from, font, paint)
+                    }
                     if (run.decorations != 0 && run.advances.size == count) {
                         val baseline = (line.originY + line.baseline) * density
                         drawDecorations(canvas, run, from, to, baseline, fontSizePx, density, color)

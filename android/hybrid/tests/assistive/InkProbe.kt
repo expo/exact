@@ -107,3 +107,41 @@ internal fun Instrumentation.checkInk(activity: Activity) {
         }
     }
 }
+
+internal fun checkGlyphShadow(scene: SceneState, pixels: Bitmap, px: (Int) -> Int, draw: (SceneNode, Float?) -> Unit) {
+    val label = SceneNode(100).apply {
+        kind = KIND_TEXT
+        text = "78"
+        fontSize = 26f
+        width = 40f
+        height = 40f
+        textFlags = HAS_COLOR
+        textColor = Color.BLACK
+    }
+    scene.nodes[label.id] = label
+    scene.roots = intArrayOf(label.id)
+    draw(label, null)
+    val plain = pixels.copy(Bitmap.Config.ARGB_8888, false)
+
+    draw(label, 0f)
+    var inkPixels = 0
+    for (y in 0 until px(40)) for (x in 0 until px(40)) {
+        val ink = plain.getPixel(x, y)
+        check(pixels.getPixel(x, y) == ink)
+        val shade = pixels.getPixel(x + px(48), y)
+        if (Color.alpha(ink) > 200) {
+            check(Color.red(shade) == 255 && Color.alpha(shade) > 180) { "Missing glyph shadow at $x,$y" }
+            inkPixels++
+        } else if (ink == 0) check(shade == 0) { "Shadow outside the glyph at $x,$y" }
+    }
+    check(inkPixels > 10)
+    draw(label, 3f)
+    check((0 until px(40)).any { y ->
+        (0 until px(40)).any { x ->
+            plain.getPixel(x, y) == 0 && Color.alpha(pixels.getPixel(x + px(48), y)) > 20
+        }
+    }) { "Blur did not reach beyond the glyphs" }
+    draw(label, null)
+    check(pixels.sameAs(plain)) { "Cleared shadow still visible" }
+    scene.nodes.remove(label.id)
+}

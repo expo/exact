@@ -729,25 +729,24 @@ internal class CanvasPrimitives(
         return node.singleLineState == 1
     }
 
-    fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float, fallbackInk: Int) {
+    @JvmOverloads
+    fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float, fallbackInk: Int, scene: SceneState? = null) {
         val color = if (node.hasTextColor) node.textColor else fallbackInk
         if (node.singleLineState < 2) {
             val drawPaint = measurer.drawPaintFor(node, color)
             if (fitsLine(node, drawPaint, wPx)) {
-                canvas.drawText(node.text, lineLeft(node, wPx), leading(node, drawPaint) - drawPaint.ascent(), drawPaint)
+                scene.drawInk(node, canvas, drawPaint, density) {
+                    canvas.drawText(node.text, lineLeft(node, wPx), leading(node, drawPaint) - drawPaint.ascent(), drawPaint)
+                }
                 return
             }
         }
         val layout = obtainLayout(node, wPx, color) { node.text }
         val shiftPx = textLeading(node, layout)
-        if (shiftPx != 0f) {
-            val save = canvas.save()
-            canvas.translate(0f, shiftPx)
-            layout.draw(canvas)
-            canvas.restoreToCount(save)
-            return
-        }
-        layout.draw(canvas)
+        val save = if (shiftPx != 0f) canvas.save() else -1
+        if (save >= 0) canvas.translate(0f, shiftPx)
+        scene.drawInk(node, canvas, layout.paint, density) { layout.draw(canvas) }
+        if (save >= 0) canvas.restoreToCount(save)
     }
 
     /** The lines that [drawTextFast] shows. [at] receives where they begin in the box of the text. */
