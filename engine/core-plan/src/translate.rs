@@ -97,6 +97,22 @@ pub fn opens_browser(p: &Plan, node: &NodesRow) -> bool {
             || bound(PropId::Href).is_some_and(|b| only(&b, on_the_web) || begins_on_the_web(p, &b)))
 }
 
+/// Whether the element is the app's search tab and its `rel` says nothing else. A host that draws
+/// the tab as written has nothing to add to it.
+pub fn marks_search_tab(p: &Plan, node: &NodesRow) -> bool {
+    let text = |id| {
+        let bound = node_bindings(p, node).find(|b| b.is_prop(id))?;
+        crate::native_tables::literal_string(p, bound.expr)
+    };
+    text(PropId::AccessibilityRole) == Some("tab") && text(PropId::Rel).is_some_and(rel_search)
+}
+
+/// Whether every word of a `rel` is `search`.
+pub fn rel_search(rel: &str) -> bool {
+    let mut words = rel.split_ascii_whitespace().peekable();
+    words.peek().is_some() && words.all(|word| word.eq_ignore_ascii_case("search"))
+}
+
 fn on_the_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }

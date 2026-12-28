@@ -530,6 +530,12 @@ fn unprinted(id: PropId, tag: &str) -> bool {
     inert(id) || id == PropId::Rows && tag == "option"
 }
 
+/// HTML has no `rel` on the element of a tab, unless it is a link. The compiler accepts one there
+/// only with `role="tab"`.
+fn search_tab(id: PropId, tag: &str, rel: &str) -> bool {
+    id == PropId::Rel && !matches!(tag, "a" | "form") && exact_core_plan::rel_search(rel)
+}
+
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -546,7 +552,10 @@ pub(crate) fn attribute(
     if id == PropId::Dataset {
         return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
-    if unprinted(id, tag) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
+    if unprinted(id, tag)
+        || id == PropId::ScrollDocument && value.as_bool() == Some(false)
+        || value.as_str().is_some_and(|rel| search_tab(id, tag, rel))
+    {
         return Ok(String::new());
     }
     let (name, printer) = row(id, tag, namespace)?;
@@ -654,7 +663,10 @@ fn expression(
     tag: &str,
     namespace: &str,
 ) -> Result<String, String> {
-    if unprinted(id, tag) || id == PropId::ScrollDocument && value == "false" {
+    if unprinted(id, tag)
+        || id == PropId::ScrollDocument && value == "false"
+        || serde_json::from_str::<String>(value).is_ok_and(|rel| search_tab(id, tag, &rel))
+    {
         return Ok("...{}".into());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {

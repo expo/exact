@@ -1356,8 +1356,8 @@ pub use style_selection::{
     OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
-    linked_declaration, linked_literal, names_text_style, opens_browser, plan_uses_hrefs,
-    plan_uses_link_role,
+    linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,
+    plan_uses_hrefs, plan_uses_link_role, rel_search,
 };
 mod style_selection;
 use style_selection::{binding_name, ordinal};

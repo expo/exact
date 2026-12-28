@@ -459,6 +459,7 @@ const STANDARD: &[&str] = &[
     "dialog backdrops",
     "fitted frames",
     "links to the browser",
+    "search tabs",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -707,6 +708,9 @@ impl Report<'_> {
                 if !exact_core_plan::opens_browser(self.plan, node) {
                     self.refuse(BLANK.into(), Some(site));
                 }
+                continue;
+            }
+            if binding.is_prop(PropId::Rel) && exact_core_plan::marks_search_tab(self.plan, node) {
                 continue;
             }
             // The compiler marks an option with two texts by its rows.
