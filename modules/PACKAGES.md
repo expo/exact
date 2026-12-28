@@ -1374,9 +1374,13 @@ the device has yet to receive its configuration. Check again later.
 On Android, offer `downloadModel()` from a button when the model is
 `downloadable`. It requires a foreground gesture. It returns true if the
 model was already available or the download completed. Otherwise it
-returns false. Refresh availability after either result so the user can
-retry if the model is still downloadable. On iOS and macOS the system
-manages installation.
+returns false. Refresh availability after either result and if the host
+rejects the call. Offer a retry while the model is still downloadable.
+
+While the call is pending, Android rejects other presentation requests,
+including pickers and a second download. Leaving the screen ends the call.
+AICore can continue downloading, so check availability when you return.
+On iOS and macOS the system manages installation.
 
 ```contract
 use availability, LanguageModelAvailability, downloadModel from "@exact/language-model"
@@ -1384,6 +1388,8 @@ use availability, LanguageModelAvailability, downloadModel from "@exact/language
 component App:
   resource status = availability() as shape LanguageModelAvailability
   mutation downloaded as shape bool then recheck
+    on failed(e):
+      refresh status
   action install:
     send downloaded = downloadModel()
   action recheck:
