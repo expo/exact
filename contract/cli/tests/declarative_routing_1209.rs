@@ -1021,3 +1021,123 @@ preview "Stub":
         contract::verify_previews_path_json("app.contract".as_ref(), None, Some(src)).unwrap();
     assert_eq!(result["ok"], true, "{result}");
 }
+
+#[test]
+fn a_pushed_field_can_require_the_navigation_bar() {
+    let src = ROUTED_FIELD
+        .replace("main navigationKey=`${top(nav).id}`:", "main:")
+        .replace("  chrome:\n    bar = \"none\"\n", "")
+        .replace(
+            "      text `${draft}",
+            r#"      header requires="navigation-bar":
+        text "Meaning" role="heading" aria-level=2
+        button press=countUp aria-label="Done" -exact-button-role="confirm" -exact-bar-axis="horizontal-only"
+      text `${draft}"#,
+        );
+    contract::compile(&src).unwrap();
+    let wrapped = src.replace("      outlet", "      column:\n        outlet");
+    assert_eq!(
+        contract::compile(&wrapped).unwrap_err().id,
+        "lower-route-bar"
+    );
+}
+
+#[test]
+fn a_pushed_field_keeps_its_own_guard_and_state() {
+    use crate::vnext::{boot, exact_runner::Event, text_of, view_id, EmptySource};
+    let src = ROUTED_FIELD.replace(
+        "when allowed",
+        r#"when allowed || top(nav).name == "meaning""#,
+    );
+    let (_, mut r) = boot(&src, EmptySource);
+    r.act("edit", vec![]).unwrap();
+    r.act("pushField", vec![]).unwrap();
+    r.dispatch(view_id(&r, "count"), Event::Press).unwrap();
+    r.act("forbid", vec![]).unwrap();
+    assert!(r.kernel().find_by_test_id("editor").is_empty());
+    assert_eq!(text_of(&r, "status"), "parent/child/1");
+}
+
+#[test]
+fn a_slot_binding_does_not_opt_the_field_into_parent_providers() {
+    use crate::vnext::{boot, text_of, EmptySource};
+    let src = r#"
+routes nav:
+  edit "/" Editor:
+    meaning "/meaning" Meaning
+component App:
+  action show:
+    nav = push(nav, path("meaning"))
+  view:
+    main:
+      outlet
+component Editor:
+  provide:
+    chosen = "parent"
+    theme = "parent"
+  view:
+    text "Editor"
+component Meaning:
+  inject:
+    theme: string = "default"
+  view:
+    column:
+      text theme testId="theme"
+      Picker():
+        Item()
+component Picker:
+  slot:
+    chosen = "local"
+  view:
+    column:
+      children
+component Item:
+  inject:
+    chosen: string
+  view:
+    text chosen testId="choice"
+"#;
+    let (_, mut r) = boot(src, EmptySource);
+    r.act("show", vec![]).unwrap();
+    assert_eq!(text_of(&r, "choice"), "local");
+    assert_eq!(text_of(&r, "theme"), "default");
+
+    // A regular provider inside the picker does not cover its caller’s fill.
+    let caller = src.replace("  slot:", "  slot\n  provide:");
+    let (_, mut r) = boot(&caller, EmptySource);
+    r.act("show", vec![]).unwrap();
+    assert_eq!(text_of(&r, "choice"), "parent");
+}
+
+#[test]
+fn the_presenting_editor_must_resolve_its_own_inputs() {
+    let src = r#"routes nav:
+  home "/" Home:
+    edit "/edit" Editor:
+      field "/edit/field" Field
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  provide:
+    initial = "Start"
+  view:
+    text "Home"
+component Editor:
+  inject:
+    initial: string
+  provide:
+    draft = initial
+  view:
+    text initial
+component Field:
+  inject:
+    draft: string
+  view:
+    text draft
+"#;
+    let err = contract::compile(src).unwrap_err();
+    assert_eq!(err.id, "syntax-missing-provide", "{err}");
+    assert!(err.message.contains("draft"), "{err}");
+}

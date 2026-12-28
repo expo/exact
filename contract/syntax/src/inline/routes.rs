@@ -747,6 +747,7 @@ fn required(file: &File, c: &Component, input: &crate::Param) -> bool {
 
 /// A nearer provider closes the search for this name on its branch.
 fn needs_input(file: &File, screen: &Component, name: &str) -> bool {
+    let drawing = std::cell::LazyCell::new(|| file.child_renderers());
     let mut work = vec![screen];
     let mut seen = BTreeSet::new();
     while let Some(c) = work.pop() {
@@ -762,10 +763,24 @@ fn needs_input(file: &File, screen: &Component, name: &str) -> bool {
         if c.provides.iter().any(|b| b.name == name) {
             continue;
         }
-        for node in Node::walk(&c.view) {
-            if let Node::Use { name, .. } = node {
-                if let Some(child) = file.components.iter().find(|c| c.name == *name) {
-                    work.push(child);
+        let mut pending: Vec<_> = c.view.iter().collect();
+        while let Some(node) = pending.pop() {
+            let Node::Use {
+                name: callee,
+                children,
+                ..
+            } = node
+            else {
+                pending.extend(node.child_lists().flatten());
+                continue;
+            };
+            if let Some(child) = file.components.iter().find(|c| c.name == *callee) {
+                work.push(child);
+                // Fills keep the caller's providers plus the slot's explicit bindings.
+                if !children.is_empty() && !child.exposes.iter().any(|b| b.name == name) {
+                    pending.extend(children.iter().filter(|n| {
+                        matches!(n, Node::Section { .. }) || drawing.contains(callee.as_str())
+                    }));
                 }
             }
         }
@@ -877,6 +892,10 @@ fn build_route_arms(
             children: Vec::new(),
             span,
         };
+        // Each screen asks its guards about its own entry, including inherited guards.
+        if let Some(drawn) = not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
+            page = when(drawn, page);
+        }
         if !entries.is_empty() {
             // Expand each screen once. A parent presents the next visit.
             // A child without its parent presents itself in a fresh scope.
@@ -929,9 +948,6 @@ fn build_route_arms(
                 Box::new(not_route_hold(span)),
                 span,
             );
-        }
-        if let Some(drawn) = not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
-            page = when(drawn, page);
         }
         let arm = when(cond, page);
         if let Some(p) = providing_parent(file, routes, row) {

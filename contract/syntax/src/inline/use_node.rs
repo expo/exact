@@ -198,13 +198,13 @@ pub(super) fn inline_use(
 ) -> Result<Vec<Node>, SyntaxError> {
     let (node, group) = match node {
         Node::Use { name, children, .. } if name == routes::ROUTE_GROUP => {
-            let Node::When { cond, then, .. } = &children[0] else {
-                unreachable!("the first branch draws the provider")
-            };
-            (
-                &then[0],
-                Some((ctx.tag(), subst_expr(cond, subst), &children[1..])),
-            )
+            let mut parent = &children[0];
+            let mut conditions = Vec::new();
+            while let Node::When { cond, then, .. } = parent {
+                conditions.push((ctx.tag(), subst_expr(cond, subst)));
+                parent = &then[0];
+            }
+            (parent, Some((conditions, &children[1..])))
         }
         _ => (node, None),
     };
@@ -236,14 +236,16 @@ pub(super) fn inline_use(
     let mut body = finish_use(name, node.span(), &prepared.resources, body?, ctx);
     // A detached child owns fresh bindings in this arm. Only an actual
     // parent visit draws the provider's view and starts its visit requests.
-    if let Some((tag, cond, destinations)) = group {
-        body = vec![Node::When {
-            tag,
-            cond,
-            then: body,
-            otherwise: Vec::new(),
-            span: node.span(),
-        }];
+    if let Some((conditions, destinations)) = group {
+        for (tag, cond) in conditions.into_iter().rev() {
+            body = vec![Node::When {
+                tag,
+                cond,
+                then: body,
+                otherwise: Vec::new(),
+                span: node.span(),
+            }];
+        }
         body.extend(inline_nodes(destinations, subst, ctx)?);
     }
     ctx.provides.truncate(outer_provides);
