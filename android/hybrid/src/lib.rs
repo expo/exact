@@ -15,7 +15,7 @@ use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-#[cfg(any(exact_activities, not(exact_core_product)))]
+#[cfg(exact_activities)]
 mod activities;
 #[cfg(exact_app_http)]
 pub mod app_http;
@@ -354,7 +354,7 @@ pub struct Session {
     pub(crate) live_vectors: BTreeSet<u32>,
     #[cfg(feature = "ibex-carrier")]
     pub(crate) ibex: Option<exact_core_engine::ibex_carrier::IbexAppCarrier>,
-    #[cfg(any(exact_activities, not(exact_core_product)))]
+    #[cfg(exact_activities)]
     activity_sends: activities::Waiting,
     #[cfg(exact_local_calls)]
     local_calls: local_calls::LocalCalls,
@@ -731,7 +731,7 @@ impl Session {
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]
             ibex: carrier,
-            #[cfg(any(exact_activities, not(exact_core_product)))]
+            #[cfg(exact_activities)]
             activity_sends: Vec::new(),
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),

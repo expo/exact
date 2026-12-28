@@ -82,7 +82,7 @@ exact-origin-state = { path = "../../engine/origin-state" }
 [target.'cfg(exact_app_download)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 
-[target.'cfg(any(exact_activities, not(exact_core_product)))'.dependencies]
+[target.'cfg(exact_activities)'.dependencies]
 exact-js-value = { path = "../../js/value" }
 serde_json = "1"
 

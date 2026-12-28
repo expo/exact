@@ -1456,7 +1456,8 @@ Instead, `android` names the field of the state that fills each part:
   `"visibility": "public"` to show all the parts.
 - A tap opens the first `link` in the `lockScreen` view of the component. Write
   its `href` there as a path, such as `/orders`, or as `path("order", id)` with
-  string fields of the state. Without a link, a tap opens the app where it was.
+  string fields of the state. The link cannot be inside an `if`, a `match` or a
+  `for`. Without a link, a tap opens the app where it was.
 - The first `startActivity` asks for the permission to post notifications on
   Android 13 and later. `failure(sent)` has the code `denied` when notifications
   are off for the app or the channel, `size` when the state exceeds 4 KB,
@@ -1465,10 +1466,11 @@ Instead, `android` names the field of the state that fills each part:
 - When the person swipes the notification away, the activity ends:
   `exactActivities()` no longer lists it, and a later `updateActivity` fails
   with `unknown`.
-- `endActivity` removes the notification at once, or at the Unix time in
-  milliseconds that it takes.
-- End the activities of an account when the person signs out. A notification
-  stays after the app closes.
+- `endActivity` with `"default"` shows the final state for four hours, and with a
+  Unix time in milliseconds until then. The person can swipe it away before.
+  `"immediate"` removes the notification at once.
+- When the person signs out, end the activities of the account with
+  `"immediate"`. A notification stays after the app closes.
 - An Android app that shows live activities cannot have a collection or take
   signed updates (`delivery.json`) yet.
 

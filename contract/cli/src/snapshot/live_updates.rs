@@ -1,7 +1,7 @@
 //! The notification that shows a live activity on Android (LLP 1126.001 WP12).
 use super::{activities::state_type, refusal, Declaration, Entry};
 use crate::{manifest::Activity, sources, CompileError, Manifest, PreflightDiagnostic};
-use contract_syntax::{scope::Kind, Component, Expr, File, Node, Span};
+use contract_syntax::{scope::Kind, Expr, File, Node, Span};
 use exact_plan::{Plan, TypeKind};
 use std::path::Path;
 
@@ -70,11 +70,14 @@ pub fn live_updates(
         let name = sources.entry_name(Kind::Component, &activity.component);
         match tap(&file, name, &plan) {
             Ok(path) => shown.push(ShownActivity { activity, path }),
-            Err(span) => errors.push(sources.resolve(refusal(
-                "snapshot-value",
-                "a tap on the Android notification opens the first `link` of `lockScreen`: write its `href` there as a path such as `/orders`, or as `path(\"order\", id)` with string fields of the state",
-                span,
-            ))),
+            Err(refused) => {
+                let message = match refused {
+                    Refusal::Address(_) => "a tap on the Android notification opens the first `link` of `lockScreen`: write its `href` there as a path such as `/orders`, or as `path(\"order\", id)` with string fields of the state",
+                    Refusal::Choice(_) => "a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path(\"order\", id)` with string fields of the state",
+                };
+                let (Refusal::Address(span) | Refusal::Choice(span)) = refused;
+                errors.push(sources.resolve(refusal("snapshot-value", message, span)));
+            }
         }
     }
     if errors.is_empty() {
@@ -142,9 +145,17 @@ fn mismatches(activity: &Activity, plan: &Plan) -> Vec<String> {
     wrong
 }
 
-/// The path of the first link in the `lockScreen` view, or the place of one that only a drawing
-/// of the component can follow.
-fn tap(file: &File, root: &str, plan: &Plan) -> Result<Vec<PathPart>, Span> {
+/// A link that a tap cannot open, and where it is.
+enum Refusal {
+    /// Its address needs a drawing of the component.
+    Address(Span),
+    /// Only some states draw it.
+    Choice(Span),
+}
+
+/// The path of the first link in the `lockScreen` view. The notification draws no component, so
+/// every state must draw that link.
+fn tap(file: &File, root: &str, plan: &Plan) -> Result<Vec<PathPart>, Refusal> {
     let component = |name: &str| file.components.iter().find(|c| c.name == name);
     let Some(root) = component(root) else {
         return Ok(Vec::new());
@@ -158,29 +169,69 @@ fn tap(file: &File, root: &str, plan: &Plan) -> Result<Vec<PathPart>, Span> {
             .then_some(children),
         _ => None,
     });
-    for node in Node::walk(lock_screen.map_or(&[][..], |children| children)) {
-        match node {
+    match first_link(lock_screen.map_or(&[], |children| children), file, true) {
+        Some(Ok(href)) => path(href, file, plan).ok_or(Refusal::Address(href.span())),
+        Some(Err(refused)) => Err(refused),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The `href` of the first link under `nodes`, or the reason that a tap cannot open it. `always`
+/// tells whether every state draws the nodes.
+fn first_link<'a>(
+    nodes: &'a [Node],
+    file: &File,
+    always: bool,
+) -> Option<Result<&'a Expr, Refusal>> {
+    nodes.iter().find_map(|node| {
+        let inside = match node {
             Node::Element { attrs, .. } => {
-                if let Some(href) = attrs.iter().find(|a| a.name == "href") {
-                    return path(&href.value, file, plan).ok_or(href.value.span());
+                if let Some(link) = attrs.iter().find(|a| a.name == "href") {
+                    let span = link.value.span();
+                    return Some(always.then_some(&link.value).ok_or(Refusal::Choice(span)));
                 }
+                always
             }
             Node::Use { name, span, .. } => {
                 let names = super::entry::reached(file, name);
-                let links = |part: &Component| {
-                    names.contains(&part.name)
-                        && Node::walk(&part.view).any(|node| {
-                            matches!(node, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "href"))
-                        })
-                };
-                if file.components.iter().any(links) {
-                    return Err(*span);
+                let mut parts = file.components.iter().filter(|c| names.contains(&c.name));
+                if parts.any(|part| has_link(&part.view)) {
+                    return Some(Err(if always {
+                        Refusal::Address(*span)
+                    } else {
+                        Refusal::Choice(*span)
+                    }));
                 }
+                always && places_children(name, file)
             }
-            _ => {}
-        }
+            Node::Let { .. } | Node::WithStyle { .. } => always,
+            _ => false,
+        };
+        node.child_lists()
+            .find_map(|nodes| first_link(nodes, file, inside))
+    })
+}
+
+/// Whether every state draws the nodes that a use of the component `name` holds.
+fn places_children(name: &str, file: &File) -> bool {
+    fn places(nodes: &[Node], file: &File) -> bool {
+        nodes.iter().any(|node| match node {
+            Node::Children { .. } => true,
+            Node::Use { name, .. } if !places_children(name, file) => false,
+            Node::Use { .. } | Node::Element { .. } | Node::Let { .. } | Node::WithStyle { .. } => {
+                node.child_lists().any(|nodes| places(nodes, file))
+            }
+            _ => false,
+        })
     }
-    Ok(Vec::new())
+    let part = file.components.iter().find(|c| c.name == name);
+    part.is_some_and(|part| places(&part.view, file))
+}
+
+fn has_link(nodes: &[Node]) -> bool {
+    Node::walk(nodes).any(
+        |node| matches!(node, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "href")),
+    )
 }
 
 /// The parts of a literal path, or of `path("route", …)` with a value for each parameter.
@@ -355,6 +406,37 @@ mod tests {
                 "{link}: {refused}"
             );
         }
+    }
+
+    #[test]
+    fn a_link_that_only_some_states_draw_is_refused_at_its_line() {
+        let block = |head: &str| format!("{head}:\n        link place href=\"/late\"");
+        for head in [
+            "if late",
+            "if !late:\n        text place\n      else",
+            "match status:\n       case none:\n         text place\n       case some(s)",
+            "for word in [place, place] key=word",
+        ] {
+            let refused = shown(&block(head), json!({})).unwrap_err();
+            let line = 12 + head.matches('\n').count();
+            let start = format!("{line}: a tap on the Android notification opens one `link`");
+            assert!(refused.starts_with(&start), "{head}: {refused}");
+            assert!(refused.contains("choose the address in one `link` outside"));
+        }
+        for (within, always) in [("column", true), ("if note != \"\"", false)] {
+            let card = format!("component Panel:\n  slot\n  props:\n    note: string\n  view:\n    {within}:\n      children\n");
+            let link = "Panel(note=place):\n        link place href=\"/late\"";
+            let found = shown_beside(&card, link, json!({}));
+            if always {
+                assert_eq!(found.unwrap()[0].path, [PathPart::Text("/late".into())]);
+            } else {
+                assert!(found.unwrap_err().starts_with("12: a tap"));
+            }
+        }
+        // Every state draws the first link here.
+        let first = format!("link place href=\"/orders\"\n      {}", block("if late"));
+        let path = [PathPart::Text("/orders".into())];
+        assert_eq!(shown(&first, json!({})).unwrap()[0].path, path);
     }
 
     #[test]

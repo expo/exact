@@ -13,6 +13,7 @@ internal inline fun liveUpdateHost(
     onChanged: () -> Unit,
 ): LiveUpdateSlot? = null
 
+internal inline fun LiveUpdateSlot.listen() {}
 internal inline fun LiveUpdateSlot.open(handle: Long) {}
 internal inline fun LiveUpdateSlot.drain(handle: Long) {}
 internal inline fun LiveUpdateSlot.refresh() {}

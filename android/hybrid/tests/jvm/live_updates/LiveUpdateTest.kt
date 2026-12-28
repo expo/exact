@@ -3,7 +3,10 @@ package exact.android
 import android.app.Activity
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.Intent
+import android.os.Binder
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 
 /** Stands for the engine: it holds the sends, the answers and the last `exactActivities()`. */
@@ -11,30 +14,36 @@ internal object LiveUpdateNative {
     var sends: String? = null
     val answers = mutableListOf<Pair<Boolean, String>>()
     var running = ""
+    /** `running` of each window. */
+    val windows = mutableMapOf<Long, String>()
 
     @JvmStatic fun take(handle: Long): String? = sends.also { sends = null }
     @JvmStatic fun answer(handle: Long, nowMs: Long, ticket: Long, done: Boolean, text: String): Boolean = answers.add(done to text)
-    @JvmStatic fun running(handle: Long, nowMs: Long, json: String): Boolean = (json != running).also { running = json }
+    @JvmStatic fun running(handle: Long, nowMs: Long, json: String): Boolean = (json != windows.put(handle, json)).also { running = json }
 }
 
 private const val PERMISSION = "android.permission.POST_NOTIFICATIONS"
 
-private class Phone(sdk: Int, val activity: Activity = Activity()) {
+private class Phone(sdk: Int, val activity: Activity = Activity(), val window: Long = 1L) {
     var now = 0L
     val manager = activity.notifications
-    val host = LiveUpdates(activity, { it.run() }, { 1L }, { now }) {}
+    /** What waits for a slow owner thread, or null while the thread runs each task at once. */
+    var waits: MutableList<Runnable>? = null
+    val host = LiveUpdates(activity, { task -> waits?.add(task) ?: task.run() }, { window }, { now }) {}
+    val running get() = LiveUpdateNative.windows.getValue(window)
 
     init {
         Build.VERSION.SDK_INT = sdk
         activity.attached = true
-        host.open(1L)
+        host.listen()
+        host.open(window)
     }
 
     /** One send, and its answer when it does not wait. */
     fun send(name: String, target: String, state: String, more: String = "", type: String = "DeliveryState"): Pair<Boolean, String>? {
         LiveUpdateNative.answers.clear()
         LiveUpdateNative.sends = """[["9","$name","$type","$target",$state$more]]"""
-        host.drain(1L)
+        host.drain(window)
         return LiveUpdateNative.answers.singleOrNull()
     }
 
@@ -126,12 +135,71 @@ private fun anActivityOutlivesTheSession() {
     check(""""id":"$id"""" in LiveUpdateNative.running) { LiveUpdateNative.running }
     same(next.send("updateActivity", id, state(0.5)), true to id)
     check("""\"done\":0.5""" in LiveUpdateNative.running) { LiveUpdateNative.running }
-    // Another session in the same process hears of the end at once.
-    val before = LiveUpdateNative.running
-    same(next.send("endActivity", id, state(), ""","default""""), true to id)
-    check(before != LiveUpdateNative.running && id !in LiveUpdateNative.running)
-    next.manager.settle()
-    check(next.manager.shown.isEmpty())
+}
+
+/** Android removes the receivers that an activity leaves behind, and an `unregisterReceiver` after that throws. */
+private fun theReceiverGoesWithTheActivity() {
+    val phone = Phone(36)
+    val id = phone.start()
+    phone.send("updateActivity", id, state(), ",null,${System.currentTimeMillis() + 60_000}")
+    val waits = mutableListOf<Runnable>()
+    phone.waits = waits
+    phone.activity.sendBroadcast(Intent("dev.exact.delivery.LIVE_UPDATE").setPackage("dev.exact.delivery"))
+    phone.host.retire()
+    check(phone.activity.receivers.isEmpty()) { "a slow owner thread leaks the receiver" }
+    waits.forEach { it.run() }
+    check(Handler.due == null) { "the timer holds an activity that is gone" }
+}
+
+private fun twoWindowsAgreeAtOnce() {
+    val one = Phone(36)
+    val two = Phone(36, one.activity, 2L)
+    // Android's list is behind through all of this.
+    val id = one.start()
+    check(""""id":"$id"""" in two.running) { two.running }
+    same(two.send("updateActivity", id, state(0.5)), true to id)
+    check("""\"done\":0.5""" in one.running) { one.running }
+
+    // An old message does not undo a newer post, before and after Android lists that.
+    val sent = one.activity.sent.filter { it.extras.getBinder("shown") != null }
+    one.activity.sendBroadcast(sent.first())
+    check("""\"done\":0.5""" in one.running && """\"done\":0.5""" in two.running) { one.running }
+    one.manager.settle()
+    one.now += 5_000
+    one.activity.sendBroadcast(sent.first())
+    check("""\"done\":0.5""" in one.running) { one.running }
+
+    // Another app has no row to send.
+    val forged = Bundle().apply { putBinder("shown", Binder()) }
+    one.activity.sendBroadcast(Intent("dev.exact.delivery.LIVE_UPDATE").setPackage("dev.exact.delivery").putExtras(forged))
+    check("""\"done\":0.5""" in one.running)
+
+    // The other window posts before it hears of the end.
+    val waits = mutableListOf<Runnable>()
+    two.waits = waits
+    same(one.send("endActivity", id, state(1.0), ""","immediate""""), true to id)
+    two.send("updateActivity", id, state(0.75))
+    two.waits = null
+    waits.forEach { it.run() }
+    check(id !in one.running && id !in two.running) { two.running }
+    one.manager.settle()
+    check(one.manager.shown.isEmpty())
+}
+
+private fun onlyAnImmediateEndRemovesAtOnce() {
+    val phone = Phone(36)
+    val id = phone.start()
+    same(phone.send("endActivity", id, state(1.0, "\"Door\""), ""","default""""), true to id)
+    phone.manager.settle()
+    val note = phone.note(id)
+    same(listOf(note.parts["title"], (note.parts["style"] as Notification.ProgressStyle).progress, note.ongoing), listOf("Door", 1000, false))
+    val left = note.parts["timeout"] as Long
+    check(left in 14_000_000..14_400_000) { "$left" }
+    check(""""activityState":"ended"""" in phone.running)
+    same(phone.send("updateActivity", id, state()), false to "unknown")
+    same(phone.send("endActivity", id, state(), ""","immediate""""), true to id)
+    phone.manager.settle()
+    check(phone.manager.shown.isEmpty() && id !in phone.running)
 }
 
 private fun anEndCanLeaveTheLastState() {
@@ -220,6 +288,9 @@ fun main() {
     partsOf(36)
     aSwipeEndsTheActivity()
     anActivityOutlivesTheSession()
+    theReceiverGoesWithTheActivity()
+    twoWindowsAgreeAtOnce()
+    onlyAnImmediateEndRemovesAtOnce()
     anEndCanLeaveTheLastState()
     aStaleDateIsPublishedWhenItPasses()
     aRefusalHasItsCode()

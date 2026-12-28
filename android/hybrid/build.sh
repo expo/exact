@@ -349,20 +349,6 @@ for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.jso
         cp "$nv_stage/src/$name" "$stage/assets/"
     fi
 done
-# The file of each row is there when the modules of the app have that part.
-for row in \
-    has_open_url:url/OpenUrlGrants.kt \
-    has_canvas_capture:capture/CaptureGrants.kt \
-    has_live_updates:activities/Declared.kt \
-    has_local_calls:calls.kt \
-    has_launch:launch.kt \
-    has_clipboard_html:WriteHtml.kt \
-    has_clipboard_png:WritePng.kt \
-    has_audio_level:PlaybackLevel.kt \
-    has_native_views:nv_entry.kt
-do
-    if [ -f "$nv_stage/src/${row#*:}" ]; then eval "${row%%:*}=1"; else eval "${row%%:*}=0"; fi
-done
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"

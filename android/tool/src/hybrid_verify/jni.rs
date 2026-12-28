@@ -128,7 +128,8 @@ pub(crate) fn bridges(
     let progress =
         (std::iter::once(plan).chain(widgets)).any(exact_core_link::plan_uses_android_progress);
     let widgets = dex.contains(super::widgets::NATIVE);
-    let live_updates = dex.contains(LIVE_UPDATES);
+    // `verify_hybrid` compares a plan that uses activities with app.json, which declares them.
+    let live_updates = exact_core_plan::uses_activities(plan) && dex.contains(LIVE_UPDATES);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);

@@ -78,6 +78,12 @@ pub fn camera() {
 #[ignore = "compiles the live activities against a stand-in notification service and session"]
 fn a_live_activity_shows_its_state_until_the_person_swipes_it_away() {
     let hybrid = repo_root().join("android/hybrid");
+    let activity = hybrid.join("app/src/main/java/exact/android/ExactActivity.kt");
+    let activity = fs::read_to_string(activity).unwrap();
+    let (_, destroy) = activity.split_once("override fun onDestroy() {").unwrap();
+    let (main, _) = destroy.split_once("owner.close {").unwrap();
+    // The owner thread runs `owner.close` when Android may have removed the receiver itself.
+    assert!(main.contains("liveUpdates?.retire()"), "{main}");
     let host = hybrid.join("app/src/main/java/exact/android/activities/LiveUpdate.kt");
     let source = fs::read_to_string(host).unwrap();
     let object = source.find("internal object LiveUpdateNative").unwrap();
