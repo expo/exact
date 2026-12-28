@@ -318,7 +318,7 @@ public final class ExactMediaSession: Sendable {
           throw ModuleCallError.declaredRefusal(reason: "The recording has no audio frames")
         }
         let duration = 1000 * Double(track.length) / track.processingFormat.sampleRate
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
           let lease: String? = path
         #else
           let lease: String? = nil
