@@ -22,7 +22,7 @@ mod car;
 mod channels;
 mod icons;
 mod television;
-pub use activities::Activity;
+pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
 pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 mod watch;

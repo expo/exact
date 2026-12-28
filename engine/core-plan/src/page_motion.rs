@@ -28,22 +28,27 @@ fn has_block(plan: &Plan, node: &NodesRow) -> bool {
 /// ignores it.
 #[cfg(not(exact_core_no_std))]
 pub fn only_blocks(plan: &Plan, node: &NodesRow) -> bool {
+    only_keys(plan, node, KEYS)
+}
+
+/// A literal dataset must round-trip with only the known keys. For a computed
+/// dataset, account for every pair the compiler emits.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn only_keys(plan: &Plan, node: &NodesRow, keys: [&str; 2]) -> bool {
     let mut datasets = node_bindings(plan, node).filter(|b| b.is_prop(PropId::Dataset));
-    let Some(dataset) = datasets.next() else {
+    let (Some(dataset), None) = (datasets.next(), datasets.next()) else {
         return false;
     };
     if let Some(json) = crate::native_tables::literal_string(plan, dataset.expr) {
         let mut pairs = Vec::new();
-        for (key, text) in KEYS.iter().zip(page_motion(json)) {
-            pairs.extend(
-                text.map(|text| [Value::str(*key), Value::str(&text)])
-                    .into_iter()
-                    .flatten(),
-            );
+        for key in keys {
+            if let Some(text) = string_property(json, key) {
+                pairs.extend([Value::str(key), Value::str(&text)]);
+            }
         }
         return exact_core_eval::native_props::serialize(&pairs).as_deref() == Some(json);
     }
-    let held = KEYS.map(|key| holds_dataset_key(plan, node, key));
+    let held = keys.map(|key| holds_dataset_key(plan, node, key));
     let mut code = instructions_of(plan.code_at(dataset.expr)).flatten();
     let pairs = code.find(|op| op.op == Opcode::NativeProps);
     held.iter().all(Option::is_some)

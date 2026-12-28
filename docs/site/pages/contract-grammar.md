@@ -1670,7 +1670,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 | --- | --- | --- | --- |
 | `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
-| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Linux (colour only) |
+| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Linux and Windows (colour only) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
@@ -1920,7 +1920,7 @@ These events end a drag that resizes or moves an element:
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
-| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. |
+| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
 | `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer, `surfaces` or `worlds`, Android. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
 | `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer, `surfaces` or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
@@ -2514,8 +2514,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
 | `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
 | `scrollIntoView(…, then=finished(ticket))` | Scrolls as above, then runs `action finished(ticket: number, outcome: string)` once. See [how a reveal ended](interactions.md#how-a-reveal-ended). | Web, iOS, macOS, Android |
-| `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | Web, iOS, macOS |
-| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. | Web |
+| `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | All five |
+| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. On Android and Linux the page is the `scroll document` of the open screen. | Web, Android, Linux |
 
 ### Dialogs, popovers and windows
 

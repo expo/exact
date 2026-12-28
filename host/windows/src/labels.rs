@@ -1092,3 +1092,6 @@ impl Native for Labels {
 #[cfg(test)]
 #[path = "../tests/labels/cache.rs"]
 mod cache;
+#[cfg(test)]
+#[path = "../tests/labels/ligatures.rs"]
+mod ligatures;

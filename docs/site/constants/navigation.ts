@@ -285,7 +285,7 @@ export const sections: NavSection[] = [
         route: 'rustData',
         path: '/docs/learn/rust-data',
         source: 'site/pages/rust-data.md',
-        description: 'Answer a resource from a Rust crate, with answers saved before the build or a live query on Linux.',
+        description: 'Answer a resource from a Rust crate, with answers saved before the build or live queries while the app runs.',
       },
       {
         route: 'serverDrivenUi',

@@ -164,7 +164,7 @@ pub use image_sources::{needs_network_source, uses_image_data};
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
     AlternateIcon, AuthManifest, CapturedManifest, CarAppService, Configuration, EntityKind,
-    EventStream, LauncherIcons, Manifest, Parameter, ResolvedStream, TooltipPlacement,
+    EventStream, LauncherIcons, LiveUpdate, Manifest, Parameter, ResolvedStream, TooltipPlacement,
     TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, WEB_FIX, WEB_OUTPUT_DIRECTORIES,
     WEB_PATHS,
 };

@@ -1066,6 +1066,48 @@
           "frequent": {
             "type": "boolean",
             "default": false
+          },
+          "android": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The parts of the notification that shows the activity on Android.",
+            "properties": {
+              "channel": {
+                "type": "string",
+                "minLength": 1,
+                "description": "An id of host.android.notificationChannels. Without one, the activity has a quiet channel of its own."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A string field of the state."
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A string field of the state."
+              },
+              "progress": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A field of the state with a number from 0 to 1."
+              },
+              "chip": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A string field of the state, for the status bar of Android 16."
+              },
+              "when": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A number field of the state with a time in Unix milliseconds."
+              },
+              "visibility": {
+                "enum": ["private", "public"],
+                "default": "private",
+                "description": "`public` shows all the parts on the lock screen."
+              }
+            }
           }
         }
       },

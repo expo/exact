@@ -75,6 +75,10 @@ fn seeded_only_raw_resources_go_without_a_known_extension() {
     for (name, admitted) in [
         ("res/raw/registration", true),
         ("res/raw-pt/registration.binarypb", true),
+        ("res/raw/vertex_shader.glsl", true),
+        ("res/raw-v26/fragment_shader.glsl", true),
+        ("res/raw/shader.other.glsl", false),
+        ("res/layout/shader.glsl", false),
         ("res/raw/classes.dex", false),
         ("res/raw/info.other.binarypb", false),
         ("res/raw-/info", false),

@@ -273,7 +273,7 @@ impl Receipt {
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
                     && match file.rsplit_once('.') {
                         None => raw,
-                        Some((stem, "binarypb")) => raw && !stem.contains('.'),
+                        Some((stem, "binarypb" | "glsl")) => raw && !stem.contains('.'),
                         Some((_, ext)) => EXTENSIONS.contains(&ext),
                     }
             })

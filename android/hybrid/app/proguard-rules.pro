@@ -79,6 +79,9 @@
     public static native <methods>;
 }
 -keep class exact.android.SocketStream
+-keep class exact.android.LiveUpdateNative {
+    public static native <methods>;
+}
 -keep class exact.android.PageNative {
     public static native <methods>;
 }

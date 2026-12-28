@@ -168,6 +168,7 @@ pub fn check_android_commands(
             ("scrollIntoView", _) => {
                 Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")
             }
+            ("scrollBy", _) if !reveals => Err("scrollBy requires --cfg exact_list_reveals"),
             ("captureScreenshot", _) if !captures => {
                 Err("captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture")
             }
