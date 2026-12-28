@@ -152,7 +152,7 @@ const scripts = name => [...new Bun.Glob('exact-pkg/media/*/*.mjs').scanSync(joi
 /**
  * The camera is a picture of 1280 by 720 pixels in four columns: red, green, blue and white.
  * `answer` holds each question open. `state` is what the browser says about the permission, and
- * `unknown` is a browser that cannot say.
+ * `unknown` is a browser that cannot say. `late` is a browser that plays a video before it knows its size.
  */
 function camera(settings) {
   const camera = globalThis.camera = {asks: [], tracks: [], faces: ['environment', 'user'], ...settings};
@@ -176,6 +176,24 @@ function camera(settings) {
     const activation = {hasBeenActive: false};
     Object.defineProperty(navigator, 'userActivation', {value: activation});
     addEventListener('pointerup', () => { activation.hasBeenActive = true; });
+  }
+  if (camera.late) {
+    const {play} = HTMLMediaElement.prototype, known = new WeakSet();
+    for (const side of ['videoWidth', 'videoHeight']) {
+      const {get} = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, side);
+      Object.defineProperty(HTMLVideoElement.prototype, side, {get() { return known.has(this) ? get.call(this) : 0; }});
+    }
+    addEventListener('resize', event => {
+      if (event.isTrusted && event.target !== window) event.stopImmediatePropagation();
+    }, true);
+    HTMLMediaElement.prototype.play = async function () {
+      known.delete(this);
+      await play.call(this);
+      setTimeout(() => {
+        known.add(this);
+        this.dispatchEvent(new Event('resize'));
+      }, 300);
+    };
   }
   delete globalThis.ImageCapture;
   // WebKit can drop a property of `navigator.mediaDevices` itself.
@@ -264,6 +282,51 @@ test.each(engines)('%s: the photo is what the view shows, from the one open came
   } finally { await close(); }
 }, 60000);
 
+test.each(engines)('%s: a photo right after opening or turning the camera waits for the size of the picture', async engine => {
+  const {press, photo, asks, close} = await open(engine, 'app', {late: true});
+  try {
+    await press('Show');
+    expect(await photo()).toEqual([720, 720, RED, GREEN, WHITE]);
+    await press('Turn');
+    expect(await photo()).toEqual([720, 720, RED, GREEN, WHITE]);
+    expect(await asks()).toEqual(['environment', 'user']);
+  } finally { await close(); }
+}, 60000);
+
+test.each(engines)('%s: a photo of a view that just lost its size says that the camera is off', async engine => {
+  const {page, press, playing, asks, close} = await open(engine);
+  try {
+    await press('Show');
+    await playing();
+    // Both presses come before the browser measures the view again.
+    await page.evaluate(() => {
+      for (const button of document.querySelectorAll('button')) {
+        if (['Flatten', 'Take photo'].includes(button.textContent)) button.click();
+      }
+    });
+    await page.waitForFunction(() => document.querySelector('[data-testid=message]').textContent.includes('The camera is off.'));
+    expect(await asks()).toEqual(['environment']);
+  } finally { await close(); }
+}, 60000);
+
+test.each(engines)('%s: the view is an image for a screen reader while it has a label', async engine => {
+  const {page, press, close} = await open(engine);
+  try {
+    const role = role => page.waitForFunction(
+      role => document.querySelector('[data-testid=finder]').getAttribute('role') === role, role);
+    await press('Show');
+    await role('img');
+    const label = text => page.evaluate(text => {
+      const view = document.querySelector('[data-testid=finder]');
+      text ? view.setAttribute('aria-label', text) : view.removeAttribute('aria-label');
+    }, text);
+    await label(null);
+    await role(null);
+    await label('Front camera');
+    await role('img');
+  } finally { await close(); }
+}, 60000);
+
 test.each(engines)('%s: content after the view lies above it and takes presses', async engine => {
   const {page, press, playing, close} = await open(engine);
   try {
@@ -295,6 +358,13 @@ test.each(engines)('%s: the camera stops within a second wherever nobody sees th
     await live(0);
     await press('Flatten');
     await live(1);
+    const show = value => page.evaluate(value => {
+      document.querySelector('[data-testid=finder]').parentElement.style.visibility = value;
+    }, value);
+    await show('hidden');
+    await live(0);
+    await show('');
+    await live(1);
     await press('Show');
     await live(0);
     // A stream that arrives after the view left is stopped.
@@ -305,7 +375,7 @@ test.each(engines)('%s: the camera stops within a second wherever nobody sees th
     const count = await page.evaluate(() => { camera.answer(); return camera.tracks.length; });
     await page.waitForFunction(n => camera.tracks.length > n, count);
     await live(0);
-    expect(await asks()).toHaveLength(5);
+    expect(await asks()).toHaveLength(6);
   } finally { await close(); }
 }, 60000);
 

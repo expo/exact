@@ -47,6 +47,8 @@ class Viewfinder {
   // The camera that could not run. It waits for a photo or for a change of `facingMode`.
   refused = null;
   mirrored = false;
+  // The role that the view gave itself.
+  named = false;
 
   constructor({ element, props, events, implementation }) {
     this.element = element;
@@ -58,12 +60,15 @@ class Viewfinder {
     video.style.cssText = 'display:block;width:100%;height:100%';
     // It cuts off what the zoom moves out of the view.
     const frame = (this.frame = this.document.createElement('div'));
-    frame.style.cssText = 'width:100%;height:100%;overflow:hidden;border-radius:inherit';
+    frame.style.cssText = 'width:100%;height:100%;overflow:hidden;border-radius:inherit;transition:visibility 1ms';
     frame.append(video);
     element.append(frame);
-    // A screen reader passes over the label of an element without a role.
-    if (element.hasAttribute('aria-label') && !element.hasAttribute('role')) element.setAttribute('role', 'img');
     this.sync = this.sync.bind(this);
+    // The transition reports a `visibility` that the view inherits.
+    frame.addEventListener('transitionend', this.sync);
+    this.name();
+    this.labels = new MutationObserver(() => this.name());
+    this.labels.observe(element, { attributeFilter: ['aria-label'] });
     this.document.addEventListener('visibilitychange', this.sync);
     this.covers = new MutationObserver(this.sync);
     this.covers.observe(this.document, { subtree: true, attributes: true, attributeFilter: ['inert', 'hidden'] });
@@ -93,6 +98,7 @@ class Viewfinder {
   destroy() {
     this.finders.delete(this);
     this.document.removeEventListener('visibilitychange', this.sync);
+    this.labels.disconnect();
     this.covers.disconnect();
     this.screen.disconnect();
     this.size.disconnect();
@@ -102,8 +108,21 @@ class Viewfinder {
     this.frame.remove();
   }
 
+  // A screen reader passes over the label of an element without a role.
+  name() {
+    const { element } = this, label = element.getAttribute('aria-label');
+    if (label && !element.hasAttribute('role')) {
+      element.setAttribute('role', 'img');
+      this.named = true;
+    } else if (!label && this.named) {
+      element.removeAttribute('role');
+      this.named = false;
+    }
+  }
+
   visible() {
-    return this.shown && this.sized && !this.document.hidden && !this.element.closest('[inert],[hidden]');
+    return this.shown && this.sized && !this.document.hidden && !this.element.closest('[inert],[hidden]')
+      && getComputedStyle(this.frame).visibility === 'visible';
   }
 
   // A camera's own zoom needs a second permission, and its steps differ between devices.
@@ -147,6 +166,11 @@ class Viewfinder {
       this.mirrored = this.facing === 'user' && track.getSettings?.().facingMode !== 'environment';
       this.draw();
       await this.video.play();
+      // A browser can play before it knows the size of the picture.
+      if (!this.video.videoWidth) await new Promise((done) => {
+        this.video.addEventListener('resize', done, { once: true });
+        signal.addEventListener('abort', done);
+      });
     } catch (error) {
       if (!signal.aborted) this.fail(signal, refusal(error));
     }
@@ -170,7 +194,7 @@ class Viewfinder {
     for (let ready; ready !== this.ready; ) await (ready = this.ready);
     if (this.error) throw this.error;
     const { videoWidth, videoHeight, clientWidth, clientHeight, srcObject } = this.video;
-    if (!srcObject) throw refuse('CameraUnavailable', 'The camera is off.');
+    if (!srcObject || !clientWidth || !clientHeight) throw refuse('CameraUnavailable', 'The camera is off.');
     const fill = this.fit === 'cover' ? Math.max : Math.min;
     const scale = this.zoom * fill(clientWidth / videoWidth, clientHeight / videoHeight);
     const width = Math.min(videoWidth, clientWidth / scale), height = Math.min(videoHeight, clientHeight / scale);

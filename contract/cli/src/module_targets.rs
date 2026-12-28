@@ -588,12 +588,11 @@ fn encode_admission(
                 .collect();
             row.operations.retain(|name| {
                 operations.contains(name.as_str())
-                    || (row.name.starts_with("local/")
-                        && plan.views.iter().any(|view| {
-                            plan.str(view.package) == row.name
-                                && plan.str(view.tag)
-                                    == exact_module_schema::local::view_tag(&row.name, name)
-                        }))
+                    || plan.views.iter().any(|view| {
+                        let provider = plan.str(view.package);
+                        local::provider_interface(provider) == row.name
+                            && plan.str(view.tag) == local::view_tag(provider, name)
+                    })
                     || (name == WRITE_TEXT && uses_clipboard_writer(plan, &row.name))
             });
         }
@@ -1154,7 +1153,7 @@ fn saved_requirements(
         error.file = Some(input.into());
         errors.push(error);
     }
-    for package in extensions {
+    for package in extensions.into_iter().map(local::provider_interface) {
         if record.packages.iter().all(|row| row.name != package) {
             let mut error = name_error(
                 "contract-use-declaration",

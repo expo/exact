@@ -1305,7 +1305,14 @@ component Scan:
     let file = app.0.join("out.plan");
     let build = |text: &str| {
         app.write("app.contract", text);
-        app.run(&["app.contract", "--target", "web", "--json", "-o", "out.plan"])
+        app.run(&[
+            "app.contract",
+            "--target",
+            "web",
+            "--json",
+            "-o",
+            "out.plan",
+        ])
     };
     diagnostics(&build(source), 0);
     let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();

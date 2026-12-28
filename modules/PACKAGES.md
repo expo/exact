@@ -1694,7 +1694,8 @@ The photo has the framing of the view, without what lies above it. The front
 camera is shown as a mirror, but its photo is not mirrored.
 
 The camera runs while the view is on screen. It stops when another route
-covers the view, when the view scrolls away and when the page is hidden.
+covers the view, when the view scrolls away, when `visibility: hidden` hides
+the view and when the page is hidden.
 If no `Viewfinder` is on screen, `takePhoto` opens the camera for one photo
 and stores the whole picture.
 

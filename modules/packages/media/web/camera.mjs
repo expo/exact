@@ -140,7 +140,11 @@ export function createCameraMediaSession(context = {}) {
           throw makeError("PermissionDenied", "Allow the camera for this page in the browser");
         });
         ensureCurrent();
-        const blob = /*finder{*/finder ? await finder.photo() : /*}else{*//*}finder*/await captureFrameBlob(mine.stream, { ImageCaptureCtor, doc });
+        const blob = /*finder{*/finder ? await Promise.race([
+          finder.photo(),
+          // The person may still be answering the browser. `ensureCurrent` then refuses.
+          new Promise((done) => signal?.addEventListener("abort", done, { once: true })),
+        ]) : /*}else{*//*}finder*/await captureFrameBlob(mine.stream, { ImageCaptureCtor, doc });
         ensureCurrent();
         const objectUrl = URLObj.createObjectURL(blob);
         createdObjectUrls.add(objectUrl);
