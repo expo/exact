@@ -1045,18 +1045,37 @@ impl SourceMap {
                 .system_spacing
                 .and_then(|span| system_spacing_error(target, span)),
         );
+        // Whether the share at `pc` never runs on this target.
+        let skips_share = |id, pc| {
+            let body = full.code_at(full.action(id).body);
+            let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
+                .flatten()
+                .collect();
+            let at = ops.iter().position(|op| op.pc == pc);
+            at.is_some_and(|at| page::skips_command(full, &ops, at, target))
+        };
+        if !matches!(target, "ios" | "macos") {
+            for (&(id, pc), &span) in &sites.share_previews {
+                if !skips_share(id, pc) {
+                    errors.push(refusal(
+                        "share-preview-target",
+                        span,
+                        format!(
+                            "`{target}` cannot show another picture in the share sheet. Remove \
+                             `preview=`, or call this `share` only where the `platform` field of \
+                             `exactPage()` is `\"ios\"` or `\"macos\"`."
+                        ),
+                    ));
+                }
+            }
+        }
         if target == "web" {
             return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos" | "android") {
             let mut found = BTreeSet::new();
             for (&(id, pc), paths) in &sites.share_files {
-                let body = full.code_at(full.action(id).body);
-                let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
-                    .flatten()
-                    .collect();
-                let at = ops.iter().position(|op| op.pc == pc);
-                if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
+                if !skips_share(id, pc) {
                     found.extend(paths);
                 }
             }

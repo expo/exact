@@ -2063,10 +2063,11 @@ component App
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
-`share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
+`share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web rejects a picture outside
+screen. The element needs something of its own to draw, such as a
+`background-color`: a box that only arranges its children is refused. The web rejects a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from
@@ -2074,6 +2075,10 @@ enable `app-sources` in `app.json` and export `shareFiles(paths)` from
 receiver sees. Share files only where `page.canShareFiles` is true.
 `html=` beside `text=` is a formatted version of the same text, for
 receivers such as Mail and Notes. The web and Android share `text=` only.
+On iOS and macOS, `preview="#id"` shows another element of the screen in the
+share sheet, such as the chart of a tall report. The receiver gets only what the
+other arguments name. The web and Android refuse it: put that call inside
+`if page.platform == "ios"` or `"macos"`.
 
 ```contract
 component App:
@@ -2083,7 +2088,7 @@ component App:
     share(url="https://example.com/sample")
   view:
     column padding=16 gap=12:
-      column id="card" padding=16:
+      column id="card" padding=16 background-color="-exact-secondary-grouped-background":
         text "Sample"
       button "Share Card" press=shareCard
       button "Share Link" press=shareLink

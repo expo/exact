@@ -11214,6 +11214,12 @@ This plan is for another platform. Rebuild it for ….
 `…` cannot answer `send … = share(…)` yet. Only the web says how a share ended. ….
 ```
 
+### `share-preview-target`
+
+```text
+`…` cannot show another picture in the share sheet. Remove `preview=`, or call this `share` only where the `platform` field of `exactPage()` is `"ios"` or `"macos"`.
+```
+
 ### `style-undrawn`
 
 ```text
