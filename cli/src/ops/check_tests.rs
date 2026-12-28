@@ -423,7 +423,7 @@ component Gym:
         );
     }
     std::fs::remove_file(app.path().join("delivery.json")).unwrap();
-    let left_out = |installed| super::no_android_widgets(app.path(), installed);
+    let left_out = |installed| super::widgets::no_android_widgets(app.path(), installed);
     assert!(left_out(true).unwrap().contains("installed toolchain"));
     assert_eq!(left_out(false), None);
     source(next, "text set");
