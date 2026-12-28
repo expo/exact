@@ -123,6 +123,10 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-pointer-events", features::pointer_events),
+    ("--has-pointers", |plan| {
+        let mut resources = plan.resources.iter();
+        resources.any(|row| features::reads_pointers(plan, &row))
+    }),
     ("--has-popover-anchor", |plan| {
         // A context menu opens at a point, as another menu opens at its anchor.
         native_tables::popover_anchor(plan)

@@ -263,6 +263,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_reduced_motion)',
   'cfg(exact_display_corner)',
   'cfg(exact_screen_turn)',
+  'cfg(exact_pointers)',
   'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

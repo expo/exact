@@ -157,6 +157,7 @@ open class ExactActivity : ShareActivity() {
                 EXIT_MOTION && scene.exits.running
         }
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
+        if (POINTERS) watchPointers(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.elapsedRealtime()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
@@ -272,6 +273,7 @@ open class ExactActivity : ShareActivity() {
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
                 if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
+                if (POINTERS) sendPointers(h, nowMs())
                 themeState.bootSession(h, bootPalette)
                 val initialWorld = worldHost.latestRecord()
                 if (initialWorld != null) {

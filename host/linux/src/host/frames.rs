@@ -79,6 +79,7 @@ impl Surroundings {
             full: false,
             dark: self.dark,
             reduced: self.reduced_motion,
+            pointers: 0,
         };
         let previous = engine.viewport_sample().preferences;
         let change = window.news(previous);
