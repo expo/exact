@@ -1001,6 +1001,13 @@ struct ChromeBarItemsMain {
       node: 42, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
     snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 42] = "5:Press0:0:"
     session.applyNavigationChrome(changed: true, coverage: [40])
+    if #available(iOS 27.1, *) {
+      checkAxis { flags in
+        snap.chromeItems[42]?.flags = 1 << 6 | flags
+        session.applyNavigationChrome(changed: true, coverage: [40])
+        return detailVC.toolbarItems?.last
+      }
+    }
     let bottomItems = detailVC.toolbarItems ?? []
     check(
       !nav.isToolbarHidden && bottomItems.count == 2 && bottomItems.last?.title == "Press"
@@ -1009,13 +1016,6 @@ struct ChromeBarItemsMain {
     let presses = session.pressed.count
     bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
     check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
-    if #available(iOS 27.1, *) {
-      checkAxis { flags in
-        snap.chromeItems[42]?.flags = 1 << 6 | flags
-        session.applyNavigationChrome(changed: true, coverage: [40])
-        return detailVC.toolbarItems?.last
-      }
-    }
     // Search takes its authored place. A pass that changes nothing leaves UIKit's items alone.
     if let place = searchToolbarItem(detailVC.navigationItem) {
       snap.kids[40] = [41, 43, 42]

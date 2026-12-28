@@ -927,10 +927,39 @@ component App:
     for invalid in [
         view.replace("horizontal-only", "vertical-only"),
         view.replace("vertical-preferred", "vertcal-preferred"),
-        view.replace("header:", "column:"),
     ] {
         std::fs::write(&path, invalid).unwrap();
         let errors = check("ios").err().expect("invalid bar axis");
-        assert!(errors[0].message.contains("-exact-bar-axis"), "{errors:?}");
+        assert!(
+            errors[0].message.contains(
+                r#"`-exact-bar-axis` takes "automatic", "horizontal-only" or "vertical-preferred""#
+            ),
+            "{errors:?}"
+        );
+    }
+    for invalid in [
+        view.replace("role=\"toolbar\" ", ""),
+        view.replace("header:", "text \"Before\"\n          header:"),
+        view.replace("button \"12 of 40\" press=play", "button \"12 of 40\""),
+        view.replace("button \"Play", "column:\n              button \"Play"),
+        view.replace("button \"Play", "text \"Other\"\n            button \"Play"),
+        format!("{view}          text \"After\"\n"),
+        view.replace("header:", "header appearance=\"none\":"),
+        view.replace(
+            "button \"12",
+            "dialog aria-label=\"Actions\":\n              button \"12",
+        ),
+        view.replace(
+            "button \"12",
+            "column popover=\"auto\":\n              button \"12",
+        ),
+        view.replace("header:", "column:"),
+    ] {
+        std::fs::write(&path, &invalid).unwrap();
+        let errors = check("ios").err().unwrap_or_else(|| panic!("{invalid}"));
+        assert!(
+            errors.iter().any(|e| e.message.contains("-exact-bar-axis")),
+            "{errors:?}"
+        );
     }
 }
