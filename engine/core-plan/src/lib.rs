@@ -175,7 +175,7 @@ pub use queries::{
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
-    paste_html_required, root_font_command_required, route_sheets, routes_keys,
+    paste_html_required, relative_paths, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
     shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
     uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
@@ -641,6 +641,28 @@ pub fn multiple_dates(plan: &Plan) -> bool {
                 sites::form_control(plan, &n),
                 Some(exact_core::layout_seam::LayoutKind::Date)
             )
+    })
+}
+
+/// Whether a file input can take a whole folder.
+pub fn folder_input(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| takes_folder(plan, &node))
+}
+
+/// Whether `node` is a file input that can take a whole folder.
+pub fn takes_folder(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    file_input(plan, node)
+        && node_bindings(plan, node).any(|b| {
+            b.is_prop(crate::vocab::PropId::Webkitdirectory)
+                && exact_plan::bytecode::can_be_true(&plan.code_at(b.expr))
+        })
+}
+
+/// Whether a file input has an `accept` that the app computes.
+pub fn computed_accept(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(crate::vocab::PropId::Accept)
+            && exact_plan::bytecode::computes_string(&plan.code_at(b.expr))
     })
 }
 

@@ -384,7 +384,7 @@ pub(crate) fn saves_file(plan: &Plan) -> bool {
 /// A command can scroll before the frame that places a new page. The turn then marks what the
 /// command moved, and the frame leaves it there.
 pub(crate) fn scrolls_placed(plan: &Plan) -> bool {
-    selected(plan).scrolls && !crate::route_scroll::scroll_kinds(plan).is_empty()
+    selected(plan).scrolls && crate::route_scroll::places(plan)
 }
 
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {

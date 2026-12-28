@@ -12,7 +12,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Result<(Value, Value), Verdict> {
         let session = self.session.as_ref().ok_or(Verdict::CommitRefused)?;
         let node_kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
-        crate::input::controls::control_args(node_kind, value, || {
+        crate::input::controls::control_args(node_kind, value, &self.plan, || {
             session.reader().get(id).map(|row| row.properties)
         })
     }
@@ -21,7 +21,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
 mod desktop {
     use super::*;
-    use crate::input::controls::COPY_FAILED;
+    use crate::input::controls::import_failure;
     use exact_plan::EventKind;
     use exact_scene::Snapshot;
 
@@ -30,6 +30,8 @@ mod desktop {
     pub struct FileInput {
         pub accept: String,
         pub multiple: bool,
+        /// `webkitdirectory`: the person chooses a folder and gets every file in it.
+        pub folder: bool,
     }
 
     /// The binding and constraints that must survive while a desktop picker is open.
@@ -124,6 +126,7 @@ mod desktop {
                     _ => String::new(),
                 },
                 multiple: properties.flag(PropId::Multiple as u16) == Some(true),
+                folder: properties.flag(PropId::Webkitdirectory as u16) == Some(true),
             })
         }
     }
@@ -301,8 +304,8 @@ mod desktop {
     }
     impl CoreEngine {
         /// Import metadata travels through the same Picked decoder as native control events.
-        /// An empty `value` reports a failed copy, and `None` that the person cancelled: `false`
-        /// means that no action heard of it.
+        /// An empty `value` reports a failed copy, [`TOO_MANY_FILES`] a folder that holds too many,
+        /// and `None` that the person cancelled: `false` means that no action heard of it.
         pub fn pick_files(&mut self, node: u32, value: Option<&str>) -> Result<bool, String> {
             let Some(target) = self.form_target(node) else {
                 return Ok(false);
@@ -315,8 +318,9 @@ mod desktop {
             }
             let report = match value {
                 None => Some((EventKind::Cancel, None)),
-                Some("") => Some((EventKind::Error, Some(Value::str(COPY_FAILED)))),
-                Some(_) => None,
+                Some(wire) => {
+                    import_failure(wire).map(|reason| (EventKind::Error, Some(Value::str(reason))))
+                }
             };
             if let Some((kind, reason)) = report {
                 let listener = self
@@ -402,6 +406,8 @@ mod desktop {
         }
     }
 }
+#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+pub use crate::input::controls::TOO_MANY_FILES;
 #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
 pub use desktop::{options, Choice, Choices, FileInput, Picker};
 #[cfg(all(

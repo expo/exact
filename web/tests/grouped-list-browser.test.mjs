@@ -345,7 +345,8 @@ test('retained sections and rows follow changes to list membership and role', as
 
 test('each header names a list of rows before and after activation and insertion', async () => {
   async function check(tab, updated) {
-    const roles = await lists(tab, [[updated ? 'Done' : 'Actions', 2], ['Peaks', 2], ['Lakes', 2]]);
+    const roles = await lists(tab, [[updated ? 'Done' : 'Actions', 2], ['Peaks', 2], ['Lakes', 2],
+      [updated ? '' : 'Islands', 1], [updated ? 'Rivers' : '', 1]]);
     expect(roles('group').map(n => n.name.value)).toContain('Destinations');
     expect(roles('StaticText').filter(n => n.name.value === 'New')).toHaveLength(updated ? 2 : 0);
     expect(roles('note')).toHaveLength(updated ? 0 : 2);
@@ -796,11 +797,15 @@ async function paintedAt(tab, x, y) {
   return literal(above) !== literal(ink);
 }
 
-test('a footer that a condition shows leaves the field its focus, composition and undo', async () => {
+test('changing a header and footer leaves the field its focus, composition and undo', async () => {
   const field = `document.querySelector(${literal(testId('field'))})`;
   const read = () => page.evaluate(`(()=>{
     const input=${field}, [section, next]=document.querySelector(${literal(list)}).children;
-    const box=e=>e.getBoundingClientRect(), card=box(section.querySelector(':scope>div'));
+    const box=e=>e.getBoundingClientRect(), rows=section.querySelector(':scope>div'), card=box(rows);
+    const header=section.querySelector('header');
+    const name=rows.getAttribute('aria-labelledby');
+    if (input.value ? !header?.id || header.id!==name || header.textContent!=='Deck details' : header || name)
+      throw Error('The list must take its name from the current header');
     return [input===window.editor&&document.activeElement===input, input.value, input.selectionStart, input.selectionEnd,
       section.querySelectorAll(':scope>footer').length, box(section).bottom>card.bottom, box(next).top-box(section).bottom, window.composition];
   })()`);

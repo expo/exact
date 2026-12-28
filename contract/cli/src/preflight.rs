@@ -228,6 +228,14 @@ impl LegacySetting {
 }
 
 impl PackageRequirements {
+    /// A companion shares the grant declarations. The watch build checks its
+    /// own Swift implementation, even when the phone has no provider.
+    pub(crate) fn for_watch(&mut self) {
+        if let Self::Module(module) = self {
+            module.target_refusals.remove("ios");
+        }
+    }
+
     pub(crate) fn interface(declaration: &Value) -> Result<Self, String> {
         let mut requirements = InterfaceRequirements::deserialize(declaration)
             .map_err(|error| format!("repair the interface requirements: {error}"))?;
@@ -326,6 +334,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                 (package, name),
                 (local::clipboard::PACKAGE_ID, local::clipboard::CHANGES)
                     | (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
                     | (
                         local::language_model::PACKAGE_ID,
                         local::language_model::STREAM
