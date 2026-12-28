@@ -14,7 +14,7 @@ import androidx.car.app.validation.HostValidator;
  */
 public abstract class CarAppService extends Service {
     @Override
-    public final IBinder onBind(Intent intent) {
+    public final synchronized IBinder onBind(Intent intent) {
         return new Binder() {
             @Override
             protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
@@ -22,6 +22,13 @@ public abstract class CarAppService extends Service {
                 return true;
             }
         };
+    }
+
+    public int unbinds;
+
+    public boolean onUnbind(Intent intent) {
+        unbinds++;
+        return false;
     }
 
     public abstract HostValidator createHostValidator();

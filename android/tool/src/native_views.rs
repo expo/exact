@@ -428,12 +428,13 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
+    let config = crate::hybrid_verify::app_config(app)?;
+    let car = car::declared(app, &config)?;
     if push::used(plan) {
-        let config = crate::hybrid_verify::app_config(app)?;
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes)?
+        libraries::Libraries::for_app(&root, &routes, car.is_some())?
     } else {
         Default::default()
     };
@@ -471,8 +472,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
-    let config = crate::hybrid_verify::app_config(app)?;
-    if let Some(car) = car::declared(app, &config)? {
+    if let Some(car) = car {
         car::check(&car, &mut libraries);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
@@ -583,7 +583,7 @@ pub(crate) fn stage_or_check(
     let mut camera = false;
     let mut starts = String::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes)?
+        libraries::Libraries::for_app(&root, &routes, car.is_some())?
     } else {
         Default::default()
     };

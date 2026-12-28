@@ -47,12 +47,23 @@ fun main() {
     // Android hands the same Binder to a later caller.
     check(!reaches("com.example.other"))
 
+    val probe = service.onBind(Intent("probe"))
+    check(!reaches("com.example.probe", to = probe))
+    service.onUnbind(Intent("probe"))
+    check(service.unbinds == 0) { "The probe ended the host session" }
+
     val renderer = "com.example.renderer"
     PackageManager.permissions += HostValidator.TEMPLATE_RENDERER_PERMISSION to renderer
     check(!reaches(renderer)) { "An app on a phone can define this permission." }
     PackageManager.automotive = true
     check(reaches(renderer))
     PackageManager.automotive = false
+    service.onUnbind(Intent())
+    check(service.unbinds == 1)
+    // Android can hand the same Binder back while another binding keeps the service alive.
+    check(reaches(AUTO, SIGNER))
+    service.onUnbind(Intent())
+    check(service.unbinds == 2)
 
     val hosts = service.createHostValidator().hosts
     check(hosts.keys == setOf(AUTO, "com.google.android.apps.automotive.templates.host") && hosts.values.all { it.size == 3 })

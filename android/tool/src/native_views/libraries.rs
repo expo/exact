@@ -460,6 +460,7 @@ pub(super) struct Libraries {
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
     /// Whether a module links the Car App Library.
+    car_service: bool,
     pub(super) has_car_library: bool,
 }
 
@@ -502,8 +503,13 @@ impl Libraries {
             .ok_or_else(|| self.refusals.join("\n"))
     }
 
-    pub(super) fn for_app(app: &Path, routes: &BTreeMap<String, String>) -> Result<Self> {
+    pub(super) fn for_app(
+        app: &Path,
+        routes: &BTreeMap<String, String>,
+        car_service: bool,
+    ) -> Result<Self> {
         let mut libs = Self {
+            car_service,
             natives: native::Natives::for_app(app)?,
             ..Self::default()
         };
@@ -700,6 +706,7 @@ impl Libraries {
                 .arg(work)
                 .arg(KOTLIN)
                 .arg(self.pins.get(KOTLIN).map_or("", |p| &p.digest))
+                .arg(self.car_service.to_string())
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -982,7 +989,7 @@ artifacts = []
 natives = []
 assets = []
 classes = {}
-kotlin, host = sys.argv[2:4]
+kotlin, host, car_service = sys.argv[2:5]
 notices = []
 
 def refuse(source, problem, remedy):
@@ -1129,25 +1136,51 @@ def targeted_rule(source, name):
             and (not high or version < list(map(int, high.split('.')))))
 
 def open_bind(source, data):
-    """Clear ACC_FINAL (JVMS 4.6) on `CarAppService.onBind`, which the host's base class overrides."""
+    """Clear ACC_FINAL only on the two binding methods (JVMS 4.1 and 4.6)."""
     names = {}
     at = 10
-    for i in (indexes := iter(range(1, int.from_bytes(data[8:10], 'big')))):
-        if at + 3 > len(data):
-            refuse(source, 'truncated constant pool', 'Supply a complete Car App Library')
-            return data
-        tag = data[at]
-        size = int.from_bytes(data[at + 1:at + 3], 'big')
-        if tag == 1:
-            names[data[at + 3:at + 3 + size]] = i.to_bytes(2, 'big')
-        at += 3 + size if tag == 1 else 9 if tag in (5, 6) else 4 if tag == 15 else 3 if tag in (7, 8, 16, 19, 20) else 5
-        if tag in (5, 6):
-            next(indexes, None)
-    method = names.get(b'onBind', b'') + names.get(b'(Landroid/content/Intent;)Landroid/os/IBinder;', b'')
-    if len(method) != 4 or data.count(b'\0\x11' + method, at) != 1:
-        refuse(source, 'no public final onBind', 'Use androidx.car.app:app 1.7.0 or 1.8.0')
-        return data
-    return data[:at] + data[at:].replace(b'\0\x11' + method, b'\0\x01' + method)
+    def number(offset, size=2):
+        if offset + size > len(data):
+            raise ValueError
+        return int.from_bytes(data[offset:offset + size], 'big')
+
+    required = {(b'onBind', b'(Landroid/content/Intent;)Landroid/os/IBinder;'),
+                (b'onUnbind', b'(Landroid/content/Intent;)Z')}
+    data = bytearray(data)
+    try:
+        indexes = iter(range(1, number(8)))
+        for i in indexes:
+            tag = number(at, 1)
+            at += 1
+            if tag == 1:
+                size = number(at)
+                names[i] = bytes(data[at + 2:at + 2 + size])
+                at += 2 + size
+            else:
+                at += {3:4, 4:4, 5:8, 6:8, 7:2, 8:2, 9:4, 10:4, 11:4, 12:4,
+                       15:3, 16:2, 17:4, 18:4, 19:2, 20:2}[tag]
+                if tag in (5, 6):
+                    next(indexes)
+        at += 8 + 2 * number(at + 6)
+        for methods in (False, True):
+            count = number(at)
+            at += 2
+            for _ in range(count):
+                if methods:
+                    method = names[number(at + 2)], names[number(at + 4)]
+                    if method in required and number(at) & 0x0409 == 1:
+                        data[at + 1] &= ~0x10
+                        required.remove(method)
+                attributes = number(at + 6)
+                at += 8
+                for _ in range(attributes):
+                    at += 6 + number(at + 2, 4)
+        number(at)
+        if required:
+            refuse(source, 'missing public ' + min(required)[0].decode(), 'Use androidx.car.app:app 1.7.0 or 1.8.0')
+    except (ValueError, KeyError, StopIteration):
+        refuse(source, 'truncated or invalid class', 'Supply a complete Car App Library')
+    return data
 
 version = []
 def metadata(z, source, jars):
@@ -1289,7 +1322,7 @@ def extract(z, source, data, jars, digest, product, member):
         jars[member or source] = digest
         classes[digest] = definitions
         car = 'androidx/car/app/CarAppService.class'
-        opened = open_bind(source + "!/" + car, z.read(car)) if car in names else None
+        opened = open_bind(source + "!/" + car, z.read(car)) if car_service == 'true' and car in names else None
         if not out or digest == host:
             return
         target = out / (digest+'.jar')
@@ -1299,7 +1332,7 @@ def extract(z, source, data, jars, digest, product, member):
             with zipfile.ZipFile(target, 'x') as jar:
                 for name, entry in {e.filename: e for e in z.infolist()}.items():
                     if not name.startswith(rule_dirs + (service_dir,)):
-                        code = opened if name == car else z.read(entry)
+                        code = opened if name == car and opened is not None else z.read(entry)
                         jar.writestr(entry, code, zipfile.ZIP_STORED)
         return
     if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
@@ -1410,7 +1443,7 @@ if out and runtime and not host:
         kotlin_version = re.search(r'^Implementation-Version: (\S+)', manifest, re.M)
     library('kotlin-stdlib.jar', data, 'KOTLIN_STDLIB', kotlin,
             kotlin_version.group(1).split('-release-')[0] if kotlin_version else 'unknown', digest=host)
-for path in map(Path, sys.argv[4:]):
+for path in map(Path, sys.argv[5:]):
     if path.name == 'AndroidManifest.xml':
         manifests.append((path.name, list(path.read_bytes()), None))
     else:

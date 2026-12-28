@@ -28,11 +28,23 @@ abstract class PoiCarAppService : CarAppService() {
             builder.build()
         }
 
-    // CarAppService creates a session for a caller that skipped the handshake, and the handshake is
-    // all that its validator checks. The build opens `onBind`, which is final in the library.
-    final override fun onBind(intent: Intent): IBinder {
-        val library = super.onBind(intent)
-        return if (debuggable) library else Gate(library)
+    // Android shares one binding across intents that match by filter, ignoring extras.
+    // The library can share one session across several different bindings.
+    private val bindings = mutableMapOf<Intent.FilterComparison, IBinder>()
+
+    final override fun onBind(intent: Intent): IBinder =
+        if (debuggable) super.onBind(intent) else Gate(intent)
+
+    private fun bindHost(intent: Intent): IBinder = synchronized(bindings) {
+        bindings.getOrPut(Intent.FilterComparison(intent)) { super.onBind(intent) }
+    }
+
+    final override fun onUnbind(intent: Intent): Boolean = synchronized(bindings) {
+        if (debuggable || bindings.remove(Intent.FilterComparison(intent)) != null) {
+            super.onUnbind(intent)
+        } else {
+            false
+        }
     }
 
     /** Another app can start an exported service too, and no car host does. */
@@ -45,11 +57,11 @@ abstract class PoiCarAppService : CarAppService() {
     final override fun onCreate() = super.onCreate()
 
     /** Android knows the caller only during a transaction, and gives one Binder to several callers. */
-    private inner class Gate(private val library: IBinder) : Binder() {
+    private inner class Gate(private val intent: Intent) : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             val uid = getCallingUid()
             if (packageManager.getPackagesForUid(uid).orEmpty().any(::isCarHost)) {
-                return library.transact(code, data, reply, flags)
+                return bindHost(intent).transact(code, data, reply, flags)
             }
             Log.w("ExactCar", "Refused UID $uid, which is not a car host.")
             if (flags and FLAG_ONEWAY == 0) {

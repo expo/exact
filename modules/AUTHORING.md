@@ -2691,7 +2691,7 @@ admits the [hosts that Google lists](https://developer.android.com/training/cars
 and refuses every other caller before `onCreateSession` runs. This includes
 calls from the app's own UID. Only a debuggable build admits any host.
 The class cannot override `createHostValidator`,
-`onBind`, `onCreate` or `onStartCommand`. Android creates the service before it
+`onBind`, `onUnbind`, `onCreate` or `onStartCommand`. Android creates the service before it
 knows the caller, so keep its constructor and properties empty and set up state
 in the `Session`.
 

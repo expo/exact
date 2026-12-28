@@ -423,7 +423,7 @@ fn seeded_missing_host_kotlin_names_the_setting_without_a_traceback() {
     let output = std::process::Command::new("python3")
         .args(["-I", "-c", super::STAGE])
         .arg(tmp.path())
-        .args([super::KOTLIN, ""])
+        .args([super::KOTLIN, "", "false"])
         .env("KOTLIN_STDLIB", tmp.path().join("absent.jar"))
         .output()
         .unwrap();
@@ -452,6 +452,7 @@ fn seeded_library_manifest_requires_the_apps_exact_approval() {
           <intent><action android:name="example.BIND"/></intent>
           <intent><action android:name="example.TEST"/></intent>
           <package android:name="example.companion"/>
+          <provider android:authorities="com.my-app.provider"/>
           <provider android:name="example.Link" android:authorities="example.link"/>
         </queries>
         <application>
@@ -559,6 +560,7 @@ with zipfile.ZipFile("store.aar", "w") as z:
         "example.TEST",
         "example.companion",
         "example.Link",
+        r#"<provider android:authorities="com.my-app.provider"/>"#,
         "example.version",
         "example.ProxyV2",
         "android.hardware.wifi",
@@ -1150,7 +1152,7 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
 fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
     let report = finish(
         std::process::Command::new("python3")
-            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
+            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, "", "false"])
             .arg(library)
             .env("R8_JAR", r8)
             .env("ANDROID_HOME", library.parent().unwrap()),
@@ -1238,7 +1240,7 @@ atexit.register(lambda: print(tracemalloc.get_traced_memory()[1], file=sys.stder
     let tmp = tempfile::tempdir().unwrap();
     let output = std::process::Command::new("python3")
         .args(["-I", "-c", &[ARCHIVE, super::STAGE].concat()])
-        .args(["", super::KOTLIN, ""])
+        .args(["", super::KOTLIN, "", "false"])
         .arg(tmp.path().join("lib.aar"))
         .output()
         .unwrap();

@@ -298,7 +298,9 @@ impl Approvals {
             };
             format!("unsupported Android contribution {key}.{reason} {remedy} or use a library without it (LLP 1172.008.003 D2–D3).")
         };
-        let named = if parent == "application/" {
+        let named = if kind == ("queries/", "provider") && !node.has_attribute((ANDROID, "name")) {
+            true
+        } else if parent == "application/" {
             class_name(name)
         } else {
             own.is_some() || identifier(name)
@@ -535,7 +537,11 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         }
         attrs.insert(attr.name(), attr.value().to_owned());
     }
-    let name = attrs.remove("name")?;
+    let name = if kind == ("queries/", "provider") {
+        attrs.remove("name").unwrap_or_default()
+    } else {
+        attrs.remove("name")?
+    };
     let contribution = match kind {
         ("", "uses-permission") => AndroidPermission { name },
         ("", "uses-feature") => AndroidFeature {
@@ -548,7 +554,7 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         ("queries/", "package") => AndroidQueryPackage { name },
         ("queries/", "provider") => AndroidQueryProvider {
             name,
-            authorities: attrs.remove("authorities").filter(|v| identifier(v))?,
+            authorities: attrs.remove("authorities").filter(|v| address(v))?,
         },
         ("application/", "uses-library") => {
             let required = attrs.remove("required").unwrap_or("true".into());

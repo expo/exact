@@ -155,6 +155,7 @@ pub(crate) fn verify(
                 let category = value("                  E: category ", NAME)
                     .and_then(quoted)
                     .and_then(|s| s.strip_prefix("androidx.car.app.category."))
+                    .filter(|s| matches!(*s, "POI" | "NAVIGATION" | "WEATHER" | "IOT" | "MEDIA"))
                     .ok_or(ERROR)?;
                 if name.is_empty()
                     || service.is_some()

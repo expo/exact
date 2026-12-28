@@ -299,14 +299,16 @@ fn an_unusable_car_library_names_the_class_without_a_traceback() {
     let plan = app(root);
     let class = "androidx/car/app/CarAppService.class";
     let data = crate::native_views::sdk_tests::class_file("androidx/car/app/CarAppService");
-    for (bytes, reason) in [
-        (&data[..], "public final onBind"),
-        (&data[..10], "truncated"),
-    ] {
+    for (bytes, reason) in [(&data[..], "public onBind"), (&data[..10], "truncated")] {
         library(
             root,
             &crate::hybrid_fixture::zip(&[(class, bytes, 0)], false, None),
         );
+        if bytes.len() == data.len() {
+            declare(root, "");
+            crate::check_manifests(&plan, root, 29).unwrap();
+            declare(root, "POI");
+        }
         for error in [
             crate::check_manifests(&plan, root, 29).unwrap_err(),
             crate::stage_android_native_views(&plan, root, &dir.path().join("out")).unwrap_err(),
@@ -340,6 +342,11 @@ fn check_packaged_service(staged: &Path, tree: &str, root: &Path) {
     let expected = Some(&manifest);
     verify(tree, true, expected, read).unwrap();
     verify(tree, true, None, read).unwrap();
+    let weather = tree
+        .replace("category.POI", "category.WEATHER")
+        .replace("MAP_TEMPLATES", "OTHER");
+    verify(&weather, true, None, read).unwrap();
+    assert!(verify(&weather.replace("WEATHER", "CHARGING"), true, None, read).is_err());
     assert!(verify(tree, false, expected, read).is_err());
     for (from, to) in [
         ("ChargeCarService", "OtherService"),
