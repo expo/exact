@@ -208,7 +208,7 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
-    if map.is_none() && exact_core_plan::text_language(plan) {
+    if map.is_none() && exact_core_plan::declares_text_language(plan) {
         if let Some(error) = text_language_refusal(target, Span::default()) {
             return Err(vec![error]);
         }

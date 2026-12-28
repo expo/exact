@@ -47,6 +47,7 @@ pub struct Node {
     pub windowed: bool,
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
+    pub snap_runs: Option<String>,
     pub snap_port: Option<(u8, u8, [f32; 4])>,
     pub snap_area: Option<(u32, [u8; 2], u8, [f32; 4])>,
     pub ax_value: u32,
@@ -394,6 +395,11 @@ impl Mirror {
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
                 node.snap_port = (geometry & 32 != 0)
                     .then(|| (r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
+                node.snap_runs = node.snap_port.as_mut().and_then(|(_, flags, _)| {
+                    let present = *flags & 2 != 0;
+                    *flags &= !2;
+                    present.then(|| r.string())
+                });
                 node.snap_area = (geometry & 64 != 0).then(|| {
                     let owner = r.u32();
                     let align = [r.u8(), r.u8()];
