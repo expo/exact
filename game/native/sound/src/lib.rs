@@ -39,6 +39,10 @@ pub mod ring;
 mod system;
 
 pub use device::{Format, Make, NewPlay, Output, Recorder, Tape, Told};
+#[cfg(feature = "music")]
+pub use exact_game_audio_player::MusicStream;
+#[cfg(feature = "music")]
+type Track = Arc<std::sync::Mutex<MusicStream>>;
 pub use exact_game_audio_player::{Count, Player};
 pub use exact_game_sound::Sound;
 pub use handoff::{Callback, Counts, Event};
@@ -138,6 +142,8 @@ struct Queue {
 
 /// The world's side of a sounding game in a window.
 pub struct Heard {
+    #[cfg(feature = "music")]
+    music: Option<Track>,
     sound: Sound,
     output: Box<dyn Output>,
     /// What a held run plays out as it goes; its player keeps the held clock.
@@ -162,6 +168,8 @@ impl Heard {
     /// clock.
     pub fn new(audio: &Audio, reader: Reader, output: Box<dyn Output>) -> Heard {
         Heard {
+            #[cfg(feature = "music")]
+            music: None,
             sound: Sound::new(audio, reader),
             output,
             recording: None,
@@ -175,6 +183,14 @@ impl Heard {
             reported: false,
             seed: None,
         }
+    }
+
+    /// Attach a looping track before the first turn. Reopening the output
+    /// keeps the cursor and changes only the rate at which frames are read.
+    #[cfg(feature = "music")]
+    pub fn with_music(mut self, track: MusicStream) -> Self {
+        self.music = Some(Arc::new(std::sync::Mutex::new(track)));
+        self
     }
 
     /// As [`Heard::new`], on `recording` and the held clock, which renders only the
@@ -211,6 +227,8 @@ impl Heard {
         let link = Arc::new(Link::default());
         let (bank, hz, held) = (self.sound.bank(), self.hz, self.recording.is_some());
         let (counts, suspended) = (self.counts.clone(), self.suspended.clone());
+        #[cfg(feature = "music")]
+        let music = self.music.clone();
         let volume = self.volume.clone();
         let callback = link.clone();
         self.generation += 1;
@@ -226,6 +244,8 @@ impl Heard {
                 let channels = usize::from(format.channels.max(1));
                 let taken = 0;
                 Ok(Callback {
+                    #[cfg(feature = "music")]
+                    music,
                     player,
                     batches,
                     spent,

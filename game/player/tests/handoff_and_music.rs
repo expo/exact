@@ -515,3 +515,48 @@ fn pause_and_resume(fade_ticks: u32) {
     assert!(out[2..40].iter().any(|&x| x != 0.0));
     assert!(out[49 * 2..].iter().all(|&x| x == 0.0));
 }
+
+#[cfg(feature = "music")]
+#[test]
+fn bridge_interpolates_at_the_opened_rate_across_callbacks() {
+    let blob = synth_exm1_track();
+    let make = |_| queue_from_exm1(&blob);
+    let mut scheduler = MusicScheduler::new(RATE, HZ);
+    scheduler.schedule(
+        MusicCommand::Play {
+            track: 0,
+            transition: Transition::Now,
+            fade_ticks: 0,
+            gain: 1.0,
+        },
+        make,
+    );
+    let mut bridge = exact_game_audio_player::MusicBridge::new(scheduler, 1.0, 1.0);
+    let mut player = Player::new(96_000, HZ, 2, false);
+    player.open_bank(&bank());
+    let mut reference = vec![0.0; 1024];
+    make(0).render_add(512, 1.0, &mut reference);
+    let mut out = Vec::new();
+    bridge.render_mixed(&mut player, 501, make, &mut out);
+    bridge.render_mixed(&mut player, 2, make, &mut out);
+    assert_eq!(out[0], (reference[500] + reference[502]) * 0.5);
+    assert_eq!(out[2], reference[502]);
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn held_music_skips_padding_and_leaves_the_effects_digest_alone() {
+    use exact_game_audio_player::MusicStream;
+    let mut music = MusicStream::new(synth_exm1_track(), Gain::UNITY).unwrap();
+    let mut waiting = open_player(&bank());
+    music.render(&mut waiting, 127);
+    assert!(waiting.output.iter().all(|&x| x == 0.0));
+    let mut mixed = open_loud_player(1);
+    let mut plain = open_loud_player(1);
+    music.render(&mut mixed, 800);
+    plain.render(800);
+    assert_eq!(mixed.counter(Count::Digest), plain.counter(Count::Digest));
+    assert_eq!(mixed.output[0], plain.output[0]);
+    assert_eq!(mixed.output[50], 1.0);
+    assert!(mixed.output[160] < plain.output[160]);
+}

@@ -702,3 +702,26 @@ fn master_volume_follows_one_session_across_suspend_and_reopen() -> Check {
 fn seeded_stale_master_on_resume_is_refused() {
     refused(master_output(true), "resume sample");
 }
+
+#[cfg(feature = "music")]
+#[test]
+fn music_keeps_its_cursor_across_a_route_change() -> Check {
+    let mut world = world()?;
+    let reader = world.reader();
+    let recorder = Recorder::new(Some(stereo(96_000)));
+    let heard = heard_by(reader.clone(), &recorder, false).with_music(track());
+    world.consume(reader, Box::new(heard));
+    world.turn(PERIOD)?;
+    assert!(recorder.call(64, &mut |out| {
+        assert_eq!(out[0], 0.0);
+        assert_eq!(out[2], out[4] * 0.5);
+        assert!(out[62] > 0.05);
+    }));
+    recorder.lose(Some(stereo(44_100)));
+    world.turn(PERIOD * 2)?;
+    assert!(recorder.call(32, &mut |out| {
+        assert!((out[0] - 0.125 * (32.0_f32 * 0.04).sin()).abs() < 0.005);
+        assert_eq!(out[0], out[1]);
+    }));
+    Ok(())
+}

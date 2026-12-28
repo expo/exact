@@ -21,16 +21,15 @@ use exact_game_session::{Origin as SessionOrigin, Session};
 use exact_game_sound::Sound;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 struct CountingAlloc;
 
 thread_local! {
     static COUNT_THIS_THREAD: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_EVENTS: Cell<usize> = const { Cell::new(0) };
+    static DEALLOC_EVENTS: Cell<usize> = const { Cell::new(0) };
 }
-static ALLOC_EVENTS: AtomicUsize = AtomicUsize::new(0);
-static DEALLOC_EVENTS: AtomicUsize = AtomicUsize::new(0);
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
@@ -39,21 +38,21 @@ static GLOBAL: CountingAlloc = CountingAlloc;
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if COUNT_THIS_THREAD.with(Cell::get) {
-            ALLOC_EVENTS.fetch_add(1, Ordering::Relaxed);
+            ALLOC_EVENTS.with(|n| n.set(n.get() + 1));
         }
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if COUNT_THIS_THREAD.with(Cell::get) {
-            DEALLOC_EVENTS.fetch_add(1, Ordering::Relaxed);
+            DEALLOC_EVENTS.with(|n| n.set(n.get() + 1));
         }
         unsafe { System.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if COUNT_THIS_THREAD.with(Cell::get) {
-            ALLOC_EVENTS.fetch_add(1, Ordering::Relaxed);
+            ALLOC_EVENTS.with(|n| n.set(n.get() + 1));
         }
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -245,8 +244,8 @@ fn realtime_planar_and_interleaved_render_are_zero_alloc_and_bit_identical() {
     let mut right = vec![0.0f32; n];
     let mut interleaved = vec![0.0f32; n * 2];
 
-    ALLOC_EVENTS.store(0, Ordering::SeqCst);
-    DEALLOC_EVENTS.store(0, Ordering::SeqCst);
+    ALLOC_EVENTS.set(0);
+    DEALLOC_EVENTS.set(0);
     COUNT_THIS_THREAD.with(|c| c.set(true));
 
     for node in [&node_a, &node_b] {
@@ -256,8 +255,8 @@ fn realtime_planar_and_interleaved_render_are_zero_alloc_and_bit_identical() {
     let mismatch_b = node_b.render_interleaved_realtime(&mut interleaved, 48_000);
 
     COUNT_THIS_THREAD.with(|c| c.set(false));
-    let allocs = ALLOC_EVENTS.load(Ordering::SeqCst);
-    let deallocs = DEALLOC_EVENTS.load(Ordering::SeqCst);
+    let allocs = ALLOC_EVENTS.get();
+    let deallocs = DEALLOC_EVENTS.get();
 
     assert_eq!(mismatch_a, 0);
     assert_eq!(mismatch_b, 0);
@@ -564,8 +563,8 @@ fn same_rate_reconnect_ring_full_recovery_and_burst_drain_stay_zero_alloc_and_re
 
     let mut left = vec![0.0f32; MAX_REALTIME_CHUNK];
     let mut right = vec![0.0f32; MAX_REALTIME_CHUNK];
-    ALLOC_EVENTS.store(0, Ordering::SeqCst);
-    DEALLOC_EVENTS.store(0, Ordering::SeqCst);
+    ALLOC_EVENTS.set(0);
+    DEALLOC_EVENTS.set(0);
     COUNT_THIS_THREAD.with(|c| c.set(true));
 
     // First callback drains <= MAX_REALTIME_COMMANDS (10 batches = 1000 cmds), deferring remaining 2.
@@ -582,8 +581,8 @@ fn same_rate_reconnect_ring_full_recovery_and_burst_drain_stay_zero_alloc_and_re
     }
 
     COUNT_THIS_THREAD.with(|c| c.set(false));
-    let allocs = ALLOC_EVENTS.load(Ordering::SeqCst);
-    let deallocs = DEALLOC_EVENTS.load(Ordering::SeqCst);
+    let allocs = ALLOC_EVENTS.get();
+    let deallocs = DEALLOC_EVENTS.get();
     assert_eq!(allocs, 0, "burst RT callback allocated {allocs} times");
     assert_eq!(deallocs, 0, "burst RT callback freed {deallocs} times");
     assert!(
@@ -657,4 +656,65 @@ fn master_volume_survives_silent_interruptions_and_route_changes() {
         expected = 0.35;
         compare(rate, expected);
     }
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn music_resamples_through_loops_and_reconfiguration_without_allocating() {
+    use exact_game_audio_player::MusicStream;
+    use exact_game_music::{encode_exm1, parse_exm1_header, StreamQueue, TrackMeta};
+    let pcm: Vec<_> = (0..2300)
+        .flat_map(|i| {
+            let sample = (i as f32 * 0.03).sin() * 0.5;
+            [sample, -sample]
+        })
+        .collect();
+    let mut blob = encode_exm1(
+        &pcm,
+        TrackMeta {
+            sample_rate: 48_000,
+            channels: 2,
+            loop_start_frame: 17,
+            loop_end_frame: 2201,
+            frames_per_bar: 1000,
+        },
+    )
+    .unwrap();
+    let mut queue = StreamQueue::new(parse_exm1_header(&blob).unwrap(), 8);
+    queue.feed_from_blob(&blob).unwrap();
+    let mut expected = vec![0.0; 4802 * 2];
+    queue.render_add(4802, 1.0, &mut expected);
+    let node = AudioRenderNode::new(bank().encode(), HZ, 2, false).unwrap();
+    node.configure(44_100).unwrap();
+    let last = blob.len() - queue.header().block_bytes() + 2;
+    let step = blob[last];
+    blob[last] = 89;
+    assert!(MusicStream::new(blob.clone(), Gain::UNITY).is_err());
+    blob[last] = step;
+    node.set_music(Some(MusicStream::new(blob, Gain::UNITY).unwrap()));
+    let mut out = vec![0.0; 4410 * 2];
+    let before = (ALLOC_EVENTS.get(), DEALLOC_EVENTS.get());
+    COUNT_THIS_THREAD.with(|c| c.set(true));
+    let mismatch = node.render_interleaved_realtime(&mut out, 44_100);
+    COUNT_THIS_THREAD.with(|c| c.set(false));
+    assert_eq!(before, (ALLOC_EVENTS.get(), DEALLOC_EVENTS.get()));
+    assert_eq!(mismatch, 0);
+    for i in 0..4410 {
+        let j = (i * 160 / 147) * 2;
+        let t = (i * 160 % 147) as f32 / 147.0;
+        for ch in 0..2 {
+            let a = expected[j + ch];
+            assert_eq!(out[2 * i + ch], a + (expected[j + ch + 2] - a) * t);
+        }
+    }
+    node.configure(96_000).unwrap();
+    let (mut left, mut right) = ([0.0; 3], [0.0; 3]);
+    assert_eq!(
+        node.render_planar_realtime(&mut left, &mut right, 96_000),
+        0
+    );
+    assert_eq!([left[0], right[0], left[2], right[2]], expected[9600..]);
+    node.set_music(None);
+    assert_eq!(node.render_interleaved_realtime(&mut out, 96_000), 0);
+    assert!(out.iter().all(|&x| x == 0.0));
 }

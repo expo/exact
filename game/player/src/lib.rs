@@ -28,10 +28,10 @@
 pub mod handoff;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod output;
-#[cfg(all(not(target_arch = "wasm32"), feature = "music"))]
-pub use handoff::MusicBridge;
 #[cfg(not(target_arch = "wasm32"))]
 pub use handoff::{BatchPacket, BatchQueue, HandoffError, MAX_BATCH_BYTES, MAX_HANDOFF_BATCHES};
+#[cfg(all(not(target_arch = "wasm32"), feature = "music"))]
+pub use handoff::{MusicBridge, MusicStream};
 #[cfg(not(target_arch = "wasm32"))]
 pub use output::{
     AudioBatchSender, AudioRenderNode, AudioStreamState, MAX_REALTIME_CHUNK, MAX_REALTIME_COMMANDS,
@@ -324,7 +324,11 @@ impl Player {
     /// Hands out the next `frames` frames into `output`, left then right. Paused or
     /// refused, the output falls to silence over a millisecond, and rises again.
     pub fn render(&mut self, frames: usize) {
-        self.mix_with(frames, |_, _| ());
+        self.mix_with(frames, |_, _, _| None);
+        self.apply_volume(frames);
+    }
+
+    fn apply_volume(&mut self, frames: usize) {
         if self.target != 1.0 || self.remaining != 0 {
             for f in 0..frames {
                 let gain = self.gain();
@@ -335,8 +339,12 @@ impl Player {
     }
 
     /// Fills `output` before the listener's volume. `each` takes every frame's level,
-    /// and its effects at that level before they are clamped.
-    fn mix_with(&mut self, frames: usize, mut each: impl FnMut(f32, [f32; 2])) {
+    /// its unclamped effects and whether it pads a held recording.
+    fn mix_with(
+        &mut self,
+        frames: usize,
+        mut each: impl FnMut(f32, [f32; 2], bool) -> Option<[f32; 2]>,
+    ) {
         self.output.resize(frames * 2, 0.0);
         self.skip.1 = SKIP;
         let s = stretch(self.rate) as usize;
@@ -350,18 +358,19 @@ impl Player {
             let ready = self.head < self.fifo.len();
             if !ready || self.level == 0.0 {
                 // Nothing to hand out: paused, refused, or the held clock waits for a tick.
-                (self.output[f], self.output[frames + f]) = (0.0, 0.0);
+                [self.output[f], self.output[frames + f]] =
+                    each(self.level, [0.0; 2], self.held).unwrap_or_default();
                 self.add(Count::Idle, 1);
-                each(self.level, [0.0; 2]);
                 continue;
             }
             let (mut l, mut r) = (self.fifo[self.head], self.fifo[self.head + 1]);
-            each(self.level, [l * self.level, r * self.level]);
+            let mixed = each(self.level, [l * self.level, r * self.level], false);
             if cfg!(feature = "music") {
                 (l, r) = (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
             }
             let (l, r) = (l * self.level, r * self.level);
-            (self.output[f], self.output[frames + f], self.head) = (l, r, self.head + 2);
+            [self.output[f], self.output[frames + f]] = mixed.unwrap_or([l, r]);
+            self.head += 2;
             self.digest.u64(l.to_bits() as u64);
             self.digest.u64(r.to_bits() as u64);
             self.add(Count::Frames, 1);
