@@ -396,7 +396,9 @@ component App:
         let short = package.short_purposes();
         let health = grant.starts_with("device.health-");
         assert_eq!(short.len(), usize::from(health), "{short:?}");
-        assert!(short.iter().all(|(at, text)| *at == field && text.contains(&field)));
+        assert!(short
+            .iter()
+            .all(|(at, text)| *at == field && text.contains(&field)));
         assert_eq!(package.purposes.len(), 1);
         assert_eq!(package.purposes[key], "Find an item.");
         assert_eq!(package.needs_capture_permission(), capture);
