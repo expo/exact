@@ -124,7 +124,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let clip = clip.split_once("\n\"#").unwrap().0;
     let completion = &reports[..reports.find("struct ScrollReport").unwrap()];
     let axis =
-        format!("typealias ReportingScrollBase = UIScrollView\n\n{completion}\n{clip}\n{axis}");
+        format!("typealias ReportingScrollBase = EndRevealScroll\n\n{completion}\n{clip}\n{axis}");
     let backing = axis.replace("stripClipWidth(s as UIView, port.width)", "port.width");
     assert_ne!(backing, axis);
     let sheets = include_str!("navigation/SheetInsets.swift");
@@ -133,8 +133,13 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let chain = concat!(
         include_str!("navigation/BackTransition.swift"),
         include_str!("navigation/NativeChain.swift"),
+        include_str!("navigation/ScrollPhases.swift"),
         include_str!("../../keyboard/KeyboardEdges.swift"),
         include_str!("../../swift/ScrollGeometry.swift"),
+        include_str!("../../scroll/ScrollPhase.swift"),
+        "extension SessionView: UIScrollViewDelegate {}\ntypealias EndRevealScrollBase = GeometryScroll\n",
+        include_str!("../../reveal/EndReveal.swift"),
+        include_str!("../../scroll/StatusBar.swift"),
     );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");
     let (geometry, _) = include_str!("../../motion/ReorderGesture.swift")

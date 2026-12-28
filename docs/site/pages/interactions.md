@@ -897,6 +897,7 @@ component Chapters:
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
+- Only standalone iOS and macOS apps support `flashScrollIndicators`. Call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS and Linux.
 - On Android and Linux, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and a development build on Android and any Linux app say so in the log. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
 - `exact check linux` refuses both forms of `scrollBy` in an app that keeps a [collection](data.md#keep-records-in-a-collection).
@@ -926,40 +927,64 @@ component App:
 
 Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
 
+In a standalone iOS app, add `"edge"` to `data` and `"scroll-edge-bar": ["ios"]` to `hatches` in `app.json`. On iOS 26 and later, UIKit draws the scroll edge at the panel. The [route](navigation.md) names the list with `navigationScroll="books"`. Keep the panel outside that list in the same pane.
+
 ```contract
 type Size = { height: number }
-type Bar = { size: Size? }
+type Panel = { size: Size? }
+
+routes nav:
+  library "/"
 
 component App:
-  resource review = exactGeometry("review") as shape Bar
-  derive height = match review.size { case some(s) => s.height, case none => 0 }
-  derive inset = `0 0 ${height}px`
+  action follow(url: string):
+    nav = go(nav, url)
   view:
-    main height="100%" interactive-widget="resizes-content":
-      column position="relative" height="100%":
-        scroll id="books" flex=1 min-height=0:
-          -exact-scroll-content-inset=inset
-          -exact-scroll-vertical-indicator-insets=inset
-          -exact-scroll-edge-effect-style="bottom soft"
-          -exact-scroll-edge-effect-hidden="top"
-          column:
-            for n in range(40) key=n:
-              text `Book ${n + 1}` padding=16
-        column id="review" position="absolute" left=0 right=0 bottom=0 padding=12 background-color="-exact-secondary-background":
-          text "Review your selection before checking out"
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="books" position="absolute" inset=0:
+          header:
+            h1 "Library"
+          Library()
+
+component Library:
+  resource review = exactGeometry("review") as shape Panel
+  derive depth = match review.size { case some(s) => s.height, case none => 0 }
+  derive margin = `0 0 ${depth}px`
+  view:
+    column position="relative" height="100%" interactive-widget="resizes-content":
+      list id="books" listStyle="plain" flex=1 min-height=0:
+        -exact-scroll-content-inset=margin
+        -exact-scroll-vertical-indicator-insets=margin
+        section:
+          for n in range(40) key=n:
+            row:
+              text `Book ${n}`
+      column id="review" position="absolute" left=0 right=0 bottom=0 padding=12 hatch="scroll-edge-bar" data-edge="bottom":
+        text "Review your selection before checking out"
 ```
 
-If the label wraps, both insets follow the new height. For a 60-point bar, `0 0 60px` sets only the bottom inset. The three values mean top, both sides and bottom. The same settings work on a `list`.
+If the label wraps, both insets follow the new height. For a 60-point bar, `0 0 60px` sets only the bottom inset. The three values mean top, both sides and bottom. The same insets work on a `scroll`.
 
 Count only the bar. With `-exact-scroll-inset-adjustment="automatic"`, UIKit accounts for the safe area where the scroller extends under system bars. Exact credits that adjustment and matching content padding. The indicator adjusts separately (`-exact-scroll-indicator-adjustment="auto"`).
 
 With the default safe area and `resizes-content`, the pane already ends above the docked keyboard. Adding the keyboard height would leave a gap. To keep the last row in view when the keyboard opens while you’re at the end, use a [virtualized list](#long-and-grouped-lists) with `scrollFollowEnd=true`.
 
-On iOS 26 and later, `bottom soft` asks UIKit for a soft blur where content scrolls under a bottom bar. `top` hides the top effect. Earlier versions keep their usual appearance. Styling an edge reserves no space, and the opaque overlay above has no system effect of its own.
-
-To have UIKit draw the effect for this custom bar in a standalone iOS app, add `"edge"` to `data` and `"scroll-edge-bar": ["ios"]` to `hatches` in `app.json`. In a [navigation stack](navigation.md), set `navigationScroll="books"` on the route's outer element. Replace the background color on `review` with `hatch="scroll-edge-bar" data-edge="bottom"`. Keep the bar outside the scroller on the same page and leave both insets in place.
+For an opaque bar, replace the hatch and `data-edge` with `background-color="-exact-secondary-background"`. On iOS 26 and later, `-exact-scroll-edge-effect-style="bottom soft"` on the list requests a soft blur and `-exact-scroll-edge-effect-hidden="top"` hides the top effect. Styling an edge reserves no space.
 
 ### Hold new rows while a finger drags a list
+
+To pause adjustments as soon as a finger rests on a card in a standalone iOS app, read `scroll.phase` from [geometry](geometry.md). A stationary touch goes from `tracking` to `idle` without a scroll event. A drag enters `interacting` and may coast in `decelerating`. An animated offset change or smooth reveal reports `animating` until it settles.
+
+```contract
+type Port = { phase: string }
+type Card = { scroll: Port? }
+component App:
+  resource card = exactGeometry("card") as shape Card
+  view:
+    scroll id="card" height=160:
+      text (card.scroll?.phase ?? "none")
+```
 
 On Android and in standalone iOS apps, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag or after the momentum that follows.
 

@@ -937,7 +937,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       flushDeferredDisplays()
     }
     sectionHeaders.position(self)
-    if let host { scrollMacCanonical(host, nodeId, self) }
+    if let host { scrollMacUniform(host, nodeId, self) }
     if let host { host.geometryObservers.moved(host, nodeId) }
     if let knob {
       let event = NSApp.currentEvent
@@ -1333,7 +1333,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   override func updateLayer() {
     super.updateLayer()
-    if macosIsCanonical { return }
+    if macosIsUniform { return }
     let rgba = fill.light != fill.dark && macViewIsDark(self) ? fill.dark : fill.light
     if rgba & 255 == 0 {
       if layer?.backgroundColor != nil { layer?.backgroundColor = nil }

@@ -7,7 +7,7 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/capture/CanvasCapture.kt"
     fi
     case "$base" in
-        CanonicalStub.kt) [ "$has_canonical" != 1 ] || f="$host_dir/canonical/Canonical.kt" ;;
+        UniformStub.kt) [ "$has_uniform" != 1 ] || f="$host_dir/uniform/Uniform.kt" ;;
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
         FocusPairsStub.kt) [ "$has_focus_pairs" = 0 ] || f="$host_dir/fields/FocusPairs.kt" ;;

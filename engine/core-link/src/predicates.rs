@@ -339,8 +339,10 @@ pub fn plan_closes_window(p: &Plan) -> bool {
 /// Host commands share one ordered drain (LLP 1258.001 D3).
 pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
-        matches!(name, "setScheme" | "setSelectionRange" | "removeAllRanges")
-            || field_command(name, argc)
+        matches!(
+            name,
+            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
+        ) || field_command(name, argc)
             || window_command(name, argc)
     });
     drained || p.uses_text_ranges()

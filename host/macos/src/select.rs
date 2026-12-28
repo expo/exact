@@ -207,7 +207,7 @@ selection_flags! {
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
-        canonical: false from config.canonical,
+        uniform: false from config.uniform,
         gestures: false,
         tier2_stress_lab: false,
         literal_colours: true from true,
@@ -516,6 +516,7 @@ selection_flags! {
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
+        indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
@@ -637,8 +638,8 @@ selection_flags! {
         document: false from config.document.is_some(),
         workspace_activation: false,
         styled_measure: true,
-        tier2: false from config.canonical || selection::needs_tier2_text(plan),
-        canonical: false => "macosIsCanonical" from config.canonical,
+        tier2: false from config.uniform || selection::needs_tier2_text(plan),
+        uniform: false => "macosIsUniform" from config.uniform,
     }
 }
 
@@ -944,11 +945,11 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
-    // The canonical renderer reads the rows of vectors and of native looks in every app.
+    // The uniform renderer reads the rows of vectors and of native looks in every app.
     let catalogue = scene_catalogue(
-        s.vectors || s.canonical,
+        s.vectors || s.uniform,
         s.scene_admission,
-        s.native_hints || s.canonical,
+        s.native_hints || s.uniform,
         s.typography,
         images,
     );

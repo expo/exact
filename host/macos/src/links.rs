@@ -167,7 +167,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             else TIER2_TEXT_C_HEADER);
     }
     swift_sources!(header; selected.transport => ["#include \"Carrier.h\"\n"]);
-    swift_sources!(header; selected.canonical => ["#include \"Canonical.h\"\n"]);
+    swift_sources!(header; selected.uniform => ["#include \"Uniform.h\"\n"]);
 
     crate::calls::emit(selected, &mut header, &mut swift);
     emit_session_and_input_links(selected, &mut header, &mut swift);
@@ -355,7 +355,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             selected.account.is_some(),
         );
     }
-    emit_canonical_links(selected, &mut swift);
+    emit_uniform_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
@@ -1153,18 +1153,18 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     }
 }
 
-fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
-    hooks! { swift, selected.canonical;
-        @MainActor "applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
-            "CanonicalPages.of(host)?.apply(revision, snapshot)";
-        @MainActor "showMacCanonical(_ host: SessionView)" => "CanonicalPages.of(host)?.show()";
-        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
-            "CanonicalPages.of(host)?.scrolled(node, view: view)";
-        @MainActor "closeMacCanonical(_ host: SessionView)" => "CanonicalPages.close(host)";
-        @MainActor "stillMacCanonical(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
-            ["{ canonicalStill(host, view) }"], "[]";
+fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.uniform;
+        @MainActor "applyMacUniform(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
+            "UniformPages.of(host)?.apply(revision, snapshot)";
+        @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
+        @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
+            "UniformPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
+        @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
+            ["{ uniformStill(host, view) }"], "[]";
     }
-    if !selected.canonical {
+    if !selected.uniform {
         swift.push_str(
             r#"@MainActor @inline(__always) func macDrawsTextAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
 @MainActor @inline(__always) func mountedMacView(_ host: SessionView, _ id: UInt32) -> NSView? { host.views[id] }
@@ -1174,19 +1174,19 @@ fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
 "#,
         );
     }
-    hooks! { swift, selected.canonical;
-        @MainActor "giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage)" =>
-            "CanonicalPages.of(host)?.give(source, image)";
+    hooks! { swift, selected.uniform;
+        @MainActor "giveMacUniform(_ host: SessionView, _ source: String, _ image: CGImage)" =>
+            "UniformPages.of(host)?.give(source, image)";
     }
-    hooks! { swift, selected.canonical && selected.archive_plan.images;
+    hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
     }
-    hooks! { swift, selected.canonical && selected.dialogs;
-        @MainActor "macCanonicalDialogs(_ host: SessionView) -> Set<UInt32>" =>
+    hooks! { swift, selected.uniform && selected.dialogs;
+        @MainActor "macUniformDialogs(_ host: SessionView) -> Set<UInt32>" =>
             ["{ (host.dialogHostStorage as? MacDialogHost)?.openDialogIds ?? [] }"], "[]";
     }
-    hooks! { swift, selected.canonical && selected.vectors;
-        "macCanonicalDrawings() -> Data" => ["{ macVectorData() }"], "Data()";
+    hooks! { swift, selected.uniform && selected.vectors;
+        "macUniformDrawings() -> Data" => ["{ macVectorData() }"], "Data()";
     }
 }
 

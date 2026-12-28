@@ -49,7 +49,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
             // Only a declared world or surface needs the game workspace.
             let workspace = contract::root::checkout();
             let [app_dir, plan, out_dir] = [app_dir, plan, out_dir].map(Path::new);
-            println!("canonical={}", u8::from(host::draws_canonically(app_dir)?));
+            println!("uniform={}", u8::from(host::draws_uniformly(app_dir)?));
             if surfaces::generate(&workspace, app_dir, plan, out_dir)? {
                 println!("surfaces=1");
                 if surfaces::only_shaders(app_dir)? {
