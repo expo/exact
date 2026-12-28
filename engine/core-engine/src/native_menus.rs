@@ -9,7 +9,8 @@ pub(super) const POPOVER_ERR: &str =
 pub(super) struct Menus {
     pub panels: BTreeSet<u32>,
     pub openers: BTreeMap<u32, u32>,
-    pub actions: BTreeSet<u32>,
+    /// Action node to DialogPart kind (4 dismisses, 6 stays open).
+    pub actions: BTreeMap<u32, u32>,
     /// Rows that open a dialog.
     pub dialogs: BTreeSet<u32>,
     /// Buttons that act on a tap and open their menu on a hold.
@@ -177,11 +178,32 @@ impl Dialogs {
                 }
                 let (p, pressed) = self.parts.get(&child).ok_or(POPOVER_ERR)?;
                 let kind = item_at(child)?.node.kind;
-                let columns = p.carried().ok_or(POPOVER_ERR)?;
-                let action = columns.get(PropId::Popovertargetaction as u16);
                 if kind != Kind::Button as u32 && kind != Kind::Pressable as u32 {
                     return Err(POPOVER_ERR.into());
                 }
+                let columns = p.carried();
+                if !preview(p)
+                    && *pressed
+                    && [
+                        exact_scene::Role::Menuitemcheckbox,
+                        exact_scene::Role::Menuitemradio,
+                    ]
+                    .iter()
+                    .any(|&r| role(child) == r as u32)
+                    && [
+                        PropId::Popovertarget,
+                        PropId::Popovertargetaction,
+                        PropId::Commandfor,
+                        PropId::Command,
+                    ]
+                    .iter()
+                    .all(|&id| columns.as_ref().and_then(|c| c.get(id as u16)).is_none())
+                {
+                    result.actions.insert(child, 6);
+                    continue;
+                }
+                let columns = columns.ok_or(POPOVER_ERR)?;
+                let action = columns.get(PropId::Popovertargetaction as u16);
                 if preview(p) {
                     if has_preview
                         || !*pressed
@@ -199,7 +221,7 @@ impl Dialogs {
                         return Err(POPOVER_ERR.into());
                     }
                     has_preview = true;
-                    result.actions.insert(child);
+                    result.actions.insert(child, 4);
                     continue;
                 }
                 if opens_dialog(p) {
@@ -253,7 +275,7 @@ impl Dialogs {
             if !hides(node) && openers.peek().is_some() && !openers.any(hides) {
                 return Err(POPOVER_ERR.into());
             }
-            result.actions.insert(child);
+            result.actions.insert(child, 4);
         }
         if !UIKIT_BAR_MENUS {
             return Ok(result);

@@ -246,7 +246,7 @@ final class SessionView: UIView {
   func clearCompositionCapture(_ id: UInt32) {}
   func consumeQueuedFieldCapture(_ id: UInt32, _ capture: FieldCapture) {}
   func rememberFieldDelivery(_ id: UInt32, _ value: String) {}
-  func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {}
+  func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {}
   func holdUnpostedFieldCapture(_ id: UInt32, _ field: UITextField, _ composition: FieldComposition) {}
   func clearUnpostedFieldCapture(_ field: UITextField) {}
   func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}
@@ -956,8 +956,8 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 "paste",
                 false,
                 Some((
-                    "fitting(text.string, $0.units -",
-                    "fitting(text.string, 99 + $0.units -",
+                    "fitting(value, $0.units -",
+                    "fitting(value, 99 + $0.units -",
                 )),
             ),
             "a paste must keep the part that fits",

@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : ShareActivity() {
+open class ExactActivity : FileInputActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -508,6 +508,7 @@ open class ExactActivity : ShareActivity() {
             }
         }
         if (CANVAS_CAPTURE) captureCanvases()
+        if (SHOW_PICKER) readShowPicker()
         if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, kind, value ->
             dispatchGestureCommitOnOwner(canvasView, rev, id, gen, kind, value)
         }

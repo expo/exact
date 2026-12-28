@@ -273,6 +273,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let openings = dialogs.pending.iter().filter(modal).map(|c| c.target);
             shows.extend(openings.filter(|node| bound.contains(node)));
         }
+        let presented = self.view.dialogs.presented.iter().copied();
+        let popovers: Vec<_> = presented.filter(|&id| self.is_open_popover(id)).collect();
         let dialogs = &mut self.view.dialogs;
         let turnovers = &mut dialogs.turnovers;
         turnovers.retain(|(node, _)| bound.contains(node));
@@ -295,6 +297,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return false;
                     }
                 }
+            }
+            // The host leaves the popover open, so nothing closes for the rules below.
+            if command.action == Close && popovers.contains(&id) {
+                return false;
             }
             let source = command.popover.and_then(|p| p.source);
             let pos = open.iter().position(|&(node, _)| node == id);
@@ -480,7 +486,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         )
                 }
                 DialogAction::Toggle => open || self.dialog_can_open(c.target, projected, false),
-                _ => open,
+                DialogAction::Close => open && !self.is_open_popover(c.target),
+                DialogAction::Hide => open,
             }
         };
         if d.in_flight
@@ -505,6 +512,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             || d.invoker_shows
                 .iter()
                 .any(|&(id, modal)| self.dialog_can_open(id, false, modal))
+    }
+
+    /// Whether the Android host presents this open dialog as a popover. HTML sends a popover no
+    /// `cancel`, and `close()` leaves it open.
+    pub(super) fn is_open_popover(&self, node: Node) -> bool {
+        // A build without popovers does not report which panels are modal.
+        let reported = cfg!(all(
+            exact_android_canvas,
+            exact_dialogs,
+            any(exact_popovers, not(exact_core_product))
+        ));
+        let scene = self.view.scene.snapshot();
+        reported
+            && matches!(scene.row::<exact_scene::Dialog>(node), Some((d, _)) if d.kind == 3)
+            && !scene.modal_dialog(node)
     }
 
     /// Whether an item opens the dialog (LLP 1259.003).

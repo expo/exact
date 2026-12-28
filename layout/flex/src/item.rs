@@ -268,19 +268,21 @@ impl Item {
         m.ratio(s, 0, m.clamp(1, m.size[1]?))
     }
 
-    /// Whether an item of the row `c` is a wrapping column that breaks its lines at a height by its
-    /// ratio. It keeps them where it is already as high as the row stretches it, unless the row has
-    /// that height by itself, or a definite height and the item no width in pixels, as in browsers.
-    pub fn keeps_ratio_lines(&self, s: &BoxStyle, c: &Container, tree: &dyn LayoutTree) -> bool {
+    /// Whether an item of the row `c` reads a height by its ratio inside: a wrapping column breaks its
+    /// lines there, and a ratio in it can take its width from it. It keeps that layout where it is
+    /// already as high as the row stretches it, unless the row has that height by itself, or a
+    /// definite height and the item no width in pixels, as in browsers.
+    pub fn keeps_ratio_layout(&self, s: &BoxStyle, c: &Container, ctx: &StepContext<'_>) -> bool {
+        let tree = ctx.tree;
         c.main == 0
             && self.stretch
-            && wraps_as_column(s)
             && self.metrics.has_ratio()
             && self.metrics.size[1].is_none()
             && c.metrics.size[1].is_none()
             && (!c.definite[1] || s.size[0].is_nonneg_finite_px())
             && !(tree.children(self.node).iter())
                 .any(|&child| tree.deps(child).reads_basis(1, false))
+            && (wraps_as_column(s) || stretches_a_ratio(tree, ctx.arena, self.node, false))
     }
 
     /// The height and ratio of a row's item give it one width, which its content can raise to
@@ -1019,8 +1021,11 @@ impl Item {
     }
     fn definite_main(&self, c: &Container) -> bool {
         // Even a shrink-to-fit row has assigned its inline size by now.
-        // An orthogonal item uses its share as a block percentage basis.
-        c.definite[c.main] || self.basis_definite || c.main == 0 && self.axis == 1
+        // An orthogonal item uses its share as a block percentage basis. An
+        // item with a ratio takes a definite height from it.
+        c.definite[c.main]
+            || self.basis_definite
+            || c.main == 0 && (self.axis == 1 || self.metrics.has_ratio())
     }
 
     /// The distributed height can supply a column item's automatic or

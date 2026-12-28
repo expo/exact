@@ -990,6 +990,11 @@ pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)
 }
 
+/// Whether the plan mounts a file input.
+pub fn needs_file_picker(p: &Plan) -> bool {
+    file_inputs(p).next().is_some()
+}
+
 /// Whether the app's `Picked` has `relativePath`. The compiler leaves the field out of an app that
 /// neither names it nor takes a folder.
 pub fn relative_paths(p: &Plan) -> bool {

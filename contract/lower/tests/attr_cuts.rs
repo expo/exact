@@ -995,3 +995,20 @@ fn a_stand_in_and_a_fade_belong_to_an_image_that_loads() {
         assert!(errors.iter().any(|e| e.message.contains(says)), "{bad}: {errors:?}");
     }
 }
+
+#[test]
+fn keyboard_context_requires_a_stable_role() {
+    for bad in [
+        r#"input aria-label="Word" -exact-keyboard-context="  ""#,
+        r#"textarea aria-label="Words" -exact-keyboard-context=(1 > 0 ? "word" : "card")"#,
+        r#"text "Word" -exact-keyboard-context="word""#,
+    ] {
+        let errors = lower(bad, false).err().expect("invalid keyboard context");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("-exact-keyboard-context")),
+            "{bad}: {errors:?}"
+        );
+    }
+}

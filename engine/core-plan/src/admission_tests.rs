@@ -373,6 +373,7 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
                 | "stdlib.elementsFromPoint" => page,
                 "command.showPicker" => {
                     matches!(host, AdmissionHost::UIKit | AdmissionHost::Gtk)
+                        || (host == AdmissionHost::AndroidCanvas && support::PICKER_ROWS)
                 }
                 _ => apple || page,
             };
