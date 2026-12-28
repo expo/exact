@@ -829,9 +829,12 @@ impl Session {
                 }
                 #[cfg(exact_native)]
                 if crate::core_engine::SNAP {
-                    if let Some((p, _)) = self.snapshot.row::<SnapPort>(id) {
+                    if let Some((p, runs)) = self.snapshot.row::<SnapPort>(id) {
                         buf[flags_at] |= 1 << 5;
-                        buf.extend([p.axes as u8, p.mandatory as u8]);
+                        buf.extend([
+                            p.axes as u8,
+                            p.mandatory as u8 | (u8::from(!runs.is_empty()) << 1),
+                        ]);
                         push_floats(
                             &mut buf,
                             [
@@ -841,6 +844,9 @@ impl Session {
                                 p.padding_left,
                             ],
                         );
+                        if !runs.is_empty() {
+                            push_str(&mut buf, runs);
+                        }
                     }
                     if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
                         buf[flags_at] |= 1 << 6;

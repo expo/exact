@@ -9,7 +9,10 @@
 //! said: a name two files declare (which one is meant), a generated name
 //! (`Card__ui` is `Card`, named), a file no specifier reaches.
 
-use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader, Origin, Sources};
+use super::{
+    compiler_call, digest, helpers::source_outside_root, name_error, unknown, ByLocal, Import,
+    Loader, Origin, Sources,
+};
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
@@ -844,6 +847,10 @@ impl Loader<'_, '_> {
                             format!("`{}` is a collection; declare the collection in the file that uses it", n.name),
                             n.span,
                         ));
+                        }
+                        let mut sources = self.units[target].file.sources.iter();
+                        if let Some(s) = sources.find(|s| s.name == n.name) {
+                            return Err(source_outside_root(&s.name, n.span));
                         }
                         return Err(unknown(u, n, from));
                     }
