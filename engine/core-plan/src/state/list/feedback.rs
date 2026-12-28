@@ -324,7 +324,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         let field = u16::from_le_bytes([lo, hi]) as usize;
-        let mut rows = list.mounted_row_indices();
+        let mut rows = list.window_rows();
         let edge = if forward {
             rows.next_back()
         } else {
@@ -579,7 +579,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // The presenter aligns the laid-out wrapper. If rows above it still
         // carry estimates, its report would count their height changes again.
         let index = list.index.borrow();
-        let first = list.mounted_row_indices().next();
+        let first = list.window_rows().next();
         // A smooth reveal reports on its way, which brings in the rows it passes.
         // An instant one moves the clip before the next report.
         let glides = how == Seek::Smooth && list.glides_to(start, at, port);
@@ -869,7 +869,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let index = list.index.borrow();
         let at = list.quiet_origin.unwrap_or(list.offset) + index.leading();
         let travel = height * crate::lists::quiet_fling_travel(above.max(below));
-        let mut rows = list.mounted_row_indices();
+        let mut rows = list.window_rows();
         if above > below && rows.next()? > 0 {
             Some((at - travel, f64::INFINITY))
         } else if below > above && rows.next_back()? + 1 < index.len() {

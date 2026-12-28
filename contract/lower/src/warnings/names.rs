@@ -93,6 +93,13 @@ pub(super) fn classify<'a>(
         "summary" => ("disclosure", true),
         "option" => ("picker row", true),
         "textarea" => ("text field", false),
+        // The field and each token already have names. There is no separate picker.
+        "select"
+            if contract_syntax::select_multiple(tag, attrs)
+                && super::literal(attrs, "toolbarPlacement") == Some("search") =>
+        {
+            return Err(None)
+        }
         "select" => ("picker", false),
         // A hidden input is no control: nothing shows it or reads it.
         "input"

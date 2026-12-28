@@ -161,7 +161,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_end(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_face(
-    mut env: EnvUnowned,
+    env: EnvUnowned,
     _: JClass,
     open: jlong,
 ) -> jstring {
@@ -169,12 +169,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_face(
     let faces = given.iter().filter_map(|given| given.1.as_ref()).flatten();
     let face = unsafe { held(open) }.face(faces).cloned();
     drop(given);
-    env.with_env(|env| -> jni::errors::Result<_> {
-        face.map_or(Ok(ptr::null_mut()), |face| {
-            Ok(env.new_string(face)?.into_raw())
-        })
-    })
-    .resolve::<LogErrorAndDefault>()
+    string(env, face.as_ref())
 }
 
 /// Gives a font of the app by that name: its file, or null if the app has none, the number of the
@@ -211,17 +206,11 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_font(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_wanted(
-    mut env: EnvUnowned,
+    env: EnvUnowned,
     _: JClass,
     view: jlong,
 ) -> jstring {
-    let wanted = unsafe { held(view) }.wanted();
-    env.with_env(|env| -> jni::errors::Result<_> {
-        wanted.map_or(Ok(std::ptr::null_mut()), |wanted| {
-            Ok(env.new_string(wanted)?.into_raw())
-        })
-    })
-    .resolve::<LogErrorAndDefault>()
+    string(env, unsafe { held(view) }.wanted().as_ref())
 }
 
 /// Gives a bitmap of the glyph that [`Java_exact_android_UniformNative_wanted`] gave last, like that of
@@ -298,9 +287,60 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Plans and draws what the page for 0, or the open dialog `top`, shows at a revision, and says whether
-/// to call it again for the next refresh. `moves` has four numbers for each box in it that the host
-/// moves: its node, how far right and down in device pixels, and its colour as 0xAARRGGBB.
+/// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_rest(
+    _: EnvUnowned,
+    _: JClass,
+    view: jlong,
+) {
+    unsafe { held(view) }.rest();
+}
+
+/// The source of a picture that the renderer has no more use for now, or null. The host can let go of its
+/// bitmap too, if it can give it again.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_letGo(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+) -> jstring {
+    string(env, unsafe { held(view) }.let_go())
+}
+
+/// The source of a picture that the renderer let go of and that is to be given again, or null.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_missing(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+) -> jstring {
+    string(env, unsafe { held(view) }.missing())
+}
+
+fn string(mut env: EnvUnowned, text: Option<&String>) -> jstring {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        text.map_or(Ok(ptr::null_mut()), |text| {
+            Ok(env.new_string(text)?.into_raw())
+        })
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// Plans and draws what the page for 0, or the open dialog `top`, shows at a revision. Gives 1 if it is
+/// to be called again for the next refresh, and with that 2 if [`Java_exact_android_UniformNative_missing`]
+/// has a picture and 4 if [`Java_exact_android_UniformNative_gone`] has textures. `moves` has four numbers
+/// for each box in it that the host moves: its node, how far right and down in device pixels, and its
+/// colour as 0xAARRGGBB.
 ///
 /// # Safety
 /// The view is open.
@@ -317,7 +357,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_refresh(
     dark: jboolean,
     ground: jint,
     moves: JIntArray,
-) -> jboolean {
+) -> jint {
     let moves = env.with_env(|env| -> jni::errors::Result<_> {
         let mut out = vec![0; moves.len(env)?];
         moves.get_region(env, 0, &mut out)?;
@@ -325,7 +365,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_refresh(
     });
     let moves = moves.resolve::<LogErrorAndDefault>();
     if width <= 0 || height <= 0 {
-        return false;
+        return 0;
     }
     let size = Size {
         width: width as u32,
@@ -352,7 +392,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_refresh(
         by: [x, y],
         fill: (fill as u32).rotate_left(8),
     });
-    view.refresh(top as u32, size, scale, scheme, ground, moves.collect())
+    let more = view.refresh(top as u32, size, scale, scheme, ground, moves.collect());
+    let [missing, gone] = view.asks();
+    jint::from(more) | jint::from(missing) << 1 | jint::from(gone) << 2
 }
 
 /// Draws a box of the scene that the last refresh showed, for [`Java_exact_android_UniformNative_shown`],
@@ -376,9 +418,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_still(
     unsafe { held(view) }.still(node as u32, size);
 }
 
-/// What the last refresh shows of the page for 0, of a dialog or of a box that moves, as
-/// [`Surface::shown`](crate::surface::Surface::shown) writes it. For -1, the textures that are gone, as
-/// [`Gpu::gone`](crate::surface::Gpu::gone) writes them.
+/// Writes what the last refresh shows of the page for 0, of a dialog or of a box that moves, as
+/// [`Surface::shown`](crate::surface::Surface::shown) does. Gives how many numbers that is, and writes none
+/// where `into` has not as many.
 ///
 /// # Safety
 /// The view is open.
@@ -388,15 +430,32 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_shown(
     _: JClass,
     view: jlong,
     node: jint,
-) -> jintArray {
-    let view = unsafe { held(view) };
-    let shown = match u32::try_from(node) {
-        Ok(node) => view.shown(node),
-        Err(_) => view.gone(),
-    };
+    into: JIntArray,
+) -> jint {
+    let shown = unsafe { held(view) }.shown(node as u32);
     env.with_env(|env| -> jni::errors::Result<_> {
-        let out = env.new_int_array(shown.len())?;
-        out.set_region(env, 0, &shown)?;
+        if shown.len() <= into.len(env)? {
+            into.set_region(env, 0, &shown)?;
+        }
+        Ok(shown.len() as jint)
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// The textures that are gone since the last call.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_gone(
+    mut env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+) -> jintArray {
+    let gone = unsafe { held(view) }.gone();
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let out = env.new_int_array(gone.len())?;
+        out.set_region(env, 0, &gone)?;
         Ok(out.into_raw())
     })
     .resolve::<LogErrorAndDefault>()

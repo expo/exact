@@ -7985,6 +7985,12 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-live-held`
+
+```text
+`…` and `…` are `live` at the same time. If their server holds live requests, an iOS, Android or macOS app has it hold only two of them. It asks for the others about once a second, so their changes show later. Keep `live` on the two that must be quick, or read them all from one source (docs/site/pages/contract.md, "Hold a live request")
+```
+
 ### `lower-live-page`
 
 ```text
@@ -10846,7 +10852,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedResourceUsage, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`

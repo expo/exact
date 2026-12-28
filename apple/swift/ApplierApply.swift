@@ -13,6 +13,7 @@ extension SessionView {
         applySearchGate(view, snapshot, n)
         continue
       }
+      if gateSearchTokens(self, id, view) { continue }
       applyScrollIndicators(view, n)
       worked("gates", id)
       let available = n.flags & SceneFlag.disabled == 0
@@ -923,6 +924,7 @@ extension SessionView {
         || !revision.scroll_extents.isEmpty
         || frameSet.contains { views[$0] is UIScrollView })
     writes.apply(to: self)
+    noteSnapStarts(self, snapshot, revision)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
@@ -993,6 +995,7 @@ private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabl
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
 private func isWheelSelect(_: some UIView) -> Bool { false }
+private func gateSearchTokens(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func finishFieldSwap(
@@ -1026,3 +1029,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func refreshSuggestions<T>(_: T) {}
 @inline(__always) private func syncStatusBarPorts(_: some UIView, _: @autoclosure () -> Bool) {}
+
+@inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}

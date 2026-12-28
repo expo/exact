@@ -332,7 +332,7 @@ impl Selected {
             && !(standalone && self.config.clipboard_writer)
             && !(per_app && self.config.uikit.show_picker)
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && self.config.list_selection)
+            && !(standalone && (self.config.list_selection || self.config.list_pins))
             && !screen
             && !self.config.sounds
             && !self.config.reader
@@ -387,6 +387,8 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.uikit.resource_usage =
+            self.links_every_reader(resident) || selection::resource_usage(plan);
         if has_canvas || origin {
             if let Some((_, message)) = selection::unlinked_file_drops(plan) {
                 return Err(message.into());
@@ -396,6 +398,10 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.list_pins = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
@@ -629,6 +635,7 @@ impl Selected {
         self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
+        self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
@@ -642,6 +649,7 @@ impl Selected {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.control_label = crate::selection::control_label(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
+            self.config.search_tokens = exact_core_plan::search_tokens(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);

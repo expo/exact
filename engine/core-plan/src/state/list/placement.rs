@@ -294,24 +294,36 @@ impl List {
 
     /// Subscribe separately from the keys. A policy-only change must not walk
     /// the membership, and an append must capture its anchor under the new policy.
-    pub(super) fn read_follow(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
-        let Some(reader) = &self.options.follow_reader else {
+    pub(super) fn read_policy(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
+        let Some(reader) = &self.options.policy else {
             return Ok(());
         };
         let earlier = scope.reads().map(core::mem::take);
-        let value = window_inputs(&self.site.context, scope, &|_| {}, |scope| {
-            exact_core_eval::run(&reader.body, p, scope)
+        let mut follow = self.options.follow_end;
+        let mut next = reader.clone();
+        window_inputs(&self.site.context, scope, &|_| {}, |scope| {
+            if let Some(body) = &reader.follow {
+                follow = exact_core_eval::run(body, p, scope)?
+                    .as_bool()
+                    .ok_or(Trap::Malformed { pc: 0 })?;
+            }
+            #[cfg(exact_list_pins)]
+            if let Some(pins) = &reader.pins {
+                let value = exact_core_eval::run(&pins.body, p, scope)?;
+                let keys = crate::lists::ListPins::requested(&value)?;
+                if keys != *pins.keys {
+                    Rc::make_mut(&mut next).pins.as_mut().unwrap().keys = Rc::new(keys);
+                }
+            }
+            Ok::<(), Trap>(())
         })?;
-        let follow = value.as_bool().ok_or(Trap::Malformed { pc: 0 })?;
         if let (Some(earlier), Some(cells)) = (earlier, scope.reads()) {
             let reads = core::mem::replace(cells, earlier);
             if reads != reader.reads {
-                self.options.follow_reader = Some(Rc::new(crate::lists::FollowReader {
-                    body: reader.body.clone(),
-                    reads,
-                }));
+                Rc::make_mut(&mut next).reads = reads;
             }
         }
+        self.options.policy = Some(next);
         if follow != self.options.follow_end {
             self.options.follow_end = follow;
             if const { PLACES } {

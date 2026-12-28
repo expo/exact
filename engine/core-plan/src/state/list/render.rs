@@ -274,3 +274,38 @@ impl List {
         })
     }
 }
+
+#[cfg(exact_list_pins)]
+impl crate::lists::ListPins {
+    pub(super) fn requested(value: &Value) -> Result<BTreeSet<String>, Trap> {
+        let Value::List(items) = value else {
+            return Err(Trap::Malformed { pc: 0 });
+        };
+        let mut keys = BTreeSet::new();
+        for item in items.iter() {
+            let key = match item {
+                Value::Option(None) => continue,
+                Value::Option(Some(value)) => value,
+                value => value,
+            };
+            keys.insert(exact_core_regions::key_identity(key).ok_or(Trap::Malformed { pc: 0 })?);
+            if keys.len() > 64 {
+                return Err(Trap::Constraint(
+                    "list.keep-mounted. Request at most 64 keys in `keep-mounted`.",
+                ));
+            }
+        }
+        Ok(keys)
+    }
+
+    pub(super) fn include(&self, index: &SizeIndex, ranges: &mut Vec<Range<usize>>) {
+        ranges.extend(
+            self.keys
+                .iter()
+                .filter_map(|key| index.position(key))
+                .filter(|&i| index.height(i) != Some(0.))
+                .map(|i| i..i + 1),
+        );
+        SizeIndex::merge_segments(ranges);
+    }
+}

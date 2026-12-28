@@ -365,6 +365,20 @@ component App:
 }
 
 #[test]
+fn macos_links_the_snap_receiver_only_for_a_listener() {
+    let config = crate::MacosAppConfig::defaults_for("shelf");
+    let source = include_str!("../../../apple/tool/tests/list/shelf.contract");
+    for binding in ["", "scrollsnapchange=settled"] {
+        let plan = contract::compile(&source.replace("scrollsnapchange=settled", binding)).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::build::emit_links(&selected);
+        let hears = !binding.is_empty();
+        assert_eq!(args.join(" ").contains("exact_snap_changes"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrollsnapchange"), hears);
+    }
+}
+
+#[test]
 fn only_native_menus_require_checkable_actions_to_dismiss() {
     let dir = tempfile::tempdir().unwrap();
     let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
@@ -411,4 +425,15 @@ fn only_native_menus_require_checkable_actions_to_dismiss() {
         r#"press=toggle popovertarget="filters" popovertargetaction="hide""#,
     ))
     .unwrap();
+}
+
+#[test]
+fn spotlight_needs_a_standalone_mac_app() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apple/tool/tests/fixtures/spotlight");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let errors = check_macos_plan(&plan, &app, None, true, false).unwrap_err();
+    assert!(errors.iter().any(|e| e
+        .message
+        .contains("app.spotlight needs a standalone Mac app")));
 }
