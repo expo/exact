@@ -45,6 +45,7 @@
     let size: CGSize
     let position: CGPoint
     let parent: NSView?
+    var wrapperShift = CGPoint.zero
     let correction: CGPoint
     let keyframe: MacScaleSample
   }
@@ -69,11 +70,50 @@
       }
       guard hasTransform else { return }
       for row in revision.effects { capture(host, snapshot, row.node) }
+      if MacLayoutViewport.enabled { captureRows(host, snapshot, revision) }
       for removal in revision.removals
       where removal.table == SceneTable.transform.rawValue
         || removal.table == SceneTable.effect.rawValue
       {
         capture(host, snapshot, UInt32(truncatingIfNeeded: removal.key))
+      }
+    }
+  }
+
+  private mutating func captureRows(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision)
+  {
+    // An unclipped box can have a visibleRect entirely outside its bounds.
+    func visible(_ view: NSView) -> Bool { view.visibleRect.intersects(view.bounds) }
+    var moved = Set<UInt32>()
+    for list in revision.nodes where list.flags & SceneFlag.scrolls != 0 {
+      let old = snapshot.children(list.node)
+      let next = revision.children.dropFirst(Int(list.children_offset)).prefix(
+        Int(list.children_count))
+      guard !old.elementsEqual(next) else { continue }
+      moved.formUnion(
+        crossingRows(old, next) { id in
+          guard snapshot.role(id) == .listitem else { return false }
+          if let wrapper = host.views[id] { return visible(wrapper) }
+          return snapshot.children(id).contains { host.views[$0].map(visible) == true }
+        })
+    }
+
+    // A layout-only wrapper already contributes its movement to the child's
+    // frame. Remove that part on a correction. A mounted wrapper needs the
+    // converse adjustment when two visible rows trade places.
+    for row in revision.nodes where row.children_count > 0 {
+      let id = row.node
+      guard let old = snapshot.node(id), old.generation == row.generation,
+        old.x != row.x || old.y != row.y, snapshot.role(id) == .listitem,
+        let owner = UInt32(exactly: snapshot.parent(id)), snapshot.role(owner) == .list
+      else { continue }
+      let mounted = host.views[id] != nil
+      guard mounted == moved.contains(id) else { continue }
+      let sign: CGFloat = mounted ? 1 : -1
+      for child in snapshot.children(id) {
+        capture(host, snapshot, child, layoutOnly: true)
+        prior[child]?.wrapperShift = CGPoint(
+          x: sign * CGFloat(old.x - row.x), y: sign * CGFloat(old.y - row.y))
       }
     }
   }
@@ -286,9 +326,11 @@
       // One pose holds an angle, a scale and a size that change together.
       let poses = row.transitions & 128 != 0 || row.transitions & 9 == 9
       let boxClock = MacLayoutViewport.enabled ? row.boxTiming : nil
+      let shift = row.transitions & 16 != 0 ? old.wrapperShift : .zero
+      let start = old.shown.offsetBy(dx: shift.x, dy: shift.y)
       let movingBox =
         boxClock.map { $0.duration + $0.delay > 0 } == true && !hidden && !viewportChanged
-        && view.superview === old.parent && showsPlacement(view, from: old.shown, in: snapshot)
+        && view.superview === old.parent && showsPlacement(view, from: start, in: snapshot)
       if let timing = boxClock {
         let whole = row.transitions & 16 != 0
         if !movingBox {
@@ -302,8 +344,8 @@
           // that moves with the size takes the clock of the size.
           let pivots = row.transitions & 32 != 0 && old.row.factors == row.factors
           let after = poses ? row.offset(size) : pivots ? before : row.offset(old.size)
-          let x = old.position.x - layer.position.x - before.x + after.x
-          let y = old.position.y - layer.position.y - before.y + after.y
+          let x = shift.x + old.position.x - layer.position.x - before.x + after.x
+          let y = shift.y + old.position.y - layer.position.y - before.y + after.y
           update(
             "position.y", y, 0, timing, relativeTo: old.position.y + old.correction.y, layout: true)
           update("bounds.size.height", old.size.height, size.height, timing, layout: true)

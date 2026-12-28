@@ -1280,6 +1280,8 @@ leaves at the other. Include the motion of each enclosing box up to the
 clip. A row just outside the clip can need its own slide to cancel the
 motion of its parent and stay in place. If the way stays outside, settle
 the box at its destination so scrolling it into view reveals the final layout.
+When keyed rows trade places, include the displacement of the list’s
+wrapper in the row’s local transition (LLP 1172.012 E4).
 Capture the retained views that placement moves, including a card whose
 layout-only parent moved. Compute percentage translation against the
 starting size during box playback. The box clock already accounts for

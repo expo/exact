@@ -63,6 +63,13 @@ elif links_text.count(open_hook) == 1:
 else:
     sys.exit("Links.swift: expected one attachAcceptanceSuites declaration")
 
+if mode == "kana":
+    capture = "    policy.wrapper = (wrapper, wrapper.frame.origin)"
+    discard = '    if !CommandLine.arguments.contains("discard-origin") {\n' + capture + '\n    }'
+    edit("TransformHost.swift", [(capture, discard)])
+    args.append(str(fixtures / "Kana.swift"))
+    run_xcrun()
+
 if mode == "pager":
     args.append(str(fixtures / "Pager.swift"))
     anchor = "  var bodyFont: UIFont?"
@@ -79,6 +86,8 @@ if mode == "pager":
     paint = "        let item = layers[id] ?? takePooledLayer() ?? CALayer()"
     edit("ApplierApply.swift", [
         (guard, guard + "\n    probe?.inspect(self, removed, revision)"),
+    ])
+    edit("ApplierMount.swift", [
         (fresh, '        worked("newView", id)\n' + fresh),
         (paint, paint.replace("CALayer()", '{ worked("newLayer", id); return CALayer() }()')),
     ])

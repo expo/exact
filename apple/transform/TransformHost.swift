@@ -16,11 +16,36 @@ private func stopGradientEnds(_: some Sequence<CALayer>) {}
   false
 }
 
+@MainActor func captureRowMoves(
+  _ host: SessionView, _ old: [UInt32], _ next: some Sequence<UInt32>, _ isRow: (UInt32) -> Bool
+) {
+  guard let transforms = TransformHost.attached(to: host), let scene = host.snapshot else { return }
+  let moved = crossingRows(old, next) { id in
+    guard isRow(id), let wrapper = host.views[id], let parent = wrapper.superview else {
+      return false
+    }
+    return parent.bounds.intersects(wrapper.frame)
+  }
+  for id in moved {
+    guard let wrapper = host.views[id] else { continue }
+    for child in scene.children(id) {
+      transforms.capture(child, in: wrapper)
+    }
+  }
+}
+
 /// Session-owned model transforms.
 @MainActor
 final class TransformHost {
   private var active: Set<UInt32> = []
   private var policies: [UInt32: PresentationPolicy] = [:]
+  fileprivate func capture(_ child: UInt32, in wrapper: UIView) {
+    guard let policy = policies[child], policy.row.transitions & 16 != 0,
+      policy.view?.superview === wrapper
+    else { return }
+    policy.wrapper = (wrapper, wrapper.frame.origin)
+  }
+
   fileprivate func detachPaint(_ id: UInt32) { policies[id]?.background?.detach() }
   private func clear(_ id: UInt32) { policies.removeValue(forKey: id)?.clear() }
   func finish(in session: SessionView) {
@@ -267,6 +292,7 @@ class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
 @MainActor
 private final class PresentationPolicy {
   weak var view: UIView?
+  var wrapper: (UIView, CGPoint)?
   var pan: ScrollPolicyPan?
   private var panGeneration: UInt32?
   var row: ExactSceneTransform
@@ -309,6 +335,7 @@ private final class PresentationPolicy {
     fills.removeAll()
     layers.removeAll()
     previous.removeAll()
+    wrapper = nil
   }
 
   func sync(_ next: ExactSceneTransform, in host: SessionView) {
@@ -363,6 +390,14 @@ private final class PresentationPolicy {
       background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
     }
     if row.transitions == 64 { return }
+    var shift = CGPoint.zero
+    if !transformsOnly, let (parent, origin) = wrapper {
+      wrapper = nil
+      if view?.superview === parent {
+        shift.x = origin.x - parent.frame.minX
+        shift.y = origin.y - parent.frame.minY
+      }
+    }
     // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
     let face = faceLayer(layers)
     let outer = outerShadowLayers(host, row.node)
@@ -386,7 +421,7 @@ private final class PresentationPolicy {
       let now = layer.convertTime(CACurrentMediaTime(), from: nil)
       func update(
         _ key: String, _ value: CGFloat, _ timing: ExactSceneTransitionTiming, layout: Bool = false,
-        restart: Bool = false, reverses: Bool = true
+        restart: Bool = false, reverses: Bool = true, displacement: CGFloat = 0
       ) {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
@@ -403,11 +438,11 @@ private final class PresentationPolicy {
         let joins = restart && previous != nil
         if !layout && old == value && !joins { return }
         if timing.duration + timing.delay <= 0 { return cancel() }
-        guard let old, old != value || joins else { return }
-        let from: Any =
-          previous == nil ? old : (layer.presentation()?.value(forKeyPath: key) ?? old)
+        guard let old, old + displacement != value || joins else { return }
+        let live = previous == nil ? nil : layer.presentation()?.value(forKeyPath: key) as? CGFloat
+        let from = (live ?? old) + displacement
         // Reversing during the delay can return to the value still on screen.
-        if !layout && timing.curve != 5 && (from as? CGFloat) == value { return cancel() }
+        if !layout && timing.curve != 5 && from == value { return cancel() }
         let animation = timing.animation(
           key, from: from, to: value, now: now, replacing: layout || !reverses ? nil : previous)
         layer.add(animation, forKey: name)
@@ -454,9 +489,9 @@ private final class PresentationPolicy {
         if row.transitions & 16 != 0 {
           cancelFoldAnimations(host, layer, verticalOnly: false)
           update(keys[5], layer.bounds.height, row.layout_timing, layout: true)
-          update(keys[6], layer.position.y, row.layout_timing, layout: true)
+          update(keys[6], layer.position.y, row.layout_timing, layout: true, displacement: shift.y)
           update(keys[7], layer.bounds.width, row.layout_timing, layout: true)
-          update(keys[8], layer.position.x, row.layout_timing, layout: true)
+          update(keys[8], layer.position.x, row.layout_timing, layout: true, displacement: shift.x)
         } else if row.transitions & 8 != 0 {
           cancelFoldAnimations(host, layer, verticalOnly: true)
           update(keys[5], layer.bounds.height, row.height_timing)

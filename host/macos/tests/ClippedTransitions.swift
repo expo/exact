@@ -1,13 +1,20 @@
 import AppKit
 
 enum SceneTable: UInt32 { case transform, effect }
+enum SceneFlag { static let scrolls: UInt32 = 1 }
+enum SceneRole { case list, listitem }
 struct Revision {
+  var nodes: [ExactSceneNode] = []
+  var children: [UInt32] = []
   var header = ExactSceneHeader()
   var transforms: [ExactSceneTransform] = []
   var effects: [ExactSceneEffect] = []
   var removals: [ExactSceneRemoval] = []
 }
 final class Snapshot {
+  func children(_ id: UInt32) -> [UInt32] { id == 0 ? [2, 3] : id == 2 ? [1] : [] }
+  func role(_ id: UInt32) -> SceneRole { id == 0 ? .list : .listitem }
+  func parent(_ id: UInt32) -> Int64 { 0 }
   var transform = ExactSceneTransform()
   func hasTable(_ table: SceneTable) -> Bool { table == .transform }
   func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode() }
@@ -229,4 +236,43 @@ MainActor.assumeIsolated {
     let running = row.layer!.animationKeys() ?? []
     precondition(!running.contains("exact.transform.scale.y"), "a resized box still ran \(running)")
   }
+}
+
+MainActor.assumeIsolated {
+  let host = SessionView(frame: NSMakeRect(0, 0, 300, 300))
+  let wrapper = SceneLayerNode(frame: NSMakeRect(0, 40, 300, 40))
+  let word = SceneLayerNode(frame: wrapper.bounds)
+  word.wantsLayer = true
+  host.addSubview(wrapper)
+  wrapper.addSubview(word)
+  host.views = [1: word, 2: wrapper, 3: wrapper]
+  _ = host.layoutViewport.changed(host)
+  let snapshot = Snapshot()
+  snapshot.transform.scale = 1
+  snapshot.transform.scale_y = 1
+  snapshot.transform.transitions = 16
+  snapshot.transform.layout_timing.duration = 0.6
+  @MainActor func displacement(_ order: [UInt32]) -> CGFloat? {
+    word.layer!.removeAllAnimations()
+    wrapper.setFrameOrigin(NSPoint(x: 0, y: 40))
+    var revision = Revision()
+    var list = ExactSceneNode()
+    list.flags = SceneFlag.scrolls
+    list.children_count = UInt32(order.count)
+    var row = ExactSceneNode()
+    row.node = 2
+    row.children_count = 1
+    row.y = 160
+    revision.nodes = [list, row]
+    revision.children = order
+    let changes = MacTransitions(host, snapshot, revision)
+    wrapper.setFrameOrigin(NSPoint(x: 0, y: 200))
+    changes.apply(host, snapshot)
+    let move = word.layer?.animation(forKey: "exact.layout.position.y") as? CABasicAnimation
+    return move?.fromValue as? CGFloat
+  }
+  precondition(displacement([2, 3]) == nil, "height correction slid a word")
+  precondition(displacement([4, 2]) == nil, "scrolling slid a retained word")
+  let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  precondition(displacement([3, 2]) == (reduced ? nil : -160))
 }
