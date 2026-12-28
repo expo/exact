@@ -1094,7 +1094,7 @@ fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
 /// page and its loop narrows them.
 #[cfg(not(exact_core_no_std))]
 fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
-    use exact_plan::{RegionKind, RoutePresentation::*};
+    use exact_plan::{RegionKind, RoutePresentation::*, Stdlib};
     use Opcode::{Eq, Field, LoadItem, Ne, Return, Str};
     let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
     let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
@@ -1102,14 +1102,25 @@ fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
         core::iter::successors(arm, |&arm| plan.region(plan.arm(arm).region).arm)
             .map(|arm| (arm, plan.region(plan.arm(arm).region)))
     };
-    for (arm, region) in around(node.arm).take_while(|(_, r)| r.kind != RegionKind::Each) {
+    let operations = |subject| {
+        exact_plan::bytecode::instructions(plan.code(subject))
+            .map_while(Result::ok)
+            .map(|i| (i.op, i.args[0]))
+    };
+    for (arm, region) in around(node.arm) {
+        if region.kind == RegionKind::Each {
+            let list = operations(region.subject)
+                .filter(|(op, _)| *op != Return)
+                .last();
+            if list == Some((Opcode::Call, Stdlib::Stack as u64)) {
+                return routes;
+            }
+            break;
+        }
         if region.kind != RegionKind::When {
             continue;
         }
-        let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(region.subject))
-            .map_while(Result::ok)
-            .map(|i| (i.op, i.args[0]))
-            .collect();
+        let ops: Vec<_> = operations(region.subject).collect();
         let (depth, name, same) = match ops[..] {
             [(LoadItem, depth), (Field, 1), (Str, name), (op @ (Eq | Ne), _), (Return, _)]
             | [(Str, name), (LoadItem, depth), (Field, 1), (op @ (Eq | Ne), _), (Return, _)] => {
@@ -1123,7 +1134,7 @@ fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
             routes.retain(|r| (plan.str(r.name) == plan.str(StrId(name as u32))) == wanted);
         }
     }
-    routes
+    Vec::new()
 }
 
 /// The routes whose stops the `navigationDetent` of a page chooses among (LLP 1212 D3). A page

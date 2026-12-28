@@ -121,6 +121,33 @@ component App:
 }
 
 #[test]
+fn only_a_page_in_the_route_stack_limits_sheet_stops() {
+    let source = r#"routes nav:
+  reader "/":
+    lookup "/lookup" modal detents="120 medium large"
+component App:
+  view:
+    main navigationKey="detail":
+      column navigationKey="detail" navigationPresentation="modal" navigationDetent="200 large":
+        text "Detail"
+"#;
+    let repeated = source
+        .replace(
+            r#"column navigationKey="detail""#,
+            "for word in [\"one\", \"two\"] key=word:\n        column navigationKey=word",
+        )
+        .replace("        text", "          text");
+    for page in [source, &repeated] {
+        let plan = contract::compile(page).unwrap();
+        let report = DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap();
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+        assert!(!crate::native_tables::limits_sheet_stops(&plan));
+    }
+}
+
+#[test]
 fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
     let plan = |mode: &str, heights: &str, role: &str| {
         contract::compile(&format!(
