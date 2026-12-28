@@ -385,9 +385,9 @@ fn editor_refresh_survives_a_broken_first_provider_and_deselection() {
     }
     fs::remove_file(&link).unwrap();
     fs::write(&link, "keep").unwrap();
-    assert!(build(&mut packages)
-        .unwrap_err()
-        .contains(link.to_str().unwrap()));
+    let error = build(&mut packages).unwrap_err();
+    let path = link.canonicalize().unwrap();
+    assert!(error.contains(path.to_str().unwrap()), "{error}");
     assert_eq!(fs::read_to_string(link).unwrap(), "keep");
     build(&mut Packages::default()).unwrap();
     assert!(editor_commands(&work).is_empty());
