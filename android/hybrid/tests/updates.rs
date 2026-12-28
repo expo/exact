@@ -228,18 +228,16 @@ fn each_step_of_a_download_that_the_store_does_not_see_names_its_reason() {
 #[cfg(unix)]
 #[test]
 fn only_an_app_that_reads_the_reason_builds_its_parts() {
-    let build = include_str!("../build.sh");
-    let from = build
-        .find("case $has_delivery$has_delivery_refusals in")
+    let choice = include_str!("../build.sh")
+        .lines()
+        .find(|line| line.contains("$refusals_source"))
         .unwrap();
-    let choice = &build[from..];
-    let choice = &choice[..choice.find("esac").unwrap() + 4];
     let script = format!(
         r#"set -eu
 app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2
 . "$1"
 has_delivery=$3
-host_library() {{ echo "$1 $2 $3"; }}
+host_library() {{ echo "$1 $2 $4"; }}
 delivery_library 3>/dev/null
 set --
 {choice}

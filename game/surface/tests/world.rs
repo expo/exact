@@ -302,3 +302,18 @@ fn arguments_that_a_surface_refuses_end_it() {
     let why = host.world.frame(clock, &mut host.frame).unwrap_err();
     assert_eq!(why.why.0, "no room");
 }
+
+#[cfg(feature = "device")]
+#[test]
+fn physical_keys_keep_their_code_and_direction() {
+    for down in [true, false] {
+        let key = exact_game_session::DeviceEvent::Key("ArrowUp".into(), down);
+        assert_eq!(
+            key.input(),
+            Some(surface::Input::Key(surface::Key {
+                code: "ArrowUp",
+                down
+            }))
+        );
+    }
+}

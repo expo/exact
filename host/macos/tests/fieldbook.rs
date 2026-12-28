@@ -845,9 +845,13 @@ fn native_typing_traits_require_text_and_booleans() {
 }
 
 #[test]
-fn markdown_editor_selects_only_editable_markdown_plans() {
+fn markdown_editor_links_only_for_markdown_fields() {
     let config = exact_macos::MacosAppConfig::defaults_for("Drafts");
     for (view, expected) in [
+        (
+            r#"textarea value=draft readonly=true markup="markdown" aria-label="Body""#,
+            true,
+        ),
         (
             r#"textarea bind=draft markup="markdown" aria-label="Body""#,
             true,
@@ -876,9 +880,11 @@ fn markdown_editor_selects_only_editable_markdown_plans() {
             "{view}"
         );
         assert_eq!(links.contains("class MacMarkdownArea:"), expected, "{view}");
+        assert_eq!(links.contains("class MacTaskBox:"), expected, "{view}");
         assert_eq!(links.contains("class MacInlineImage:"), expected, "{view}");
         assert_eq!(links.contains("import libxml2"), expected, "{view}");
         if expected {
+            assert!(links.contains("func deliverMarked("), "{view}");
             assert!(selected.native_hints && !selected.no_std);
             assert!(links.contains(r#"["http", "https", "mailto", "tel"].contains(scheme)"#));
             assert_ne!(
@@ -887,6 +893,22 @@ fn markdown_editor_selects_only_editable_markdown_plans() {
             );
         }
     }
+}
+
+#[test]
+fn plain_atoms_keep_the_reader_without_markdown_controls() {
+    let source = r#"atom at prefix="@"
+component App:
+  view:
+    textarea aria-label="To" value="@ann" atoms="at" atomFaces=[]
+"#;
+    let config = exact_macos::MacosAppConfig::defaults_for("Drafts");
+    let plan = contract::compile(source).unwrap();
+    let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    let (header, links) = exact_macos::links::emit_links(&selected);
+    assert!(header.contains("exact_mac_markdown("));
+    assert!(links.contains("func applyAtoms("));
+    assert!(!links.contains("class MacTaskBox:"));
 }
 
 #[test]

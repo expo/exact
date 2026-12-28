@@ -345,7 +345,7 @@ fn caption_window(output: &str, routes: &str, root: &str) {
               image "symbol:sf/map.fill" font-size=18
               text "Trail" font-size=14
           row:
-            image "symbol:select-fill" testId="standalone" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="white light-dark(red, blue)"
+            image "symbol:select-fill" alt="Picture" testId="standalone" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="white light-dark(red, blue)"
             button press=toggle testId="unavailable":
               image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=18
               text "Trail" font-size=14
@@ -908,12 +908,12 @@ fn a_row_reads_its_title_before_the_label_drawn_above_it() {
         r#"{"app":{"name":"TitleFirst","id":"org.example.title-first"},"host":{"macos":{"workerEngine":false}}}"#,
     )
     .unwrap();
-    // An unnamed sheet exposes no group, so its window sorts these texts.
+    // A sheet whose name is empty exposes no group, so its window sorts these texts.
     let rest = r#"      column aria-hidden=true height=0 overflow="hidden":
         for i in range(3000) key=i:
           text "Row"
       button "Details" commandfor="details" command="show-modal"
-      dialog id="details":
+      dialog id="details" aria-label=("".trim()):
         column width=300 height=200:
           text "Tide tables for June"
           text "Harbour News, page 4" order=-1

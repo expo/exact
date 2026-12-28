@@ -112,10 +112,10 @@
     },
     "launch": {
       "type": "array",
-      "description": "On macOS, launch modules run in the order listed. Each module supplies Swift sources in modules/<name>/apple/launch/. iOS builds reject nonempty launch lists.",
+      "description": "On macOS, launch modules run in the order listed. Each module supplies Swift sources in modules/<name>/apple/launch/. iOS builds reject nonempty launch lists. An app for both lists the modules in host.macos.launch.",
       "items": {
         "type": "string",
-        "pattern": "^[a-z][a-z0-9]*$"
+        "pattern": "^[a-z][a-z0-9-]*$"
       },
       "x-ios-impact": "native-binary"
     },
@@ -1092,9 +1092,7 @@
         "sync": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "state"
-          ],
+          "minProperties": 1,
           "properties": {
             "state": {
               "type": "array",
@@ -1102,12 +1100,22 @@
               "uniqueItems": true,
               "items": {
                 "type": "string",
-                "pattern": "^_*[A-Za-z][A-Za-z0-9_-]*$"
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
               },
               "description": "Root `persist` states of both entries. The phone writes them and the watch reads them."
+            },
+            "watchState": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+              },
+              "description": "Root `persist` states of both entries. The watch writes them and the phone reads them."
             }
           },
-          "description": "What the iPhone app sends to the watch app."
+          "description": "Persisted states exchanged by the iPhone and watch apps."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",
@@ -2227,6 +2235,7 @@
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "assets": { "$ref": "#/properties/assets" },
+            "launch": { "$ref": "#/properties/launch" },
             "mcpHttp": {
               "description": "Let the native store serve local MCP clients over HTTP at this URL.",
               "type": "string",

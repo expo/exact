@@ -89,17 +89,16 @@ fn a_strict_standalone_build_refuses_its_options_before_the_warnings_of_the_app(
     let app = TempDir::new().unwrap();
     let dir = app.path();
     frame_health_app(dir, "core");
-    let image = "image \"https://example.com/harbour.png\" width=48 height=48";
     fs::write(
         dir.join("app.contract"),
-        format!("component App:\n  view:\n    {image}\n"),
+        "component App:\n  view:\n    button \"One\"\n",
     )
     .unwrap();
     for (option, said) in [
         ("--dmg", "app.json identity"),
         ("--version 2", "app.json identity"),
         ("--sdk watch", "watch"),
-        ("", "[lower-image-unnamed]"),
+        ("", "[lower-idle-button]"),
     ] {
         let sdk = if option.contains("sdk") {
             ""

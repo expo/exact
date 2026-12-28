@@ -29,6 +29,22 @@ impl BodyFont {
     pub fn points(self) -> f32 {
         range::points(self.size.units, self.size.precise)
     }
+    /// This body, no larger than the platform's body at a text size category. Zero sets no limit.
+    pub fn limited(self, category: u16) -> Self {
+        #[cfg(exact_text_limit)]
+        if let Some(most) = category
+            .checked_sub(1)
+            .and_then(|_| Self::from_points(super::named::body_at(category)?))
+            .filter(|most| most.points() < self.points())
+        {
+            return Self {
+                size: most.size,
+                ..self
+            };
+        }
+        let _ = category;
+        self
+    }
 }
 
 /// Apply CSS `text-transform` (`0=none, 1=uppercase, 2=lowercase, 3=capitalize`) to `text`
@@ -196,6 +212,23 @@ impl ComputedStyle {
         (rows != TypographyRows::default()).then_some(rows)
     }
 
+    /// The largest text size category in force on the box, or zero.
+    pub fn text_limit(&self) -> u16 {
+        match self.extension(P::MAX_TEXT_SIZE) {
+            Some(V::Keyword(category)) if cfg!(exact_text_limit) => category,
+            _ => 0,
+        }
+    }
+
+    /// The body size that the box's text size category allows.
+    #[cfg(exact_text_limit)]
+    pub fn most_body(&self) -> f32 {
+        match self.text_limit() {
+            0 => f32::INFINITY,
+            category => super::named::body_at(category).unwrap_or(f32::INFINITY),
+        }
+    }
+
     /// The smallest percentage of its font size that this text shrinks to (`text-fit`), where it
     /// shrinks at all.
     pub fn text_fit(&self) -> Option<f32> {
@@ -253,6 +286,8 @@ impl ComputedStyle {
             P::FONT_VARIANT_CAPS,
             #[cfg(exact_face_options)]
             P::SYMBOL_VARIANT,
+            #[cfg(exact_text_limit)]
+            P::MAX_TEXT_SIZE,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
@@ -336,6 +371,13 @@ impl ComputedStyle {
                     Some(v),
                 ) => {
                     if self.extension(prop).is_none() {
+                        self.set_extension(prop, v)?;
+                    }
+                }
+                // An inner limit can only lower an outer one.
+                #[cfg(exact_text_limit)]
+                (P::MAX_TEXT_SIZE, Some(v @ V::Keyword(outer))) => {
+                    if self.text_limit().wrapping_sub(1) >= outer.wrapping_sub(1) {
                         self.set_extension(prop, v)?;
                     }
                 }
