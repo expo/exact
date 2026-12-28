@@ -169,8 +169,12 @@ class WidgetPaintTest {
             item(0, 0, 100, 40, 4 to Color.WHITE, 5 to Color.WHITE, 32 to 3) +
                 item(0, 0, 100, 40, 4 to Color.RED, 5 to Color.RED, 31 to opacity, 32 to 2) + countdown(4, 4),
         )
-        // Android smooths a text in a layer without colour, so both have one.
-        val (full, half) = pixels(page(0.999)) to pixels(page(0.5))
+        // Android smooths a text in a layer without colour, so both have one. Both show the same second.
+        val (full, half) = listOf(0.999, 0.5).map { opacity ->
+            val shown = page(opacity)
+            shown.all(Chronometer::class.java).single().base = SystemClock.elapsedRealtime() + 90_500
+            pixels(shown)
+        }
         var ink = 0
         for (y in INSET until INSET + 40) for (x in INSET until INSET + 100) {
             val (a, b) = full.getPixel(x, y) to half.getPixel(x, y)
@@ -213,7 +217,8 @@ class WidgetPaintTest {
         val gradient = frame.fields.chunked(WidgetItem.FIELDS).first { it[28].isNotEmpty() }[28]
         val ink = List(8) { Color.BLACK }.joinToString(" ")
         val shown = pixels(widget(100, 40, item(0, 0, 100, 40, 25 to "2 2 2 2", 26 to ink, 28 to gradient, 29 to gradient)))
-        assertTrue(Color.red(shown.getPixel(1, 30)) > 240 && Color.blue(shown.getPixel(shown.width - 2, 30)) > 240)
+        val (left, right) = shown.getPixel(1, 30) to shown.getPixel(shown.width - 2, 30)
+        assertTrue(Color.red(left) > 240 && Color.blue(left) < 15 && Color.blue(right) > 240 && Color.red(right) < 15)
         assertEquals(Color.BLACK, shown.getPixel(INSET + 1, 30))
         assertNotEquals(Color.BLACK, shown.getPixel(INSET - 1, 30))
     }

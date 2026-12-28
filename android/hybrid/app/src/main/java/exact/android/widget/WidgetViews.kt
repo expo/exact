@@ -135,7 +135,7 @@ internal class WidgetItem(private val fields: List<String>) {
 
     /** Whether the dark appearance has a painting of its own. */
     val changes get() = light != dark || lightGradient != darkGradient ||
-        tint.isNotEmpty() && tint[0] != tint[1] || borderInks.take(4) != borderInks.drop(4)
+        tint.isNotEmpty() && tint[0] != tint[1] || borderInks.take(4) != borderInks.takeLast(4)
 
     private fun with(vararg changed: Pair<Int, String>) =
         WidgetItem(fields.toMutableList().also { for ((at, value) in changed) it[at] = value })
@@ -163,7 +163,7 @@ internal fun widgetEntries(text: String): List<WidgetEntry> = text.lines().mapNo
 /** A frame that is laid out for [size], with what a painter has to add. `items` is null without a value to show. */
 private class WidgetFrame(val size: SizeF, items: List<WidgetItem>?, private val density: Float) {
     val outer = items?.first()
-    val items = items?.let { listOf(it.first().withoutGround()) + it.drop(1) }
+    val items = items?.let { listOf(it.first().withoutGround()) + it.subList(1, it.size) }
     val ground = outer?.takeIf { it.lightGradient.isNotEmpty() }
         ?.let { painting(it.ground(size.width, size.height)) }
     val paintings = this.items.orEmpty().filter { it.painted && it.width > 0 && it.height > 0 }.associateWith(::painting)

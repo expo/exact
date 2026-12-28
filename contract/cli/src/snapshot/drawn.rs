@@ -147,11 +147,11 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         "font_family" => (!values::words(value, &FONTS)).then_some(
             "the iPhone widget has only the system's fonts: write system-ui, ui-serif, ui-rounded or ui-monospace",
         ),
+        // The painter of the app's canvas draws these for Android.
+        "opacity" | "background_image" | "tint_color" | "object_fit" if android => None,
         "object_fit" => (!values::words(value, &["fill", "contain", "cover"])).then_some("write fill, contain or cover"),
         "overflow_x" | "overflow_y" => (!values::words(value, &["visible"])).then_some("the iPhone widget does not cut a box; remove it"),
         "white_space" => (!values::words(value, &["normal", "nowrap"])).then_some("write normal or nowrap"),
-        // The painter of the app's canvas draws these for Android.
-        "opacity" | "background_image" | "tint_color" if android => None,
         _ if name.starts_with("border_style_") && android => {
             (!values::words(value, &["solid", "dashed", "dotted", "none", "hidden"])).then_some("write solid, dashed or dotted")
         }
@@ -508,6 +508,7 @@ mod tests {
             "column border=\"2px dashed red\" border-radius=\"8px 0\" opacity=0.5\n  text title class=Faint letter-spacing=2",
             "view background-image=\"radial-gradient(red, transparent), linear-gradient(light-dark(white, black), blue)\" height=20",
             "progress value=at max=2 height=4",
+            "image \"assets/a.png\" width=20 height=20 object-fit=\"scale-down\"",
             "image (at > 0 ? \"assets/a.png\" : \"symbol:sf/train\") width=20 height=20 color=\"red\"",
             "column font-style=\"italic\"\n  text title\n  time datetime=at format=\"date-medium\"\n  time datetime=at format=\"timer\" font-style=\"normal\"",
         ] {
@@ -539,7 +540,7 @@ mod tests {
             (
                 "image \"assets/a.png\" width=20 height=20 object-fit=\"none\"",
                 6,
-                "write fill, contain or cover",
+                "use object-fit: fill, contain, cover or scale-down",
             ),
             (
                 "text title border=\"1px solid red\"",
