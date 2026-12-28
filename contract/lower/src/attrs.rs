@@ -1136,6 +1136,38 @@ impl Lowerer<'_> {
                         sites.speak_as.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AcceptsFirstClick {
+                    if tag != "button" {
+                        return err(
+                            "lower-attr-tag",
+                            "Write `-exact-accepts-first-click` on a `button` to choose whether the click that activates the window presses it.",
+                            a.span,
+                        );
+                    }
+                    let place = if self.menu_parent == Some(crate::menu_rows::Parent::Alert) {
+                        Some("alert")
+                    } else if matches!(
+                        self.nav_place,
+                        crate::routes::NavPlace::InRoute {
+                            in_toolbar: true,
+                            ..
+                        }
+                    ) {
+                        Some("toolbar")
+                    } else {
+                        None
+                    };
+                    if let Some(place) = place {
+                        return err(
+                            "lower-attr-tag",
+                            format!("A native {place} button cannot use `-exact-accepts-first-click`. Remove it or move the button into the window's content."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.accepts_first_click.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::AppRegion {
                     let boxed = tags::tag(tag)
                         .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);
@@ -1269,10 +1301,31 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                if prop == PropId::Alpha && tag == "input" && siblings.iter().any(|s| {
+                    s.name == "type"
+                        && matches!(&s.value, Expr::Str(t, _) if t.eq_ignore_ascii_case("color"))
+                }) {
+                    let Expr::Bool(alpha, _) = a.value else {
+                        return err(
+                            "lower-attr-value",
+                            "Use `alpha=true` to edit opacity or omit `alpha` for opaque colors.",
+                            a.span,
+                        );
+                    };
+                    if alpha {
+                        if let Some(sites) = &mut self.sites {
+                            sites.color_alpha.get_or_insert(a.span);
+                        }
+                        let mut asm = Asm::new();
+                        asm.str(self.b.str("true"));
+                        bindings.push(prop_row(prop, self.b.code(asm), a.written));
+                    }
+                    return Ok(());
+                }
                 if prop == PropId::Alpha && tag != "video" {
                     return err(
                         "lower-attr-tag",
-                        "`alpha` belongs on a `source` in a `video`. For the opacity of an element, use `opacity`",
+                        "`alpha` belongs on a color input or a `source` in a `video`. For the opacity of an element, use `opacity`",
                         a.span,
                     );
                 }

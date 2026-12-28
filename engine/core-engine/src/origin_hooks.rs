@@ -367,7 +367,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Content that overflows on one side only cannot move along the other.
-    fn scrolls_across(
+    pub(super) fn scrolls_across(
         style: &exact_core::style_ir::ComputedStyle,
         port: &exact_core::layout_seam::ScrollPort,
     ) -> bool {
@@ -411,7 +411,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         if !Self::scrolls_across(&style, &port) {
             [0., offset]
-        } else if style.horizontal_scroll() && style.scrolls_left() {
+        } else if style.scrolls_left() {
             // The children lie to the right of the left edge that a host scrolls from.
             [port.horizontal_maximum - offset, 0.]
         } else {

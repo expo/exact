@@ -278,6 +278,10 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         fs::write(bundle.join("app.ibc"), code)?;
     }
     let mut packages = native_views::local::ios(plan, app)?;
+    #[cfg(target_os = "macos")]
+    if reuse.is_none() {
+        packages.prepare_editor(app, exact_module_schema::Target::Ios)?;
+    }
     if packages.receipt.is_none() {
         use exact_module_schema::{local, Target};
         let record = local::inspect(app, plan, Target::Ios)?;

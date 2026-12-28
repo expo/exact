@@ -286,7 +286,7 @@ fn linux_check_accepts_a_stopped_key_and_no_stopped_press() {
     }
 }
 
-/// Android records with the options and cannot silence the sound. iOS records without them.
+/// Both phones accept the camera options. Only iOS can silence the microphone.
 #[test]
 fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
     let clip = include_str!("../../../../modules/packages/media/tests/clip/app.contract");
@@ -299,12 +299,7 @@ fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
         crate::clipboard::refuses(&format!("exact check {host}"), config, entry, found);
     };
     check("android", clip, &[]);
-    let options = ["facingMode", "frameRate", "height", "maxDuration", "width"].map(|option| {
-        format!("Remove `{option}` from `startVideoRecording` on `ios`: it works on Android")
-    });
-    let options: Vec<_> = options.iter().map(|text| [text.as_str()]).collect();
-    let options: Vec<_> = options.iter().map(|text| &text[..]).collect();
-    check("ios", clip, &options);
+    check("ios", clip, &[]);
     let (before, after) = clip.split_once("facingMode").unwrap();
     let plain = format!("{before}{}", &after[after.find(')').unwrap()..]);
     for host in ["android", "ios"] {
