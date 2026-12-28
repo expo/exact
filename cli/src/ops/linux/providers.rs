@@ -469,7 +469,7 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
         let source = "source fetch() -> number:\n  url \"https://example.org/count\"\n";
         let resource = "  resource count = fetch() as shape number\n";
         refused(network, source, resource, "");
-        let picture = "      image \"https://example.org/a.png\" width=20 height=20\n";
+        let picture = "      image \"https://example.org/a.png\" alt=\"\" width=20 height=20\n";
         refused(network, "", "", picture);
         if lock.is_some() {
             let page = "  resource page = exactPage() as shape Page\n";

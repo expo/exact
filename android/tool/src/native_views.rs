@@ -347,7 +347,9 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
     for entry in contributions {
         if let BundleContribution::AndroidPermission { name } = entry {
             // The location provider asks only for the first of its two.
-            if permissions.is_empty() || films(&schema) && !permissions.contains(name) {
+            if permissions.is_empty()
+                || schema.package_id == local::media::PACKAGE_ID && !permissions.contains(name)
+            {
                 permissions.push(name.clone());
             }
         }
@@ -374,11 +376,6 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         field.optional = false;
     }
     Ok((schema, permissions))
-}
-
-/// Whether the app records video.
-fn films(schema: &ModuleSchema) -> bool {
-    schema.package_id == local::media::PACKAGE_ID && schema.slice(local::media::VIDEO).is_some()
 }
 
 fn passkey_sources(schema: &ModuleSchema) -> Result<BTreeMap<&str, &'static str>> {
@@ -566,6 +563,7 @@ pub(crate) fn stage_or_check(
     let mut custom_tabs = false;
     let mut photo_picker = false;
     let mut scanned = false;
+    let mut media_linked = false;
     let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
@@ -583,7 +581,15 @@ pub(crate) fn stage_or_check(
             continue;
         }
         if local::provider_interface(id) == local::media::PACKAGE_ID {
+            if media_linked {
+                continue;
+            }
+            media_linked = true;
             let (schema, asked) = granted(plan, id, &root)?;
+            if let Some(view) = schema.views.first() {
+                let tag = local::view_tag(id, &view.name);
+                views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
+            }
             let staged = media::stage(id, &schema, &asked, dir)?;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
