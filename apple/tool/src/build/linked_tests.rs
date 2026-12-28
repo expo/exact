@@ -365,3 +365,15 @@ fn the_running_program_has_the_uuid_of_its_file() {
     let uuid = digits(named.split(' ').nth(1).unwrap());
     assert_eq!(program().unwrap(), uuid);
 }
+
+/// A development app keeps running while its link has the same inputs.
+#[test]
+fn unchanged_transport_code_compiles_to_the_same_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let sdk = strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]);
+    let sdk = sdk_tool("xcrun", &sdk).unwrap();
+    let triple = "arm64-apple-ios18.0-simulator";
+    let [first, second] = [(); 2]
+        .map(|()| fs::read(transport::archive(dir.path(), &sdk, triple, true).unwrap()).unwrap());
+    assert!(first == second);
+}
