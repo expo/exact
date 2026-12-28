@@ -1075,7 +1075,7 @@ fn photo_provider() {
         ),
         ("row limit", "size < limit && ", "", "row limit"),
         ("bounds", "DATE_TAKEN} < ?", "DATE_TAKEN} <= ?", "bounds"),
-        ("limit", "total <= policy.maxBytesPerItem", "true", "limit"),
+        ("limit", "checkSize(total)", "", "limit"),
         (
             "fallback",
             "picker.resolveActivity(context.packageManager) != null",

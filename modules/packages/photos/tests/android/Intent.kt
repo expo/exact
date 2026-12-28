@@ -64,7 +64,9 @@ class ContentResolver {
         else -> "image/png"
     }
     fun openInputStream(uri: Uri): InputStream? = stream(uri)
-    fun query(uri: Uri, columns: Array<String>, where: String?, args: Array<String>?, order: String?): Cursor? = null
+    var declaredSize: Long? = null
+    fun query(uri: Uri, columns: Array<String>, where: String?, args: Array<String>?, order: String?): Cursor? =
+        declaredSize?.let { Cursor(listOf(listOf(it))) }
 }
 
 class Context {

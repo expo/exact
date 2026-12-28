@@ -49,16 +49,32 @@ fun library(expect: (Boolean, String) -> Unit) {
         val all = query()
         expect(all.status == "granted" && all.photos.map { it.takenAt } == listOf(2000.0, 1000.0, null), "capture times")
         expect(args()["where"] == "" && args()["order"] == "datetaken DESC, _id DESC" && args()["limit"] == 50, "newest first")
+        val previous = app.contentResolver.asked
+        for (limit in listOf(-1L, 0L, 501L, 4294967297L)) {
+            val error = await { queryLibrary(host, null, null, limit) }.exceptionOrNull()
+            expect((error as? ExactCallFailure)?.code == "InvalidArgument" && app.contentResolver.asked === previous, "limit $limit")
+        }
+        expect(query(limit = 500) == all, "maximum limit")
         val some = query(limit = 1, after = 999.5, before = 3000.0)
-        expect(args()["where"] == "datetaken >= ? AND datetaken < ?" && args()["args"] == listOf("1000", "3000"), "bounds")
+        expect(args()["where"] == "datetaken >= ? AND datetaken < ?" && args()["args"] == listOf("1000.0", "3000.0"), "bounds")
         expect(some.photos.map { it.id } == listOf("9"), "row limit")
+        query(after = -1e20, before = 1e20)
+        val extremes = args()["args"] as List<*>
+        expect(extremes.map { it.toString().toDouble() } == listOf(-1e20, 1e20), "extreme bounds")
         app.contentResolver.library = emptyList()
         expect(query() == PhotoLibrary(emptyList(), "granted"), "empty")
 
         val opened = await { openPhoto(host, "9") }.getOrThrow()
         val copy = File(app.cacheDir, opened.id.removePrefix("app:/"))
         expect(opened.kind == "image" && runCatching { copy.readText() }.getOrNull() == "content://media/external/images/media/9", "opened")
-        for (id in listOf("404", "../9", "content://settings/secure")) expect(refusal(id) == "NotFound", id)
+        for (id in listOf("-1", "404", "../9", "content://settings/secure")) expect(refusal(id) == "NotFound", id)
+        expect(refusal("2") == "Unsupported", "unsupported type")
+        app.contentResolver.declaredSize = 50L * 1024 * 1024 + 1
+        expect(refusal("9") == "TooLarge", "declared size")
+        app.contentResolver.declaredSize = null
+        app.contentResolver.stream = { throw java.io.FileNotFoundException() }
+        expect(refusal("9") == "NotFound", "deleted before the read")
+        expect(copy.parentFile!!.list()!!.size == 1, "no partial copies")
         host.service!!.close()
         expect(!copy.exists(), "library cleanup")
     } finally {

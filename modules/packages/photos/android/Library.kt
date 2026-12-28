@@ -25,6 +25,8 @@ private fun access(context: Context): String? {
 }
 
 internal suspend fun queryLibrary(context: ExactModuleContext, takenAfter: Double?, takenBefore: Double?, limit: Long?): PhotoLibrary {
+    val count = limit ?: 50
+    if (count !in 1L..500L) throw ExactCallFailure("InvalidArgument", "Use a photo limit from 1 to 500.")
     val app = checkNotNull(context.androidContext)
     var status = access(app)
     if (status == null) {
@@ -38,7 +40,7 @@ internal suspend fun queryLibrary(context: ExactModuleContext, takenAfter: Doubl
         status = access(app) ?: return PhotoLibrary(photos = emptyList(), status = "denied")
     }
     val photos = photoFiles(context).run(context) { current ->
-        find(app.contentResolver, (limit ?: 50).toInt(), takenAfter, takenBefore, current)
+        find(app.contentResolver, count.toInt(), takenAfter, takenBefore, current)
     }
     return PhotoLibrary(photos = photos, status = status)
 }
@@ -60,7 +62,7 @@ private fun find(
         // Whole milliseconds compare like the bound itself after rounding up.
         putStringArray(
             ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-            bounds.map { Math.ceil(it.second).toLong().toString() }.toTypedArray(),
+            bounds.map { Math.ceil(it.second).toString() }.toTypedArray(),
         )
         putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${Media.DATE_TAKEN} DESC, ${Media._ID} DESC")
         // Android 10 ignores it, so the loop counts too.
@@ -82,10 +84,7 @@ private fun find(
 internal suspend fun openPhoto(context: ExactModuleContext, id: String): PhotoAsset {
     val app = checkNotNull(context.androidContext)
     access(app) ?: throw ExactCallFailure("PermissionDenied", "The app cannot read the photo library.")
-    val uri = id.toLongOrNull()?.let { ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, it) }
-    // A photo that the person deleted or no longer shares has no type.
-    if (uri == null || app.contentResolver.getType(uri) == null) {
-        throw ExactCallFailure("NotFound", "The library has no such photo for this app.")
-    }
+    val number = id.toLongOrNull()?.takeIf { it >= 0 } ?: throw missingPhoto()
+    val uri = ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, number)
     return photoFiles(context).copy(context, app, ExactPhotoPickPolicy(allowVideos = false), listOf(uri)).single()
 }

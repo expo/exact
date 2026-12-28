@@ -62,7 +62,8 @@ fun main() {
             }
         } }
         val before = tmp.list()!!.toSet()
-        expect(pick(photo).await().isFailure && tmp.list()!!.toSet() == before, "limit")
+        val oversized = pick(photo).await().exceptionOrNull()
+        expect((oversized as? ExactCallFailure)?.code == "TooLarge" && tmp.list()!!.toSet() == before, "limit")
         resolver.stream = normal
         val pm = app.packageManager
         pm.picker = false
