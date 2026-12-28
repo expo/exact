@@ -266,6 +266,7 @@ impl ReorderSession {
         &mut self,
         now_s: f64,
         engine: &mut Engine,
+        copy: bool,
     ) -> Vec<GestureProgramEvent> {
         let mut out = Vec::new();
         let Some(drag) = self.active.as_ref() else {
@@ -275,7 +276,8 @@ impl ReorderSession {
         let same_list = target_list_node == drag.origin_list_node;
         // A list may have changed above an unmounted source since its index was recorded.
         // The rows that move with this one can still be out of view, so Core decides for them.
-        let is_noop = same_list
+        let is_noop = !copy
+            && same_list
             && !drag.whole
             && match (&drag.before_drop[1], &drag.target_before_key) {
                 (Neighbor::Edge, None) => true,
@@ -296,6 +298,7 @@ impl ReorderSession {
         let commit = GestureCommit {
             node: target_list_node,
             kind: GestureCommitKind::ReorderDrop(Box::new(ReorderDropCommit {
+                copy,
                 item_key: drag.origin_key.clone(),
                 before_key: drag.target_before_key.clone(),
                 from_list_id: drag.origin_list_id.clone(),
@@ -306,14 +309,19 @@ impl ReorderSession {
             return self.cancel(now_s, engine);
         }
 
-        let dest_delta = compute_destination_delta(&self.lists, drag);
-        if let Some(d) = self.active.as_mut() {
-            if let Some(source) = self.lists.get(&d.origin_list_node) {
-                d.before_drop = source.neighbors(&d.origin_key, Some(d));
+        // A copy gets a new key. Waiting for the old key to move would freeze the preview.
+        if copy {
+            self.finish_to_idle(engine);
+        } else {
+            let dest_delta = compute_destination_delta(&self.lists, drag);
+            if let Some(d) = self.active.as_mut() {
+                if let Some(source) = self.lists.get(&d.origin_list_node) {
+                    d.before_drop = source.neighbors(&d.origin_key, Some(d));
+                }
+                d.hold_deadline_s = Some(now_s + REORDER_HOLD_TIMEOUT_S);
+                d.settling = true;
+                start_overlay_settle(engine, d, dest_delta, 1.0, now_s, release_vel);
             }
-            d.hold_deadline_s = Some(now_s + REORDER_HOLD_TIMEOUT_S);
-            d.settling = true;
-            start_overlay_settle(engine, d, dest_delta, 1.0, now_s, release_vel);
         }
         out.push(GestureProgramEvent::Haptic(HapticCue {
             node: target_list_node,

@@ -6,13 +6,12 @@ use ash::vk;
 /// Metal preflight apply; a device's own alignment can only make it stricter.
 const BINDING_ALIGNMENT: u64 = 256;
 
-/// Each format's image limits for every usage the executor asks for, and the features of every
-/// texture and vertex format, read once at device creation so the preflight makes no Vulkan
-/// call.
+/// Each format's 2D image limits for every usage the executor asks for, and the features of
+/// every texture and vertex format, read once at device creation. The preflight makes no other
+/// Vulkan call than the limits of a volume texture it checks.
 #[derive(Default)]
 pub(crate) struct Formats {
-    pub(super) images:
-        BTreeMap<(vk::Format, vk::ImageUsageFlags, vk::ImageType), vk::ImageFormatProperties>,
+    pub(super) images: BTreeMap<(vk::Format, vk::ImageUsageFlags), vk::ImageFormatProperties>,
     pub(super) features: BTreeMap<vk::Format, vk::FormatProperties>,
 }
 
@@ -81,15 +80,8 @@ pub(crate) fn formats(cx: &ffi::Context) -> Formats {
             if !features.contains(needs) {
                 continue;
             }
-            for ty in [vk::ImageType::TYPE_2D, vk::ImageType::TYPE_3D] {
-                if ty == vk::ImageType::TYPE_3D
-                    && usage.intersects(U::COLOR_ATTACHMENT | U::DEPTH_STENCIL_ATTACHMENT)
-                {
-                    continue;
-                }
-                if let Ok(limits) = cx.image_limits(format, usage, ty) {
-                    formats.images.insert((format, usage, ty), limits);
-                }
+            if let Ok(limits) = cx.image_limits(format, usage, vk::ImageType::TYPE_2D) {
+                formats.images.insert((format, usage), limits);
             }
         }
         for (att_usage, att_feat) in [
@@ -100,9 +92,7 @@ pub(crate) fn formats(cx: &ffi::Context) -> Formats {
             if features.contains(att_feat)
                 && let Ok(limits) = cx.image_limits(format, transient_usage, vk::ImageType::TYPE_2D)
             {
-                formats
-                    .images
-                    .insert((format, transient_usage, vk::ImageType::TYPE_2D), limits);
+                formats.images.insert((format, transient_usage), limits);
             }
         }
     }
@@ -129,6 +119,29 @@ pub(crate) fn check_shader_capabilities(
     if artifact.requires_shader_f16() && !caps.contains(Capabilities::SHADER_F16) {
         return Err(
             "Vulkan shader declares F16/16-bit SPIR-V capability without granted ShaderF16; fix: request Capabilities::SHADER_F16 or bake without f16"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Refuses a shader whose SPIR-V needs a feature that the device was not created with, which
+/// `vkCreateShaderModule` requires.
+pub(crate) fn check_shader_features(
+    artifact: &BakedVulkanShader,
+    cx: &ffi::Context,
+) -> Result<(), String> {
+    use exact_gpu_manifest::vulkan::{spirv_uses_extended_storage, spirv_uses_texture_heaps};
+    let uses = |needs: fn(&[u32]) -> bool| artifact.modules.iter().any(|m| needs(m));
+    if !cx.sampled_indexing && uses(spirv_uses_texture_heaps) {
+        return Err(
+            "Vulkan texture heap unavailable: the device lacks non-uniform sampled image indexing; fix: bind each texture on its own"
+                .into(),
+        );
+    }
+    if !cx.extended_storage && uses(spirv_uses_extended_storage) {
+        return Err(
+            "Vulkan storage texture format unavailable: the device lacks shaderStorageImageExtendedFormats; fix: use a core WebGPU storage format"
                 .into(),
         );
     }

@@ -14,6 +14,14 @@ impl VulkanAdapter {
     /// share its layout and workgroup size. All submitted grids, resource
     /// accesses, interfaces and declared requirements must satisfy the shaders.
     pub unsafe fn with_mesh_program(
+        self,
+        program: &'static MeshProgram,
+    ) -> std::result::Result<Self, String> {
+        self.select_mesh(program)
+    }
+
+    /// [`Self::with_mesh_program`], for a caller in this crate that keeps its contract.
+    pub(crate) fn select_mesh(
         mut self,
         program: &'static MeshProgram,
     ) -> std::result::Result<Self, String> {

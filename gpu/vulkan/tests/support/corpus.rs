@@ -886,6 +886,9 @@ fn restricted_draws_are_refused_before_recording() {
 #[path = "indirect_readback.rs"]
 mod indirect_readback;
 
+#[path = "native_paths.rs"]
+mod native_paths;
+
 #[test]
 #[ignore = "requires the qualification Vulkan driver"]
 fn both_vulkan_executors_report_the_same_adapter_identity() {

@@ -269,12 +269,63 @@ fn positions(@builtin(position) at: vec4f) -> @location(0) vec4f {
     return vec4f(floor(at.xy) / 255.0, 0.0, 1.0);
 }
 "#;
+    let heap_wgsl = r#"enable wgpu_binding_array;
+@group(0) @binding(0) var heap: binding_array<texture_2d_array<f32>, 4>;
+@group(0) @binding(1) var<storage, read_write> points: array<vec4<u32>>;
+
+// Replaces each point (heap index, x, y, layer) by the texel there.
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= arrayLength(&points)) { return; }
+    let p = points[id.x];
+    points[id.x] = bitcast<vec4<u32>>(textureLoad(heap[p.x], p.yz, p.w, 0));
+}
+"#;
+    let volume_wgsl = r#"
+@group(0) @binding(0) var volume: texture_3d<f32>;
+@group(0) @binding(1) var<storage, read_write> points: array<vec4<u32>>;
+
+// Replaces each point (x, y, z, level) by the texel there.
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= arrayLength(&points)) { return; }
+    let p = points[id.x];
+    points[id.x] = bitcast<vec4<u32>>(textureLoad(volume, p.xyz, p.w));
+}
+"#;
+    let extended_wgsl = r#"
+@group(0) @binding(0) var target_view: texture_storage_2d<rg16float, write>;
+
+@compute @workgroup_size(1)
+fn main() { textureStore(target_view, vec2(0, 0), vec4(1.)); }
+"#;
+    let triangles_wgsl = r#"
+struct Vertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+}
+
+@vertex
+fn mesh_triangles(@builtin(vertex_index) i: u32) -> Vertex {
+    let t = f32(i / 3u);
+    var corners = array(vec2(-1., -1.), vec2(0., -1.), vec2(-1., 0.5));
+    let p = corners[i % 3u];
+    return Vertex(vec4(p.x + t, p.y, 0., 1.), vec4(1. - t, t, 0., 1.));
+}
+
+@fragment
+fn fs(v: Vertex) -> @location(0) vec4<f32> { return v.color; }
+"#;
     use Specialization::{Baked, Native};
     for (name, wgsl, layouts, mode) in [
         ("baked_compute", compute_wgsl, &[][..], Baked),
         ("baked_reduction", reduction_wgsl, &[], Baked),
         ("baked_texels", texels_wgsl, &[], Baked),
         ("baked_constants", constants_wgsl, &[], Native),
+        ("baked_heap", heap_wgsl, &[], Baked),
+        ("baked_volume", volume_wgsl, &[], Baked),
+        ("baked_extended", extended_wgsl, &[], Baked),
+        ("baked_triangles", triangles_wgsl, &[&[][..]], Baked),
         ("baked_positions", positions_wgsl, &[&[][..]], Baked),
     ] {
         writeln!(

@@ -151,9 +151,10 @@ pub(super) fn pass(
                 mesh = r.pipeline(h.index).mesh;
                 continue;
             }
-            Command::SetVertexBuffer(_, h, o, s) => (
+            // An unsized binding reaches the end of the buffer.
+            Command::SetVertexBuffer(_, h, o, _) => (
                 h,
-                *o..*o + *s,
+                *o..r.buffer(h.index).size,
                 Stage::VERTEX_ATTRIBUTE_INPUT,
                 Access::VERTEX_ATTRIBUTE_READ,
             ),

@@ -180,7 +180,6 @@ impl Profile {
                 self.barriers == Path::Extension,
                 khr::synchronization2::NAME,
             ),
-            (self.draw_indirect_count, khr::draw_indirect_count::NAME),
             (self.copies == Path::Extension, khr::copy_commands2::NAME),
             (
                 self.completion == Path::Extension,

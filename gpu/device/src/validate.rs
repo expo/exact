@@ -684,11 +684,11 @@ impl<'a> Validator<'a> {
                         && d.layers == 1
                         && d.samples == SampleCount::One
                         && row.is_multiple_of(256),
-                    "block copies require a single-layer compressed destination and aligned rows",
+                    "invalid block copy; fix: copy to a COPY_DST compressed array of one layer whose rows are multiples of 256 bytes",
                 )?;
                 let len = row
                     .checked_mul(u64::from(d.format.block_rows(d.size.height)))
-                    .ok_or("block copy overflow")?;
+                    .ok_or("block copy overflow; fix: reduce the texture size")?;
                 self.table.buffer(source, BufferUsage::COPY_SRC, 0, len)?;
             }
             CopyTexture {

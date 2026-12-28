@@ -62,9 +62,16 @@ pub(super) struct TextureData {
 pub(super) enum Bound {
     Buffer(Obj<dyn MTLBuffer>, usize, u64),
     Texture(Obj<dyn MTLTexture>),
-    Heap([Obj<dyn MTLTexture>; 4], [MTLResourceID; 4]),
+    Heap(Box<Heap>),
     Sampler(Obj<dyn MTLSamplerState>),
 }
+/// The views of a texture heap and the IDs its argument buffer holds.
+pub(super) struct Heap {
+    pub textures: [Obj<dyn MTLTexture>; 4],
+    pub ids: [MTLResourceID; 4],
+}
+// Every group pays for the largest binding: a buffer's pointer, offset and size, and the tag.
+const _: () = assert!(size_of::<Bound>() <= 32);
 pub(super) struct Pipeline {
     pub tile: Option<tile::TilePipeline>,
     #[cfg(target_os = "macos")]
@@ -334,7 +341,7 @@ impl MetalDevice {
                                 BindingResource::TextureHeap(views) => {
                                     let textures = views.map(|h| r.view(h.index).clone());
                                     let ids = textures.each_ref().map(|t| t.gpuResourceID());
-                                    Bound::Heap(textures, ids)
+                                    Bound::Heap(Box::new(Heap { textures, ids }))
                                 }
                                 BindingResource::Texture(h) => {
                                     Bound::Texture(r.view(h.index).clone())

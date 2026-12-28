@@ -223,11 +223,12 @@ impl Encoder {
         indexed: bool,
     ) {
         native!(self.cx, DrawIndirect);
+        let api = self.cx.counted.as_ref().expect("granted counted draws");
         // SAFETY: capability selection requires KHR_draw_indirect_count, robust
         // index fetch and unrestricted u32 counts. Both ranges were validated.
         unsafe {
             if indexed {
-                self.cx.counted.cmd_draw_indexed_indirect_count(
+                api.cmd_draw_indexed_indirect_count(
                     self.cmd,
                     args.raw(),
                     offset,
@@ -237,7 +238,7 @@ impl Encoder {
                     20,
                 );
             } else {
-                self.cx.counted.cmd_draw_indirect_count(
+                api.cmd_draw_indirect_count(
                     self.cmd,
                     args.raw(),
                     offset,

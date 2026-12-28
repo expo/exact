@@ -369,7 +369,7 @@ pub(super) struct Context {
     fences: [vk::Fence; 3],
     memory: RefCell<Option<MemoryPools>>,
     extensions: Extensions,
-    counted: khr::draw_indirect_count::Device,
+    counted: Option<khr::draw_indirect_count::Device>,
     pub(crate) mesh_api: Option<ext::mesh_shader::Device>,
     pub profile: Profile,
     rate_2x2: bool,
@@ -573,7 +573,9 @@ impl Context {
         let extensions = Extensions::load(a.profile, &instance.raw, &raw);
         let wsi = platform.map(|_| swapchain::Wsi::new(&instance, &raw, &a));
         let mut device = Self {
-            counted: khr::draw_indirect_count::Device::new(&instance.raw, &raw),
+            counted: requested
+                .has(exact_gpu_device::Capability::MultiDrawIndirectCount)
+                .then(|| khr::draw_indirect_count::Device::new(&instance.raw, &raw)),
             mesh_api: mesh.then(|| ext::mesh_shader::Device::new(&instance.raw, &raw)),
             wsi,
             instance,

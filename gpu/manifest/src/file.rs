@@ -219,15 +219,15 @@ tags!(BindingKind, 0 => BindingKind::Uniform, 1 => BindingKind::StorageRead, 2 =
     12 => BindingKind::TextureUint, 13 => BindingKind::TextureHeap,
     14 => BindingKind::StorageTextureWriteR32Uint, 15 => BindingKind::StorageTextureWriteRg16Float,
     16 => BindingKind::StorageTextureWriteR8Unorm,
-17 => BindingKind::Texture3d,
-18 => BindingKind::Texture3dUnfilterable,
-19 => BindingKind::StorageTexture3dWriteRgba16Float,
-20 => BindingKind::StorageTexture3dWriteR32Float,
-21 => BindingKind::StorageTexture3dWriteRgba8Unorm,
-22 => BindingKind::StorageTextureArrayWriteRgba16Float,
-23 => BindingKind::StorageTextureArrayWriteR32Float,
-24 => BindingKind::StorageTextureArrayWriteRgba8Unorm,
-#[cfg(not(target_arch="wasm32"))] 25 => BindingKind::StorageTextureAtomicR64Uint);
+    17 => BindingKind::Texture3d,
+    18 => BindingKind::Texture3dUnfilterable,
+    19 => BindingKind::StorageTexture3dWriteRgba16Float,
+    20 => BindingKind::StorageTexture3dWriteR32Float,
+    21 => BindingKind::StorageTexture3dWriteRgba8Unorm,
+    22 => BindingKind::StorageTextureArrayWriteRgba16Float,
+    23 => BindingKind::StorageTextureArrayWriteR32Float,
+    24 => BindingKind::StorageTextureArrayWriteRgba8Unorm,
+    #[cfg(not(target_arch = "wasm32"))] 25 => BindingKind::StorageTextureAtomicR64Uint);
 
 const fn width<S, T: Field>(_: fn(&S) -> &T) -> usize {
     T::MIN

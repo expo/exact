@@ -146,3 +146,39 @@ component App:
         }
     }
 }
+
+#[test]
+fn clipboard_png_from_typescript_links_the_sanitizer_without_the_command_writer() {
+    let app = root().join("modules/packages/clipboard/tests/picture");
+    let source = app.join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+    else {
+        panic!("expected an ordinary app")
+    };
+    let packages = resolve(&plan, &app, Target::Ios).unwrap();
+    let [provider] = &packages.providers[..] else {
+        panic!("expected one clipboard provider")
+    };
+    let files: BTreeSet<_> = provider
+        .sources
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(
+        files,
+        BTreeSet::from(["Module.swift", "Sanitizer.swift", "WritePng.swift"])
+    );
+    assert!(provider.bindings.contains("writePng"));
+    assert!(!provider
+        .bindings
+        .contains("transcode(bytes, toProvider: true)"));
+    assert!(!provider.bindings.contains("writeHtml"));
+    let mut product = crate::build::core_product::Selected::default();
+    let manifest = serde_json::from_slice(&fs::read(app.join("app.json")).unwrap()).unwrap();
+    product
+        .select_app_providers(&plan, &manifest, true)
+        .unwrap();
+    assert!(product.config.clipboard_html);
+    assert!(!product.config.clipboard_writer);
+}

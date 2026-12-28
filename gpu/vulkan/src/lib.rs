@@ -394,6 +394,7 @@ impl<M: Mode> GraphicsQueue<M> {
                 return Err("Vulkan compute shader requires 64-bit buffer atomics. Select the 32-bit reduction.".into());
             }
             preflight::check_shader_capabilities(&artifact, self.capabilities())?;
+            preflight::check_shader_features(&artifact, &self.cx)?;
             let key = artifact.reflection.key;
             let previous = checked
                 .get(&key)

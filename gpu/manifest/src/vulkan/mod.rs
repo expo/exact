@@ -10,9 +10,15 @@ const VERSION: u32 = 0x0001_0300;
 /// SPIR-V capability IDs that require `Capabilities::SHADER_F16` (`Float16`,
 /// `StorageBuffer16BitAccess`, `UniformAndStorageBuffer16BitAccess`).
 pub const F16_CAPABILITIES: [u32; 3] = [9, 4433, 4434];
-/// The capabilities the bake lets the translator declare.
-// Also permit dynamic and non-uniform sampled-image indexing on native heaps.
+/// The group operations (`GroupNonUniform` to `GroupNonUniformShuffleRelative`)
+/// that require `Capabilities::COMPUTE_SUBGROUPS`.
 const SUBGROUP_CAPABILITIES: std::ops::RangeInclusive<u32> = 61..=66;
+/// The indexing that a texture heap declares: `SampledImageArrayDynamicIndexing`,
+/// `ShaderNonUniform` and `SampledImageArrayNonUniformIndexing`.
+const HEAP_CAPABILITIES: [u32; 3] = [29, 5301, 5307];
+/// `StorageImageExtendedFormats`.
+const EXTENDED_STORAGE_CAPABILITY: u32 = 49;
+/// The capabilities the bake lets the translator declare.
 const CAPABILITIES: [u32; 12] = [1, 9, 29, 43, 44, 49, 50, 51, 4433, 4434, 5301, 5307];
 
 /// Returns `true` when `words` declares any F16 or 16-bit storage SPIR-V capability.
@@ -31,6 +37,14 @@ pub fn spirv_uses_image_atomic64(words: &[u32]) -> bool {
 
 pub fn spirv_uses_subgroups(words: &[u32]) -> bool {
     uses_capability(words, |c| SUBGROUP_CAPABILITIES.contains(c))
+}
+
+pub fn spirv_uses_texture_heaps(words: &[u32]) -> bool {
+    uses_capability(words, |c| HEAP_CAPABILITIES.contains(c))
+}
+
+pub fn spirv_uses_extended_storage(words: &[u32]) -> bool {
+    uses_capability(words, |c| *c == EXTENDED_STORAGE_CAPABILITY)
 }
 
 fn uses_capability(words: &[u32], matches: impl Fn(&u32) -> bool) -> bool {

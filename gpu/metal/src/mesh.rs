@@ -1,5 +1,6 @@
 //! Optional Metal object and mesh stages for indirect render pipelines.
 #![allow(unsafe_code)]
+#[cfg(target_os = "macos")]
 use super::*;
 
 /// Each entry binds one read-only buffer at its position in the stage list.

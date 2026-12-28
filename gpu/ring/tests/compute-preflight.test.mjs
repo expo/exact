@@ -399,7 +399,7 @@ test('frameComputeCommands detects linked compute symbols and stays false for no
 });
 
 test('new storage formats reach the WebGPU layout', async () => {
-  const gpu = makeComputeGpu();
+  const gpu = makeComputeGpu(['texture-formats-tier1']);
   const device = new RingDevice(gpu.raw);
   try {
     const formats = ['R32Uint', 'Rg16Float', 'R8Unorm'];
@@ -450,4 +450,45 @@ test('volume and array bindings keep their WebGPU dimensions', async () => {
     assert.deepEqual(gpu.layouts[0].entries.map(e => (e.texture ?? e.storageTexture).viewDimension),
       ['3d', '3d', '3d', '2d-array']);
   } finally { device.free(); }
+});
+
+test('a storage texture outside core WebGPU needs the device feature', async () => {
+  for (const name of ['R8Unorm', 'Rg16Float']) for (const features of [[], ['texture-formats-tier1']]) {
+    const gpu = makeComputeGpu(features);
+    let made = 0;
+    gpu.raw.createTexture = () => { made++; return { destroy() {} }; };
+    const device = new RingDevice(gpu.raw);
+    try {
+      device.submit_bytes(1n, encodeFrame({ commands: [
+        { name: 'CreateTexture', handle: h(1), desc: { size: { width: 4, height: 4 }, format: { name }, usage: 32, samples: { name: 'One' }, layers: 0 } },
+      ], bytes: new Uint8Array() }));
+      const replies = await drain(device);
+      assert.equal(made, features.length, show(replies));
+      if (!features.length) assert(show(replies).includes('texture-formats-tier1'), show(replies));
+    } finally { device.free(); }
+  }
+});
+
+test('a layout or group the browser cannot make is refused by name before any GPU call', async () => {
+  const layout = kind => ({ name: 'CreateBindGroupLayout', handle: h(1), entries: [
+    { binding: 0, visibility: { name: 'Compute' }, kind: { name: kind } },
+  ] });
+  const group = { name: 'CreateBindGroup', handle: h(1), layout: h(1), entries: [
+    { binding: 0, resource: { name: 'TextureHeap', views: [h(1), h(1), h(1), h(1)] } },
+  ] };
+  for (const [commands, reason] of [
+    [[layout('TextureHeap')], 'texture heap'],
+    [[layout('Texture'), group], 'texture heap'],
+    [[layout('StorageTextureWriteR8Unorm')], 'texture-formats-tier1'],
+    [[layout('StorageTextureWriteRg16Float')], 'texture-formats-tier1'],
+  ]) {
+    const gpu = makeComputeGpu();
+    const device = new RingDevice(gpu.raw);
+    try {
+      device.submit_bytes(1n, encodeFrame({ commands, bytes: new Uint8Array() }));
+      const refused = (await drain(device)).find(r => r.body.name === 'Refused')?.body.refusal;
+      assert(refused?.reason.includes(reason), show(refused));
+      assert.equal(gpu.layouts.length, 0, 'the refused frame reached the GPU');
+    } finally { device.free(); }
+  }
 });
