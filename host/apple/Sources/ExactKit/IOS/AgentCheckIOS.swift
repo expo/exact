@@ -151,11 +151,9 @@ extension Agent {
             }
             return false
         }
-        /// Whether a box that scrolls sideways holds `v` clipped at rest, its middle `mx` past the box's edge,
-        /// with room to scroll that middle into view without another horizontal clip blocking it (the web's `slides`,
-        /// host/web-js/check.js).
         let nodeByView = Dictionary(uniqueKeysWithValues: presenter.views.values.map { (ObjectIdentifier($0), $0) })
-        func slides(_ v: UIView, _ mx: CGFloat) -> Bool {
+        /// Whether scrolling can bring a clipped point of `v` into view through every horizontal clip.
+        func slides(_ v: UIView, _ mx: CGFloat, horizontalOnly: Bool = false) -> Bool {
             var lo = mx, hi = mx, clipped = false
             func clip(_ box: CGRect) -> Bool {
                 guard box.width > 1 else { return false }
@@ -173,7 +171,7 @@ extension Agent {
             while let cur = at {
                 if let sv = cur as? UIScrollView, sv.clipsToBounds, !sv.isHidden {
                     let box = sv.convert(sv.bounds, to: nil)
-                    if sv.isScrollEnabled && sv.allowsHorizontalScroll && movesWith(v, sv) {
+                    if sv.isScrollEnabled, sv.allowsHorizontalScroll, !horizontalOnly || !sv.allowsVerticalScroll, movesWith(v, sv) {
                         let i = sv.adjustedContentInset
                         let start = -i.left, end = max(start, sv.contentSize.width + i.right - sv.bounds.width)
                         if end - start > 1 {
@@ -189,7 +187,7 @@ extension Agent {
                     }
                 } else if let n = nodeByView[ObjectIdentifier(cur)], n.scrollDormant, !n.isHidden {
                     let box = n.convert(n.bounds, to: nil)
-                    if ["scroll", "auto"].contains(n.style["overflow_x"]?.string ?? ""), !pinned(v, upTo: n) {
+                    if ["scroll", "auto"].contains(n.style["overflow_x"]?.string ?? ""), !horizontalOnly || !n.scrollsVertically, !pinned(v, upTo: n) {
                         let leftRoom = max(0, -n.contentOrigin.x)
                         let rightRoom = max(0, n.content.width - leftRoom - n.bounds.width)
                         if leftRoom + rightRoom > 1 {
@@ -568,9 +566,25 @@ extension Agent {
                 if b.width > 0, b.height > 0, b.intersects(port) || b.intersects(win.bounds) {
                     var item: [String: Any] = rect(b).merging(["id": Int(n.id)]) { x, _ in x }
                     if let layerBelow { item["layer"] = layerBelow }
-                    let past = max(b.maxX - port.maxX, port.minX - b.minX)
-                    if !held, past > 1, !pinned(n, upTo: scope) { item["outX"] = r2(past); heldBelow = true; outBelow = true }
-                    else if !out, b.minX >= port.minX - 1, b.maxX <= port.maxX + 1, let parent, let s = spill(n, b, in: parent) { item["spill"] = s; outBelow = true }
+                    let left = port.minX - b.minX, right = b.maxX - port.maxX
+                    let outside = max(left, right) > 1
+                    if outside, !held, !pinned(n, upTo: scope) {
+                        // A vertical scroller's implicit `overflow-x: auto` still exposes layout mistakes (LLP 1116.020 D4).
+                        // A horizontal strip can reveal either edge. Allow one point for rounding.
+                        let pastLeft = left > 1 && !slides(n, b.minX + 1, horizontalOnly: true) ? left : 0
+                        let pastRight = right > 1 && !slides(n, b.maxX - 1, horizontalOnly: true) ? right : 0
+                        let past = max(pastLeft, pastRight)
+                        if past > 0 {
+                            item["outX"] = r2(past)
+                            heldBelow = true
+                        }
+                        // Scrolling a row past one edge can reveal chips beyond its other edge.
+                        // Check their viewport reach without also reporting a spill past the row.
+                        outBelow = true
+                    } else if !outside, !out, let parent, let s = spill(n, b, in: parent) {
+                        item["spill"] = s
+                        outBelow = true
+                    }
                     if let parent, let padded = paddedWidth(n, in: parent) { item["padded"] = padded }
                     if n.isParagraph { paragraph(n, b, alpha: a, into: &item) }
                     control(n, b, into: &item)
@@ -616,10 +630,7 @@ extension Agent {
                         if item["control"] != nil { item["tapAreaOnly"] = true; items.append(item) }
                     }
                 }
-                // What scrolls sideways or clips keeps its children's overflow its own. A scroll view does so only where its
-                // author wrote its `overflow-x`: a vertical one's x is `auto` by CSS's rule, and UIKit neither pans nor shows
-                // what runs past its side, which the screen's edge cuts (LLP 1116.020 D4; round 18's focus-timer and
-                // trivia-quiz). The web's `holdsX` (host/web-js/check.js).
+                // An explicit horizontal scroller or clip holds the whole subtree (the web's `holdsX`).
                 let sideways = n.scroll == nil || n.style["written"]?.array?.contains(.string("overflow_x")) == true
                 if sideways && (n.scroll?.scrollsX == true || n.overflowClips || n.clipBox != nil) { heldBelow = true }
             } else if observing, let label = v as? UILabel {

@@ -757,9 +757,7 @@ final class AgentCheckIOSTests: XCTestCase {
         for id in [3, 4, 5, 6, 7] { XCTAssertNil(items.first { $0["id"] as? Int == id }?["padded"], "#\(id) is not padding past its parent") }
     }
 
-    /// LLP 1116.020 D4 (focus-timer and trivia-quiz, round 18): a vertical scroll view holds no sideways overflow, its x
-    /// `auto` by CSS's rule and not its author's, so a box past the screen's side inside it is observed; a scroll whose
-    /// author wrote its `overflow-x` (a carousel, a swipe row) and an authored clip hold theirs.
+    /// Only the horizontal strip can use implicit `overflow-x: auto` to clear a finding (LLP 1116.020 D4).
     func testABoxPastTheScreenInAVerticalScrollIsObserved() throws {
         func box(_ id: Int, _ style: [String: Any]) -> [String: Any] { ["op": "create", "id": id, "kind": "view", "handlers": ["press"], "style": style] }
         let agent = mounted([
@@ -768,14 +766,19 @@ final class AgentCheckIOSTests: XCTestCase {
             box(11, ["overflow_x": "auto", "overflow_y": "hidden", "written": ["overflow_x", "overflow_y"]]), box(3, [:]),
             box(12, ["overflow_x": "hidden", "written": ["overflow_x"]]), box(4, [:]),
             box(13, ["overflow_x": "hidden", "overflow_y": "auto", "written": ["overflow_x"]]), box(5, [:]),
-            ["op": "children", "id": 1, "ids": [10, 11, 12, 13]],
+            ["op": "create", "id": 14, "kind": "scroll", "style": ["overflow_x": "auto", "overflow_y": "hidden", "written": ["overflow_y"]]],
+            box(6, ["display": "flex"]), box(7, [:]),
+            ["op": "children", "id": 1, "ids": [10, 11, 12, 13, 14]],
             ["op": "children", "id": 10, "ids": [2]],
             ["op": "children", "id": 11, "ids": [3]],
             ["op": "children", "id": 12, "ids": [4]],
             ["op": "children", "id": 13, "ids": [5]],
+            ["op": "children", "id": 14, "ids": [6]],
+            ["op": "children", "id": 6, "ids": [7]],
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
             ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "content", "id": 10, "w": 446, "h": 800],
             ["op": "frame", "id": 2, "x": 16.0, "y": 0.0, "w": 430.0, "h": 40.0],   // 46 past the screen in a vertical scroll
             ["op": "frame", "id": 11, "x": 0.0, "y": 220.0, "w": 400.0, "h": 60.0],
             ["op": "frame", "id": 3, "x": 16.0, "y": 0.0, "w": 430.0, "h": 40.0],   // in a strip that scrolls sideways
@@ -783,13 +786,28 @@ final class AgentCheckIOSTests: XCTestCase {
             ["op": "frame", "id": 4, "x": 16.0, "y": 0.0, "w": 430.0, "h": 40.0],   // in an authored clip
             ["op": "frame", "id": 13, "x": 0.0, "y": 380.0, "w": 400.0, "h": 60.0],
             ["op": "frame", "id": 5, "x": 16.0, "y": 0.0, "w": 430.0, "h": 40.0],   // in a scroller with the same clip, drawn into a band
+            ["op": "frame", "id": 14, "x": 0, "y": 460, "w": 400, "h": 48],
+            ["op": "content", "id": 14, "w": 560, "h": 48],
+            ["op": "frame", "id": 6, "x": 0, "y": 0, "w": 400, "h": 36],
+            ["op": "frame", "id": 7, "x": 342, "y": 0, "w": 64, "h": 36],
         ])
         try XCTUnwrap(session?.presenter.views[13]).setReach(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
-        let reply = agent.check([:])
-        XCTAssertNil(reply["error"], "\(reply)")
-        let items = try XCTUnwrap(reply["items"] as? [[String: Any]])
-        XCTAssertEqual(items.first { $0["id"] as? Int == 2 }?["outX"] as? Double, 46, "#2 in \(items)")
-        for id in [3, 4, 5] { XCTAssertNil(items.first { $0["id"] as? Int == id }?["outX"], "#\(id) is held: \(items)") }
+        func overflow() throws -> [Int: Double] {
+            let reply = agent.check([:])
+            XCTAssertNil(reply["error"], "\(reply)")
+            let items = try XCTUnwrap(reply["items"] as? [[String: Any]])
+            XCTAssertNil(items.first { $0["id"] as? Int == 7 }?["spill"], "scrolling reveals the chip beyond its row")
+            return items.reduce(into: [:]) { past, item in
+                if let id = item["id"] as? Int, let dx = item["outX"] as? Double { past[id] = dx }
+            }
+        }
+        let strip = try XCTUnwrap(session?.presenter.views[14]?.scroll)
+        XCTAssertEqual(try overflow(), [2: 46], "the chip scrolls in from the right")
+        strip.contentOffset.x = 160
+        XCTAssertEqual(try overflow(), [2: 46], "the row scrolls back from the left")
+        strip.contentOffset.x = 0
+        strip.contentSize.width = 403
+        XCTAssertEqual(try overflow(), [2: 46, 7: 6], "three points of travel cannot reveal the whole chip")
     }
 
     /// Round 21's event-rsvp at the largest text size: a centred caption wider than its flex column runs past both of
