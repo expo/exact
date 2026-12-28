@@ -149,6 +149,9 @@ fn apple_hosts_paint_every_form_and_layers() {
         ),
         ("radial-gradient(red 5px, blue)", true, true),
         ("linear-gradient(red -5px, blue 20px)", true, true),
+        ("linear-gradient(90deg, red 0px, blue 1e38px)", false, true),
+        ("linear-gradient(red -1e38px, blue)", false, true),
+        ("linear-gradient(red -16777216px, blue 16777216px)", true, true),
         ("conic-gradient(from 90deg at 25% 10px, red, blue)", true, true),
         ("repeating-linear-gradient(red, blue 20%)", true, true),
         (

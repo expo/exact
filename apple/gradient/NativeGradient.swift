@@ -9,7 +9,7 @@ import QuartzCore
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
   let layer = CAGradientLayer()
-  private var source = ExactSceneLinearGradient()
+  private(set) var source = ExactSceneLinearGradient()
   private var paintedDark: Bool?
   /// The geometry of each layer at the last commit, from which a resize moves it.
   var places: [GradientPlace] = []
@@ -82,13 +82,42 @@ import QuartzCore
   }
 }
 
-/// The geometry of a layer that a resize can change, and the place of what draws a conic or
-/// repeating one.
+/// A plain linear gradient needs only its direction and endpoints during a resize.
 struct GradientPlace {
   let type: CAGradientLayerType
   let start, end: CGPoint
-  let locations: [NSNumber]
-  let face: CGPoint?
+  var detail = initialGradientDetail(CAGradientLayer.self)
+}
+
+private func initialGradientDetail<T: CALayer>(_: T.Type) -> PlainGradientDetail { .init() }
+
+struct PlainGradientDetail {
+  mutating func read(_: CAGradientLayer, _: ExactSceneLinearGradient, _: Int) {}
+  func follow(_: CAGradientLayer, _: Self, _: GradientResize, _: Bool) {}
+}
+
+struct GradientResize {
+  let clock: CABasicAnimation?
+  let holds: Bool
+
+  @MainActor func follow<Value: Equatable>(
+    _ layer: CALayer, _ key: String, _ from: Value, _ to: Value, _ moves: Bool
+  ) {
+    let name = "exact." + key
+    let running = layer.animation(forKey: name) as? CABasicAnimation
+    if let running, moves, running.beginTime == clock?.beginTime,
+      holds || running.toValue as? Value == to
+    {
+      return
+    }
+    let shown = running == nil ? from : layer.presentation()?.value(forKey: key) as? Value
+    layer.removeAnimation(forKey: name)
+    guard moves, running?.beginTime != clock?.beginTime, let shown, shown != to,
+      let track = clock?.copy() as? CABasicAnimation
+    else { return }
+    (track.keyPath, track.fromValue, track.toValue) = (key, shown, holds ? shown : to)
+    layer.add(track, forKey: name)
+  }
 }
 
 extension CAGradientLayer {

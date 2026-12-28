@@ -31,6 +31,8 @@ pub struct LinearFill {
     #[cfg(gradient_layers)]
     stops: Stops,
     #[cfg(gradient_layers)]
+    stop_source: u32,
+    #[cfg(gradient_layers)]
     above: Box<[LinearFill]>,
 }
 
@@ -51,6 +53,8 @@ impl LinearFill {
             repeating: false,
             #[cfg(gradient_layers)]
             stops: Box::new([]),
+            #[cfg(gradient_layers)]
+            stop_source: 0,
             #[cfg(gradient_layers)]
             above: Box::new([]),
         }
@@ -83,11 +87,12 @@ impl LinearFill {
     /// This layer with ramps of evenly spaced stops, whose places in `stops` need the box, in a
     /// build with [`LAYERS`].
     #[cfg_attr(not(gradient_layers), allow(unused_variables))]
-    pub fn placed_by(self, stops: Stops, repeating: bool) -> Option<Self> {
+    pub fn placed_by(self, stops: Stops, repeating: bool, source: u32) -> Option<Self> {
         #[cfg(gradient_layers)]
         return Some(Self {
             stops,
             repeating,
+            stop_source: if repeating { 0 } else { source },
             ..self
         });
         #[cfg(not(gradient_layers))]
@@ -128,6 +133,16 @@ impl LinearFill {
         return &self.stops;
         #[cfg(not(gradient_layers))]
         &[]
+    }
+
+    /// One plus the plan string index for stops that move with the box. Zero when the
+    /// host cannot attribute a change to resizing the same declaration.
+    #[inline]
+    pub fn stop_source(&self) -> u32 {
+        #[cfg(gradient_layers)]
+        return self.stop_source;
+        #[cfg(not(gradient_layers))]
+        0
     }
 
     /// Whether the ramp repeats from its first stop to its last.

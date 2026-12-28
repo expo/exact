@@ -413,7 +413,7 @@ component App:
 This app passes `exact check` on the web, iOS, macOS and Android. Each host takes different gradients:
 
 - **All four** draw `linear-gradient()` and `radial-gradient()`, with stops in percent.
-- **The web, iOS and macOS** also draw `conic-gradient()`, `repeating-linear-gradient()` and stops in `px`. A stop at `20px` stays there when the element changes size.
+- **The web, iOS and macOS** also draw `conic-gradient()`, `repeating-linear-gradient()` and stops in `px`. A stop at `20px` stays there when the element changes size. On iOS and macOS, a stop can be at most 16,777,216 px before or after the start.
 - **The web** also draws system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
 - **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
 

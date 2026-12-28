@@ -37,12 +37,18 @@ pub(super) fn layer(
         ramp
     });
     #[cfg(exact_background_layers)]
+    let mut place_stops = !fill.stops().is_empty();
+    #[cfg(exact_background_layers)]
     if let Some(shape) = fill.shape() {
         let [(x, y), radii] = shape.place(inner, f32::hypot);
         // A shape without an area paints its last colour (CSS Images 3 §3.2.3).
         let (rx, ry) = match radii {
             (rx, ry) if rx > 0. && ry > 0. => (rx, ry),
-            _ => (1e-3, 1e-3),
+            _ => {
+                last_colour(&mut ramps);
+                place_stops = false;
+                (1e-3, 1e-3)
+            }
         };
         line = [(x, y), (x + rx, y + ry)];
     } else if let Some([x, y]) = fill.centre() {
@@ -51,7 +57,7 @@ pub(super) fn layer(
         line = [(x, y), (x + axis[0] * reach, y + axis[1] * reach)];
     }
     #[cfg(exact_background_layers)]
-    let repeating = !fill.stops().is_empty() && place(fill, &mut line, &mut ramps);
+    let repeating = place_stops && place(fill, &mut line, &mut ramps);
     let [(x, y), (u, v)] = line.map(|(x, y)| (x + left, y + top));
     Layer {
         ends: [x / w, y / h, u / w, v / h],
@@ -85,12 +91,7 @@ fn place(
     let (mut low, mut high) = (stops[0].0, stops[last].0);
     if fill.repeats() && high <= low {
         // Browsers paint the last colour for a period without a length.
-        for ramp in ramps {
-            let color = ramp.stops[ramp.count as usize - 1].rgba;
-            ramp.stops[0] = GradientStop::new(0., color);
-            ramp.stops[1] = GradientStop::new(1., color);
-            ramp.count = 2;
-        }
+        last_colour(ramps);
         return false;
     }
     if !fill.repeats() {
@@ -110,4 +111,14 @@ fn place(
     let at = |percent: f32| (start.0 + dx * percent / 100., start.1 + dy * percent / 100.);
     *line = [at(low), at(high)];
     fill.repeats()
+}
+
+#[cfg(exact_background_layers)]
+fn last_colour(ramps: &mut [GradientRamp; 2]) {
+    for ramp in ramps {
+        let color = ramp.stops[ramp.count as usize - 1].rgba;
+        ramp.stops[0] = GradientStop::new(0., color);
+        ramp.stops[1] = GradientStop::new(1., color);
+        ramp.count = 2;
+    }
 }

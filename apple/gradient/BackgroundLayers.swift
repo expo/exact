@@ -43,6 +43,39 @@ import QuartzCore
   }
 }
 
+func initialGradientDetail(_: CAGradientLayer.Type) -> GradientDetail { .init() }
+
+struct GradientDetail {
+  private var source: UInt32 = 0
+  private var locations: [NSNumber] = []
+  private var face: CGPoint?
+
+  @MainActor mutating func read(
+    _ layer: CAGradientLayer, _ row: ExactSceneLinearGradient, _ index: Int
+  ) {
+    source = withUnsafeBytes(of: row.stop_source) { $0.bindMemory(to: UInt32.self)[index] }
+    if source != 0 { locations = layer.locations ?? [] }
+    face = gradientFace(layer)?.position
+  }
+
+  @MainActor func follow(
+    _ layer: CAGradientLayer, _ old: Self, _ resize: GradientResize, _ turns: Bool
+  ) {
+    if source != 0 || old.source != 0 {
+      let same = turns && source == old.source && locations.count == old.locations.count
+      resize.follow(layer, "locations", old.locations, locations, same)
+    }
+    if let drawn = gradientFace(layer), let face {
+      resize.follow(drawn, "position", old.face ?? face, face, turns)
+    }
+  }
+}
+
+@MainActor func stopGradientDetails(_ layer: CALayer) {
+  layer.removeAnimation(forKey: "exact.locations")
+  gradientFace(layer)?.removeAnimation(forKey: "exact.position")
+}
+
 /// What draws a conic or repeating layer.
 @MainActor func gradientFace(_ layer: CALayer) -> CALayer? {
   layer.sublayers?.first as? GradientFace

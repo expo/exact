@@ -22,6 +22,7 @@ const APP: &str = r##"component App:
       button "Next" testId="next" press=next
       view testId="panel" width=(step == 0 ? 120 : 200) height=(step == 0 ? 80 : 100) background-image=(step < 2 ? "linear-gradient(45deg, red, blue), radial-gradient(circle at 25% 50%, lime, blue), radial-gradient(circle, white, light-dark(red, black) 70%)" : step == 2 ? "linear-gradient(90deg, red, blue)" : "none")
       view testId="flat" width=40 height=20 background-image="radial-gradient(0px 10px, red, blue)"
+      view testId="flat-px" width=40 height=20 background-image="radial-gradient(0px 10px, red 0px, blue 60px)"
 "##;
 
 /// The start and end, in points, of a layer in a box.
@@ -133,12 +134,15 @@ fn a_border_moves_every_layer_to_the_padding_box() {
 fn a_resize_moves_every_layer_and_one_linear_gradient_drops_them() {
     let mut app = App::open(APP);
     // An ellipse without a width paints its last colour across the box.
-    let row = app.row("flat").unwrap();
-    assert_eq!((row.radial, row.above_count), (1, 0));
-    near(
-        points([row.start_x, row.start_y, row.end_x, row.end_y], [40., 20.]),
-        [20., 10., 20.001, 10.001],
-    );
+    for id in ["flat", "flat-px"] {
+        let row = app.row(id).unwrap();
+        assert_eq!((row.radial, row.above_count), (1, 0));
+        near(
+            points([row.start_x, row.start_y, row.end_x, row.end_y], [40., 20.]),
+            [20., 10., 20.001, 10.001],
+        );
+        assert!(row.light.stops[..2].iter().all(|s| s.rgba == 0x0000ffff));
+    }
 
     for size @ [w, h] in [[120., 80.], [200., 100.]] {
         let row = app.row("panel").unwrap();
@@ -209,6 +213,7 @@ fn stops_in_px_keep_their_distance_through_a_resize() {
     };
     for w in [80., 200.] {
         let row = app.row("stops").unwrap();
+        assert_ne!(row.stop_source[0], 0);
         // The line reaches past both ends of the box to the stops there.
         near(
             [row.start_x * w, row.end_x * w, 0., 0.],
@@ -240,4 +245,20 @@ fn stops_in_px_keep_their_distance_through_a_resize() {
             app.next();
         }
     }
+}
+
+#[test]
+fn distant_stops_keep_the_line_and_ramp_finite() {
+    let mut app = App::open(
+        r#"component App:
+  view:
+    view testId="panel" width=10 height=10 background-image="linear-gradient(90deg, red -16777216px, blue 16777216px)"
+"#,
+    );
+    let row = app.row("panel").unwrap();
+    assert!([row.start_x, row.start_y, row.end_x, row.end_y]
+        .iter()
+        .all(|v| v.is_finite()));
+    assert_eq!(row.light.stops[0].at, 0.);
+    assert_eq!(row.light.stops[1].at, 1.);
 }

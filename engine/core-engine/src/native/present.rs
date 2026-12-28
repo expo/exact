@@ -159,8 +159,10 @@ pub(in super::super) fn present<const SELECT: u32>(
             {
                 let above = fill.above();
                 row.above_count = above.len() as u32;
+                row.stop_source[0] = fill.stop_source();
                 [row.radial, row.conic, row.repeating] = bottom.forms;
                 for (i, (dest, fill)) in row.above.iter_mut().zip(above).enumerate() {
+                    row.stop_source[i + 1] = fill.stop_source();
                     let layer = gradient::layer(fill, [w, h], border);
                     let ([x, y, u, v], [light, dark]) = (layer.ends, layer.ramps);
                     *dest = exact_scene::GradientLayer::new(x, y, u, v, light, dark);

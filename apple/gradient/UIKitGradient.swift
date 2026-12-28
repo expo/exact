@@ -69,10 +69,11 @@ private func joinLayout(_: some UIView, _: CALayer, _: [String], _ change: () ->
   }.max { $0.beginTime < $1.beginTime }
   // A transition with a delay and no duration holds the first size.
   let holds = clock.map { $0.fromValue as? CGFloat == $0.toValue as? CGFloat } ?? false
-  let places = layers.map {
-    GradientPlace(
-      type: $0.type, start: $0.startPoint, end: $0.endPoint, locations: $0.locations ?? [],
-      face: gradientFace($0)?.position)
+  let resize = GradientResize(clock: clock, holds: holds)
+  let places = layers.enumerated().map { index, layer in
+    var place = GradientPlace(type: layer.type, start: layer.startPoint, end: layer.endPoint)
+    place.detail.read(layer, gradient.source, index)
+    return place
   }
   // With another number of layers, a layer can belong to another gradient than before.
   let last = gradient.places.count == places.count ? gradient.places : places
@@ -86,42 +87,22 @@ private func joinLayout(_: some UIView, _: CALayer, _: [String], _ change: () ->
     let turns =
       old.type == new.type && (old.end.x - old.start.x).hasSign(of: new.end.x - new.start.x)
       && (old.end.y - old.start.y).hasSign(of: new.end.y - new.start.y)
-    let follow = { (layer: CALayer, key: String, from: NSObject, to: NSObject, moves: Bool) in
-      let name = "exact." + key
-      let running = layer.animation(forKey: name) as? CABasicAnimation
-      if let running, running.beginTime == clock?.beginTime,
-        holds ? moves : running.toValue as? NSObject == to
-      {
-        return
-      }
-      let shown = running == nil ? from : layer.presentation()?.value(forKey: key) as? NSObject
-      layer.removeAnimation(forKey: name)
-      guard moves, running?.beginTime != clock?.beginTime, let shown, shown != to,
-        let track = clock?.copy() as? CABasicAnimation
-      else { return }
-      (track.keyPath, track.fromValue, track.toValue) = (key, shown, holds ? shown : to)
-      layer.add(track, forKey: name)
-    }
-    follow(layer, "startPoint", old.start as NSValue, new.start as NSValue, turns)
-    follow(layer, "endPoint", old.end as NSValue, new.end as NSValue, turns)
-    let same = turns && old.locations.count == new.locations.count
-    follow(layer, "locations", old.locations as NSArray, new.locations as NSArray, same)
-    if let drawn = gradientFace(layer), let to = new.face {
-      follow(drawn, "position", (old.face ?? to) as NSValue, to as NSValue, turns)
-    }
+    resize.follow(layer, "startPoint", old.start, new.start, turns)
+    resize.follow(layer, "endPoint", old.end, new.end, turns)
+    new.detail.follow(layer, old.detail, resize, turns)
   }
   gradient.places = places
   return layers
 }
 
-private func gradientFace(_: some CALayer) -> CALayer? { nil }
+private func stopGradientDetails(_: some CALayer) {}
 
 @MainActor func stopGradientEnds(_ layers: [CALayer]) {
   for layer in layers {
-    for key in ["startPoint", "endPoint", "locations"] {
+    for key in ["startPoint", "endPoint"] {
       layer.removeAnimation(forKey: "exact." + key)
     }
-    gradientFace(layer)?.removeAnimation(forKey: "exact.position")
+    stopGradientDetails(layer)
   }
 }
 

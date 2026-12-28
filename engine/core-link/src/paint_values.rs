@@ -30,10 +30,17 @@ pub(super) fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
 /// The layers of a background, the bottom one holding those above it.
 pub(super) fn gradient(
     image: &exact_kernel_style::gradient::BackgroundImage,
+    source: impl FnOnce() -> u32,
 ) -> Option<Option<Gradient>> {
     let Some((bottom, above)) = image.layers().split_last() else {
         return Some(None);
     };
+    let source = if image.layers().iter().any(|g| !g.repeating && g.needs_box()) {
+        source()
+    } else {
+        0
+    };
+    let layer = |g| layer(g, source);
     let mut fill = layer(bottom)?;
     if !above.is_empty() {
         let above = above.iter().rev().map(layer).collect::<Option<_>>()?;
@@ -44,7 +51,7 @@ pub(super) fn gradient(
 
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
-fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
+fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<LinearFill> {
     use exact_color::ramp;
     use exact_kernel_style::gradient::{Direction, GradientKind, StopUnit};
     let (axis, corner) = match g.kind {
@@ -58,6 +65,9 @@ fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
         || !axis.iter().all(|v| v.is_finite())
         || g.stops.iter().any(|s| {
             !s.at.is_finite()
+                // Beyond 2^24, binary32 loses whole pixels. Bound the distance before
+                // conversion to a percentage of a potentially subpixel line.
+                || (s.unit == StopUnit::Px && s.at.abs() > 16_777_216.)
                 || (s.unit == StopUnit::Percent && !(0.0..=100.).contains(&s.at))
                 || !matches!(
                     s.color,
@@ -94,7 +104,7 @@ fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
         GradientKind::Linear(_) => LinearFill::linear(axis, corner, ramps),
     };
     if needs_box {
-        return fill.placed_by(stops, g.repeating);
+        return fill.placed_by(stops, g.repeating, source);
     }
     Some(fill)
 }
@@ -119,9 +129,10 @@ pub(crate) fn emit_gradient(g: &LinearFill) -> String {
     if !g.stops().is_empty() {
         let _ = write!(
             out,
-            ".placed_by({{ use exact_core_plan::paint::shape::StopUnit::*; Box::new({:?}) }}, {}).unwrap()",
+            ".placed_by({{ use exact_core_plan::paint::shape::StopUnit::*; Box::new({:?}) }}, {}, {}).unwrap()",
             g.stops(),
-            g.repeats()
+            g.repeats(),
+            g.stop_source()
         );
     }
     if !g.above().is_empty() {
