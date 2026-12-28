@@ -1002,7 +1002,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         exact_core_plan::native_tables::restoration_resources(&self.plan)
             .find_map(|index| match session.restoration_lookup(index)? {
-                (_, exact_core_plan::VisitLookup::Pending(cap)) => Some(cap.ticket() + 1),
+                (_, exact_core_plan::VisitLookup::Pending(cap)) => Some(cap.ticket()),
                 _ => None,
             })
             .unwrap_or(0)
