@@ -861,11 +861,11 @@ fn node<'scene, const HARDWARE: bool>(
         delegated
     };
     #[cfg(feature = "toggles")]
-    let delegated = if matches!(kind, Kind::Checkbox | Kind::Switch) && !delegated {
+    let delegated = if matches!(kind, Kind::Checkbox | Kind::Switch | Kind::Radio) && !delegated {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let authored = snapshot.row::<Authored>(id);
         let on = authored.is_some_and(|(row, _)| row.state & state::CHECKED != 0);
-        let shape = (kind == Kind::Switch, on);
+        let shape = (kind, on);
         toggles::draw(&mut out.frame, grid, rect, from.clip, shape, look);
         true
     } else if kind == Kind::Select && !delegated {

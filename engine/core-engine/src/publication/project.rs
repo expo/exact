@@ -3,7 +3,7 @@ use super::*;
 impl<const SELECT: u32> Sites<SELECT> {
     /// The whole projection; with `KEYED`, the index of keyed rows a structural revision
     /// reads is kept beside it.
-    pub(in super::super) fn project<const KEYED: bool>(
+    pub(crate) fn project<const KEYED: bool>(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         entries: &routing::Entries,
@@ -131,26 +131,5 @@ impl<const SELECT: u32> Sites<SELECT> {
             return Err("publish every core node in a rooted scene tree".into());
         }
         Ok(projection)
-    }
-
-    pub(in super::super) fn stacking_inputs(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        row: &TextNode,
-        kind: Kind,
-        site: Site,
-    ) -> crate::stacking::Inputs {
-        let button = SELECT & exact_core_plan::CARRIED != 0
-            && kind == Kind::Button
-            && site.node_type == NodeType::Control as u8
-            && crate::carried::button_policy(&row.properties);
-        #[cfg(not(exact_fixed_boxes))]
-        let fixed = Default::default();
-        #[cfg(exact_fixed_boxes)]
-        let fixed = match self.fixed {
-            true => crate::stacking::fixed(&self.plan, row, site),
-            false => Default::default(),
-        };
-        crate::stacking::read(core, row, site, button, fixed)
     }
 }

@@ -23,6 +23,7 @@ pub(crate) use observe::{
 mod pending;
 mod revalidate;
 mod rollback;
+mod standing;
 mod state;
 mod unfinished;
 pub(crate) use unfinished::{finished, in_turn};
@@ -280,6 +281,9 @@ pub(crate) struct TxnState {
     pub(crate) undone: Option<core::ops::Range<FragmentId>>,
     /// Frames of this turn recorded what they asked while the fast run around them waits.
     pub(crate) framed: bool,
+    /// The boxes handed over in the turn, each with a layout it got and the run that made that,
+    /// in the order of the layouts.
+    pub(crate) handed_over: Vec<(NodeKey, FragmentId, u64)>,
     /// Transient partial multi-question prefix matches during one revalidation pass.
     pub(crate) pending_obs: pending::PendingQuestions,
     /// The last run before the turn.
@@ -387,6 +391,12 @@ impl TxnState {
         self.pending_obs.retire(arena);
     }
 
+    /// The run that made `layout`, of a box handed over in this turn.
+    pub(crate) fn recorded_at_once(&self, layout: FragmentId) -> Option<u64> {
+        let at = self.handed_over.binary_search_by_key(&layout, |h| h.1);
+        at.ok().map(|at| self.handed_over[at].2)
+    }
+
     fn clear(&mut self) {
         debug_assert!(self.undo.is_empty());
         self.ending = None;
@@ -406,6 +416,8 @@ impl TxnState {
         self.active = false;
         self.moved = false;
         self.framed = false;
+        self.handed_over.clear();
+        release_empty(&mut self.handed_over);
         self.turn_begun = false;
         // A revalidation's end and a rollback's beginning gave the table to the arena.
         debug_assert!(self.isolated.is_empty());

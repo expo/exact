@@ -212,18 +212,6 @@ impl LayoutJob {
         Ok(None)
     }
 
-    pub(super) async fn depth_of(&self, mut node: NodeKey, slices: &LayoutCheckpoints) -> usize {
-        let mut depth = 0usize;
-        while let Some(p) = self.tree.parent(node) {
-            depth += 1;
-            node = p;
-            if depth % LEVELS == 0 {
-                slices.charge().await;
-            }
-        }
-        depth
-    }
-
     /// Mark every box above a boundary that held. The walk does not stop at a marked
     /// box: a box asked since its mark is unmarked while boxes above it still are.
     pub(super) async fn mark_patched_ancestors(

@@ -630,6 +630,7 @@ for option in \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock" \
+    "$has_window_requests:window_requests" \
     "$has_widgets:widget_values" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
@@ -749,6 +750,7 @@ for option in \
     "$((has_delivery * has_delivery_refusals)):refusals:Java_exact_android_RefusalNative_*;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
+    "$has_window_requests:window:Java_exact_android_power_WindowNative_*;" \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
@@ -1108,6 +1110,7 @@ for f in "$host_dir"/*.kt; do
                 f="$host_dir/pickers/SelectMenu.kt"
             fi
             ;;
+        WindowRequestsStub.kt) [ "$has_window_requests" = 0 ] || f="$host_dir/power/WindowRequests.kt" ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then

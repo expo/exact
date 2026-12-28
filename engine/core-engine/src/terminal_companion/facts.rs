@@ -1,9 +1,11 @@
 //! What a host reads of one node beside the scene, and how it is read from the row.
 use super::*;
 
-/// Input method preferences carried alongside a field's value.
+/// Optional settings carried alongside a control’s value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldPreferences {
+    #[cfg(feature = "painted-range")]
+    pub radio_group: Option<String>,
     pub autofocus: bool,
     pub autocorrect: Option<String>,
     pub spellcheck: Option<bool>,
@@ -39,6 +41,12 @@ pub(super) fn preferences(
     colour: Option<[u32; 2]>,
 ) -> Option<Box<FieldPreferences>> {
     let prefs = FieldPreferences {
+        #[cfg(feature = "painted-range")]
+        radio_group: if control == Some("radio") {
+            carried_str(row, PropId::Name).filter(|name| !name.is_empty())
+        } else {
+            None
+        },
         autofocus: carried_bool(row, PropId::Autofocus),
         autocorrect: carried_str(row, PropId::Autocorrect),
         spellcheck: carried_str(row, PropId::Spellcheck).and_then(|v| v.parse().ok()),

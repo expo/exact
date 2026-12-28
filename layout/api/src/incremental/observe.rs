@@ -686,6 +686,9 @@ impl crate::job::JobState {
         if let Some(mark) = self.bookmarks.get(&node).filter(|m| m.fragment == layout) {
             return Some(mark.serial);
         }
+        if let Some(run) = self.txn.recorded_at_once(layout) {
+            return Some(run);
+        }
         let &serial = self.txn.isolated.get(&node)?;
         let made = self.arena.with(layout, |f| f.key.1) == tree.epoch(node);
         #[cfg(debug_assertions)]
@@ -844,14 +847,22 @@ impl crate::job::JobState {
         }
     }
 
-    /// Whether the children in `measure`, an answer of `node`, hold what a measuring run asked.
+    /// Whether the children in `measure`, an answer of `node`, hold what the run that made it
+    /// asked. What stands in them can be of another width.
     fn holds_measured(&self, node: NodeKey, measure: FragmentId) -> bool {
-        self.arena.with(measure, |f| {
-            f.children.iter().all(|child| {
-                let child = self.arena.with(child.fragment, |f| f.node);
+        let arena = &self.arena;
+        arena.with(measure, |f| {
+            f.children.iter().all(|placed| {
+                let (child, space) = arena.with(placed.fragment, |f| (f.node, f.key.0));
+                let asked = |entry: &ObservedEntry| {
+                    matches!(*entry, ObservedEntry::Box(_, _, asked, id) if asked.space(arena, id) == space)
+                };
                 let obs = self.caches.observation(&child);
                 child.is_anonymous_text()
-                    || obs.is_some_and(|obs| obs.parent() == Some(node) && obs.standing != 0)
+                    || obs.filter(|obs| obs.parent() == Some(node)).is_some_and(|obs| {
+                        let standing = &obs.questions.as_slice()[..obs.standing.into()];
+                        standing.iter().any(asked)
+                    })
             })
         })
     }
@@ -939,6 +950,10 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
     ) {
         if node.is_anonymous_text() || caller.is_some_and(|c| c.node == node) {
             return;
+        }
+        #[cfg(debug_assertions)]
+        if let FrameAnswer::Layout(id) = answer {
+            self.assert_not_forgotten(node, id);
         }
         let style_ineligible = |ps: Solver, s: &BoxStyle| {
             s.display == Display::Contents
@@ -1047,13 +1062,17 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                                                     parent_run: old_run,
                                                 });
                                             }
-                                        } else {
+                                            return;
+                                        }
+                                        // The run that waits joins this one after the turn, when
+                                        // nobody knows any more what was only asked again.
+                                        if !self.state.deferred.beside_waiting {
                                             self.state.txn.pending_obs.insert(
                                                 node,
                                                 (parent_epoch, parent_run, next as u8),
                                             );
+                                            return;
                                         }
-                                        return;
                                     } else if asked_again(
                                         &qs[..matched],
                                         last_layout(&qs[..matched]),
@@ -1278,6 +1297,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                     obs.questions.move_to(at, usize::from(obs.standing));
                     obs.standing += 1;
                     self.state.any_standing = true;
+                    self.state.stands_anew = true;
                 }
             }
         }

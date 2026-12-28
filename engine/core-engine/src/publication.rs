@@ -6,6 +6,7 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
+mod project;
 mod sites;
 mod structure;
 mod update;
@@ -171,6 +172,27 @@ pub(super) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
 pub(super) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
 
 impl<const SELECT: u32> Sites<SELECT> {
+    pub(super) fn stacking_inputs(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        row: &TextNode,
+        kind: Kind,
+        site: Site,
+    ) -> crate::stacking::Inputs {
+        let button = SELECT & exact_core_plan::CARRIED != 0
+            && kind == Kind::Button
+            && site.node_type == NodeType::Control as u8
+            && crate::carried::button_policy(&row.properties);
+        #[cfg(not(exact_fixed_boxes))]
+        let fixed = Default::default();
+        #[cfg(exact_fixed_boxes)]
+        let fixed = match self.fixed {
+            true => crate::stacking::fixed(&self.plan, row, site),
+            false => Default::default(),
+        };
+        crate::stacking::read(core, row, site, button, fixed)
+    }
+
     fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
         if const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking {
             let key = u64::from(node);
@@ -569,7 +591,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
-        // the side at which a slider, a stepper, a switch and a select begin.
+        // the starting side of controls and the direction of radio navigation.
         let picker =
             helpers::PICKERS && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal);
         let directed = picker
@@ -580,6 +602,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     | Kind::Progress
                     | Kind::Button
                     | Kind::Switch
+                    | Kind::Radio
                     | Kind::Range
                     | Kind::Stepper
                     | Kind::Select
@@ -740,7 +763,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             flags
         };
         #[cfg(all(feature = "painted-range", not(any(exact_native, exact_core_no_std))))]
-        if matches!(kind, Kind::Range | Kind::Checkbox | Kind::Switch) {
+        if matches!(
+            kind,
+            Kind::Range | Kind::Checkbox | Kind::Switch | Kind::Radio
+        ) {
             use crate::forms::FormState;
             match FormState::read(kind, &row.properties) {
                 Some(FormState::Range {
@@ -1367,5 +1393,3 @@ pub use hover::HeldLooks;
 #[cfg(test)]
 #[path = "publication_tests.rs"]
 mod tests;
-
-mod project;

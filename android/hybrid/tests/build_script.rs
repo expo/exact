@@ -906,6 +906,7 @@ has_route_sheets=0
 has_native_views=0
 has_local_calls=0
 has_quiet_push=0
+has_canonical=0
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0

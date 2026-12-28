@@ -56,8 +56,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             if question == Question::Wakelock {
                 self.session.as_ref().ok_or(Verdict::Ended)?;
-                let change = self.wake_change();
-                self.refresh_wake(change);
+                self.refresh_wake(self.request_change(&self.wake));
                 return Ok(Answered::Wakelock(self.wake.state()));
             }
         }
@@ -229,6 +228,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.closed = retired;
             #[cfg(any(exact_wakelock, feature = "development"))]
             self.wake.close();
+            #[cfg(any(exact_window_requests, feature = "development"))]
+            self.close_window_requests();
             #[cfg(any(exact_orientationlock, feature = "development"))]
             self.orientation.close();
         }
