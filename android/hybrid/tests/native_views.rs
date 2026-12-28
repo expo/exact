@@ -976,6 +976,9 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
+internal const val PAGE_KEYFRAMES = false
+internal typealias PageParts = Any
+internal fun SceneState.readPageMotion(buf: java.nio.ByteBuffer) = Unit
 internal const val ROUTE_ZOOM = false
 internal fun SceneState.readRouteSources(buf: java.nio.ByteBuffer) = Unit
 internal const val GESTURE_TRANSFORMS = true

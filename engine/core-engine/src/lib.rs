@@ -28,6 +28,8 @@ mod carried;
 mod clock_arm;
 mod covered;
 mod data;
+#[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+mod page_motion;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;

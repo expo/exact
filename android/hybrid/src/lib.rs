@@ -60,7 +60,7 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
-#[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
+#[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
@@ -72,6 +72,10 @@ mod material;
 mod measure;
 #[cfg(all(exact_native, exact_native_views))]
 pub mod native_views;
+#[cfg(any(test, exact_page_keyframes))]
+mod page_keyframes;
+#[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+pub mod page_motion;
 #[cfg(exact_video_picture)]
 mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
@@ -316,6 +320,8 @@ pub struct Session {
     pub(crate) snapshot_selected_orders: Option<core::ops::Range<u32>>,
     #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
     pub(crate) snapshot_back_guarded: bool,
+    #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+    pub(crate) snapshot_page_motion: page_motion::PageMotions,
     #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
     pub(crate) deadline: deadlines::DeadlineState,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
@@ -683,6 +689,8 @@ impl Session {
             snapshot_selected_orders: None,
             #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
             snapshot_back_guarded: false,
+            #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+            snapshot_page_motion: Default::default(),
             #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]

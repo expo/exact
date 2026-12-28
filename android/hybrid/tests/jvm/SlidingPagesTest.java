@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import kotlin.Unit;
 import static exact.android.CanvasPredictiveBackKt.*;
@@ -38,6 +39,9 @@ final class SlidingPagesTest {
 
     /** The element that the third page grows out of, or 0. */
     private int source = 0;
+
+    /** Whether the third page says how it comes in and goes away. */
+    private boolean plays;
 
     /** Give the thumbnail its name after the closing page has been recorded. */
     private boolean returnsName;
@@ -131,6 +135,11 @@ final class SlidingPagesTest {
             buf.put((byte) 0).put((byte) 0).put((byte) (1 | back)).put((byte) 0);
         }
         if (source != 0) buf.putInt(0x5A535243).putInt(1).putInt(3).putInt(source);
+        if (plays) {
+            byte[] wire = Base64.getEncoder().encode("lean".getBytes());
+            buf.putInt(0x4F4D4750).putInt(1).putInt(3);
+            for (int part = 0; part < 2; part++) buf.putFloat(200).putInt(wire.length).put(wire);
+        }
         if (still) buf.putInt(0x45584D54);
         scene.applyDelta(Arrays.copyOf(buf.array(), buf.position()));
         canvas.onSceneUpdated();
@@ -253,6 +262,31 @@ final class SlidingPagesTest {
         draw = trial.after(140);
         same(0, pictures(draw, "page-leaving").size(), "it is gone");
         same(true, shows(draw, RED) && layer(draw) > 100, "the page beneath fades in");
+        trial.rests(RED, "the page beneath is in place");
+    }
+
+    /** The page is drawn as its keyframes say, live while it opens and as a picture while it closes. */
+    private static void playsKeyframes() {
+        // 10 px across, 20 down and a quarter of the height, half as wide, twice as high, turned.
+        PageKeyframesNative.LOOKS.put("lean", new double[][]{{10, 20, 0, 25, 0.5, 2, 30, 0.5}});
+        var trial = new SlidingPagesTest();
+        trial.plays = true;
+        trial.open();
+        var draw = trial.after(100);
+        same(true, shows(draw, RED) && shows(draw, GREEN) && layer(draw) == 255, "both pages show, the old one as it was");
+        var page = pictures(draw, "pb-exit").get(0);
+        same(0.5f, page.alpha, "the new page is half there");
+        var placed = draw.ops.subList(0, draw.drawn.get(page)).stream()
+            .filter(op -> List.of("translate", "rotate", "scale").contains(op.op) && (op.l != 0 || op.t != 0))
+            .map(op -> op.op + " " + op.l + " " + op.t).toList();
+        same(List.of("translate 10.0 195.0", "rotate 30.0 200.0", "scale 0.5 2.0"), placed, "where its keyframes have it");
+        trial.rests(GREEN, "the new page is in place");
+        trial.close();
+        draw = trial.after(100);
+        var picture = pictures(draw, "page-leaving").get(0);
+        same(List.of(10f, 195f, 0.5f, 2f, 30f, 0.5f),
+            List.of(picture.x, picture.y, picture.scaleX, picture.scaleY, picture.rotation, picture.alpha), "the old page goes the same way");
+        same(true, shows(draw, RED) && layer(draw) == 255, "over the page beneath");
         trial.rests(RED, "the page beneath is in place");
     }
 
@@ -1107,6 +1141,7 @@ final class SlidingPagesTest {
         staysStillForTouchExploration();
         opens();
         closes();
+        playsKeyframes();
         turnsRoundOnTheWay();
         waitsForTheChange();
         takesTheFinger();

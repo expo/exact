@@ -452,6 +452,57 @@ component App:
 - With [`navigationSource`](navigation.md#grow-a-screen-out-of-what-was-pressed) on the same screen, Android moves the element and iOS grows the screen out of its card.
 - The element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
 
+### Choose how a screen opens and closes
+
+Put `::view-transition-new` and `::view-transition-old` on the element with a screen's `navigationKey`. The first says how the screen comes in, and the second how it goes away on Back. Each takes one `animation`, as in CSS [view transitions](https://drafts.csswg.org/css-view-transitions-1/#named-and-transitioning). The screen below stands still.
+
+```contract
+routes nav:
+  home "/":
+    camera "/camera"
+
+keyframes fade-in:
+  from opacity=0
+keyframes fade-out:
+  to opacity=0
+
+style Fades:
+  ::view-transition-new:
+    animation="fade-in 180ms ease-out both"
+  ::view-transition-old:
+    animation="fade-out 150ms ease-in both"
+
+component App:
+  action openCamera:
+    nav = push(nav, "/camera")
+  action close:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "camera":
+          column class=Fades navigationKey=`${e.id}` position="absolute" inset=0 background-color="CanvasText":
+            button "Close" press=close
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="Canvas":
+            button "Camera" press=openCamera
+```
+
+| Part | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Refused | At once | Yes | At once | At once |
+
+- **Keyframes:** `opacity`, `translate`, `scale` and `rotate`, because the screen moves as one picture. The animation must end.
+- **`animation="none"`** changes the screen at once.
+- **A missing block** leaves that direction to the platform.
+- **A choice** is between literals, as in `animation=(calm ? "none" : "fade-in 180ms ease-out both")`.
+- **Reduced motion** changes every screen at once.
+- **Android** also moves the screen along `::view-transition-old` during a Back gesture on Android 14 and later. A screen with a text field, a video, a camera or another native view fades but does not move as it opens, and its Back gesture shows the platform's preview.
+- **The web** plays the blocks when one document serves every route: set `web_routes` to `{"client_shell": true}` in `app.json` and follow [the rules for one stack](../../@main/web/REFERENCE.md#slide-between-pages-in-one-document). A block wins over `web_routes.transition`. In any other web app the page changes at once.
+- **iOS** does not play them yet, and `exact check ios` refuses them. Choose the class by host, as in `class=(page.platform == "ios" ? none : Fades)` with `page` from `exactPage()`.
+- **Sheets** belong to the system, so a `modal`, `popover` or `inspector` screen takes no block. A `fullscreen` screen does. A screen with `navigationSource` takes none either, because it grows out of that element.
+- **A shared element** that both screens have moves by itself, and the blocks move the rest.
+
 ### Move a label between two layouts
 
 On Android, a `text` with a `sharedElement` name and an `-exact-layout-transition` moves without growing. Below, the centered label of a search bar moves to the start of the row when editing starts, and back. Give both texts the same name and a transition: the one that appears sets the time.
@@ -942,6 +993,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | Id | Hosts | When |
 | --- | --- | --- |
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. |
+| `lower-attr-tag` | iOS | `::view-transition-new` or `::view-transition-old`. |
 | `lower-gesture-spec` | All | A `gesture` string, or one of the strings it chooses from, does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)` or `pinch` without a `pinch(...)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |

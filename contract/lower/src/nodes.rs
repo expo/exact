@@ -726,6 +726,8 @@ impl Lowerer<'_> {
         let nav_place = self
             .nav_place
             .enter(first, tag, expanded, children, *span)?;
+        let is_route = self.nav_place.is_route(expanded);
+        self.check_route_parts(is_route, tag, expanded)?;
         // @ref LLP 1038 D8 — only the first root selects navigation; an
         // iframe's `navigate` is its guest's (LLP 1020.002 D2). The history
         // swipe and the ways through history offered are the root's too

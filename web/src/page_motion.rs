@@ -1,0 +1,53 @@
+//! Routes that say how they enter and leave (LLP 1013 D3). They play in the view transition that
+//! `web_routes.transition` uses, and change at once where the browser cannot capture their page.
+use crate::{
+    plan::Plan,
+    routes::{select_template, slide},
+};
+use exact_motion::Animations;
+
+/// Let page changes move: every one if `web_routes.transition` asks for it (`page_slide`), and
+/// those of routes with blocks (`page_motion`).
+pub(crate) fn admit(plan: &mut Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
+    let blocks = exact_core_plan::page_motion::has_page_motion(plan);
+    let slides = plan.facts.route_options.slide;
+    plan.facts.route_options.slide |= blocks;
+    let captured = slide::admit(plan, standalone);
+    let options = &mut plan.facts.route_options;
+    (options.page_slide, options.page_motion) = (slides, blocks && captured.is_ok());
+    if slides {
+        return captured;
+    }
+    options.slide = options.page_motion;
+    Ok(())
+}
+
+/// The script that captures a page change. In `page-motion.js` the page in view is the one that is
+/// not inert.
+pub(crate) fn script(plan: &Plan) -> String {
+    let options = &plan.facts.route_options;
+    if !options.slide {
+        return String::new();
+    }
+    let blocks = options.page_motion;
+    let capture = select_template(include_str!("route-slide.js"), "page-motion", blocks);
+    if !blocks {
+        return capture;
+    }
+    select_template(
+        include_str!("page-motion.js"),
+        "page-slide",
+        options.page_slide,
+    ) + &capture
+}
+
+/// The keyframes that the blocks of this plan name.
+pub(crate) fn keyframes(plan: &Plan) -> impl Iterator<Item = String> {
+    let plays = plan.facts.route_options.page_motion;
+    let texts = plays.then(|| exact_core_plan::page_motion::texts(plan));
+    let lists = texts.into_iter().flatten();
+    let lists = lists.filter_map(|text| Animations::parse(&text).ok());
+    lists
+        .flat_map(|list| list.0)
+        .map(|animation| animation.name)
+}

@@ -12,8 +12,11 @@ fn queries() -> impl Iterator<Item = &'static str> {
 }
 
 fn features(view: &str) -> Vec<String> {
-    let source = format!("component App:\n  state n = 1\n  action go:\n    n = 2\n  view:\n    column:\n      text \"Home\"\n      button \"Go\" press=go\n      {view}\n");
-    let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{view}: {e}"));
+    features_of(&format!("component App:\n  state n = 1\n  action go:\n    n = 2\n  view:\n    column:\n      text \"Home\"\n      button \"Go\" press=go\n      {view}\n"))
+}
+
+fn features_of(source: &str) -> Vec<String> {
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{source}: {e}"));
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("android-update.plan");
     std::fs::write(&path, plan.encode()).unwrap();
     // Only plan predicates, without app metadata or text shaping diagnostics.
@@ -25,10 +28,10 @@ fn features(view: &str) -> Vec<String> {
         .arg(&path)
         .output()
         .unwrap();
-    assert!(run.status.success(), "{view}: {run:?}");
+    assert!(run.status.success(), "{source}: {run:?}");
     let answers = String::from_utf8(run.stdout).unwrap();
     let answers: Vec<&str> = answers.split_whitespace().collect();
-    assert_eq!(answers.len(), queries.len(), "{view}");
+    assert_eq!(answers.len(), queries.len(), "{source}");
     let linked = queries
         .iter()
         .zip(answers)
@@ -62,6 +65,14 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
     ] {
         assert!(!own.iter().any(|name| name == feature), "{feature}");
         assert!(features(view).iter().any(|name| name == feature), "{view}");
+    }
+    let app = |class: &str| {
+        format!("routes nav:\n  home \"/\"\n  notfound\nkeyframes appear:\n  from opacity=0\nstyle Fades:\n  ::view-transition-new:\n    animation=\"appear 1s\"\ncomponent App:\n  view:\n    column navigationKey=`${{top(nav).id}}` navigationBack=\"back\":\n      for e in stack(nav) key=e.id:\n        column navigationKey=`${{e.id}}`{class}:\n          text e.name\n")
+    };
+    for (class, listed) in [("", false), (" class=Fades", true)] {
+        let features = features_of(&app(class));
+        let found = features.iter().any(|name| name == "--has-page-keyframes");
+        assert_eq!(found, listed, "{features:?}");
     }
 }
 

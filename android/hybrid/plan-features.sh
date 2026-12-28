@@ -76,6 +76,7 @@ read_plan_features() {
         has_orientationlock:--has-orientationlock \
         has_own_spinbutton:--has-own-spinbutton \
         has_page:--has-page \
+        has_page_keyframes:--has-page-keyframes \
         has_pan:--has-pan \
         has_paragraphs:--has-paragraphs \
         has_player_events:--has-player-events \

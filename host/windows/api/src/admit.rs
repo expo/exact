@@ -699,6 +699,9 @@ impl Report<'_> {
                         self.refuse(why.into(), Some(site));
                     }
                 }
+                // Pages change at once here.
+                None if binding.is_prop(PropId::Dataset)
+                    && exact_core_plan::page_motion::only_blocks(self.plan, node) => {}
                 None => self.binding(kind, &binding, site),
             }
         }

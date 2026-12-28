@@ -704,6 +704,8 @@ component App:
 
 Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
 
+A route can say how it enters and leaves with [`::view-transition-new` and `::view-transition-old`](../docs/site/pages/motion.md#choose-how-a-screen-opens-and-closes), with or without `transition`. Its blocks win over the slide. They need the same stack and the same direct press as the slide. Elsewhere the page changes at once, and `exact check web` accepts it.
+
 Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
 
 ## Elements and input

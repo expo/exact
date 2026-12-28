@@ -101,6 +101,10 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
+    (
+        "--has-page-keyframes",
+        features::page_motion::has_page_motion,
+    ),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),

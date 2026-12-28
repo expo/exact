@@ -1185,6 +1185,11 @@ echo "$f"
             "dialogs/DialogBackdrop.kt",
         ),
         (
+            "PageKeyframesStub.kt",
+            "has_page_keyframes",
+            "motion/PageKeyframes.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",

@@ -682,6 +682,9 @@ pub(crate) fn check_saved_host_support(
             .into(),
         );
     }
+    if exact_core_plan::page_motion::has_page_motion(plan) {
+        errors.extend(page_motion_error(target, Span::default()));
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -783,6 +786,14 @@ fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "web" | "android" | "ios" | "macos" | "linux")).then(|| contract_lower::LowerError {
         id: "lower-keyframes",
         message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
+        span,
+    }.into())
+}
+
+fn page_motion_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "android" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!("`{target}` cannot play `::view-transition-new` and `::view-transition-old` yet. Without the blocks, a route moves there as the platform moves it. Leave them out there, as in `class=(page.platform == \"{target}\" ? none : Fades)` with `page` from `exactPage()`. Android and an app of one page on the web (`web_routes.client_shell`) play them, and macOS, Linux and Windows change pages at once."),
         span,
     }.into())
 }
@@ -1138,6 +1149,11 @@ impl SourceMap {
         if let Some((span, name)) = &sites.transform {
             errors.extend(transform_list_error(target, name.as_deref(), *span));
         }
+        errors.extend(
+            sites
+                .page_motion
+                .and_then(|span| page_motion_error(target, span)),
+        );
         for (span, message) in backdrops::refusals(target, full, &sites.backdrops) {
             errors.push(refusal("lower-attr-tag", span, message));
         }

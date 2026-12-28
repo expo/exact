@@ -98,6 +98,7 @@ mod output_measure;
 mod page_data;
 pub use output_measure::{report_largest_page, Measure};
 mod offline;
+mod page_motion;
 mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
@@ -521,7 +522,7 @@ fn prepare_inner(
                 .map_err(input_error("Choose a cookie-safe app base path"))?,
         });
     }
-    routes::slide::admit(&plan, standalone)?;
+    page_motion::admit(&mut plan, standalone)?;
     let mut collected = assets::collect(
         &plan,
         app,

@@ -239,6 +239,8 @@ pub struct Sites {
     pub input_decorations: Option<Span>,
     /// The `::backdrop` of each dialog that has one, for host admission.
     pub backdrops: std::collections::BTreeSet<Backdrop>,
+    /// First route that says how it enters or leaves, for host admission.
+    pub page_motion: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.

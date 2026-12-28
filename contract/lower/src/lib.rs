@@ -117,6 +117,7 @@ mod region_nodes;
 mod resource_args;
 mod roles;
 mod root_names;
+mod route_parts;
 mod routes;
 mod row_look;
 mod scale;
