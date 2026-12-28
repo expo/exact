@@ -328,6 +328,16 @@ struct ChromeBarItemsMain {
     #endif
   }
 
+  @available(iOS 27.1, *)
+  static func checkAxis(_ project: (UInt32) -> UIBarButtonItem?) {
+    let cases: [(UInt32, UIBarButtonItem.AxisBehavior)] = [
+      (1, .horizontalOnly), (2, .verticalPreferred), (0, .automatic),
+    ]
+    for (wire, expected) in cases {
+      check(project(wire << 18)?.axisBehavior == expected, "stale bar axis")
+    }
+  }
+
   static func checkConfirmation(_ session: SessionView, _ snap: Snapshot) {
     let sheet = UIViewController()
     session.controllers[3] = sheet
@@ -394,10 +404,10 @@ struct ChromeBarItemsMain {
       }
     }
     if #available(iOS 27.1, *) {
-      for axis in [UIBarButtonItem.AxisBehavior.horizontalOnly, .verticalPreferred, .automatic] {
-        snap.chromeItems[34]?.flags = 1 | 3 << 13 | UInt32(axis.rawValue) << 18
+      checkAxis { flags in
+        snap.chromeItems[34]?.flags = 1 | 3 << 13 | flags
         session.applyModalChrome()
-        check(sheet.navigationItem.rightBarButtonItem?.axisBehavior == axis, "stale bar axis")
+        return sheet.navigationItem.rightBarButtonItem
       }
     }
     // An app's own symbol stays, and the overflow menu cannot press a disabled button.
@@ -999,6 +1009,13 @@ struct ChromeBarItemsMain {
     let presses = session.pressed.count
     bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
     check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
+    if #available(iOS 27.1, *) {
+      checkAxis { flags in
+        snap.chromeItems[42]?.flags = 1 << 6 | flags
+        session.applyNavigationChrome(changed: true, coverage: [40])
+        return detailVC.toolbarItems?.last
+      }
+    }
     // Search takes its authored place. A pass that changes nothing leaves UIKit's items alone.
     if let place = searchToolbarItem(detailVC.navigationItem) {
       snap.kids[40] = [41, 43, 42]

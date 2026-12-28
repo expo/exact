@@ -553,7 +553,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&seed, &seeded_chrome).unwrap();
     compile_chrome(&seed, &badge_path, &mutant);
 
-    let Some(sim) = acquire_simulator() else {
+    let Some(sim) = own_simulator::acquire_duo_or_ios_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
