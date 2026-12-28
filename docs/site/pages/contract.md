@@ -1459,26 +1459,36 @@ api potluck:
 component App:
   state sending = ""
   resource items = potluck.dishes()
-  mutation claimed as shape Saved refreshes items
+  state problem = ""
+  mutation claimed as shape Saved
+    refreshes items
+    then done
+    on failed(e):
+      problem = "Could not save. Try again."
   action take(id: string):
     if !pending(claimed):
       sending = id
       send claimed = potluck.claim(id)
+      problem = ""
   view:
+  action done:
+    sending = ""
     column:
       for dish in items key=dish.id:
-        DishRow(dish=dish, busy=pending(claimed) && sending == dish.id, failed=failed(claimed) && sending == dish.id, take=take)
+        DishRow(dish=dish, busy=pending(claimed) && sending == dish.id, problem=(sending == dish.id ? problem : ""), take=take)
 
-component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
+component DishRow(dish: Dish, busy: bool, problem: string, take: action(string)):
   view:
     row:
       text(dish.name)
       button(busy ? "Saving…" : "I'll bring it", disabled=busy, press=take(dish.id))
-      if failed:
-        text("Could not save. Try again.")
+      if problem != "":
+        text(problem)
 ```
 
 - `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
+The clauses of a mutation go under it in this order: `queue` or `parallel`, `refreshes`, `then` and `on failed(e):`. The first line takes no `:`, and the actions of `on failed(e):` go on the lines below it, indented once more.
+
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
