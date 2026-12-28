@@ -655,6 +655,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             return verdict;
                         }
                     }
+                    #[cfg(all(exact_native, any(not(exact_core_product), exact_search_tokens)))]
+                    if matches!(site, Some((Kind::Select, _)))
+                        && props.flag(PropId::Multiple as u16) == Some(true)
+                    {
+                        // An undo can restore several tokens. Only accept a subsequence of the
+                        // current options, each identified by its NUL-terminated value.
+                        if !text.is_empty() && !text.ends_with('\0') {
+                            return Verdict::Dropped;
+                        }
+                        let order = reader.child_order(id);
+                        let mut options =
+                            (0..order.len()).filter_map(|i| reader.get(order.get(i)?));
+                        let mut values = Vec::new();
+                        for value in text.split_terminator('\0') {
+                            if !options.any(|o| {
+                                o.properties
+                                    .string(StringProperty::Value)
+                                    .is_some_and(|s| s == value)
+                            }) {
+                                return Verdict::Dropped;
+                            }
+                            values.push(Value::str(value));
+                        }
+                        return self.deliver_action(id, kind, Some(Value::list(values)), writes);
+                    }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
                     let value = if carried::control_is(Some(props), control, "range") {
                         match text.trim().parse::<f64>() {

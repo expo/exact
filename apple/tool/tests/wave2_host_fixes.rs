@@ -638,6 +638,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let options = root.join("apple/scene/SearchOptions.swift");
     let segments = root.join("apple/controls/SearchSegments.swift");
     let scopes = root.join("apple/controls/HeaderScopes.swift");
+    let filters = root.join("apple/scene/SearchFilters.swift");
+    let tokens = root.join("apple/search/SearchTokens.swift");
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
@@ -655,6 +657,7 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
         r#"{}
 {detach}
 typealias TextInputView = UITextField
+extension UITextField {{ var textInputText: String {{ text ?? "" }} }}
 {offsets}
 {}
 extension SessionView {{
@@ -712,7 +715,8 @@ extension SessionView {{
     let build = |field: &Path| {
         compile_swift(
             &[
-                &seed, field, &controls, &options, &segments, &scopes, &margins, &probe,
+                &seed, field, &controls, &options, &segments, &scopes, &filters, &tokens, &margins,
+                &probe,
             ],
             &[],
             &bin,

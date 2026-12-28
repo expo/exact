@@ -80,6 +80,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
     println!("cargo:rustc-check-cfg=cfg(exact_select_wheel)");
     println!("cargo:rustc-check-cfg=cfg(exact_multiple_dates)");
+    println!("cargo:rustc-check-cfg=cfg(exact_search_tokens)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");

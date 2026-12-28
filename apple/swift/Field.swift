@@ -26,14 +26,21 @@ extension TextInputView {
       if let window = self.window as? KeyWindow, window.editing === self { window.editing = nil }
     #endif
   }
+  @inline(__always) private func queryStart<T>(_ field: T) -> UITextPosition? { nil }
+  var textInputStart: UITextPosition { queryStart(self as UIView) ?? beginningOfDocument }
+
   var textInputSelection: NSRange? {
     guard let range = selectedTextRange else { return nil }
+    if let origin = queryStart(self as UIView) {
+      let start = max(0, offset(from: origin, to: range.start))
+      return NSRange(start..<max(start, offset(from: origin, to: range.end)))
+    }
     return NSRange(
       location: offset(from: beginningOfDocument, to: range.start),
       length: offset(from: range.start, to: range.end))
   }
   func textInputRange(_ range: NSRange) -> UITextRange? {
-    guard let start = position(from: beginningOfDocument, offset: range.location),
+    guard let start = position(from: textInputStart, offset: range.location),
       let end = position(from: start, offset: range.length)
     else { return nil }
     return textRange(from: start, to: end)
@@ -338,7 +345,7 @@ extension SessionView: UITextFieldDelegate {
     let before = input.textInputSelection
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
       listensToFieldEdits(),
-      let range = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+      let range = field.textRange(from: field.textInputStart, to: field.endOfDocument)
     {
       // Assigning text can drop pending keys. Suppress the live replacement's echo.
       field.removeTarget(self, action: #selector(edit(_:)), for: .editingChanged)

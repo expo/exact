@@ -543,3 +543,82 @@ component App:
         host.apply(&Op::Present);
     }
 }
+
+#[test]
+fn search_tokens_report_ids_in_option_order_without_editing_the_query() {
+    use exact_scene::{state, Authored, FormControl, Text};
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+type Token = { id: string, label: string, active: bool }
+component App:
+  state tokens = [Token(id="a", label="Study", active=true), Token(id="b", label="Study", active=true), Token(id="語", label="Tag", active=false)]
+  state query = "海辺"
+  state result = ""
+  action edit(value: string):
+    query = value
+  action filters(ids: string[]):
+    tokens = tokens.map(t => t with { active: ids.includes(t.id) })
+    result = ids.join(",")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Words"
+            input id="q" type="search" value=query input=edit aria-label="Search" testId="q"
+            select multiple change=filters aria-controls="q" toolbarPlacement="search" testId="tokens":
+              for t in tokens key=t.id:
+                option t.label value=t.id selected=t.active
+          text result testId="ids"
+"#,
+    );
+    let tokens = host.node("tokens");
+    let query = host.node("q");
+    let ids = host.node("ids");
+    assert_ne!(
+        host.scene.row::<ChromeItem>(tokens).unwrap().0.flags & 1024,
+        0
+    );
+    assert_eq!(host.scene.row::<FormControl>(tokens).unwrap().0.flags, 288);
+    let children = &host.scene.item(tokens).unwrap().children;
+    for (&child, (id, title)) in
+        children
+            .iter()
+            .zip([("a", "Study"), ("b", "Study"), ("語", "Tag")])
+    {
+        let value = &host.scene.row::<exact_scene::Label>(child).unwrap().1;
+        assert_eq!(value.split('\0').next(), Some(id));
+        assert_eq!(host.scene.row::<Text>(child).unwrap().1, title);
+    }
+    for stale in ["b", "b\0a\0", "absent\0", "a\0a\0"] {
+        assert_eq!(
+            host.apply(&Op::Type("tokens", stale.into())),
+            "(Queued, Dropped)"
+        );
+    }
+    for (wire, expected, flags) in [
+        ("b\0", "b", [false, true, false]),
+        ("a\0b\0語\0", "a,b,語", [true; 3]),
+        ("", "", [false; 3]),
+    ] {
+        assert_eq!(
+            host.apply(&Op::Type("tokens", wire.into())),
+            "(Queued, Accepted)"
+        );
+        host.apply(&Op::Present);
+        assert_eq!(host.scene.row::<Text>(query).unwrap().1, "海辺");
+        assert_eq!(
+            host.scene.row::<Text>(ids).map_or("", |r| r.1.as_str()),
+            expected
+        );
+        let children = &host.scene.item(tokens).unwrap().children;
+        assert!(children
+            .iter()
+            .map(|id| host
+                .scene
+                .row::<Authored>(*id)
+                .is_some_and(|r| r.0.state & state::CHECKED != 0))
+            .eq(flags));
+    }
+}

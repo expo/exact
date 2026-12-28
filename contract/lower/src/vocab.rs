@@ -238,7 +238,7 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: "selected",
         accepts: "true or false",
-        only: "an `option` of `select multiple`, on web",
+        only: "an `option` of `select multiple` on the web or in iOS search",
         note: "Whether the option is chosen. The select's `change` hands its action the values of all chosen options as a `string[]`, in the order they are written, and the state it sets decides what stays chosen.",
     },
 ];

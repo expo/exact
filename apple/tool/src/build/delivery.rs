@@ -663,6 +663,7 @@ pub(super) struct AccountArchive<'a> {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub live_options: bool,
+    pub search_tokens: bool,
 }
 
 /// Builds the opt-in link unit `exact-apple-<unit>` (`delivery`, `auth` or `account-origin`)
@@ -799,6 +800,7 @@ pub(super) fn archive_command(
             (account.popover_anchor, "exact_popover_anchor"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
+            (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (account.archive.page, "exact_page"),

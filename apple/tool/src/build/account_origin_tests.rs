@@ -269,6 +269,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             popover_anchor: false,
             background_layers: false,
             live_options: false,
+            search_tokens: false,
         };
         let target = catalogue::target(true);
         let (_, dev) =

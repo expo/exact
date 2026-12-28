@@ -138,6 +138,7 @@ impl Navigation {
         let (title, symbol, label) = self.chrome_item_spec(id, sides);
         let bar_flags = node.props.bar_flags;
         if !readout
+            && !node.props.search_control
             && bar_flags & (3 << 13) == 0
             && title.is_empty()
             && symbol.is_empty()
