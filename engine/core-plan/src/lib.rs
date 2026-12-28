@@ -1113,10 +1113,7 @@ impl Links {
             }
             #[cfg(exact_restoration_state)]
             if key == "table.restoration_state" {
-                return metadata(matches!(
-                    host,
-                    AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-                ));
+                return Some(Lower::Metadata);
             }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {

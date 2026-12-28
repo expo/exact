@@ -807,6 +807,10 @@ fn build_at(
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
+        if own.config.scroll_clip {
+            scroll_clip::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "clip/ScrollPaint");
+        }
         text_size_limit::emit(&hooks, companion, &mut header, &mut registry);
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
