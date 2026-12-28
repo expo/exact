@@ -13,10 +13,13 @@ extension ExactGestureBridge.Sample {
     scale: CGPoint(x: CGFloat(row.scale), y: CGFloat(row.scale)), angle: CGFloat(row.rotate))
 }
 
-@MainActor func gestureMotionPose(_ view: SessionView, _ id: UInt32) -> (
-  transform: MotionRestTransform, alpha: CGFloat
-)? {
-  guard let pose = GestureSessionHost.sample(in: view, for: id) else { return nil }
+@MainActor func gestureMotionPose(_ view: SessionView, _ id: UInt32, includingHandles: Bool = false)
+  -> (
+    transform: MotionRestTransform, alpha: CGFloat
+  )?
+{
+  guard let pose = GestureSessionHost.sample(in: view, for: id, includingHandles: includingHandles)
+  else { return nil }
   return (pose.motionTransform, pose.alpha)
 }
 

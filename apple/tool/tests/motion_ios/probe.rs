@@ -486,7 +486,7 @@ import UIKit
 {gesture_input}
 typealias ExactGestureBridge = GestureProbe
 enum GestureSessionHost {{
-  @MainActor static func sample(in view: SessionView, for id: UInt32) -> GestureProbe.Sample? {{
+  @MainActor static func sample(in view: SessionView, for id: UInt32, includingHandles: Bool) -> GestureProbe.Sample? {{
     guard let gesture = view.gesture, gesture.nodeId == id else {{ return nil }}
     return gesture.sample(now: CACurrentMediaTime())
   }}

@@ -94,10 +94,20 @@ final class GestureSessionHost {
 
   func register(_ bridge: ExactGestureBridge) { bridges[bridge.nodeId] = bridge }
 
-  static func sample(in view: SessionView, for id: UInt32) -> ExactGestureBridge.Sample? {
-    guard let bridge = installed(view)?.bridges[UInt64(id)], bridge.targetDepth == 0
-    else { return nil }
-    return bridge.sample(now: CACurrentMediaTime())
+  private func handle(for id: UInt32, in host: SessionView) -> ExactGestureBridge? {
+    guard let target = host.views[id] else { return nil }
+    return bridges.values.first { $0.photo === target }
+  }
+
+  static func sample(in view: SessionView, for id: UInt32, includingHandles: Bool)
+    -> ExactGestureBridge.Sample?
+  {
+    guard let session = installed(view) else { return nil }
+    if let bridge = session.bridges[UInt64(id)], bridge.targetDepth == 0 {
+      return bridge.sample(now: CACurrentMediaTime())
+    }
+    guard includingHandles else { return nil }
+    return session.handle(for: id, in: view)?.sample(now: CACurrentMediaTime())
   }
 
   // A revision can change the timing alone and go straight to the transform presenter.
@@ -107,9 +117,7 @@ final class GestureSessionHost {
       bridge.applyTiming(row)
       return true
     }
-    guard let view = host.views[row.node],
-      let handle = session.bridges.values.first(where: { $0.photo === view })
-    else { return false }
+    guard let handle = session.handle(for: row.node, in: host) else { return false }
     handle.syncPhoto(in: host)
     return true
   }
@@ -564,7 +572,13 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   @discardableResult
   fileprivate func sampleAndApply(now: Double) -> Bool {
     guard let pose = sample(now: now) else { return false }
-    if targetDepth == 0 { followDragTimeline(hostSession.sessionView, nodeId, pose.offset) }
+    if targetDepth == 0 {
+      followDragTimeline(hostSession.sessionView, nodeId, pose.offset)
+    } else if let target = visual, let id = UInt32(exactly: target.tag),
+      let host = hostSession.sessionView, host.views[id] === target
+    {
+      followDragTimeline(host, UInt64(id), pose.offset)
+    }
     if targetDepth == 0,
       let (matrix, alpha) = gestureMotionVisual(hostSession.sessionView, nodeId, pose)
     {

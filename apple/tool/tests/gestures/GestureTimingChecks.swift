@@ -38,8 +38,43 @@ import UIKit
       GestureSessionHost.forHost(host).display(at: CACurrentMediaTime() + 5)
       let midpoint = photo.transform.tx
       move(to: 50) {
+        let swipe = self.replaceSwipe(view("swipe"), in: host)
+        let session = GestureSessionHost.forHost(host)
+        var time = CACurrentMediaTime() + 30
+        @MainActor func follow(_ handle: String, _ target: String, _ label: String) -> [CGFloat] {
+          var node = UInt64(view(handle).tag)
+          let source = view(target)
+          let mark = view(label)
+          var samples: [CGFloat] = []
+          @MainActor func step(_ phase: UInt32, _ x: Double) {
+            time += 0.2
+            _ = exact_gesture_step_pointer(
+              session.raw, 1, phase, x, 0, time, .infinity, .infinity, &node, 1)
+            session.display(at: time)
+          }
+          for end: UInt32 in [3, 2] {
+            step(0, 0)
+            step(1, 12)
+            let start = 12 - source.transform.tx
+            step(1, start + 32)
+            samples += [source.transform.tx, mark.alpha]
+            host.syncMotionApply([UInt32(source.tag), UInt32(mark.tag)])
+            samples.append(mark.alpha)
+            if end == 2 {
+              step(1, start + 64)
+              samples += [source.transform.tx, mark.alpha]
+            }
+            step(end, start + (end == 2 ? 64 : 32))
+            time += 3
+            session.display(at: time)
+            samples += [source.transform.tx, mark.alpha]
+          }
+          return samples
+        }
         let samples: [String: Any] = [
-          "swipe": self.replaceSwipe(view("swipe"), in: host),
+          "direct": follow("direct", "direct", "first"),
+          "handle": follow("handle", "image", "second"),
+          "swipe": swipe,
           "mounted": mounted, "competing": onMount || onEdit, "fade": fading,
           "card": immediate, "midpoint": midpoint, "stopped": photo.transform.tx,
         ]

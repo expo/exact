@@ -92,6 +92,25 @@ pub fn refusals(plan: &Plan) -> Vec<Refusal> {
         "Put `-exact-drag-timeline` on the element that its own `gesture` moves, such as `gesture=\"swipe(right)\"` with `-exact-drag-timeline=\"--name x\"`. A swipe moves along `x`, and `detents(translate, …)` along `y`. Use it without `scroll-timeline`, `transformDragFor` or `heightDragFor` on it.")
 }
 
+/// UIKit also moves an ancestor through a separate photo handle.
+pub fn uikit_refusals(plan: &Plan) -> Vec<Refusal> {
+    let targets = std::cell::LazyCell::new(|| {
+        plan.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, _)| {
+                exact_core_plan::presentation::drag(plan, NodesId(i as u32), true)
+                    .map(|(target, _)| target)
+            })
+            .collect::<BTreeSet<_>>()
+    });
+    check_sources(
+        plan,
+        |id, node, x| may_drag_along(plan, node, x) || targets.contains(&id),
+        r#"Put `-exact-drag-timeline` on the element moved by its own `gesture` or by a descendant's `transformDragFor`. Use `x` for a swipe and `y` for vertical detents. Keep the timeline off the handle and the scroller."#,
+    )
+}
+
 /// The mouse moves only a swiped element, and only horizontally.
 pub fn appkit_refusals(plan: &Plan) -> Vec<Refusal> {
     check_sources(

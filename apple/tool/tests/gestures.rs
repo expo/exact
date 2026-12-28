@@ -122,6 +122,11 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     device.delete()?;
     let samples = result?;
     eprintln!("{samples}");
+    assert_eq!(samples["handle"], samples["direct"]);
+    assert_eq!(
+        samples["direct"],
+        serde_json::json!([32, 0.5, 0.5, 0, 0, 32, 0.5, 0.5, 64, 1, 64, 1])
+    );
     assert_eq!(samples["mounted"], 50.0);
     assert_eq!(samples["competing"], false);
     assert_eq!(samples["fade"], true);

@@ -80,7 +80,7 @@ import UIKit
       for id in targets.keys {
         if rows[id]?.timeline.drag == true {
           let offset =
-            gestureMotionPose(session, id)?.transform.offset
+            gestureMotionPose(session, id, includingHandles: true)?.transform.offset
             ?? gestureMotionTarget(session, id)?.offset ?? .zero
           follow(id, offset, host, session)
         } else if let scroll = session.views[id] as? UIScrollView {
