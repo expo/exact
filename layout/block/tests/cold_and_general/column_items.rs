@@ -214,6 +214,38 @@ fn a_column_is_as_high_as_its_table_with_a_ratio() {
     }
 }
 
+/// The width that a ratio gives the height of a table counts for the row around it, and the table
+/// does not shrink below it, unless it has a smaller width or a minimum of its own. These two boxes
+/// are Chromium's alone, Firefox keeps 36px there too.
+#[test]
+fn a_row_counts_a_table_at_the_width_by_its_ratio() {
+    let most = LengthValue::Keyword(SizeKeyword::MaxContent);
+    let auto = LengthValue::Auto;
+    for (row, size, basis, used) in [
+        (auto, [most, auto], auto, [236., 36.]),
+        (auto, [most, auto], px(30.), [236., 36.]),
+        (px(90.), [most, auto], auto, [90., 36.]),
+        (px(90.), [px(24.), auto], auto, [90., 24.]),
+        (px(90.), [most, px(12.)], auto, [90., 13.734375]),
+    ] {
+        let mut table = style(Display::Table);
+        table.box_sizing = BoxSizing::BorderBox;
+        table.grid.columns = vec![GridTrackSize::Auto];
+        table.aspect_ratio = Some(AspectRatio::new(4., 1.));
+        (table.size, table.min_size[0]) = ([size[0], px(9.)], size[1]);
+        table.flex_basis = basis;
+        let mut inner = style(Display::Flex);
+        inner.size[0] = row;
+        let cell = node(style(Display::TableCell), vec![box_of(8., 4.)]);
+        let items = vec![node(table, vec![cell]), box_of(200., 16.)];
+        let root = node(style(Display::Flex), vec![node(inner, items)]);
+        for solve in LAYOUTS {
+            let boxes = boxes(&solve(&root));
+            assert_eq!([boxes[1][2], boxes[2][2]], used);
+        }
+    }
+}
+
 /// A percentage margin counts as nothing while the content width of a wrapping column is found, and
 /// a negative one then makes the column lower. Where the column is laid out again at that height, as
 /// in a box of a given height, its two items need a line each: 82px, as in Chromium. Firefox keeps
