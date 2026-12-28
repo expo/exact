@@ -4,12 +4,17 @@
 
 mod wire;
 
+const BUILD: &str = concat!(
+    include_str!("../build.sh"),
+    include_str!("../host-sources.sh")
+);
+
 /// Runs the source selection of `build.sh` for an app with a video, with images, both or neither.
 #[cfg(unix)]
 #[test]
 fn each_kind_of_media_links_only_its_own_player_and_reader() {
     let hybrid = env!("CARGO_MANIFEST_DIR");
-    let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
+    let recipe = BUILD;
     let block = |test: &str, first: &str| {
         let start = format!("if [ {test} ]; then\n    {first} ");
         assert_eq!(recipe.matches(&start).count(), 1, "{test}");
@@ -177,7 +182,7 @@ fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
         let stored = format!("    -0 {} \\\n", &name[1..]);
         assert!(recipe.contains(&stored), "aapt2 compresses {name}");
     }
-    assert!(include_str!("../build.sh").contains("\"$has_audio:--cfg exact_audio\""));
+    assert!(BUILD.contains("\"$has_audio:--cfg exact_audio\""));
     assert_eq!(run(&assets, "with", "1", "0"), (true, sounds.into()));
     assert_eq!(run(&assets, "without", "0", "0"), (true, String::new()));
     // A short sound is a WAV file.
@@ -769,9 +774,14 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/ExactVideoControls.kt"),
     )
     .unwrap();
-    let build_sh = ["build.sh", "plan-features.sh", "package-apk.sh"]
-        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
-        .concat();
+    let build_sh = [
+        "build.sh",
+        "host-sources.sh",
+        "plan-features.sh",
+        "package-apk.sh",
+    ]
+    .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+    .concat();
     let [canvas_kt, node_body_kt] = ["ExactCanvasView.kt", "NodeBody.kt"].map(|file| {
         std::fs::read_to_string(root.join("app/src/main/java/exact/android").join(file)).unwrap()
     });
