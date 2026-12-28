@@ -113,6 +113,15 @@ fn the_level_of_a_sound_follows_its_file() {
 fn with_playlist(run: impl FnOnce(&str) + std::panic::UnwindSafe) {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
+    let segment = std::process::Command::new("gzip")
+        .arg("-dc")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/audio/steps.ts.gz"
+        ))
+        .output()
+        .unwrap();
+    assert!(segment.status.success());
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
@@ -133,7 +142,7 @@ fn with_playlist(run: impl FnOnce(&str) + std::panic::UnwindSafe) {
                     b"#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8,\nsteps.ts\n#EXT-X-ENDLIST\n",
                 )
             } else {
-                ("video/mp2t", include_bytes!("steps.mpegts"))
+                ("video/mp2t", segment.stdout.as_slice())
             };
             let _ = write!(
                 socket,
