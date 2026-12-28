@@ -158,6 +158,7 @@ pub(crate) fn check_link_interactions(
     let (mut drag_first, mut drop_first, mut springload) = (None, None, None);
     for a in attrs {
         match a.name.as_str() {
+            "dataTransfer" if attrs.iter().any(|a| a.name == "reorderFor") => {}
             "draggable"
             | "dataTransfer"
             | "dragstart"

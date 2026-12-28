@@ -16,7 +16,7 @@ impl<'a> Validator<'a> {
         levels: u32,
     ) -> Result<(), String> {
         require(
-            d.size.width > 0 && d.size.height > 0 && d.usage.0 != 0 && d.usage.0 & !63 == 0,
+            d.size.width > 0 && d.size.height > 0 && d.usage.0 & 63 != 0 && d.usage.0 & !127 == 0,
             "invalid texture descriptor; fix: supply size and supported usages",
         )?;
         crate::validate_compute::validate_storage_texture_desc(d)?;
@@ -38,6 +38,12 @@ impl<'a> Validator<'a> {
                 "compressed texture descriptor; fix: use block-aligned single-sample sampled dimensions",
             )?;
         }
+        if d.shape() == TextureShape::Volume {
+            require(
+                d.layers > 0 && !d.format.is_compressed(),
+                "volume texture; fix: supply a positive depth and an uncompressed format",
+            )?;
+        }
         if d.layers > 0 {
             require(
                 d.samples == SampleCount::One
@@ -57,7 +63,13 @@ impl<'a> Validator<'a> {
         }
         require(
             levels > 0
-                && levels <= u32::BITS - d.size.width.max(d.size.height).leading_zeros()
+                && levels
+                    <= u32::BITS
+                        - d.size
+                            .width
+                            .max(d.size.height)
+                            .max(d.depth(0))
+                            .leading_zeros()
                 && (levels == 1 || d.samples == SampleCount::One),
             "texture mip count; fix: supply one level through the full single-sample mip chain",
         )?;
@@ -92,6 +104,21 @@ impl<'a> Validator<'a> {
                 .get(&e.binding)
                 .ok_or("unknown binding; fix: match the layout")?;
             match (&e.resource, kind) {
+                (BindingResource::TextureHeap(views), BindingKind::TextureHeap) => {
+                    for v in views {
+                        let (.., d) = self.table.view_info(v)?;
+                        require(
+                            d.usage.contains(TextureUsage::TEXTURE_BINDING)
+                                && d.shape() == TextureShape::Array
+                                && d.samples == SampleCount::One
+                                && !matches!(
+                                    d.format,
+                                    Format::Depth32Float | Format::R32Uint | Format::R32Float
+                                ),
+                            "texture heap requires sampled float array views",
+                        )?;
+                    }
+                }
                 (
                     BindingResource::Buffer(b, o, s),
                     BindingKind::Uniform | BindingKind::StorageRead,
@@ -106,16 +133,25 @@ impl<'a> Validator<'a> {
                 }
                 (
                     BindingResource::Texture(v),
-                    BindingKind::Texture | BindingKind::DepthTexture | BindingKind::TextureArray,
+                    BindingKind::Texture
+                    | BindingKind::DepthTexture
+                    | BindingKind::TextureArray
+                    | BindingKind::Texture3d,
                 ) => {
                     let (.., d) = self.table.view_info(v)?;
                     require(
                         d.usage.contains(TextureUsage::TEXTURE_BINDING),
                         "texture binding usage; fix: declare TEXTURE_BINDING",
                     )?;
+                    if *kind == BindingKind::Texture3d {
+                        require(
+                            !matches!(d.format, Format::R32Uint | Format::R32Float),
+                            "filtered volume binding; fix: use a filterable float format",
+                        )?;
+                    }
                     self.table.layer(
-                        (d.layers > 0) == (*kind == BindingKind::TextureArray),
-                        "texture dimension; fix: bind an array view where the layout declares TextureArray and a plain view elsewhere",
+                        d.shape() == kind.texture_shape(),
+                        "texture dimension; fix: match the declared 2D, array or volume view",
                     )?;
                 }
                 (
@@ -195,7 +231,7 @@ impl<'a> Validator<'a> {
             "texture mip level; fix: write an allocated level",
         )?;
         self.table.layer(
-            layer < d.layers.max(1),
+            layer < d.slices(mip),
             "texture write layer; fix: write a layer below the texture's count",
         )?;
         require(

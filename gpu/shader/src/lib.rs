@@ -185,7 +185,7 @@ impl<S: Shader> Canvas<S> {
 }
 
 fn put(bytes: &mut [u8], at: usize, value: impl IntoIterator<Item = [u8; 4]>) {
-    for (place, four) in bytes[at..].chunks_exact_mut(4).zip(value) {
+    for (place, four) in bytes[at..].as_chunks_mut::<4>().0.iter_mut().zip(value) {
         place.copy_from_slice(&four);
     }
 }

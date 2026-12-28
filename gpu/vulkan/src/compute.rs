@@ -15,7 +15,7 @@ pub(super) fn pass(
     for view_handle in &desc.reads {
         let view = r.view(view_handle.index);
         let image = r.texture(view.texture_index);
-        let range = image.range(view.base_mip, view.mip_count, 0, image.desc.layers.max(1));
+        let range = image.range(view.base_mip, view.mip_count, 0, image.desc.array_layers());
         access.define(encoder, count, view.texture_index, image, range);
         access.image(
             view.texture_index,
@@ -29,7 +29,7 @@ pub(super) fn pass(
     for view_handle in &desc.writes {
         let view = r.view(view_handle.index);
         let image = r.texture(view.texture_index);
-        let range = image.range(view.base_mip, view.mip_count, 0, image.desc.layers.max(1));
+        let range = image.range(view.base_mip, view.mip_count, 0, image.desc.array_layers());
         access.define(encoder, count, view.texture_index, image, range);
         access.image(
             view.texture_index,
@@ -69,8 +69,8 @@ pub(super) fn pass(
                 let (_, p) = pipeline.expect("validated compute pipeline");
                 for slot in 0..p.groups() as u32 {
                     let group = r.group(groups[&slot]);
-                    for (buf_id, scope, write) in &group.buffers {
-                        access.buffer(*buf_id, r.buffer(*buf_id), *scope, *write);
+                    for (buf_id, range, scope, write) in &group.buffers {
+                        access.buffer(*buf_id, r.buffer(*buf_id), range.clone(), *scope, *write);
                     }
                     if dispatched > 0 {
                         for img in &group.images {
@@ -80,7 +80,7 @@ pub(super) fn pass(
                                     img.base_mip,
                                     img.mip_count,
                                     0,
-                                    image.desc.layers.max(1),
+                                    image.desc.array_layers(),
                                 );
                                 access.image(
                                     img.texture,
@@ -94,10 +94,11 @@ pub(super) fn pass(
                         }
                     }
                 }
-                if let Command::DispatchWorkgroupsIndirect(buf, _) = c {
+                if let Command::DispatchWorkgroupsIndirect(buf, offset) = c {
                     access.buffer(
                         buf.index,
                         r.buffer(buf.index),
+                        *offset..*offset + 12,
                         Scope(Stage::DRAW_INDIRECT, Access::INDIRECT_COMMAND_READ),
                         false,
                     );
