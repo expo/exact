@@ -123,14 +123,20 @@ fn kinds_in_source() -> Vec<u32> {
         "unsafe fn",
     );
     let mut found = kinds(include_str!("share.rs"));
+    found.extend(kinds(between(
+        include_str!("../window.rs"),
+        "let encode_url =",
+        "let first = match command {",
+    )));
     for (source, arm) in [
         (window, "\n        HostCommand::"),
         (worker, "\n                WindowUpdate::"),
     ] {
         for arm in source.split(arm).skip(1) {
             let kinds = kinds(arm);
-            // Forwarded commands and revision policy have no wire tags of their own.
+            // Delegated commands and revision policy have no wire tags of their own.
             let passes = arm.contains("share::encode")
+                || arm.contains("encode_url(")
                 || arm.starts_with("Host(")
                 || arm.starts_with("StillTransitions");
             assert_ne!(passes, !kinds.is_empty(), "no kind was read in {arm}");
@@ -145,6 +151,16 @@ fn an_opened_url_keeps_each_scalar_between_its_start_and_open_words() {
     let commands = [
         HostCommand::OpenUrl("a:é".into()),
         HostCommand::OpenUrl(String::new()),
+        HostCommand::UrlResult {
+            id: 3,
+            url: "a".into(),
+            query: true,
+        },
+        HostCommand::UrlResult {
+            id: 4,
+            url: "b".into(),
+            query: false,
+        },
         HostCommand::Blur,
     ];
     assert!(commands.into_iter().flat_map(host_command_wire).eq([
@@ -154,6 +170,12 @@ fn an_opened_url_keeps_each_scalar_between_its_start_and_open_words() {
         (58, u32::from('é')),
         (59, 0),
         (57, 0),
+        (59, 0),
+        (57, 3),
+        (58, u32::from('a')),
+        (59, 1),
+        (57, 4),
+        (58, u32::from('b')),
         (59, 0),
         (3, 0),
     ]));

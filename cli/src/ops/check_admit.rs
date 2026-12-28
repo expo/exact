@@ -368,6 +368,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.compositionstart" => exact_core_link::COMPOSITION_START_REPAIR,
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
         "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete=`, only iOS, Android and macOS report it, and on a `scroll` with `SwipeActions` iOS, macOS and the web. For a popover, change your state in the action that shows or hides it.",
+        "handlers.event.-exact-detent-change" => "Only iOS reports the selected sheet stop. Remove -exact-detent-change and display the requested stop.",
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
         "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",

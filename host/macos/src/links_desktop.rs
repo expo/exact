@@ -519,6 +519,17 @@ extension SceneLinkTextView {
 "#);
     swift_sources!(swift; selected.text_selection && selected.native_hints => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        if selected.selectable_articles {
+            concat!(
+                include_str!("../../../apple/selection/Article.swift"),
+                include_str!("../swift/ReadingArticle.swift")
+            )
+        } else {
+            r#"struct MacReadingOrder {
+  @inline(__always) init(host: SessionView? = nil, id: UInt32 = 0) {}
+}
+"#
+        },
         if selected.paragraph_links {
             include_str!("../../../apple/selection/ParagraphLinks.swift")
         } else {

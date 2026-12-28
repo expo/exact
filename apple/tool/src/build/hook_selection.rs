@@ -58,6 +58,11 @@ impl SwiftHooks {
         if sheets && !reloadable {
             self.page_detents = exact_core_plan::native_tables::page_stops(plan).collect();
         }
+        self.sheet_placements = plan
+            .route_sheet_placements
+            .iter()
+            .map(|row| (row.route.0 + 1, plan.str(row.placement).to_owned()))
+            .collect();
         self.sheet_options = window_hooks::sheet_options(plan);
         self.route_grabber = self.live_routes()
             || sheets
@@ -65,6 +70,8 @@ impl SwiftHooks {
                     selection::has_prop(plan, &node, PropId::NavigationGrabber)
                         && selection::has_prop(plan, &node, PropId::NavigationKey)
                 });
+        self.report_stop = self.live_routes()
+            || sheets && selection::listens(plan, exact_plan::EventKind::ExactDetentChange);
         self.selected_stop = self.live_routes()
             || navigation && selection::native_property(plan, &[PropId::NavigationSelectedDetent]);
         self.sheet_stops = self.live_routes()

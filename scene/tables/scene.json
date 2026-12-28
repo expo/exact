@@ -4625,10 +4625,13 @@
           "u32",
           [
             0,
-            1
+            2
           ]
         ]
       ],
+      "rules": {
+        "enabled": "Zero excludes the subtree. One selects the group together. Two gives each paragraph in an article its own selection and links the paragraphs in reading order on Apple hosts."
+      },
       "raises": {
         "uikit": "View",
         "painted": "Nothing",
@@ -6963,6 +6966,14 @@
     [
       "share-end",
       79
+    ],
+    [
+      "detent-change",
+      80
+    ],
+    [
+      "url-result",
+      81
     ]
   ],
   "geometry_events": [
