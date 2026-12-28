@@ -514,22 +514,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 isolates
             });
         #[cfg(exact_native)]
-        if kind == Kind::Select || cfg!(exact_host_appkit) && kind == Kind::Field {
-            if let Some(control_size) = computed_style
-                .as_deref()
-                .map(|s| s.button_configuration()[1])
-                .filter(|&size| size != 0)
-            {
-                side(
-                    sides,
-                    exact_scene::ButtonFace {
-                        node,
-                        control_size,
-                        ..Default::default()
-                    },
-                );
-            }
-        } else if kind == Kind::Button {
+        if kind == Kind::Button {
             let reader = core.reader();
             let order = reader.child_order(row.id);
             let mut seen_text = false;
@@ -903,6 +888,20 @@ impl<const SELECT: u32> Sites<SELECT> {
             )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
+        #[cfg(exact_inset_clip)]
+        if matches!(kind, Kind::Text | Kind::Button | Kind::Pressable)
+            && site.declaration != exact_core_plan::lists::VIEW
+        {
+            let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+            if let Some(([t, r, b, l], percent)) =
+                exact_core_plan::inset::clip(&self.plan, &declaration)
+            {
+                side(
+                    sides,
+                    exact_scene::InsetClip::new(node, t, r, b, l, percent),
+                );
+            }
+        }
         #[cfg(exact_box_edges)]
         if kind == Kind::Box && carried_ref.is_some() {
             let extend = crate::carried::image_edges(row).map_err(fault)?;
@@ -1309,20 +1308,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             // Native headings keep their own size, even with an app-defined root.
             let resolved = cfg!(exact_android_canvas)
                 || (SELECT & exact_core_plan::ROOT_FONT != 0 && self.root_font);
-            #[cfg(exact_host_appkit)]
-            let resolved = resolved
-                && (core.body_font().app_selected()
-                    || match kind {
-                        Kind::Field | Kind::Select => computed_style
-                            .as_deref()
-                            .is_none_or(|style| style.button_configuration()[1] == 0),
-                        Kind::Text => row
-                            .layout
-                            .and_then(|layout| layout.parent)
-                            .and_then(|parent| core.computed_style(parent))
-                            .is_none_or(|style| style.button_configuration()[1] == 0),
-                        _ => true,
-                    });
             let size = text.font.or_else(|| {
                 row.layout
                     .filter(|_| resolved && fields.heading.is_none())

@@ -165,6 +165,11 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/media",
+        "still",
+        Called("StillPhoto.kt", &["android.permission.CAMERA"], &[]),
+    ),
+    (
+        "@exact/media",
         "video",
         Called(
             "VideoProvider.kt",
@@ -209,6 +214,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         Served("ExactDevice.kt", &[NETWORK_STATE]),
     ),
     ("@exact/device", "exits", Called("ExitReasons.kt", &[], &[])),
+    (
+        "@exact/device",
+        "pin",
+        Called("PinWidget.kt", &[], &["requestPinWidget"]),
+    ),
 ];
 
 const BASE: &str = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.example">

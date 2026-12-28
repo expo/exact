@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -111,6 +112,16 @@ class WidgetConfigureTest {
         activity.pick("Sweden")
         assertTrue(activity.rows.isEmpty())
         assertTrue(says("Nothing found."))
+    }
+
+    @Test
+    fun theSearchStartsWhereTheTitleDoes() {
+        val activity = open().get()
+        val search = activity.search
+        val heading = (search.parent as ViewGroup).getChildAt(0)
+        // The field's own background is inset.
+        val inset = Rect().also(search.background::getPadding)
+        assertEquals(heading.left + heading.paddingLeft, search.left + inset.left)
     }
 
     @Test

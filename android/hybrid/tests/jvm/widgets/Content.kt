@@ -14,10 +14,14 @@ class Intent(val action: String? = null) {
     var flags = 0
     private val extras = HashMap<String, IntArray>()
     fun putExtra(name: String, vararg numbers: Int) = apply { extras[name] = numbers }
+    private val texts = HashMap<String, String>()
+    fun putExtra(name: String, text: String) = apply { texts[name] = text }
+    fun getStringExtra(name: String) = texts[name]
     fun getIntExtra(name: String, other: Int) = extras[name]?.first() ?: other
     fun getIntArrayExtra(name: String) = extras[name]
     fun setComponent(component: ComponentName) = apply { target = component }
     fun setAction(action: String) = this
+    fun setPackage(name: String) = this
     fun setData(data: android.net.Uri) = apply { route = data.text }
     var activity: String? = null
     fun addCategory(category: String) = apply { check(action == ACTION_MAIN && category == CATEGORY_LAUNCHER) }
@@ -34,8 +38,15 @@ class Intent(val action: String? = null) {
     }
 }
 
+class IntentFilter(val action: String)
+
+abstract class BroadcastReceiver {
+    abstract fun onReceive(context: Context, intent: Intent)
+}
+
 class Context(val filesDir: File) {
     val packageName = "test.trains"
+    val applicationContext get() = this
     val packageManager = Packages()
     val applicationInfo = Application()
     val assets = Assets()
@@ -45,10 +56,25 @@ class Context(val filesDir: File) {
     /** The home screen, which has no widget at first. */
     var home = android.appwidget.AppWidgetManager(android.os.Bundle(null))
     fun <T> getSystemService(type: Class<T>): T = type.cast(alarms)
-    fun sendBroadcast(intent: Intent) { sent.add(intent.target!!.name) }
+    private val receivers = ArrayList<Pair<String, BroadcastReceiver>>()
+    fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter) { receivers.add(filter.action to receiver) }
+    fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter, flags: Int) = registerReceiver(receiver, filter)
+    fun unregisterReceiver(receiver: BroadcastReceiver) = check(receivers.removeAll { it.second === receiver })
+    fun sendBroadcast(intent: Intent) {
+        intent.target?.let { sent.add(it.name) }
+            ?: receivers.filter { it.first == intent.action }.forEach { it.second.onReceive(this, intent) }
+    }
+
+    companion object { const val RECEIVER_NOT_EXPORTED = 4 }
 }
 
-class Packages
+class PackageInfo(@JvmField val lastUpdateTime: Long)
+
+class Packages {
+    /** When the app was last updated. */
+    var installed = 1L
+    fun getPackageInfo(name: String, flags: Int) = PackageInfo(installed)
+}
 
 class Application {
     fun loadLabel(packages: Packages): CharSequence = "Trains"
@@ -63,9 +89,12 @@ class Assets {
     }
 }
 
+class Configuration { @JvmField var fontScale = 1f }
+
 /** An id is the hash of its name, which [name] gives back. */
 class Resources {
     val displayMetrics = android.util.DisplayMetrics()
+    val configuration = Configuration()
     fun getIdentifier(name: String, type: String, of: String): Int {
         names[name.hashCode()] = name
         return name.hashCode()

@@ -6,7 +6,11 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let [x, y] = [23.5, -0.25].map(f32::to_bits);
     let commands = [
         HostCommand::Focus(9),
-        HostCommand::ShowPicker(23),
+        HostCommand::ShowPicker {
+            id: 23,
+            opener: [12, 4],
+            file_only: false,
+        },
         HostCommand::Share(Some(Box::new(exact_core_engine::ShareRequest {
             origin: None,
             title: String::new(),
@@ -33,7 +37,9 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let wire: Vec<_> = commands.into_iter().flat_map(host_command_wire).collect();
     let expected = [
         (2, 9),
-        (104, 23),
+        (107, 23),
+        (108, 12),
+        (109, 4),
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),

@@ -32,7 +32,7 @@ nothing.
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | No | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
-| `audio` element | Yes | Standalone only | Yes | No | No | No |
+| `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
 
@@ -1025,7 +1025,7 @@ Bundled video files can be `.mp4` or `.m4v`, and on iOS and macOS also
 
 On iOS, macOS and Android, a video can also play a file that native code
 in the app put in its `app:/data/`, `app:/cache/` or `app:/tmp/` folder,
-such as `app:/data/movie.mp4`. On iOS and Android, `audio` can too. Save
+such as `app:/data/movie.mp4`. An `audio` can too. Save
 the file before you set `src`, because saving it later does not start the
 player.
 
@@ -1174,19 +1174,26 @@ time as an omitted bound.
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.
 
-The `audio` element plays sound on the web, in standalone iOS apps and on
-Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
+The `audio` element plays sound on the web, on Android and in standalone
+iOS and macOS apps. On iOS and macOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
 `volume`, `playbackRate` and `currentTime`, and handle `play`, `playing`,
-`pause`, `ended`, `error`, `timeupdate` and `durationchange`. On iOS and
-Android, either omit `controls` or set it to the literal `false`.
+`pause`, `ended`, `error`, `timeupdate` and `durationchange`. On iOS, macOS
+and Android, either omit `controls` or set it to the literal `false`.
 
 `playing` fires each time the sound begins to run: after a start, a wait
 for data and a move. Its action can take the position in seconds. `play`
 can fire earlier, while the sound still loads.
 
-In a standalone iOS app, give `audio` a `startTime` and an exclusive
+On a Mac, playback continues when another window covers the reader, the
+window is minimized or the app is hidden. If Close hides the primary window
+because of `keepRunning` or a status item, playback continues there too.
+Playback stops when you remove the element or end the window’s session.
+Changing `src` releases the old player. Set `paused` to `true` with the new
+source to wait for Play.
+
+In a standalone iOS or macOS app, give `audio` a `startTime` and an exclusive
 `endTime` in seconds. The player stops there and sends `ended`, even at
-half speed or during background playback. Changing the times replaces
+half speed or during background playback on iOS. Changing the times replaces
 the current sentence immediately. Use `fastSeek` to replay the same
 sentence while it plays.
 
@@ -1219,9 +1226,9 @@ set `currentTime` to the position where the lesson should resume.
   `endTime` of 0 or less, and a literal `endTime` at or before a literal
   `startTime`. When the app computes such a time, the sound stops and
   `error` fires.
-- The web, Android, macOS, Linux and Windows refuse both times on
+- The web, Android, Linux and Windows refuse both times on
   `audio`. To play the whole file on the web and Android, put the range
-  in a branch for iOS:
+  in a branch for iOS and macOS.
 
 ```contract
 type Page = { platform: string }
@@ -1235,22 +1242,22 @@ component App:
     paused = true
   view:
     column:
-      if page.platform == "ios":
+      if page.platform == "ios" || page.platform == "macos":
         audio "assets/chapter.wav" id="lesson" startTime=12.4 endTime=13.05 paused=paused pause=halted ended=halted
       else:
         audio "assets/chapter.wav" id="lesson" paused=paused pause=halted ended=halted
       button "Play" press=play
 ```
 
-On iOS and the web, use `waiting=waitForData playing=resume` to show
+On iOS, macOS and the web, use `waiting=waitForData playing=resume` to show
 a spinner while the sound buffers. A slow start sends `play`, then
 `waiting`, then `playing` when the sound starts. A later stall sends
 `waiting` once and `playing` when the sound resumes. Clear the spinner
 on `pause`, `ended` and `error` too.
 
-iOS pauses the player when headphones come off, during a call and when
-another app takes over the sound. `pause` then fires, as it does after
-your own `paused=true`. Handle it so that the button shows Play:
+The system can pause a player when headphones come off or a call arrives.
+`pause` then fires, as it does after your own `paused=true`. Handle it so
+that the button shows Play.
 
 ```contract
 component App:
@@ -1268,15 +1275,14 @@ component App:
 To resume in the app, change `paused` from `true` to `false`. Returning to
 the app, changing the speed or setting a new `src` leaves the sound paused.
 Without a `pause` handler, the listener presses Pause and then Play.
-When leaving the app itself pauses playback, `pause` does not fire.
+On iOS, when leaving the app pauses playback, `pause` does not fire.
 Playback resumes on return.
 
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
-web, on Android and in a standalone iOS app, `fastSeek` moves an `audio`
-or a `video` each time it runs and leaves a paused one paused. A
-standalone Mac app moves a `video` with it:
+web, on Android and in standalone iOS and macOS apps, `fastSeek` moves
+an `audio` or a `video` each time it runs and leaves a paused one paused.
 
 ```contract
 component App:
@@ -1322,7 +1328,7 @@ note's temporary path in `result.path`. A local provider with
 
 ### Keep listening in the background
 
-By default, leaving the app pauses playback. For a standalone app on
+On phones, leaving the app pauses playback by default. For a standalone app on
 iOS and Android, set `audio_session` to `playback` in `app.json`. iOS
 also needs the `audio` background mode.
 

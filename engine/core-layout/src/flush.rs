@@ -29,8 +29,6 @@ pub(super) struct ButtonChrome {
     pub(super) symbol_extent: i32,
     /// The host draws a title that is too wide on more lines, so the button grows with them.
     pub(super) wraps: bool,
-    #[cfg(exact_host_appkit)]
-    fitted_height: i32,
 }
 
 impl ButtonChrome {
@@ -64,16 +62,10 @@ impl ButtonChrome {
             gap,
             symbol_extent,
             wraps: false,
-            #[cfg(exact_host_appkit)]
-            fitted_height: 0,
         }
     }
 
     pub(super) fn dimensions(self, height: i32) -> [i32; 3] {
-        #[cfg(exact_host_appkit)]
-        if self.fitted_height > 0 {
-            return [self.horizontal, 0, self.fitted_height];
-        }
         [
             if self.standard { self.horizontal } else { 0 },
             if self.standard && self.vertical {
@@ -227,46 +219,16 @@ impl CoreLayoutDriver {
             let insets = self.title_insets;
             #[cfg(exact_text_limit)]
             let insets = insets.min(title_insets(style.most_body()));
-            let chrome = ButtonChrome {
-                wraps: self.wraps_title(button),
-                ..ButtonChrome::for_title(style, symbol_extent, insets)
-            };
-            #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
-            let (effective_font, chrome) = {
-                let size = style.button_configuration()[1];
-                let sample = (size != 0 && chrome.standard && subtitle.is_none())
-                    .then(|| {
-                        self.measurer
-                            .borrow()
-                            .control_metrics(LayoutKind::Button, size)
-                    })
-                    .flatten();
-                match sample {
-                    Some([horizontal, fitted_height, points]) => {
-                        let font = if custom_caption || style.text.font() {
-                            effective_font
-                        } else {
-                            effective_font.resized(points, style.text.start)
-                        };
-                        (
-                            font,
-                            ButtonChrome {
-                                horizontal,
-                                fitted_height,
-                                ..chrome
-                            },
-                        )
-                    }
-                    None => (effective_font, chrome),
-                }
-            };
             let mut leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
                 titles,
                 effective_font,
                 face,
-                Some(chrome),
+                Some(ButtonChrome {
+                    wraps: self.wraps_title(button),
+                    ..ButtonChrome::for_title(style, symbol_extent, insets)
+                }),
                 self.measurer.clone(),
                 self.asked.clone(),
             );

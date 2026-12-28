@@ -688,7 +688,7 @@ fn unknown_component_props_report_all_names_and_declared_choices() {
     );
     app.write(
         "app.contract",
-        "component Empty\n  view\n    text \"No props\"\ncomponent App\n  view\n    Empty()\n",
+        "component App\n  view\n    Empty()\ncomponent Empty\n  view\n    text \"No props\"\n",
     );
     assert!(diagnostics(&app.run(&[root.to_str().unwrap(), "--json"]), 0).is_empty());
 }
@@ -1328,4 +1328,36 @@ fn an_element_key_explains_list_identity_and_keyboard_input() {
         "component App\n  view\n    column\n      for n in [1, 2] key=n\n        text `${n}`\n",
     )
     .unwrap();
+}
+
+/// What needs the routes is not refused too, and the example in the message compiles.
+#[test]
+fn a_routes_block_that_does_not_parse_is_one_error_with_the_form() {
+    let app = App::new("routes-form");
+    let path = app.0.join("app.contract");
+    let source = |routes: &str| {
+        format!("{routes}\n\ncomponent App:\n  action open(id: string):\n    nav = go(nav, path(\"item\", id))\n  view:\n    column:\n      text top(nav).name\n      button \"One\" press=open(\"1\")\n      outlet\n\ncomponent Head(router: Router):\n  view:\n    text `${{depth(router)}}`\n\ncomponent List:\n  view:\n    h1 \"List\"\n\ncomponent Item(id: string):\n  view:\n    h1 id\n")
+    };
+    let rows = "  list \"/\" List\n  item \"/items/:id\" Item";
+    let (router, route) = (
+        "`routes` takes the name of the router",
+        "a route is a name, an address and a component",
+    );
+    for (routes, line, lead) in [
+        (format!("routes:\n{rows}"), 1, router),
+        (format!("routes start=list\n{rows}"), 1, router),
+        ("routes nav:\n  \"/\" List".into(), 2, route),
+        ("routes nav:\n  list: \"/\" List".into(), 2, route),
+        ("routes nav:\n  list \"/\" -> List".into(), 2, route),
+    ] {
+        app.write("app.contract", &source(&routes));
+        let errors = diagnostics(&app.run(&[path.to_str().unwrap(), "--json"]), 1);
+        assert_eq!(errors.len(), 1, "{routes}\n{errors:?}");
+        assert_eq!(errors[0]["line"], line, "{routes}");
+        let message = errors[0]["message"].as_str().unwrap();
+        let shown = message.strip_prefix(&format!("{lead}, as in\n"));
+        let shown = shown.unwrap_or_else(|| panic!("{message}"));
+        app.write("app.contract", &source(&shown.replace("\n  ", "\n")[2..]));
+        diagnostics(&app.run(&[path.to_str().unwrap(), "--json"]), 0);
+    }
 }
