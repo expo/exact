@@ -75,6 +75,10 @@ private final class LayoutProbe: UIView {
   }
 }
 
+private final class PlayButton: UIButton {
+  override var canBecomeFirstResponder: Bool { true }
+}
+
 @main
 @MainActor
 struct TabSwitchMain {
@@ -110,9 +114,9 @@ struct TabSwitchMain {
     snap.sideTexts.texts[4] = "8:Settings4:gear0:"
     session.snapshot = snap
 
-    func sync(selected: UInt32, hidden: Bool) {
+    func sync(selected: UInt32, hidden: Bool, accessory: UInt32 = 0) {
       snap.tabBarRow = ExactSceneTabBar(
-        node: 2, outlet: 10, selected_index: selected, hidden: hidden ? 1 : 0, accessory: 0)
+        node: 2, outlet: 10, selected_index: selected, hidden: hidden ? 1 : 0, accessory: accessory)
       snap.itemRows[3] = ExactSceneTabBarItem(
         node: 3, bar: 2, ordinal: 0, flags: selected == 0 ? 1 : 0)
       snap.itemRows[4] = ExactSceneTabBarItem(
@@ -237,6 +241,57 @@ struct TabSwitchMain {
     sync(selected: 1, hidden: true)
     window.check(window.frameUpdates == [true, false], "drawing missed the tab controller change")
 
+    if #available(iOS 26, *), let tabs = tabs() {
+      let strip = UIStackView(frame: CGRect(x: 0, y: 0, width: 300, height: 44))
+      let play = PlayButton()
+      play.setTitle("Play", for: .normal)
+      strip.addArrangedSubview(UILabel())
+      strip.addArrangedSubview(UIProgressView())
+      strip.addArrangedSubview(play)
+      session.views[20] = strip
+      session.views[21] = play
+      sync(selected: 1, hidden: false, accessory: 20)
+      window.layoutIfNeeded()
+      guard let wrapper = tabs.bottomAccessory?.contentView else {
+        fatalError("missing accessory")
+      }
+      window.makeKey()
+      window.check(play.becomeFirstResponder(), "Play could not take focus")
+      let scroll = UIScrollView(frame: nav.view.bounds)
+      scroll.contentSize = CGSize(width: scroll.bounds.width, height: 3000)
+      nav.topViewController?.view.addSubview(scroll)
+      tabs.tabBarMinimizeBehavior = .onScrollDown
+      for size in [UIContentSizeCategory.large, .accessibilityExtraLarge] {
+        window.traitOverrides.preferredContentSizeCategory = size
+        for offset in [600, 0] {
+          scroll.contentOffset.y = CGFloat(offset)
+          window.layoutIfNeeded()
+          let trait = play.traitCollection.tabAccessoryEnvironment
+          window.check(trait == .inline || trait == .regular, "no mounted trait")
+          let expected: UInt16 = trait == .inline ? 0x8000 : 0x4000
+          window.check(accessoryEnvironment(session, 21) == expected, "wrong placement")
+          window.check(play.isFirstResponder && play.superview === strip, "lost Play")
+        }
+      }
+      let inline = wrapper.traitCollection.tabAccessoryEnvironment == .inline
+      let changes: [UITabAccessory.Environment] =
+        inline ? [.regular, .inline] : [.inline, .regular]
+      for trait in changes {
+        let count = session.viewportRequests
+        wrapper.traitOverrides.tabAccessoryEnvironment = trait
+        window.layoutIfNeeded()
+        window.check(play.isFirstResponder, "trait change lost Play")
+        window.check(session.viewportRequests > count, "missed accessory trait change")
+        window.check(
+          accessoryEnvironment(session, 20) == (trait == .inline ? 0x8000 : 0x4000),
+          "stale accessory placement")
+      }
+      session.retireTabBarAccessory(20)
+      window.check(accessoryEnvironment(session, 21) == 0, "stale detached trait")
+      let count = session.viewportRequests
+      wrapper.traitOverrides.tabAccessoryEnvironment = changes[0]
+      window.check(session.viewportRequests == count, "observed detached accessory")
+    }
     session.detachTabBarHost()
     if window.failures.isEmpty {
       print("TAB_SWITCH_PASSED")

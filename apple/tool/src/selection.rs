@@ -1346,7 +1346,16 @@ pub(crate) fn size_classes(plan: &Plan) -> bool {
         .any(|row| exact_core_plan::geometry_size_classes(plan, row))
 }
 
+pub(crate) fn accessory_environment(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::geometry_tab_accessory(plan, row))
+}
+
 pub(crate) fn canvas_size_classes(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    if accessory_environment(plan) {
+        return Some(("resource.exactGeometry.tabAccessoryEnvironment", "The iOS Canvas host cannot read `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements."));
+    }
     size_classes(plan).then_some((
         "resource.exactGeometry.sizeClasses",
         "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",

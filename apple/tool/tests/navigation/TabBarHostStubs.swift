@@ -200,7 +200,8 @@ struct ExactScenePaint { let radius: CGFloat }
 
 final class SessionView: UIView {
   var viewportCover = false
-  func scheduleViewportUpdate() {}
+  var viewportRequests = 0
+  func scheduleViewportUpdate() { viewportRequests += 1 }
   #if REMOTE_TAB_ICONS
     let imageLoader = TabImageLoader()
     var results: [Bool] = []

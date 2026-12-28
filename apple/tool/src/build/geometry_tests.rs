@@ -1026,6 +1026,7 @@ fn size_class_observers_link_only_for_local_traits() {
     for field in [
         "horizontalSizeClass: string?",
         "verticalSizeClass: string?",
+        "tabAccessoryEnvironment: string?",
         "available: bool",
     ] {
         let plan = contract::compile(&format!(
@@ -1039,12 +1040,15 @@ fn size_class_observers_link_only_for_local_traits() {
             ..Default::default()
         };
         hooks.emit(&mut out);
-        let reads = field.contains("SizeClass");
+        let classes = field.contains("SizeClass");
+        let accessory = field.contains("tabAccessoryEnvironment");
+        let reads = classes || accessory;
         assert_eq!(
             hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false),
             !reads
         );
-        assert_eq!(out.contains("class SizeClassReader"), reads);
+        assert_eq!(out.contains("class SizeClassReader"), classes);
+        assert_eq!(out.contains("class AccessoryReader"), accessory);
         assert_eq!(out.contains("exact_session_next_view_geometry("), reads);
     }
 }

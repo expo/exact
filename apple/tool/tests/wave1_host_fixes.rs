@@ -1211,7 +1211,7 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
 
 #[test]
 fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
-    let tab_src = tab_bar_source();
+    let tab_src = tab_bar_source() + include_str!("../../swift/AccessoryEnvironment.swift");
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(

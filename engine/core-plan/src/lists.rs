@@ -1028,6 +1028,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         (crate::support::SCROLL_PHASE, "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on other hosts"),
         #[cfg(not(exact_core_product))]
+        (crate::support::TAB_ACCESSORY, "Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements"),
         (crate::support::SIZE_CLASSES, "Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Omit these fields here or read `frame.width` and `frame.height` for a size breakpoint"),
         #[cfg(not(exact_core_product))]
         ("command.forget", "Assign the state its initial value here, which this host keeps. Only the web and Linux can remove a kept value"),

@@ -1412,7 +1412,11 @@ component App:
 #[test]
 fn canvas_refuses_local_size_classes_by_name() {
     let drawers = crate::root().join("apple/tool/tests/canvas/resident");
-    for field in ["horizontalSizeClass", "verticalSizeClass"] {
+    for field in [
+        "horizontalSizeClass",
+        "verticalSizeClass",
+        "tabAccessoryEnvironment",
+    ] {
         let plan = contract::compile(&format!(
             r#"type Box = {{ {field}: string? }}
 component App
