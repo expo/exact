@@ -36,6 +36,16 @@ fn launcher_aliases_keep_the_firebase_notification_icon() {
 }
 
 #[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn through_generated_calls() {
+    crate::native_views_tests::run_generated_calls(
+        "app-icon",
+        "settings",
+        "exact.android.AppIconTestKt",
+    );
+}
+
+#[test]
 fn a_package_without_aliases_needs_no_launcher_activity() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -209,6 +219,62 @@ fn a_packaged_manifest_has_the_aliases_that_the_app_lists() {
     let no_dex = HashSet::new();
     assert!(app_icon::check(&plain, None, &entries, &dex).is_err());
     assert!(app_icon::check(&tree(&filter().repeat(2)), None, &entries, &no_dex).is_err());
+
+    // Each alias is exported and has one filter with these entries only.
+    let last = good.rfind("E: intent-filter ").unwrap();
+    let (before, linen) = good.split_at(good[..last].rfind("E: activity-alias ").unwrap());
+    let extra = r#"                  E: category (line=14)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.DEFAULT" (Raw: "")
+"#;
+    let priority = format!(
+        "{}A: http://schemas.android.com/apk/res/android:priority(0x0101001c)=1\n",
+        " ".repeat(16)
+    );
+    let (open, entries_of_filter) = filter()
+        .split_once('\n')
+        .map(|(a, b)| (format!("{a}\n"), b.to_owned()))
+        .unwrap();
+    let metadata = "              E: meta-data (line=13)\n";
+    for (seed, to) in [
+        ("an extra filter", filter().repeat(2)),
+        ("an extra category", format!("{}{extra}", filter())),
+        (
+            "a filter attribute",
+            format!("{open}{priority}{entries_of_filter}"),
+        ),
+        ("other content", format!("{}{metadata}", filter())),
+        ("no filter", String::new()),
+    ] {
+        let bad = format!("{before}{}", linen.replacen(&filter(), &to, 1));
+        for icons in [Some(&icons), None] {
+            let refused = app_icon::check(&bad, icons, &entries, &dex).unwrap_err();
+            assert!(refused.contains("AppIcon.linen"), "{seed}: {refused}");
+        }
+    }
+    let exported = format!("{android}exported(0x01010010)=true\n");
+    let bad = format!("{before}{}", linen.replacen(&exported, "", 1));
+    let refused = app_icon::check(&bad, None, &entries, &dex).unwrap_err();
+    assert!(refused.contains("AppIcon.linen"), "no exported: {refused}");
+
+    // The refusal says how the APK and the app's files differ.
+    let picture = format!("{android}icon(0x01010002)=@0x7f010000\n");
+    let name = format!("{android}name(0x01010003)=\"exact.android.AppIcon.linen\"");
+    for (bad, said) in [
+        (
+            good.replace("AppIcon.linen", "AppIcon.other"),
+            "other is not in app.json or android-app-icons.txt, linen is missing",
+        ),
+        (good.replacen(&picture, "", 1), "paper has no picture"),
+        (
+            good.replace(&name, &format!("{picture}{name}")),
+            "linen is retired but has a picture",
+        ),
+    ] {
+        let mut entries = entries.clone();
+        entries.insert("res/mipmap-anydpi-v26/exact_app_icon_linen.xml", png);
+        let refused = app_icon::check(&bad, Some(&icons), &entries, &dex).unwrap_err();
+        assert!(refused.contains(said), "{refused}");
+    }
 
     // Every alternate, including a retired one, has the same TV entry as the app's own.
     let leanback = "                  E: category (line=14)\n                    A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"android.intent.category.LEANBACK_LAUNCHER\" (Raw: \"\")\n";

@@ -12,11 +12,21 @@ const HEADER: &str = "\
 # When app.json drops one, write retired after its name. Its phones then return to the app's icon.
 ";
 
+/// An entry of `alternate_icons`, and the picture that Android shows for it.
+pub struct AlternateIcon {
+    /// Its name in `app.json`, which the alias ends with.
+    pub name: String,
+    /// The path of the picture in `app.json`.
+    pub src: String,
+    /// The bytes of the picture.
+    pub png: Vec<u8>,
+}
+
 /// The launcher icons of an Android build besides the app's own.
 #[derive(Default)]
 pub struct LauncherIcons {
-    /// The name and the PNG of each entry of `alternate_icons`.
-    pub current: Vec<(String, Vec<u8>)>,
+    /// The entries of `alternate_icons`.
+    pub current: Vec<AlternateIcon>,
     /// The names that earlier releases had. An update that lacks one removes the app from the home
     /// screen of a person who chose it.
     pub retired: Vec<String>,
@@ -49,10 +59,11 @@ impl Manifest {
             .flatten()
         {
             let name = set["name"].as_str().unwrap_or_default();
-            let (_, png) = Self::largest_png(set, app_dir, "maskable")?.ok_or_else(|| {
+            let (src, png) = Self::largest_png(set, app_dir, "maskable")?.ok_or_else(|| {
                 format!("app.json: the alternate icon {name:?} needs a PNG in icons for Android.")
             })?;
-            icons.current.push((name.into(), png));
+            let name = name.into();
+            icons.current.push(AlternateIcon { name, src, png });
         }
         icons.retired = known
             .into_iter()

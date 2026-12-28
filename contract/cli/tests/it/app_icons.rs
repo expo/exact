@@ -125,6 +125,10 @@ fn an_alternate_icon_for_android_needs_a_name_of_its_own_and_a_png() {
         &fs::read(dir.join("assets/icon.png")).unwrap()[..200],
     )
     .unwrap();
-    assert!(check(&format!(r#"[{{"name":"a",{png}}}]"#)).contains("cannot be decoded"));
+    let damaged = check(&format!(r#"[{{"name":"a",{png}}}]"#));
+    assert!(
+        damaged.contains(r#""assets/icon-paper.png" cannot be decoded"#),
+        "{damaged}"
+    );
     fs::remove_dir_all(dir).unwrap();
 }

@@ -102,6 +102,30 @@ cmp "$stage/lib/arm64-v8a/libexact_sound.so" "$stage/unstripped/libexact_sound.s
     assert!(status.success());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_build_shows_the_icon_names_that_it_records_with_its_steps() {
+    let probe = r#"set -eu
+exec 3>&1 > /dev/null
+root=$PWD app_dir=app nv_stage=$(mktemp -d)
+trap 'rm -rf "$nv_stage"' EXIT
+host_tool() { echo "$2 $4"; }
+for play_input in "" play; do
+    . "$1"
+    test "$icon_res" = "$nv_stage/icon"
+    for all_features in 0 1; do record_published_icons; done
+done
+"#;
+    let out = std::process::Command::new("/bin/sh")
+        .args(["-c", probe, "sh"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/icons.sh"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    // The log of the builder is silent. Only an APK for other people adds names.
+    assert_eq!(out.stdout, b"record-icons apk\nrecord-icons apk\n");
+}
+
 #[test]
 fn apk_contract_build_selects_android_package_admission() {
     let script = include_str!("../build.sh").replace("\\\n", " ");
@@ -414,7 +438,7 @@ fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
         &part[..part.find(to).expect(to) + to.len()]
     };
     let host = part(
-        "if [ -f \"$nv_stage/src/ExactProtocol.kt\" ]; then\n    if",
+        "if [ \"$has_native_views$has_local_calls\" = 00 ]; then\n    for",
         "\nfi\n",
     );
     let modules = part(
@@ -430,7 +454,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 nv_stage="$stage/nv"
 mkdir -p "$nv_stage/src"
-touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/release.kt"
+touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
 compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
 for used in 000 001 010 011 100 101 110 111; do
     has_native_views=${{used%??}}
@@ -443,6 +467,7 @@ for used in 000 001 010 011 100 101 110 111; do
     printf '%s\n' "$@" >> "$stage/compiled"
 {modules}
     if [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        [ "$(grep -cxF "$nv_stage/src/LauncherIcons.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
         echo "views, calls, tabs $used:" >&2
         cat "$stage/compiled" >&2
@@ -489,7 +514,7 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
 root={tmp:?}
 storage="$root/target/android"
 export_kit=""
-all_features=1
+record_published_icons() {{ :; }}
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
 {prepare}

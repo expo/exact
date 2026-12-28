@@ -209,7 +209,7 @@ if [ -n "$export_kit" ]; then
     git -C "$root" rev-parse HEAD > "$export_kit/commit"
 fi
 mv "$stage/signed.apk" "$out_apk"
-if [ "$all_features" = 0 ]; then host_tool exact-android-tool record-icons "$app_dir" apk; fi
+record_published_icons
 if [ -f "$stage/classes-key" ] && ! host_product classes save; then
     echo "Published $out_apk without updating the Android host classes." >&2
 fi

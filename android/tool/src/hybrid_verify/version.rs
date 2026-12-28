@@ -55,7 +55,7 @@ pub fn record_icons(app: &std::path::Path, play: bool) -> Result<()> {
         contract::RELEASED_ICONS
     );
     reject_if!(play => "{recorded} Then build again.");
-    eprintln!("{recorded}");
+    println!("{recorded}");
     Ok(())
 }
 

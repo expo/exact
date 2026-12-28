@@ -24,7 +24,7 @@ mod icons;
 mod television;
 pub use activities::Activity;
 pub use car::CarAppService;
-pub use icons::{LauncherIcons, RELEASED_ICONS};
+pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
@@ -690,6 +690,7 @@ impl Manifest {
                 self.notification_icon(app_dir)?;
                 let alternates = self.launcher_icons(app_dir)?.current;
                 let own = Self::largest_png(&self.json, app_dir, "maskable")?;
+                let alternates = alternates.into_iter().map(|icon| (icon.src, icon.png));
                 own.into_iter().chain(alternates).collect()
             }
             "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any")?),

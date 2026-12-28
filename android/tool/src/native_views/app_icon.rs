@@ -6,7 +6,7 @@
 use super::{kotlin_literals, write, Result};
 use crate::hybrid_verify::HYBRID_ACTIVITY;
 use crate::verify::{attribute, quoted};
-use contract::LauncherIcons;
+use contract::{AlternateIcon, LauncherIcons};
 use exact_module_schema::local::app_icon;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -50,10 +50,10 @@ internal fun showIcon(context: Context, name: String?) = require(name == null)
         );
         return write(dir, "FixedIcon.kt", source);
     }
-    for (name, png) in &icons.current {
-        crate::hybrid_verify::adaptive_icon(res, &resource(name), png)?;
+    for icon in &icons.current {
+        crate::hybrid_verify::adaptive_icon(res, &resource(&icon.name), &icon.png)?;
     }
-    let current = kotlin_literals(icons.current.iter().map(|(name, _)| name))?;
+    let current = kotlin_literals(icons.current.iter().map(|icon| &icon.name))?;
     let retired = kotlin_literals(&icons.retired)?;
     let source = format!(
         "{}\ninternal val ICONS = listOf<String>({current})\ninternal val RETIRED = listOf<String>({retired})\n",
@@ -77,17 +77,26 @@ pub(super) fn aliases(manifest: &str, icons: &LauncherIcons) -> Result<String> {
         "        <activity android:name=\"{LAUNCHER}\" android:exported=\"false\" android:theme=\"@android:style/Theme.NoDisplay\" android:taskAffinity=\"\" android:excludeFromRecents=\"true\" android:noHistory=\"true\" />\n"
     );
     entries.push_str(&alias("", ""));
-    for (name, _) in &icons.current {
-        let icon = format!(
+    for AlternateIcon { name, .. } in &icons.current {
+        let picture = format!(
             r#" android:enabled="false" android:icon="@mipmap/{}""#,
             resource(name)
         );
-        entries.push_str(&alias(&format!(".{name}"), &icon));
+        entries.push_str(&alias(&format!(".{name}"), &picture));
     }
     for name in &icons.retired {
         entries.push_str(&alias(&format!(".{name}"), r#" android:enabled="false""#));
     }
     Ok(format!("{start}{body}\n{entries}    </application>{tail}"))
+}
+
+/// A row of the tree without its line number and the raw text of a name.
+fn entry(row: &str) -> &str {
+    let row = row.trim_start();
+    let row = row
+        .strip_prefix("A: http://schemas.android.com/apk/res/android:name(0x01010003)")
+        .unwrap_or(row);
+    row.split_once(" (").map_or(row, |(entry, _)| entry)
 }
 
 /// Check the aliases in the tree that `aapt2` prints, and return the tree of the same app without
@@ -103,7 +112,16 @@ pub(crate) fn check(
     const ALIAS: &str = "          E: activity-alias ";
     const PHONE: &str = "=\"android.intent.category.LAUNCHER\"";
     const TV: &str = "=\"android.intent.category.LEANBACK_LAUNCHER\"";
-    let television = tree.contains(TV);
+    let mut launcher = vec![
+        "E: intent-filter",
+        "E: action",
+        "=\"android.intent.action.MAIN\"",
+        "E: category",
+        PHONE,
+    ];
+    if tree.contains(TV) {
+        launcher.extend(["E: category", TV]);
+    }
     let invalid = |what: &str| format!("Android launcher icons: {what}. Rebuild the APK.");
     let mut rest: Vec<String> = Vec::new();
     let mut main = None;
@@ -127,9 +145,12 @@ pub(crate) fn check(
             .first()
             .and_then(|name| quoted(name))
             .unwrap_or_default();
-        let private = read("exported(0x01010010)") == ["false"];
+        let exported = read("exported(0x01010010)");
         if element == ACTIVITY && name == LAUNCHER {
-            if !private || !dex.contains(LAUNCHER) || block.contains("E: intent-filter ") {
+            if exported != ["false"]
+                || !dex.contains(LAUNCHER)
+                || block.contains("E: intent-filter ")
+            {
                 return Err(invalid("their activity must be private and in the DEX"));
             }
             // The framework resource ID of Theme.NoDisplay is stable across SDKs.
@@ -156,7 +177,7 @@ pub(crate) fn check(
         };
         let target = read("targetActivity(0x01010202)");
         let disabled = read("enabled(0x0101000e)") == ["false"];
-        if private
+        if exported != ["true"]
             || target.first().and_then(|t| quoted(t)) != Some(LAUNCHER)
             || disabled == suffix.is_empty()
         {
@@ -164,14 +185,12 @@ pub(crate) fn check(
         }
         let filter: String = block
             .split_inclusive('\n')
-            .skip_while(|row| !row.contains("E: intent-filter "))
+            .skip(1)
+            .skip_while(|row| !row.contains("E: "))
             .collect();
-        if !filter.contains("=\"android.intent.action.MAIN\"")
-            || !filter.contains(PHONE)
-            || filter.contains(TV) != television
-        {
+        if !filter.lines().map(entry).eq(launcher.iter().copied()) {
             return Err(invalid(&format!(
-                "the alias {name} lacks a launcher filter"
+                "the alias {name} needs one launcher filter and nothing else"
             )));
         }
         match suffix.strip_prefix('.') {
@@ -186,17 +205,29 @@ pub(crate) fn check(
             None => own = Some(filter),
         }
     }
-    let expected: Option<BTreeMap<String, bool>> = icons.map(|icons| {
-        let current = icons.current.iter().map(|(name, _)| (name.clone(), true));
-        let retired = icons.retired.iter().map(|name| (name.clone(), false));
-        current.chain(retired).collect()
-    });
-    if expected.is_some_and(|expected| expected != found) {
-        return Err(invalid(&format!(
-            "the APK has {:?}, which app.json and {} do not list",
-            found.keys().collect::<Vec<_>>(),
-            contract::RELEASED_ICONS
-        )));
+    if let Some(icons) = icons {
+        let current = icons.current.iter().map(|icon| (&icon.name, true));
+        let retired = icons.retired.iter().map(|name| (name, false));
+        let expected: BTreeMap<_, _> = current.chain(retired).collect();
+        let changed = found
+            .iter()
+            .filter_map(|(name, pictured)| match expected.get(name) {
+                None => Some(format!(
+                    "{name} is not in app.json or {}",
+                    contract::RELEASED_ICONS
+                )),
+                Some(true) if !pictured => Some(format!("{name} has no picture")),
+                Some(false) if *pictured => Some(format!("{name} is retired but has a picture")),
+                _ => None,
+            });
+        let missing = expected
+            .keys()
+            .filter(|name| !found.contains_key(**name))
+            .map(|name| format!("{name} is missing"));
+        let differences: Vec<_> = changed.chain(missing).collect();
+        if !differences.is_empty() {
+            return Err(invalid(&differences.join(", ")));
+        }
     }
     if found.is_empty() && own.is_none() && trampolines == 0 {
         if dex.contains(LAUNCHER) {
