@@ -300,8 +300,8 @@ pub(super) struct ParagraphData {
 struct Listener {
     target: Target,
     input: Sender<Action>,
-    /// The characters that it last reported.
-    last: Cell<Option<(i32, i32)>>,
+    /// The start and the words that it last reported.
+    last: RefCell<(u32, String)>,
 }
 
 #[glib::object_subclass]
@@ -361,15 +361,22 @@ impl ParagraphData {
         let (Some(listener), Some(label)) = (self.listener.get(), self.label.get()) else {
             return;
         };
-        let range = label.selection_bounds();
-        if listener.last.replace(range) == range {
+        let mut selection = exact_engine_api::TextSelection::default();
+        // Symbols alone have no words, so the app hears that nothing is selected.
+        let range = selected(label).filter(|range| {
+            selection.text = plain(label, range.clone());
+            !selection.text.is_empty()
+        });
+        if let Some(range) = &range {
+            selection.start = plain(label, 0..range.start).encode_utf16().count() as u32;
+        }
+        let words = (selection.start, selection.text.clone());
+        let last = listener.last.replace(words);
+        if last == *listener.last.borrow() {
             return;
         }
-        let mut selection = exact_engine_api::TextSelection::default();
-        if let Some(range) = selected(label) {
+        if let Some(range) = range {
             let text = label.text();
-            selection.text = plain(label, range.clone());
-            selection.start = plain(label, 0..range.start).encode_utf16().count() as u32;
             let span = Span {
                 target: listener.target,
                 start: range.start as i32,
@@ -451,7 +458,7 @@ impl Paragraph {
         self.imp().listener.get_or_init(|| Listener {
             target,
             input,
-            last: Cell::default(),
+            last: RefCell::default(),
         });
     }
 

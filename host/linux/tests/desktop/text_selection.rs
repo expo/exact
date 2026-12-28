@@ -1,6 +1,12 @@
 //! What is selected in the paragraphs of a window: how the app hears it, and how it clears it.
 use super::*;
 use exact_linux_api::{describe, encode, Provider};
+#[cfg(all(feature = "commands", feature = "context-menus"))]
+use {
+    gtk4::{Label, ScrolledWindow},
+    layers::tests::{in_window, labelled},
+    std::time::Duration,
+};
 
 #[cfg(feature = "commands")]
 const READER: &str = r#"component Reader:
@@ -102,65 +108,180 @@ fn seeded_a_paragraph_reports_its_selection_and_an_action_clears_it() {
     );
 }
 
+/// A reader app in a window.
+#[cfg(all(feature = "commands", feature = "context-menus"))]
+struct Reader(Window);
+
+#[cfg(all(feature = "commands", feature = "context-menus"))]
+impl Reader {
+    async fn opened() -> Self {
+        loop {
+            glib::timeout_future(Duration::from_millis(20)).await;
+            let window = Window::list_toplevels().pop().and_downcast::<Window>();
+            // Only an active window can own the primary selection.
+            if let Some(window) = window.filter(|w| w.is_active()) {
+                let reader = Self(window);
+                reader.shows("nothing yet").await;
+                return reader;
+            }
+        }
+    }
+
+    fn label(&self, text: &str) -> Label {
+        let label = labelled(self.0.upcast_ref(), text);
+        label.and_downcast().unwrap()
+    }
+
+    fn press(&self, button: &str) {
+        assert!(self.label(button).parent().unwrap().activate());
+    }
+
+    async fn shows(&self, text: &str) {
+        let shown = || labelled(self.0.upcast_ref(), text).is_some();
+        self.until(shown, text).await;
+    }
+
+    async fn until(&self, done: impl Fn() -> bool, what: &str) {
+        for _ in 0..250 {
+            if done() {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the window does not show {what}");
+    }
+
+    async fn settle(&self) {
+        glib::timeout_future(Duration::from_millis(200)).await;
+    }
+}
+
 /// The app hears a selection that it did not ask about, and its own update leaves the selection.
 #[cfg(all(feature = "commands", feature = "context-menus"))]
 #[test]
 #[ignore = "requires a GTK display"]
 fn seeded_the_window_reports_a_selection_and_clears_it() {
-    use layers::tests::{in_window, labelled};
-    use std::time::Duration;
     let use_reader = async {
-        let window = loop {
-            glib::timeout_future(Duration::from_millis(20)).await;
-            let window = Window::list_toplevels().pop().and_downcast::<Window>();
-            // Only an active window can own the primary selection.
-            if let Some(window) = window.filter(|w| w.is_active()) {
-                break window;
-            }
-        };
-        let find = |text: &str| labelled(window.upcast_ref(), text);
-        let label = |text: &str| find(text).and_downcast::<gtk4::Label>().unwrap();
-        let shows = async |text: &str| {
-            for _ in 0..250 {
-                if find(text).is_some() {
-                    return;
-                }
-                glib::timeout_future(Duration::from_millis(20)).await;
-            }
-            panic!("the window does not show {text}");
-        };
-        let clear = || find("Clear").unwrap().parent().unwrap().activate();
-        shows("nothing yet").await;
-        let body = label("Say 😀 to the reader.");
+        let reader = Reader::opened().await;
+        let body = reader.label("Say 😀 to the reader.");
         body.select_region(4, 8);
-        shows("😀 to|4-9|1").await;
-        glib::timeout_future(Duration::from_millis(200)).await;
+        reader.shows("😀 to|4-9|1").await;
+        reader.settle().await;
         assert_eq!(body.selection_bounds(), Some((4, 8)));
-        assert!(clear());
-        shows("|0-0|0").await;
+        reader.press("Clear");
+        reader.shows("|0-0|0").await;
         assert_eq!(body.selection_bounds(), None);
         // A selection that moves up ends with its words, not with the paragraph it left.
-        label("Another paragraph.").select_region(0, 7);
-        shows("Another|0-7|1").await;
+        reader.label("Another paragraph.").select_region(0, 7);
+        reader.shows("Another|0-7|1").await;
         body.select_region(0, 3);
-        shows("Say|0-3|1").await;
-        glib::timeout_future(Duration::from_millis(200)).await;
-        assert!(find("Say|0-3|1").is_some());
+        reader.shows("Say|0-3|1").await;
+        reader.settle().await;
+        reader.label("Say|0-3|1");
         // A paragraph that reports nothing is cleared too.
-        let other = label("A quiet paragraph.");
+        let other = reader.label("A quiet paragraph.");
         other.select_region(0, 7);
-        assert!(clear());
-        for _ in 0..250 {
-            if other.selection_bounds().is_none() {
-                return window.close();
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        panic!("the quiet paragraph stays selected");
+        reader.press("Clear");
+        let cleared = || other.selection_bounds().is_none();
+        reader.until(cleared, "the quiet paragraph cleared").await;
+        reader.0.close();
     };
     in_window(
         "worker::tests::text_selection::seeded_the_window_reports_a_selection_and_clears_it",
         contract::compile(READER).unwrap(),
+        use_reader,
+    );
+}
+
+/// The window draws nothing of a paragraph that is scrolled away.
+#[cfg(all(feature = "commands", feature = "context-menus"))]
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_the_window_reports_a_selection_that_clears_out_of_view() {
+    const DOCUMENT: &str = r#"component Reader:
+  state body = "The first document."
+  state heard = "nothing yet"
+  action remember(e: Selection):
+    heard = `${e.text}|${e.start}-${e.end}|${e.rects.length}`
+  action open:
+    body = body == "The first document." ? "Now another document." : "The third document."
+  action clear:
+    removeAllRanges()
+  view:
+    column width=300 height=200:
+      scroll height=60:
+        column:
+          text body user-select="text" selectionchange=remember
+          column height=600
+      button "Open" press=open
+      button "Clear" press=clear
+      text heard
+"#;
+    let use_reader = async {
+        let reader = Reader::opened().await;
+        let body = reader.label("The first document.");
+        let page = body.ancestor(ScrolledWindow::static_type());
+        let page = page.and_downcast::<ScrolledWindow>().unwrap();
+        let place = page.vadjustment();
+        for button in ["Clear", "Open"] {
+            body.select_region(4, 9);
+            reader.shows("first|4-9|1").await;
+            place.set_value(400.);
+            reader.settle().await;
+            let top = body.compute_bounds(&page).unwrap().y();
+            assert!(top < -300., "the document is {top} from the top");
+            reader.press(button);
+            reader.shows("|0-0|0").await;
+            place.set_value(0.);
+            reader.settle().await;
+        }
+        body.select_region(4, 9);
+        reader.shows("anoth|4-9|1").await;
+        // A drag selects the same characters of the next document before the window draws it.
+        let drag = body.clone();
+        body.frame_clock().unwrap().connect_before_paint(move |_| {
+            if drag.text() == "The third document." {
+                drag.select_region(4, 9);
+            }
+        });
+        reader.press("Open");
+        reader.shows("third|4-9|1").await;
+        reader.0.close();
+    };
+    in_window(
+        "worker::tests::text_selection::seeded_the_window_reports_a_selection_that_clears_out_of_view",
+        contract::compile(DOCUMENT).unwrap(),
+        use_reader,
+    );
+}
+
+#[cfg(all(feature = "commands", feature = "context-menus"))]
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_the_window_reports_no_place_for_a_selection_without_words() {
+    const MARKED: &str = r#"component Reader:
+  state heard = "nothing yet"
+  action remember(e: Selection):
+    heard = `${e.text}|${e.start}-${e.end}|${e.rects.length}`
+  view:
+    column width=300 height=200:
+      text user-select="text" selectionchange=remember:
+        text "Marked "
+        image "symbol:star" width=12 height=12 aria-label="Starred"
+      text heard
+"#;
+    let use_reader = async {
+        let reader = Reader::opened().await;
+        let body = reader.label("Marked \u{fffc}");
+        body.select_region(0, -1);
+        reader.shows("Marked |0-7|1").await;
+        body.select_region(7, -1);
+        reader.shows("|0-0|0").await;
+        reader.0.close();
+    };
+    in_window(
+        "worker::tests::text_selection::seeded_the_window_reports_no_place_for_a_selection_without_words",
+        contract::compile(MARKED).unwrap(),
         use_reader,
     );
 }
