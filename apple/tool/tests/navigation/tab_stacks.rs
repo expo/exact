@@ -629,7 +629,11 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
         })
         .collect();
     let device = if word == "SIDEBAR" {
-        super::own_simulator::create(std::path::Path::new("xcrun"), "iPad Pro 13-inch (M5)")
+        Some(
+            super::own_simulator::create(std::path::Path::new("xcrun"), "iPad").expect(
+                "The sidebar test requires an installed iOS runtime that supports an iPad.",
+            ),
+        )
     } else {
         acquire_simulator()
     };
@@ -638,7 +642,7 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
     };
     let res = run_on_sim(&sim, &bin);
     let stdout = String::from_utf8_lossy(&res.stdout);
-    if stdout.contains(&format!("{word}_SKIPPED")) {
+    if word != "SIDEBAR" && stdout.contains(&format!("{word}_SKIPPED")) {
         return;
     }
     assert!(
@@ -715,6 +719,18 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
             "{ setInert(view, false) }",
             "{ _ = view }",
             "[\"Stats\"] stays hidden",
+        ),
+        (
+            "shared-label",
+            "return tab.inert",
+            "return labels.contains(tab.label)",
+            "shared name on",
+        ),
+        (
+            "search-in-floating-bar",
+            "fixed.remove(at: search)",
+            "_ = search",
+            "search 6",
         ),
         (
             "hides-namesake",

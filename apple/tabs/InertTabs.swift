@@ -18,6 +18,14 @@ import UIKit
     frames = zip(host.currentItems, bar.tabs).filter(\.0.inert).compactMap { $1.frame(in: root) }
       .filter { !$0.isEmpty }
   }
+  // UIKit draws the search button outside the floating collection. A second
+  // search request is an ordinary tab, so use the actual UISearchTab.
+  var fixed = host.currentItems
+  if #available(iOS 18.0, *), let search = bar.tabs.firstIndex(where: { $0 is UISearchTab }),
+    fixed.indices.contains(search)
+  {
+    fixed.remove(at: search)
+  }
   let labels = Set(host.currentItems.filter(\.inert).map(\.label))
     .subtracting(host.currentItems.filter { !$0.inert }.map(\.label))
   func cell(_ view: UIView) -> UIView? {
@@ -33,15 +41,17 @@ import UIKit
       let item = cell(view) as? UICollectionViewCell,
       let collection = sequence(first: view, next: \.superview)
         .first(where: { $0 is UICollectionView }) as? UICollectionView,
-      let path = collection.indexPath(for: item),
-      collection.numberOfItems(inSection: path.section) == host.currentItems.count,
-      host.currentItems.indices.contains(path.item)
+      let path = collection.indexPath(for: item), path.section == 0
     {
-      let tab = host.currentItems[path.item]
-      if view.accessibilityLabel == tab.label
-        || (item.contentConfiguration as? UIListContentConfiguration)?.text == tab.title
+      let title = (item.contentConfiguration as? UIListContentConfiguration)?.text
+      let tabs = title == nil ? fixed : host.currentItems
+      if collection.numberOfItems(inSection: path.section) == tabs.count,
+        tabs.indices.contains(path.item)
       {
-        return tab.inert
+        let tab = tabs[path.item]
+        if title.map({ $0 == tab.title }) ?? (view.accessibilityLabel == tab.label) {
+          return tab.inert
+        }
       }
     }
     guard let label = view.accessibilityLabel, labels.contains(label) else { return false }

@@ -3,8 +3,12 @@
 struct SidebarProbe {
   static func main() {
     guard #available(iOS 18.0, *) else {
-      print("SIDEBAR_SKIPPED")
-      exit(0)
+      fputs("The sidebar test requires iPadOS 18 or later.\n", stderr)
+      exit(2)
+    }
+    guard UIDevice.current.userInterfaceIdiom == .pad else {
+      fputs("The sidebar test requires an iPad simulator.\n", stderr)
+      exit(2)
     }
     var failures: [String] = []
     func check(_ ok: Bool, _ message: String) { if !ok { failures.append(message) } }
@@ -21,6 +25,7 @@ struct SidebarProbe {
     var tabs: [(node: UInt32, title: String)] = [(3, "Library"), (4, "Review"), (5, "Stats")]
     var adaptive: UInt32 = 1
     var inert: UInt32 = 0
+    var search: UInt32 = 0
     func show(_ selected: UInt32) {
       let nodes = tabs.map(\.node)
       snap.all = [1, 10, 2] + nodes
@@ -31,7 +36,8 @@ struct SidebarProbe {
         snap.parents[tab.node] = 2
         snap.itemRows[tab.node] = ExactSceneTabBarItem(
           node: tab.node, bar: 2, ordinal: UInt32(index),
-          flags: (tab.node == selected ? 1 : 0) | (tab.node == inert ? 16 : 0))
+          flags: (tab.node == selected ? 1 : 0) | (tab.node == inert ? 16 : 0)
+            | (tab.node == search ? 4 : 0))
         snap.sideTexts.texts[UInt64(tab.node)] = "\(tab.title.utf8.count):\(tab.title)4:star0:"
       }
       snap.tabBarRow = ExactSceneTabBar(
@@ -148,38 +154,41 @@ struct SidebarProbe {
     }
 
     snap.names = [3: "Shared", 5: "Shared"]
-    for sidebar in [false, true] {
-      bar.sidebar.isHidden = !sidebar
-      for off: UInt32 in [3, 5, 5, 3] {
-        inert = off
-        tabs.swapAt(1, 2)
-        show(4)
-        session.syncTabBarHost()
-        window.layoutIfNeeded()
-        let host = TabBarHost.attached(to: session)!
-        _ = host.accessibleChrome()
-        var rest = host.shownChrome()
-        var checked = Set<UInt32>()
-        while let view = rest.popLast() {
-          rest += view.subviews
-          guard let label = view as? UILabel,
-            let tab = tabs.first(where: { $0.title == label.text }),
-            snap.names[tab.node] != nil,
-            let cell = sequence(first: view, next: \.superview).first(where: {
-              $0 is UICollectionViewCell
-            })
-          else { continue }
-          checked.insert(tab.node)
-          let hidden = tab.node == off
-          check(
-            cell.accessibilityElementsHidden == hidden && cell.isUserInteractionEnabled != hidden,
-            "shared name on \(tab.title), inert \(off), sidebar \(sidebar)")
-        }
-        if UIDevice.current.userInterfaceIdiom == .pad {
+    for searchNode: UInt32 in [0, 6] {
+      search = searchNode
+      if search != 0 { tabs.swapAt(0, 3) }
+      for sidebar in [false, true] {
+        bar.sidebar.isHidden = !sidebar
+        for off: UInt32 in [3, 5, 5, 3] {
+          inert = off
+          tabs.swapAt(1, 2)
+          show(4)
+          session.syncTabBarHost()
+          window.layoutIfNeeded()
+          let host = TabBarHost.attached(to: session)!
+          _ = host.accessibleChrome()
+          var rest = host.shownChrome()
+          var checked = Set<UInt32>()
+          while let view = rest.popLast() {
+            rest += view.subviews
+            guard let label = view as? UILabel,
+              let tab = tabs.first(where: { $0.title == label.text }),
+              snap.names[tab.node] != nil,
+              let cell = sequence(first: view, next: \.superview).first(where: {
+                $0 is UICollectionViewCell
+              })
+            else { continue }
+            checked.insert(tab.node)
+            let hidden = tab.node == off
+            check(
+              cell.accessibilityElementsHidden == hidden && cell.isUserInteractionEnabled != hidden,
+              "shared name on \(tab.title), inert \(off), sidebar \(sidebar), search \(search)")
+          }
           check(checked == [3, 5], "missing tabs with a shared name")
         }
       }
     }
+    search = 0
     snap.names = [:]
     // A tab opens for the first time in the revision that moves it and adds a tab beside it.
     tabs = [(7, "Notes"), (5, "Stats"), (4, "Review"), (3, "Decks"), (6, "Extra")]
