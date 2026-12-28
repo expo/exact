@@ -78,11 +78,21 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   ) -> Double? {
     guard state.clocks.indices.contains(i) else { return nil }
     let clock = state.clocks[i]
+    let spec = state.enter[i]
     let time = clock.pause ?? (now - clock.start)
-    guard let p = Self.directedProgress(state.enter[i], atLocalTime: time)
-    else { return nil }
+    let progress: Double
+    let before: Bool
+    if state.basis.reduced && clock.pause == nil {
+      guard spec.fillsAfter && spec.activeDuration.isFinite else { return nil }
+      progress = Self.finalDirectedProgress(spec)
+      before = spec.finalBefore
+    } else {
+      guard let p = Self.directedProgress(spec, atLocalTime: time) else { return nil }
+      progress = p
+      before = spec.beforeFlag(at: time)
+    }
     return sampleTrack(
-      spec: state.enter[i], progress: p, before: state.enter[i].beforeFlag(at: time),
+      spec: spec, progress: progress, before: before,
       resting: resting, extract: value,
       lerp: { $0 + ($1 - $0) * $2 })
   }
@@ -407,7 +417,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     else { return }
     let ghost = CALayer()
     ghost.name = "exact.exit"
-    let correction = pose?.correction ?? .zero
+    // Before the first frame the model position has no additive scale offset.
+    let correction = live === source ? .zero : pose?.correction ?? .zero
     ghost.position = CGPoint(x: live.position.x - correction.x, y: live.position.y - correction.y)
     ghost.anchorPoint = live.anchorPoint
     ghost.bounds = live.bounds

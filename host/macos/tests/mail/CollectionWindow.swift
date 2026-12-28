@@ -361,6 +361,32 @@ extension ExactMacAppDelegate {
         present()
         return ink(texture, queue) { $0 > 127 && $1 < 128 && $2 > 127 }
       }
+      if !reduced {
+        // Remove a newly attached copy before Core Animation presents its first frame.
+        let id = host.testIds.first { $0.value == "disc" }!.key
+        let original = host.views[id]!
+        let copy = NSView(frame: original.frame)
+        copy.wantsLayer = true
+        original.superview!.addSubview(copy)
+        host.views[id] = copy
+        defer {
+          host.views[id] = original
+          copy.removeFromSuperview()
+        }
+        let snapshot = host.snapshot!
+        let layer = copy.layer!
+        tray.addSublayer(layer)
+        layer.setAffineTransform(original.layer!.affineTransform())
+        let fades = MacFades()
+        fades.apply(host, snapshot, [id])
+        precondition(layer.presentation() == nil)
+        fades.retire(host, snapshot, [id], false) { _ in false }
+        let image = ghost()!
+        precondition(
+          image.position == layer.position, "exit moved from \(layer.position) to \(image.position)"
+        )
+        image.removeFromSuperlayer()
+      }
       let disc = view("disc")!.layer!
       let pillBefore = pillInk()
       var handoffs: [(CGSize, CGPoint, CGAffineTransform)] = []
