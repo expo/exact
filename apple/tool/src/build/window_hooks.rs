@@ -836,12 +836,13 @@ func lendPixels(_ view: UIView, from source: UIView) {
     let mounted = hooks.window_host || hooks.alerts;
     swift_sources! { out;
         live => [r#"@MainActor func usesLoadedOwners(_ view: SessionView, routed: Bool = false) -> Bool {
+  if routed, loadedRoutes(view)?.insets.below_bar == true { return false }
   if readsNativeHierarchy(view, routed: routed) { return true }
   guard let routes = loadedRoutes(view) else { return false }
   return routes.hasFit || (routes.insets.controller && (!routed || routes.insets.routed))
 }
 "#];
-        live || (owner && hooks.window_host && insets.routed) =>
+        live || (owner && hooks.window_host && insets.routed && !insets.below_bar) =>
             [&reader("usesOwnerViewport", super::swift(live, "usesLoadedOwners(view, routed: true)", "true"))];
         hooks.fold_env && policy.document_regions => [&reader("usesDocumentRegions", true)];
         live || (insets.regions && mounted) => [&inset_reader("usesOwnerRegions", "regions", true)];
@@ -1012,7 +1013,10 @@ func lendPixels(_ view: UIView, from source: UIView) {
     }
     if owner {
         let active = super::swift(live_only, " && usesLoadedOwners(view)", "");
-        writeln!(out, "@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool {{ route != 0{active} }}").unwrap();
+        let below = super::swift(live, "loadedRoutes(view)?.insets.below_bar == true", "true");
+        let stacked = format!(" && !({below} && view.snapshot?.entries.contains {{ $0.route == route && $0.modal_group == 0 && $0.column == 0 }} == true)");
+        let stacked = super::swift(live || insets.below_bar, &stacked, "");
+        writeln!(out, "@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool {{ route != 0{active}{stacked} }}").unwrap();
     }
 }
 
