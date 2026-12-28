@@ -409,6 +409,8 @@ than the beta still needs that reason answered.
   with pinned dependencies (LLP 1199 D3). The owner also released shared
   Swift packages under `apple/SDK/` and their macros in Swift providers
   for iOS and macOS under that waiver.
+  The owner released the app-owned circular goal gauge for iOS and macOS
+  under the waiver of 2026-12-23.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
