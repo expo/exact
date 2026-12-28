@@ -69,7 +69,12 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       let (owner, input) = presentation()
     else { return }
     let days = UICalendarView()
-    days.calendar = value.calendar
+    // UIKit can abort while preparing October 1582, even for a later visible month.
+    // Set the locale first so it cannot restore a four-day minimum for the first week.
+    var calendar = value.calendar
+    calendar.locale = days.locale
+    calendar.minimumDaysInFirstWeek = 1
+    days.calendar = calendar
     days.timeZone = value.calendar.timeZone
     days.backgroundColor = .clear
     days.availableDateRange = range

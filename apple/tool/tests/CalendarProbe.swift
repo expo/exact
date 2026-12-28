@@ -783,6 +783,17 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     picker.sendActions(for: .primaryActionTriggered)
     precondition(owner.presentedViewController == nil && host.events.isEmpty)
     scene.limits = nil
+    for (year, month) in [(1582, 10), (1582, 11), (1583, 3)] {
+      let day = String(format: "%04d-%02d-15", year, month)
+      update(day)
+      let saved = await open()
+      let days = owner.presentedViewController!.view as! UICalendarView
+      precondition(
+        days.visibleDateComponents.year == year && days.visibleDateComponents.month == month)
+      precondition(days.calendar.firstWeekday == Calendar.current.firstWeekday)
+      precondition(saved.selectedDate?.day == 15 && host.events.isEmpty)
+      await cancel()
+    }
     update("1582-10-10")
     let cutover = await open()
     precondition(cutover.selectedDate == nil)
