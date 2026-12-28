@@ -868,6 +868,7 @@ fn routed_grouped_lists_read_controller_margins_without_custom_insets() {
         ("plain", "", false),
         ("grouped", "", true),
         ("grouped", "loop", true),
+        ("grouped compact", "loop", true),
         ("inset-grouped", "", true),
         ("inset-grouped", "margin-top=12", true),
     ] {

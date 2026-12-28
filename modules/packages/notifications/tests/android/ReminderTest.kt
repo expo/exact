@@ -42,11 +42,12 @@ private class Session(val android: Activity = Activity()) {
         at: Double? = null,
     ): Result<ByteArray> {
         val context = ExactModuleContext(androidContext = android).also(leases::add)
-        context.permission = { name ->
+        context.permissions = { names ->
+            val name = names.single()
             asked.add(name)
             dialog?.let { suspendCoroutine(it) }
             manager.enabled = checkNotNull(answer) { "Cannot present without a foreground activation" }
-            manager.enabled
+            mapOf(name to manager.enabled)
         }
         val arguments = Answer().apply {
             list(listOf(Unit), 1) {
@@ -86,7 +87,7 @@ private class Session(val android: Activity = Activity()) {
 
 private fun Result<*>.denied() = exceptionOrNull() is ExactPermissionDenied
 
-private fun Notification.opens(path: String?) {
+internal fun Notification.opens(path: String?) {
     val open = tap.intent
     check(open.data?.text == path?.let { "https://localhost$it" }) { "opens ${open.data}" }
     check(open.action == if (path == null) Intent.ACTION_MAIN else Intent.ACTION_VIEW)

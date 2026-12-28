@@ -262,6 +262,7 @@ impl Selected {
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
+        self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.uikit.show_picker = super::sharing::uses_show_picker(plan);
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.show_picker =>

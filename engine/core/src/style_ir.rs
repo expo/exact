@@ -428,7 +428,7 @@ impl StylePropId {
             {
                 true
             }
-            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
+            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT | Self::PAD_TOP
                 if matches!(v, ControllerMargin(0..)) =>
             {
                 true
@@ -857,6 +857,7 @@ impl ComputedStyle {
         matches!(self.margin[0], ControllerMargin(_))
             || matches!(self.margin[1], ControllerMargin(_))
             || matches!(self.margin[3], ControllerMargin(_))
+            || matches!(self.padding[0], ControllerMargin(_))
             || matches!(self.padding[1], ControllerPadding(..))
             || matches!(self.padding[3], ControllerPadding(..))
     }

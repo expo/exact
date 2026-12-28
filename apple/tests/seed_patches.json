@@ -1197,7 +1197,7 @@
       "replace": "    return dialog?.commanded == 0 && host?.seeded(\"steals-inline-dialog\") != true ? nil : dialog\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "DialogPresentation.swift",
       "seeds": [
         "unscoped-dialog-access"
       ],

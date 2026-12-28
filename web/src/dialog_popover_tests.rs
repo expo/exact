@@ -496,3 +496,45 @@ component Child:
         assert_eq!(sites.len(), 2, "{routes} routes, data {data}: {sites:?}");
     }
 }
+
+/// Each page has another handler that needs `attachEvent`, where the early opening is told. The
+/// two pages share one build, and each holds the view of the other.
+#[test]
+fn only_a_page_with_a_popover_that_hears_toggle_tells_an_early_opening() {
+    let pages = |route: &str, element: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state seen = ""
+  action toggled(e: ToggleEvent):
+    seen = e.newState
+  action down:
+    seen = "down"
+  view:
+    column:
+      text seen pointerdown=down
+      if top(nav).name == "{route}":
+        {element}
+          text "Item"
+      else:
+        text "Beside"
+"#
+        );
+        let manifest = r#"{"name":"Menu","app":{"id":"dev.exact.fixture.menu","name":"Menu"}}"#;
+        let (dir, result) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        ["index.html", "other/index.html"].map(|file| {
+            let html = std::fs::read_to_string(dir.path().join("out").join(file)).unwrap();
+            assert!(html.contains("function attachEvent("), "{file}: {element}");
+            html.contains("newState:'open',stopPropagation")
+        })
+    };
+    let menu = r#"column id="menu" popover="auto" toggle=toggled:"#;
+    assert_eq!(pages("home", menu), [true, false]);
+    assert_eq!(pages("other", menu), [false, true]);
+    let silent = r#"column id="menu" popover="auto":"#;
+    let details = "details open=(seen == \"open\") toggle=toggled:\n          summary \"More\"";
+    assert_eq!([silent, details].map(|e| pages("home", e)), [[false; 2]; 2]);
+}

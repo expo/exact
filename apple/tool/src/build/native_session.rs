@@ -363,6 +363,7 @@ impl Host {
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
+        hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
@@ -390,6 +391,7 @@ impl Host {
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.inset_clip, "exact_inset_clip"),
+                (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
