@@ -142,6 +142,7 @@ pub(crate) const MARK: &str = "ua:";
 const BUTTON_CONTEXT: &str = "ua:button-context";
 // A swipe moves the separator to its scroll. This mark stays on the authored row.
 pub(crate) const ROW: &str = "ua:grouped-row";
+pub(crate) const HEADING: &str = "ua:grouped-heading";
 const SEPARATED: &str = "ua:grouped-row-separator";
 
 /// What the sheet says of the platform's separator: `true` on the row it is under, `false` on the
@@ -204,6 +205,7 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
         if let Some(stripped) = a.name.strip_prefix(MARK) {
             if ![
                 BUTTON_CONTEXT,
+                HEADING,
                 ROW,
                 SEPARATED,
                 actions::ACTION_MARK,
@@ -674,6 +676,17 @@ fn section(
         .map(|(_, rows)| rows)
         .unwrap_or_default();
     let authored: Vec<_> = classed.iter().chain(own.iter()).cloned().collect();
+    // UIKit leaves six points on each unlabeled side. Top padding adds to the
+    // preceding bottom margin instead of collapsing with it.
+    if list.look.compact
+        && !first
+        && head == 0
+        && !authored
+            .iter()
+            .any(|a| tags::rows(a).contains(&StyleId::MarginTop))
+    {
+        sheet.push(m("padding-top", "compact-padding-top", span));
+    }
     let shadows: Vec<_> = authored.iter().filter(|a| shadow::is_shadow(a)).collect();
     if cardless && !shadows.is_empty() {
         return err(
@@ -728,10 +741,25 @@ fn section(
             unreachable!("a header or footer is an element")
         };
         let span = *span;
-        let (font, ink) = if list.heads(children) {
-            ("heading-font", "heading-color")
+        let mut children = children.clone();
+        let (font, ink, weight) = if list.heads(&children) {
+            // The platform chooses the weight on the header. Keep strong's
+            // semantics and let it inherit that weight in every branch.
+            fn inherit(nodes: &mut [Node]) {
+                for node in nodes {
+                    if let Node::Element { attrs, span, .. } = node {
+                        attrs.push(s("grouped-heading", "true", *span));
+                    } else {
+                        for branch in node.child_lists_mut() {
+                            inherit(branch);
+                        }
+                    }
+                }
+            }
+            inherit(&mut children);
+            ("heading-font", "heading-color", "heading-weight")
         } else {
-            ("header-font", "header-color")
+            ("header-font", "header-color", "header-weight")
         };
         let mut rows = vec![
             s("box-sizing", "border-box", span),
@@ -754,14 +782,14 @@ fn section(
             ]
         });
         if !footer {
-            rows.push(m("font-weight", "header-weight", span));
+            rows.push(m("font-weight", weight, span));
         }
         rows.extend(attrs.iter().cloned());
         Node::Element {
             tag: tag.clone(),
             positional: positional.clone(),
             attrs: rows,
-            children: children.clone(),
+            children,
             span,
             instance: *instance,
         }

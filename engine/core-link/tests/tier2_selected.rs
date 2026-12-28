@@ -1174,7 +1174,7 @@ component App:
 
 /// The Mac takes `compact` with its ordinary spacing.
 #[test]
-fn a_compact_lists_top_space_in_a_class_choice_links_on_appkit() {
+fn a_compact_lists_top_space_in_a_class_choice_matches_each_apple_host() {
     let source = r#"
 style Padded:
   padding-top=50
@@ -1189,19 +1189,23 @@ component App:
           row height=52
 "#;
     let plan = contract::compile(source).unwrap();
-    let (code, _) = exact_core_link::emit_apple_with_sites(
-        &plan,
-        false,
-        true,
-        exact_core_plan::AdmissionHost::AppKit,
-        Some(true),
-        exact_core_link::Reach::Plan,
-        &mut exact_core_link::ProductGaps::default(),
-    )
-    .unwrap();
-    let padding =
-        r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length(1472)))"#;
-    assert!(code.contains(padding), "missing {padding}");
+    use exact_core_plan::AdmissionHost;
+    for (host, units) in [(AdmissionHost::UIKit, 29 * 64), (AdmissionHost::AppKit, 0)] {
+        let (code, _) = exact_core_link::emit_apple_with_sites(
+            &plan,
+            false,
+            true,
+            host,
+            Some(true),
+            exact_core_link::Reach::Plan,
+            &mut exact_core_link::ProductGaps::default(),
+        )
+        .unwrap();
+        let padding = format!(
+            r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length({units})))"#
+        );
+        assert!(code.contains(&padding), "missing {padding}");
+    }
     exact_core_link::emit(&plan).unwrap();
 }
 

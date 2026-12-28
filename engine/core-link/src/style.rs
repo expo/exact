@@ -104,7 +104,12 @@ pub(super) fn product_literal(
             | "-exact-grouped-section-bottom"
             | "-exact-grouped-section-bottom-footer"
             | "-exact-grouped-compact-section-bottom",
-        ) => Some(session),
+        ) => {
+            if column == Column::Mac {
+                return appkit_metric(plan, b, value, session);
+            }
+            Some(session)
+        }
         _ => None,
     };
     if let Some(column) = chosen {
@@ -901,9 +906,16 @@ pub(super) fn appkit_metric(
     value: &Value,
     column: Column,
 ) -> Option<Declaration> {
-    // A grouped card uses the Mac surface and the gap between rows, and a row keeps its value
-    // beside its title. The list still shares the other Apple layout metrics.
+    // The Mac form has no compact variant. Read the same margins as an ordinary
+    // list, including the controller's opening gap for a section made by a loop.
+    let ordinary = |name| metric_with_roles(plan, b, &Value::str(name), column, Roles::pairs(true));
     let column = match (column, b.written, value.as_str()) {
+        (Column::Web, false, Some("-exact-grouped-compact-section-top")) => {
+            return ordinary("-exact-grouped-section-top");
+        }
+        (Column::Web, false, Some("-exact-grouped-compact-section-bottom")) => {
+            return ordinary("-exact-grouped-section-bottom");
+        }
         (Column::Web, false, Some(text)) if text.starts_with("-exact-grouped-row-inset") => {
             Column::Mac
         }
@@ -912,6 +924,10 @@ pub(super) fn appkit_metric(
             false,
             Some(
                 "-exact-grouped-card-fill"
+                | "-exact-grouped-compact-list-top"
+                | "-exact-grouped-heading-font"
+                | "-exact-grouped-header-weight"
+                | "-exact-grouped-header-color"
                 | "-exact-grouped-symbol-tint"
                 | "-exact-grouped-checkmark-tint"
                 | "-exact-grouped-card-radius"
