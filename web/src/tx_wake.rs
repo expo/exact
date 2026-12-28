@@ -181,11 +181,12 @@ pub(crate) const CLOSED: &str = "[inert],:disabled:not(fieldset)";
 /// The same for a press before the page wakes, which leaves a link to the browser.
 pub(crate) const CLOSED_OR_LINK: &str = "a,[inert],:disabled:not(fieldset)";
 
-// Even a pointerdown can replace the form before the browser sends its body. A field with the
-// name `form` hides the property of its form, so test the element itself too.
+// Even a pointerdown can replace the form before the browser sends its body, and an Enter in a field
+// can press a button that sets the method. A field with the name `form` hides the property of its
+// form, so test the element itself too.
 pub(crate) const LISTEN: &str = "on=(t,k,f)=>t.addEventListener(k,e=>{\
 const n=e.submitter||e.target.closest?.('button,input,textarea,select,form');\
-if(n?.formMethod!=='post'&&![n,n?.form].some(f=>f?.matches?.('form[method=post i]')))f(e)},sig)";
+if(n?.formMethod!=='post'&&![n,n?.form].some(f=>f?.matches?.('[method=post i],:has([formmethod=post i])')))f(e)},sig)";
 
 /// Restore edits before the actions that read them. An event still on its way to a field
 /// needs no replay. A cancelled click needs the browser to run the button's command too.

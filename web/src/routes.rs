@@ -285,7 +285,13 @@ fn navigation_helpers(
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
         &[
-            ("/*native-link*/", NATIVE_LINK),
+            // `closest` also reaches a form, which can have a `target` of its own.
+            (
+                "/*native-link*/",
+                &NATIVE_LINK
+                    .replace("[target]", "a[target]")
+                    .replace("[download]", "a[download]"),
+            ),
             ("/*external*/", &external_guard(plan, "a?.closest('a')")),
             ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             ("/*owner*/", link_owner(authored)),
