@@ -680,6 +680,10 @@ component WordPreview:
     admit_ios_plan(&plan, dir.path(), false).unwrap();
     for invalid in [
         source.replace(
+            "          column id=",
+            "          button \"More\" popovertarget=\"wordMenu\"\n          column id=",
+        ),
+        source.replace(
             "button press=open",
             "button appearance=\"none\" contextPreview=true press=open",
         ),
@@ -695,11 +699,14 @@ component WordPreview:
     ] {
         let (dir, plan) = compile_ios_plan(&invalid);
         let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
-        assert!(errors.iter().any(|r| r.message.contains("contextPreview")
-            && r.guidance
-                .as_deref()
-                .unwrap_or_default()
-                .contains("ordinary menu rows")));
+        assert!(errors
+            .iter()
+            .any(|r| r.message.contains("Only routed links")
+                && r.message.contains("contextPreview")
+                && r.guidance
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("ordinary menu rows")));
     }
 }
 

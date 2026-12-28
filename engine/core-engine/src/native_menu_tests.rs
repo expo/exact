@@ -255,7 +255,26 @@ component App:
               button role="menuitemcheckbox" aria-checked=(saved == aimed) press=save popovertarget=`inner-${e.id}` popovertargetaction="hide" testId="Trip":
                 text "Trip"
 "#;
+    let preview_row = "            button appearance";
     for mutation in [
+        source.replace("testId=\"preview\"", "popovertargetaction=\"hide\""),
+        source.replace(
+            "button popovertarget=`inner-",
+            "button contextPreview=true popovertarget=`inner-",
+        ),
+        source.replace("testId=\"preview\"", "popovertarget=`card-${e.id}`"),
+        source
+            .replace(
+                preview_row,
+                "            column role=\"group\":\n              button appearance",
+            )
+            .replace("              text aimed", "                text aimed"),
+        source.replace(
+            preview_row,
+            r#"            button appearance="none" contextPreview=true press=save:
+              text aimed
+            button appearance"#,
+        ),
         source.replace(
             "contextPopover=`card-${e.id}`",
             "contextPopover=`other-${e.id}`",
@@ -269,7 +288,10 @@ component App:
         let plan = contract::compile(&mutation).unwrap();
         let mut h = Host::new(&plan);
         h.apply(&Op::Open("/"));
-        assert!(h.apply(&Op::Present).contains("UIKit requires"));
+        assert!(
+            h.apply(&Op::Present).contains("UIKit requires"),
+            "{mutation}"
+        );
     }
     let plan = contract::compile(source).unwrap();
     let mut h = Host::new(&plan);

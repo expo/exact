@@ -972,9 +972,10 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         let mut openers = shared_openers(root).unwrap_or_default();
         openers.extend(page_opener(root));
         if items.iter().any(|&id| has(id, ContextPreview))
-            && (!openers
-                .iter()
-                .any(|&id| contextual(id) && route_of(id).is_some())
+            && (openers.is_empty()
+                || openers
+                    .iter()
+                    .any(|&id| !contextual(id) || route_of(id).is_none())
                 || !rows(root).any(|id| !heads(id) && !separator(id) && !has(id, ContextPreview)))
         {
             continue;
@@ -1278,17 +1279,33 @@ pub struct Admission {
     pub menus: BTreeSet<NodesId>,
     pub refused: Vec<NodesId>,
     pub invalid_command: bool,
+    pub invalid_previews: Vec<NodesId>,
 }
+
+pub const PREVIEW_MESSAGE: &str = "Only routed links can open a menu with contextPreview=true.";
+pub const PREVIEW_GUIDANCE: &str = "Mark one read-only button directly inside the menu. Give it a press action and no target. Move other actions into ordinary menu rows.";
 
 impl Admission {
     pub fn message(&self) -> Option<String> {
+        if !self.invalid_previews.is_empty() {
+            return Some(format!("{PREVIEW_MESSAGE} {PREVIEW_GUIDANCE}"));
+        }
         (!self.refused.is_empty() || self.invalid_command).then(|| format!("{MESSAGE}. {GUIDANCE}"))
     }
 }
 
 pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admission {
     use PropId::*;
-    if !uses_any_prop(plan, &[Popover, Popovertarget, ContextPopover, Command]) {
+    if !uses_any_prop(
+        plan,
+        &[
+            Popover,
+            Popovertarget,
+            ContextPopover,
+            Command,
+            ContextPreview,
+        ],
+    ) {
         return Admission {
             invalid_command: panel_commands(plan, false).is_none_or(|c| !c.is_empty()),
             ..Admission::default()
@@ -1299,10 +1316,21 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
     let invalid_command = panels.is_none();
     let panels = panels.unwrap_or_default();
     let mut refused = Vec::new();
+    let mut invalid_previews = Vec::new();
     let mut alert_popover_targets = None;
     for (idx, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(idx as u32);
         let prop = |p| last_prop(plan, &node, p);
+        if prop(ContextPreview).is_some()
+            && (!menus.contains(&id)
+                || node.node_type != exact_schema::NodeType::Pressable as u8
+                || prop(Popover).is_some()
+                || prop(ContextPopover).is_some()
+                || prop(Popovertarget).is_some())
+            && !inactive_site(plan, id)
+        {
+            invalid_previews.push(id);
+        }
         let unsupported_command = prop(Command).is_some_and(|b| {
             let mut popover = false;
             !closed_string_words(plan, &b, |cmd| popover |= is_popover_command(cmd)) || popover
@@ -1342,6 +1370,7 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
         menus,
         refused,
         invalid_command,
+        invalid_previews,
     }
 }
 

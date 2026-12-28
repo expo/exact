@@ -835,6 +835,58 @@ pub(super) fn link_menu() -> Probe {
         host.contextMenuInteraction(interaction, willPerformPreviewActionForMenuWith: config, animator: tap)
       }
     }
+    func providers() -> LinkProviders {
+      let opening = interaction.opening(host, .zero)!
+      return linkProviders(host, interaction, opening.id, opening.provider)
+    }
+    scene.previewPart = 3
+    check(providers().preview == nil, "a non-action supplied a preview")
+    scene.previewPart = 4
+    scene.hidden = [3]
+    let empty = providers()
+    check(empty.preview?() == nil, "an empty menu lifted a preview")
+    scene.hidden = []
+    for id: UInt32 in [2, 9] {
+      let hiddenTap = preview(true)
+      scene.hidden = [id]
+      hiddenTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "hidden preview remained available")
+      scene.hidden = []
+      let inertTap = preview(false)
+      scene.menuInert = id == 2
+      scene.previewInert = id == 9
+      inertTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "inert preview remained available")
+      scene.menuInert = false
+      scene.previewInert = false
+    }
+    host.postedRuns = 1
+    for first in [true, false] {
+      let deferred = providers()
+      let before = host.aims
+      var controller: UIViewController?
+      var sizes: [Int] = []
+      if first { controller = deferred.preview?() }
+      deferred.actions { sizes.append($0.count) }
+      if !first { controller = deferred.preview?() }
+      let mounted = controller!.view!
+      check(host.posted.count == 1 && sizes.isEmpty && host.aims == before + [8],
+            "pending providers did not share one aim")
+      scene.label += "!"
+      host.posted.removeFirst()(true)
+      let stack = mounted as? UIStackView
+      check(mounted === controller!.view && sizes == [1]
+            && (stack?.arrangedSubviews.first as? UILabel)?.text == scene.label,
+            "the mounted preview missed the deferred aim")
+    }
+    let lateEmpty = providers()
+    let waiting = lateEmpty.preview?()
+    scene.hidden = [3]
+    host.posted.removeFirst()(true)
+    check(waiting != nil && lateEmpty.preview?() == nil && host.posted.isEmpty,
+          "an empty deferred menu kept a preview")
+    scene.hidden = []
+    host.postedRuns = 0
     let cancelled = preview(true)
     check(host.presses.isEmpty, "a cancelled preview activated")
     let size = shown.preferredContentSize

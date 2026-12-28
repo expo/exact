@@ -168,6 +168,7 @@ impl Dialogs {
                     }
                 }
             }
+            let mut has_preview = false;
             for &child in &rows {
                 if self.roots.contains_key(&child)
                     || role(child) == exact_scene::Role::Separator as u32
@@ -181,12 +182,28 @@ impl Dialogs {
                 if kind != Kind::Button as u32 && kind != Kind::Pressable as u32 {
                     return Err(POPOVER_ERR.into());
                 }
-                if opens_dialog(p) {
-                    result.dialogs.insert(child);
+                if preview(p) {
+                    if has_preview
+                        || !*pressed
+                        || parent(reader, child) != Some(node)
+                        || action.is_some()
+                        || [
+                            PropId::Popovertarget,
+                            PropId::Commandfor,
+                            PropId::Command,
+                            PropId::ContextPopover,
+                        ]
+                        .iter()
+                        .any(|&key| columns.get(key as u16).is_some())
+                    {
+                        return Err(POPOVER_ERR.into());
+                    }
+                    has_preview = true;
+                    result.actions.insert(child);
                     continue;
                 }
-                if *pressed && preview(p) {
-                    result.actions.insert(child);
+                if opens_dialog(p) {
+                    result.dialogs.insert(child);
                     continue;
                 }
                 if *pressed {

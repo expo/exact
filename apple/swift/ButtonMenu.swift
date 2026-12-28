@@ -290,7 +290,7 @@ private func sectionTitle(_ scene: Snapshot, _ section: UInt32) -> String {
 }
 
 @MainActor
-private func menuHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
+func menuHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
   ((scene.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & SceneState.displayNone != 0
 }
 

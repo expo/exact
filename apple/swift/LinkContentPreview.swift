@@ -22,6 +22,9 @@ private final class VisiblePreview {
     visible.controller = self
     let key = Unmanaged.passUnretained(VisiblePreview.key).toOpaque()
     objc_setAssociatedObject(host, key, visible, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  override func loadView() {
     stack.axis = .vertical
     stack.spacing = 6
     stack.isLayoutMarginsRelativeArrangement = true
@@ -39,6 +42,7 @@ private final class VisiblePreview {
 
   func display(_ lines: [String]?) {
     guard displayed != lines else { return }
+    loadViewIfNeeded()
     displayed = lines
     for view in stack.arrangedSubviews { view.removeFromSuperview() }
     for text in lines ?? [] {
@@ -76,7 +80,7 @@ private final class VisiblePreview {
     let menu = link.source(host),
     let id = scene.children(menu.node).first(where: {
       let part: ExactSceneDialogPart? = scene.row($0, .dialogpart)
-      return part?.preferred == 1
+      return part?.owner == menu.node && part?.part == 4 && part?.preferred == 1
     }), let row = scene.node(id)
   else { return (actions, nil) }
 
@@ -85,7 +89,9 @@ private final class VisiblePreview {
       let part: ExactSceneDialogPart = live.row(id, .dialogpart),
       part.owner == menu.node, part.part == 4, part.preferred == 1,
       live.parent(id) == Int64(menu.node), live.acceptsTarget(id, generation: row.generation),
-      let node = live.node(id), node.flags & SceneFlag.disabled == 0
+      let root = live.node(menu.node), let node = live.node(id),
+      (root.flags | node.flags) & SceneFlag.authoredInert == 0,
+      node.flags & SceneFlag.disabled == 0, !menuHidden(live, menu.node), !menuHidden(live, id)
     else { return nil }
     return content(live, id)
   }
@@ -112,17 +118,22 @@ private final class VisiblePreview {
     { [weak host, weak link] in
       guard let host, let link, current(host, link) != nil else { return nil }
       let controller = LinkContentPreview()
+      var pending = false
       once { [weak host, weak link, weak controller] items in
-        guard !items.isEmpty, let host, let link, let controller, !controller.dismissed,
+        guard let host, let link, let controller, !controller.dismissed,
           let live = host.snapshot,
           opening.matches(link, live)
         else { return }
+        guard !items.isEmpty, let lines = current(host, link) else {
+          if pending { link.dismissMenu() }
+          return
+        }
         controller.attach(host)
         controller.refresh = { [weak host, weak link, weak controller] in
           guard let host, let link else { return }
           controller?.display(current(host, link))
         }
-        controller.refresh?()
+        controller.display(lines)
         controller.commit = { [weak host, weak link, weak controller] in
           guard !committed, let host, let link, let shown = controller?.displayed,
             current(host, link) == shown,
@@ -132,7 +143,8 @@ private final class VisiblePreview {
           host.nativeInput(target, .activate)
         }
       }
-      return controller
+      pending = result == nil
+      return pending || controller.displayed != nil ? controller : nil
     }
   )
 }
