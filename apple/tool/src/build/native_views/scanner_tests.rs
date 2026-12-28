@@ -108,10 +108,7 @@ fn scanner_lines_follow_the_upright_photo() {
         fs::write(module, operations).unwrap();
         fs::write(provider, source + block("swift", 1)).unwrap();
         fs::write(&entry, block("contract", 2)).unwrap();
-        fs::write(
-            app.join("app.json"),
-            r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/scanner","@exact/photos"],"grants":["fs.read app:/tmp"]}"#,
-        ).unwrap();
+        fs::write(app.join("app.json"), block("json", 1)).unwrap();
         for host in ["ios", "macos"] {
             compile(host, &packages_for(app, host));
         }
