@@ -81,7 +81,7 @@ final class Observe: XCTestCase {
     XCTAssertEqual(strict.value as? String, before)
 
     app.buttons["Opacity"].firstMatch.tap()
-    let slider = app.sliders.firstMatch
+    let slider = app.sliders["sliderAlpha"].firstMatch
     XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
     slider.adjust(toNormalizedSliderPosition: 0)
     shows("Highlight #ffff0000")
