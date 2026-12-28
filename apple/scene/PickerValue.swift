@@ -13,7 +13,7 @@ struct PickerValue: Equatable {
   /// The minutes between two offered times, which count from the hour.
   let minuteStep: Int
   let dayStep: Int
-  private let dayBase: Int
+  let dayBase: Int
   private let initial: Date?
   let valid: Bool, emptyRange: Bool
 

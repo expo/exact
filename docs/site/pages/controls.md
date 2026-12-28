@@ -739,7 +739,7 @@ component App:
       text `Reminder at ${reminder}`
 ```
 
-The iOS wheel shows 00, 15, 30 and 45. On macOS an arrow key goes to the next or the previous quarter, and a typed minute becomes the quarter before it. `datetime-local` takes the same `step`. A value the app sets between two steps opens at the step before it.
+The iOS wheel opens beside the field and shows 00, 15, 30 and 45. Turn it to choose a time, or tap Done to accept the time it suggests. Tapping outside closes the wheel without making another choice. On macOS an arrow key goes to the next or the previous quarter, and a typed minute becomes the quarter before it. `datetime-local` takes the same `step`. A value the app sets between two steps opens at the step before it.
 
 Android's clock shows every minute and has no limits. When you confirm a time outside `min` and `max` or between two steps, the state gets the nearest time they allow, or the later of two as near. A value between two steps opens at that time too. Steps count from `min`, or from midnight without one, and a `step` above one day (`86400`) on a time input is ignored. The clock has no seconds.
 

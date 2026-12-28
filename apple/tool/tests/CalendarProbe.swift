@@ -101,6 +101,8 @@ func isSystemPicker(_ host: SessionView, _ button: UIView) -> Bool { button is S
     announcements.append(argument as! String)
   }
   var acceptedEvents = 2
+  var holdActions = false
+  var finishAction: ((Bool) -> Void)?
   func postNativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, value: String) -> Bool {
     precondition(target.target.generation == snapshot?.generation)
     if target.target.node == 9 || target.target.node == 10 {
@@ -122,7 +124,7 @@ func isSystemPicker(_ host: SessionView, _ button: UIView) -> Bool { button is S
     precondition(
       shown && (events == ["filecancel"] || events == ["fileerror"] || events.count == 2))
     precondition(activation == (events.count == 2))
-    completion?(true)
+    if holdActions { finishAction = completion } else { completion?(true) }
   }
 }
 
@@ -258,11 +260,11 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       precondition(wheel.datePickerMode == .time && wheel.preferredDatePickerStyle == .wheels)
       precondition(wheel.calendar.identifier == .gregorian && wheel.timeZone == .gmt)
       precondition(
-        panel.isNavigationBarHidden && panel.popoverPresentationController?.sourceView === time)
+        !panel.isNavigationBarHidden && panel.popoverPresentationController?.sourceView === time)
       precondition(panel.presentationController is UIPopoverPresentationController)
       precondition(
         page.navigationItem.leftBarButtonItem == nil
-          && page.navigationItem.rightBarButtonItem == nil)
+          && page.navigationItem.rightBarButtonItem != nil)
       return wheel
     }
     func turn(_ wheel: UIDatePicker) {
@@ -287,6 +289,18 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     if host.timeAuthority != nil { report("Dismissed time still owns input") }
     empty()
     precondition(host.events.isEmpty)
+    func done() {
+      let panel = owner.presentedViewController as! UINavigationController
+      guard let item = panel.topViewController?.navigationItem.rightBarButtonItem else {
+        report("The suggested minute has no Done button")
+      }
+      UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    }
+    let untouched = await openTime()
+    let shown = PickerValue.display(untouched.date, .time)!
+    done()
+    precondition(host.events == ["controlinput " + shown, "controlchange " + shown])
+    host.events.removeAll()
     let suggestion = await openTime()
     turn(dismissed)
     precondition(suggestion.minimumDate == nil && suggestion.maximumDate == nil)
@@ -296,17 +310,46 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.authority = NSObject()
     update("")
     precondition(host.events.isEmpty)
+    host.holdActions = true
     turn(suggestion)
     turn(suggestion)
+    host.holdActions = false
+    host.finishAction?(false)
     precondition(host.events == ["controlinput " + minute, "controlchange " + minute])
     empty()
     host.events.removeAll()
+    host.acceptedEvents = 0
+    turn(suggestion)
+    precondition(host.events == ["controlinput " + minute, "controlchange " + minute])
+    host.acceptedEvents = 2
+    host.events.removeAll()
+    scene.header.revision += 1
+    update("")
+    if owner.presentedViewController == nil || suggestion.window == nil {
+      report("An unrelated redraw dismissed the time wheel")
+    }
+    turn(suggestion)
+    if host.events != ["controlinput " + minute, "controlchange " + minute] {
+      report("A rejected minute could not be chosen again")
+    }
+    host.events.removeAll()
     update(minute)
     precondition(suggestion.window != nil)
-    await cancel()
+    done()
+    precondition(host.events.isEmpty)
+    await wait { self.owner.presentedViewController == nil }
     precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
     precondition(time.titleLabel?.text == time.configuration?.title)
     precondition(time.accessibilityValue == time.titleLabel?.text)
+    update("08:00")
+    let retry = await openTime()
+    for (minutes, text) in [(45, "08:45"), (0, "08:00"), (45, "08:45")] {
+      retry.setDate(Date(timeIntervalSince1970: Double((480 + minutes) * 60)), animated: false)
+      turn(retry)
+      precondition(host.events == ["controlinput " + text, "controlchange " + text])
+      host.events.removeAll()
+    }
+    await cancel()
     scene.language = "ar"
     scene.flags = SceneFlag.layoutRtl
     update("13:30")
@@ -701,6 +744,18 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       return selection.selectedDates.compactMap(limits.selectedDay).sorted()
     }
     zone("America/Los_Angeles")
+    // These minima are both shown as October 15. Only the second is nine days before it.
+    func allowsFifteenth() -> Bool {
+      days.apply(host, 7)
+      let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+      let date = DateComponents(year: 1582, month: 10, day: 15)
+      return selection.delegate?.multiDateSelection?(selection, canSelectDate: date) ?? true
+    }
+    scene.limits = .init(flags: 64 | 8, min: -141437, max: 0, step: 3)
+    if allowsFifteenth() { report("Multiple selection ignored the step") }
+    scene.limits?.min = -141436
+    if !allowsFifteenth() { report("Multiple selection kept the old step base") }
+    scene.limits = nil
     scene.day = "1582-10-15"
     days.apply(host, 7)
     precondition(selected() == [scene.day] && host.events.isEmpty)
@@ -810,8 +865,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     precondition(next.selectedDate?.day == 8 && host.events.isEmpty)
     await cancel()
 
+    scene.limits = .init(flags: 8, min: 20520, max: 0, step: 3)
+    update("2026-03-08")
+    let suggested = await open()
+    guard accepts(suggested, 8), !accepts(suggested, 15), accepts(suggested, 11)
+    else { report("Suggestions ignored the step") }
+    await cancel()
     scene.history = []
     scene.limits = .init(flags: 32, min: 0, max: 0)
+    update("2026-03-08")
     let empty = await open()
     precondition(!accepts(empty, 8) && host.events.isEmpty)
     await cancel()
@@ -942,6 +1004,10 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     host.events.removeAll()
     await wait { self.owner.presentedViewController == nil }
     scene.limits = .init(flags: 24, min: 19753, max: 19756, step: 3)
+    update("2024-02-01")
+    let offStep = await open()
+    precondition(offStep.selectedDate == nil && host.events.isEmpty)
+    await cancel()
     update("2024-01-31")
     let stepped = await open()
     for day in [1, 2, 4, 3] {

@@ -73,7 +73,7 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     }
     let reset =
       fresh || availableDateRange != range || limits?.calendar.timeZone != value.calendar.timeZone
-      || limits?.dayStep != value.dayStep
+      || limits?.dayStep != value.dayStep || limits?.dayBase != value.dayBase
     var page: DateComponents?
     if reset {
       if !fresh, limits != nil {

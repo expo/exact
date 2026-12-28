@@ -6,6 +6,8 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
   private weak var picker: UIDatePicker?
   private var target: NativeTarget?
   private var value: PickerValue?
+  private var reported: String?
+  private var pending = false
 
   var kind: PickerValue.Kind { .time }
   var symbol: String { "clock" }
@@ -16,7 +18,6 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
   func content(_ picker: UIDatePicker, in panel: UINavigationController) -> UIView {
     picker.datePickerMode = .time
     picker.preferredDatePickerStyle = .wheels
-    panel.isNavigationBarHidden = true
     picker.addTarget(self, action: #selector(changed), for: .valueChanged)
     return picker
   }
@@ -27,10 +28,17 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
       configuration = .gray()
       addTarget(self, action: #selector(openTime), for: .primaryActionTriggered)
     }
+    let text = snapshot.text(id)
     let time = PickerValue(
-      kind, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol),
+      kind, text: text, bounds: snapshot.row(id, .formcontrol),
       locale: pickerLocale(snapshot, id))
-    if let target, !stillOwns(target, in: view, at: id) || time != value { close() }
+    if let target {
+      let echo =
+        reported == text && time.lower == value?.lower
+        && time.upper == value?.upper && time.minuteStep == value?.minuteStep
+        && time.locale == value?.locale
+      if !stillOwns(target, in: view, at: id) || (time != value && !echo) { close() }
+    }
     host = view
     value = time
     configuration?.title = time.title
@@ -74,14 +82,14 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     if kind == .dateTime {
       page.navigationItem.leftBarButtonItem = UIBarButtonItem(
         barButtonSystemItem: .cancel, target: self, action: #selector(finish))
-      page.navigationItem.rightBarButtonItem = UIBarButtonItem(
-        barButtonSystemItem: .done, target: self, action: #selector(finish))
     } else {
       window?.endEditing(true)
       guard let host, stillOwns(input, in: host, at: UInt32(clamping: tag)),
         isEnabled, isUserInteractionEnabled, self.value == value
       else { return }
     }
+    page.navigationItem.rightBarButtonItem = UIBarButtonItem(
+      barButtonSystemItem: .done, target: self, action: #selector(finish))
     let size = picker.sizeThatFits(.zero)
     panel.preferredContentSize = CGSize(width: size.width, height: size.height + space)
     panel.presentationController?.delegate = self
@@ -104,14 +112,18 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
       let text = PickerValue.display(sender.date, .time)
     else { return }
     guard recipient(input) != nil else { return close() }
-    // Keep the wheel open across an echo so the next turn can set the minutes.
-    let next = PickerValue(
-      .time, text: text, bounds: snapshot.row(input.target.node, .formcontrol),
-      locale: value?.locale)
-    guard next != value else { return }
-    value = next
+    // Coalesce callbacks for a turn while its actions run. If the app keeps the old
+    // minute, the next turn can offer the same minute again.
+    let published = snapshot.text(input.target.node)
+    if text == (reported ?? published) && (pending || text == published) { return }
+    reported = text
+    pending = true
     input.target.revision = snapshot.header.revision
-    deliver(input, text)
+    let sent = deliver(input, text) { [weak self, weak sender] _ in
+      guard let self, self.picker === sender, self.reported == text else { return }
+      self.pending = false
+    }
+    if !sent { pending = false }
   }
 
   @objc private func finish(_ sender: UIBarButtonItem) {
@@ -120,6 +132,10 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     else { return }
     if sender === page.navigationItem.leftBarButtonItem { return close() }
     guard sender === page.navigationItem.rightBarButtonItem else { return }
+    if kind == .time {
+      changed(picker)
+      return close()
+    }
     close()
     guard let snapshot = host?.snapshot, let text = PickerValue.display(picker.date, kind)
     else { return }
@@ -135,6 +151,8 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
   private func close() {
     let panel = sheet
     sheet = nil
+    reported = nil
+    pending = false
     target = nil
     if panel?.presentingViewController != nil { panel?.dismiss(animated: true) }
   }

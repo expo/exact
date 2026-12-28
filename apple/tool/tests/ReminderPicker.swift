@@ -60,13 +60,18 @@ final class Observe: XCTestCase {
     quarter.tap()
     let minutes = app.pickerWheels.element(boundBy: 1)
     XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertFalse(app.navigationBars["Quarter"].exists)
+    XCTAssertTrue(app.otherElements["PopoverDismissRegion"].exists, app.debugDescription)
     dismissWheel()
     XCTAssertTrue(app.staticTexts["Quarter at 08:07"].exists, app.debugDescription)
     quarter.tap()
     XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
     // The app holds 08:07, which is no quarter.
     XCTAssertTrue((minutes.value as? String)?.hasPrefix("00") == true, app.debugDescription)
+    app.navigationBars["Quarter"].buttons["Done"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Quarter at 08:00"].waitForExistence(timeout: 5), app.debugDescription)
+    quarter.tap()
+    XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
     minutes.adjust(toPickerWheelValue: "45")
     dismissWheel()
     XCTAssertTrue(
