@@ -209,6 +209,7 @@ pub(crate) fn lower(
         ("motion", [_]) => return Ok("browserCommands.still??=beginStill();".into()),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
+        ("removeAllRanges", []) => return Ok("browserCommands.push([clearSelection]);".into()),
         ("focus" | "selectText", _) => {
             return Err(format!("browser Command {name} needs one element id"))
         }

@@ -1162,7 +1162,7 @@ Admission refuses the setting in an app without a Swift module. See [how to save
 All four dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
 
 - `width` and `height` set the main window's opening size. They default to 900 by 640.
-- `minWidth` and `minHeight` set the minimum size for the main window and windows opened by name, including Settings. They default to 320 by 240.
+- `minWidth` and `minHeight` set the minimum size for the main window. They default to 320 by 240. A window opened by name, including Settings, uses the same values unless its entry in `named` sets its own `minWidth` or `minHeight`.
 
 Each dimension must be positive. The minimum width and height cannot exceed the corresponding opening dimensions.
 
