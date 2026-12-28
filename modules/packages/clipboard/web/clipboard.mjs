@@ -341,7 +341,64 @@ export function sanitizePng(rawBytes, maxBytes = MAX_CLIPBOARD_BYTES) {
     : makeError("MISSING_IEND", "PNG stream missing IEND");
 }
 
-/** Grant names from grant lines (the first word of each) or from an iterable of names. */
+/*image{*/
+/** The most pixels that `writeImage` copies. */
+const MAX_PIXELS = 64_000_000;
+
+function checkPixels(width, height) {
+  if (width * height > MAX_PIXELS) throw makeError("PAYLOAD_TOO_LARGE", "the picture has more than 64 million pixels");
+}
+
+/** Decodes a picture upright, as the page shows it, and draws its pixels into a PNG. */
+async function drawnPng(blob, env) {
+  let bitmap;
+  try {
+    bitmap = await env.createImageBitmap(blob);
+  } catch {
+    throw makeError("INVALID_IMAGE", "the browser cannot decode the picture");
+  }
+  try {
+    checkPixels(bitmap.width, bitmap.height);
+    const canvas = env.document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    context?.drawImage(bitmap, 0, 0);
+    // A canvas above the browser's own limit has no context or gives no PNG.
+    const png = context && await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!png) throw makeError("PAYLOAD_TOO_LARGE", "the browser has no canvas for a picture of this size");
+    return new Uint8Array(await png.arrayBuffer());
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** The sanitized PNG of the picture at `address`. */
+async function pictureAt(address, env, maxBytes) {
+  let blob;
+  try {
+    const response = await env.fetch(address);
+    if (!response.ok) throw response.status;
+    blob = await response.blob();
+  } catch {
+    throw makeError("UNREADABLE_SOURCE", "the page cannot read the picture. Another origin has to allow it with CORS");
+  }
+  if (blob.size > maxBytes) throw makeError("PAYLOAD_TOO_LARGE", `the picture exceeds ${maxBytes} byte cap`);
+  let bytes = new Uint8Array(await blob.arrayBuffer());
+  if (bytes.length >= 24 && PNG_SIGNATURE.every((b, i) => bytes[i] === b)) {
+    // The header comes first, with the width and the height.
+    const header = new DataView(bytes.buffer);
+    checkPixels(header.getUint32(16), header.getUint32(20));
+  } else {
+    bytes = await drawnPng(blob, env);
+  }
+  try {
+    return sanitizePng(bytes, maxBytes);
+  } catch (err) {
+    throw err.code === "PAYLOAD_TOO_LARGE" ? err : makeError("INVALID_IMAGE", err.code);
+  }
+}
+/*}else{*//*}image*//** Grant names from grant lines (the first word of each) or from an iterable of names. */
 function grantNames(grants) {
   if (typeof grants === "string") {
     return new Set(grants.split("\n").map((line) => line.trim().split(/\s+/)[0]).filter(Boolean));
@@ -465,7 +522,25 @@ export function createClipboardSession(env = globalThis) {
       await writeItem(clipboard, "writePng", { "image/png": clean });
     }),
 
-    destroy() {
+/*image{*/    writeImage: ordered(async (source, context) => {
+      const clipboard = admit("writeImage", context, "clipboard.write", false);
+      if (typeof clipboard?.write !== "function" || typeof ClipboardItemCtor !== "function") {
+        throw makeError("UNAVAILABLE", "navigator.clipboard.write is unavailable for writeImage");
+      }
+      const address = Object.hasOwn(env.images ?? {}, source) ? env.images[source] : String(source);
+      // Safari takes a write only inside the press, so the item holds the promise of its picture.
+      const png = pictureAt(address, env, maxBytes).then((clean) => new BlobCtor([clean], { type: "image/png" }));
+      let reason;
+      png.catch((err) => { reason = err; });
+      try {
+        await clipboard.write([new ClipboardItemCtor({ "image/png": png })]);
+      } catch (err) {
+        // The browser reports only that the item had no data.
+        throw reason ?? err;
+      }
+    }),
+
+/*}else{*//*}image*/    destroy() {
       destroyed = true;
     },
 
@@ -496,7 +571,11 @@ export function implementation(context, host = globalThis) {
       return host.navigator?.clipboard ?? null;
     },
     ClipboardItem: host.ClipboardItem ?? null,
-    Blob: host.Blob ?? globalThis.Blob,
+    Blob: host.Blob ?? globalThis.Blob,/*image{*/
+    images: context?.config?.images,
+    document: host.document,
+    fetch: (address) => host.fetch(address),
+    createImageBitmap: (blob) => host.createImageBitmap(blob),/*}else{*//*}image*/
   });
   const callContext = () => ({
     grants: context?.grants ?? "",
@@ -512,7 +591,8 @@ export function implementation(context, host = globalThis) {
     writeText: (args) => answer(() => session.writeText(args?.text, callContext())),
     /*html{*/writeHtml: (args) => answer(() => session.writeHtml(args?.html, callContext(), args?.text)),
     /*}else{*//*}html*//*link{*/writeUrl: (args) => answer(() => session.writeUrl(args?.url, args?.title, callContext())),
-    /*}else{*//*}link*/    writePng: (args) => answer(() => session.writePng(args?.png, callContext())),
+    /*}else{*//*}link*//*image{*/    writeImage: (args) => answer(() => session.writeImage(args?.source, callContext())),
+/*}else{*//*}image*/    writePng: (args) => answer(() => session.writePng(args?.png, callContext())),
     destroy: () => session.destroy(),
   };
 }

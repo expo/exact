@@ -88,9 +88,47 @@ component App
         "text/html",
         "blockquote",
         "mailto:",
+        "writeImage",
+        "createImageBitmap",
+        "MAX_PIXELS",
     ] {
         assert!(!clipboard.contains(unused), "{unused}: {clipboard}");
     }
+}
+
+#[test]
+fn a_page_finds_the_pictures_that_it_copies() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, out) = (temp.path().join("app"), temp.path().join("out"));
+    std::fs::create_dir_all(app.join("assets")).unwrap();
+    let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/clipboard/tests/image");
+    for file in [
+        "app.json",
+        "app.contract",
+        "assets/badge.png",
+        "assets/photo.jpg",
+    ] {
+        std::fs::copy(sample.join(file), app.join(file)).unwrap();
+    }
+    let html = crate::tests::publish(&app, &out);
+    // Nothing names the photo in full.
+    let published = std::fs::read_dir(out.join("assets")).unwrap();
+    let published: Vec<_> = published.map(|file| file.unwrap().path()).collect();
+    let [picture] = &published[..] else {
+        panic!("expected one picture: {published:?}")
+    };
+    assert_eq!(
+        std::fs::read(picture).unwrap(),
+        std::fs::read(sample.join("assets/badge.png")).unwrap()
+    );
+    let url = picture.strip_prefix(&out).unwrap().to_str().unwrap();
+    let named = format!(r#""clipboard":{{"images":{{"assets/badge.png":"/{url}"}}}}"#);
+    assert!(html.contains(&named), "{named}: {html}");
+    let module = addressed(&out, "exact-pkg/clipboard/*/clipboard.mjs").unwrap();
+    assert!(std::fs::read_to_string(module)
+        .unwrap()
+        .contains("createImageBitmap"));
 }
 
 #[test]

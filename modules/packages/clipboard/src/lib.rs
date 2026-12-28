@@ -30,12 +30,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod identity;
+mod image;
 mod items;
 use identity::{
-    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, ITEMS, KINDS, LINK, LOCAL_ONLY, READ_TEXT, SENSITIVE,
-    TOO_LARGE, WRITE_ITEMS, WRITE_TEXT,
+    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, IMAGE, ITEMS, KINDS, LINK, LOCAL_ONLY, READ_TEXT,
+    SENSITIVE, TOO_LARGE, WRITE_ITEMS, WRITE_TEXT,
 };
-pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_PNG, WRITE_URL};
+pub use identity::{
+    CORE, MAX_PIXELS, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_IMAGE, WRITE_PNG, WRITE_URL,
+};
 
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
 
@@ -47,7 +50,8 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     if calls(READ_TEXT) {
         sources.push(("ReadText.kt", include_str!("../android/ReadText.kt")));
     }
-    if [WRITE_TEXT, WRITE_HTML, WRITE_PNG].into_iter().any(calls) {
+    let pictures = calls(WRITE_PNG) || calls(WRITE_IMAGE);
+    if calls(WRITE_TEXT) || calls(WRITE_HTML) || pictures {
         sources.push(("Write.kt", include_str!("../android/Write.kt")));
         sources.push((
             "WriteOptions.kt",
@@ -60,10 +64,13 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     if calls(WRITE_HTML) {
         sources.push(("WriteHtml.kt", include_str!("../android/WriteHtml.kt")));
     }
-    if calls(WRITE_PNG) {
+    if pictures {
         sources.push(("WritePng.kt", include_str!("../android/WritePng.kt")));
     }
-    if calls(WRITE_HTML) || calls(WRITE_PNG) {
+    if calls(WRITE_IMAGE) {
+        sources.push(("WriteImage.kt", include_str!("../android/WriteImage.kt")));
+    }
+    if calls(WRITE_HTML) || pictures {
         sources.push(("Sanitizer.kt", include_str!("../android/Sanitizer.kt")));
     }
     sources
@@ -249,7 +256,8 @@ pub fn schema() -> ModuleSchema {
         SliceDecl {
             contributions: apple_sources(&["Module", "WebURL"]),
             ..slice(DETECT, "exact_clipboard_detect", "What the clipboard probably holds, without its contents.")
-        }],
+        },
+        slice(IMAGE, "exact_clipboard_image", "Copy a picture by its address.")],
         providers: vec![ProviderDecl {
             name: "default".into(),
             default_for_targets: vec![
@@ -267,17 +275,21 @@ pub fn schema() -> ModuleSchema {
                     let (served, refusal) = match t {
                         Target::Tvos => (None, Some("tvOS has no system pasteboard")),
                         Target::Linux => (
-                            Some(vec![CORE, LINK, KINDS]),
+                            Some(vec![CORE, LINK, KINDS, IMAGE]),
                             Some("hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds."),
                         ),
                         Target::Web => (
-                            Some(vec![CORE, LINK]),
+                            Some(vec![CORE, LINK, IMAGE]),
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
-                        Target::Ios | Target::Macos => (None, None),
+                        Target::Ios | Target::Macos => (
+                            Some(vec![CORE, LINK, KINDS, ITEMS, DETECT]),
+                            Some("writeImage works on Android, Linux and the web. Here, copyImage copies a mounted element."),
+                        ),
+                        Target::Android => (Some(vec![CORE, IMAGE]), Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.")),
                         _ => (
                             Some(vec![CORE]),
-                            Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
+                            Some("writeImage works on Android, Linux and the web, writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };
                     TargetSupport {
@@ -302,6 +314,7 @@ pub fn schema() -> ModuleSchema {
         }],
         operations: vec![
             items::write(),
+            image::write(),
             OperationDecl {
                 name: READ_TEXT.into(),
                 slice: "core".into(),
@@ -601,6 +614,10 @@ impl L1Reducer for ClipboardReducer {
                         Json::Null
                     })
                     .map_err(str::to_owned)
+            }
+            WRITE_IMAGE => {
+                next.session = json!(ClipboardItem::default());
+                Ok(Json::Null)
             }
             WRITE_PNG => {
                 let bytes: Option<Vec<u8>> =
