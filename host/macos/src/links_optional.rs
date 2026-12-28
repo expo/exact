@@ -1016,11 +1016,24 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
 }
+// A native dialog can open and close without a change to the header in the scene.
+@MainActor func refreshDialogToolbar(_ host: SessionView) {
+  guard let source = host.toolbarHostStorage as? MacToolbarHost, let win = host.window,
+    let snapshot = host.snapshot else { return }
+  installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
+    host.routeRoots.showBack, host.routeRoots.backRoute)
+"#,
+        optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
+        r#"
+}
 @MainActor private func installMacToolbar(_ host: SessionView, _ snapshot: Snapshot, _ win: NSWindow,
   _ source: MacToolbarHost, _ th: MacToolbarHost, _ activeRoutes: Set<UInt32>,
   _ showBack: Bool, _ backRoute: UInt32?) {
     let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
-    let actions = source.actions.values
+    var actions = source.actions.values
+    if macModalDialog(host) != nil {
+      for index in actions.indices { actions[index].item.enabled = false }
+    }
     let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     func onPage(_ action: MacToolbarHost.Action) -> Bool {
@@ -1191,13 +1204,16 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         let accent = if tint { "appAccent" } else { "nil" };
         writeln!(swift, "@inline(__always) func macButtonAccent(_: Snapshot, _: UInt32) -> (light: UInt32, dark: UInt32)? {{ {accent} }}").unwrap();
     }
+    if !selected.archive_plan.images {
+        swift.push_str("typealias MacCaptionCell = NSButtonCell\n");
+    }
     swift_sources!(swift; button_face && selected.archive_plan.button_subtitles => [include_str!("../swift/ButtonSubtitle.swift")]
         else r#"struct MacButtonStack {
   var title: String { "" }
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
   @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
 }
-typealias MacTitleCell = NSButtonCell
+typealias MacTitleCell = MacCaptionCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
 "#);
     swift_sources!(swift; button_face && selected.button_shape => [include_str!("../swift/ButtonShape.swift")]

@@ -13,7 +13,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let toolTip: String?
     let symbolName: String?
     let nodeId: UInt32
-    let enabled: Bool
+    var enabled: Bool
     let leading: Bool
     var flags: UInt32 = 0
     var searchFlags: UInt32 { flags & ~macHeaderDefaultFlag }
@@ -24,7 +24,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   struct Action: Equatable {
     let route: UInt32
     let ordinal: UInt32
-    let item: ItemSpec
+    var item: ItemSpec
     var field = false
   }
 
