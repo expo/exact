@@ -1070,7 +1070,7 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @MainActor private func chromeReadoutCacheEnabled(_: some AnyObject) -> Bool { false }
 @MainActor private func remountReleasedReadoutsHook(_: some UIView, _: Snapshot) {}
-private func nativeViewsShown(_: some UIView) {}
+@inline(__always) private func nativeViewsShown(_: some UIView) {}
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
 
 /// An app whose buttons can show a spinner links the concrete overloads.

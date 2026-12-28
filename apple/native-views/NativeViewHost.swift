@@ -55,7 +55,7 @@ final class SceneNativeViewContainer: ExactNativeView {
     guard window != nil else { return false }
     #if canImport(UIKit)
       return !sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
-        && !(session.map { searchCovers($0, self) || $0.withoutBox(nodeId) } ?? false)
+        && !(session.map { searchCovers($0, self) || $0.hiddenInScene(nodeId) } ?? false)
     #else
       return !isHiddenOrHasHiddenAncestor
     #endif
@@ -363,10 +363,11 @@ extension SessionView {
       (views[id] as? SceneNativeViewContainer)?.clipCorners(from: layer, hasClipRect: hasClipRect)
     }
 
-    fileprivate func withoutBox(_ id: UInt32) -> Bool {
+    fileprivate func hiddenInScene(_ id: UInt32) -> Bool {
       guard let snapshot else { return false }
+      let covered = coveredArrangementRoots(self)
       return sequence(first: id, next: { UInt32(exactly: snapshot.parent($0)) })
-        .contains(where: snapshot.displayNone)
+        .contains { snapshot.displayNone($0) || covered?.contains($0) == true }
     }
 
     func retireNativeViewChild(_ view: UIView) {
@@ -392,10 +393,10 @@ extension SessionView {
 
   /// A zero-size widget can gain or lose a box without a UIKit layout pass.
   /// Compare display before applying the scene, then visit the new descendants.
-  @MainActor func nativeDisplayChanges(_ host: SessionView, _ scene: Snapshot, _ change: Revision)
-    -> (() -> Void)?
-  {
-    if change.header.whole != 0 { return { nativeViewsShown(host) } }
+  @MainActor func nativeDisplayChanges(
+    _ host: SessionView, _ scene: Snapshot, _ change: Revision, _ movedRoots: [UInt32]
+  ) -> [UInt32] {
+    if change.header.whole != 0 { return [] }
     var roots = change.roles.compactMap { row -> UInt32? in
       let hidden = row.state & ExactSceneAuthored.displayNone != 0
       return hidden != scene.displayNone(row.node) ? row.node : nil
@@ -403,14 +404,22 @@ extension SessionView {
     for row in change.removals where row.table == SceneTable.authored.rawValue {
       if let id = UInt32(exactly: row.key), scene.displayNone(id) { roots.append(id) }
     }
-    guard !roots.isEmpty else { return nil }
-    return {
-      for id in scene.subtree(roots) {
-        (host.views[id] as? SceneNativeViewContainer)?.updateFrames()
-      }
+    return roots + movedRoots
+  }
+
+  /// Moving a subtree between attached parents need not trigger didMoveToWindow.
+  @MainActor func refreshNativeFrames(
+    _ host: SessionView, _ whole: Bool, _ roots: [UInt32], _ moved: [UInt32]
+  ) {
+    if whole { return nativeViewsShown(host) }
+    func update(_ id: UInt32) { (host.views[id] as? SceneNativeViewContainer)?.updateFrames() }
+    for id in moved { update(id) }
+    if !roots.isEmpty, let scene = host.snapshot {
+      for id in scene.subtree(roots) { update(id) }
     }
   }
 
+  @inline(__always) private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
   private func searchCovers(_: some UIView, _: UIView) -> Bool { false }
 
   // A text view scrolls its own text. It can sit beside a page list when

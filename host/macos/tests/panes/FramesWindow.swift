@@ -49,6 +49,16 @@ extension ExactMacAppDelegate {
     main.press("fold")
     draws(["list", "folded", "detail"], "the folded view returns")
 
+    main.press("shrink")
+    expect(module?.sketches["folded"]?.view.frame.size == .zero, "the widget did not shrink")
+    draws(["list", "folded", "detail"], "zero size")
+    for button in ["hide", "fold"] {
+      main.press(button)
+      draws(["list", "detail"], "hidden at zero size")
+      main.press(button)
+      draws(["list", "folded", "detail"], "returned at zero size")
+    }
+
     list?.stop()
     draws(["folded", "detail"], "a stopped ticket")
     size(640)

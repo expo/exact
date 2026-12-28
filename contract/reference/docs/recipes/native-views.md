@@ -27,8 +27,8 @@ applies. With one automatic dimension, layout uses the natural aspect ratio.
 
 To draw on every display frame on iOS or macOS, keep the ticket of
 `events.frames { [weak self] tick in self?.draw(tick) }`. The calls stop while
-another page or pane covers the view and continue on the same instance when it
-returns.
+the host hides the page or pane and continue on the same instance when it
+returns. An iOS overlay that keeps the page behind a backdrop lets it draw.
 
 ### Line up a native view with text
 

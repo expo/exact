@@ -28,10 +28,16 @@ extension ExactModuleContext {
     precondition(calls == 1, "a stopped ticket resumed")
     await idle()
 
+    let only = events.frames { _ in calls += 1 }
+    only.stop()
+    fireFrames(timestamp: 3)
+    precondition(calls == 1, "a stopped ticket drew before the clock stopped")
+    await idle()
+
     let live = events.frames { _ in calls += 1 }
     precondition(displayLink != nil)
     mount.teardown()
-    fireFrames(timestamp: 3)
+    fireFrames(timestamp: 4)
     precondition(calls == 1, "a retired mount drew")
     await idle()
     live.stop()

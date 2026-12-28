@@ -20,9 +20,8 @@ private final class ResultPane: ContentPane {
       if result > 0 { DispatchQueue.main.async { [weak host] in host?.take() } }
     }
   }
-  private weak var obscured: UIView? {
-    didSet { if obscured !== oldValue, let host { nativeViewsShown(host) } }
-  }
+  private weak var obscured: UIView?
+  private var hidAccessibility = false
   private var priorBar: (large: Bool, hidden: Bool)?
   private var blank: UIViewController?
 
@@ -54,9 +53,20 @@ private final class ResultPane: ContentPane {
     if scene.node(root) != nil { geometry.append(root) }
   }
 
+  private func cover(_ page: UIView?) {
+    if obscured !== page {
+      if hidAccessibility { obscured?.accessibilityElementsHidden = false }
+      hidAccessibility = false
+      obscured = page
+    }
+    if let page, !page.accessibilityElementsHidden {
+      page.accessibilityElementsHidden = true
+      hidAccessibility = true
+    }
+  }
+
   func detach() {
-    obscured?.accessibilityElementsHidden = false
-    obscured = nil
+    cover(nil)
     if let nav = parent as? UINavigationController {
       let pages =
         host?.snapshot?.entries.compactMap {
@@ -158,11 +168,10 @@ private final class ResultPane: ContentPane {
     } else if moved {
       joinLayout(host) { view.frame = frame }
     }
-    let covered = projected ? secondary?.view : host.views[route]
-    if obscured !== covered || !show {
-      obscured?.accessibilityElementsHidden = false
-      obscured = nil
-    }
+    let below = projected ? secondary?.view : host.views[route]
+    let covered = below.flatMap { show && !view.isDescendant(of: $0) ? $0 : nil }
+    let coverageChanged = obscured !== covered
+    cover(covered)
     // The results controller wraps the authored subtree. Match the front sibling's
     // rank so the subview order also decides painting and hit testing.
     let rank =
@@ -172,19 +181,11 @@ private final class ResultPane: ContentPane {
         $1 === view ? $0 : max($0, $1.layer.zPosition)
       }
     if view.layer.zPosition != rank { view.layer.zPosition = rank }
-    if show {
-      if let covered, !covered.accessibilityElementsHidden, !view.isDescendant(of: covered) {
-        covered.accessibilityElementsHidden = true
-        obscured = covered
-      }
-      if container.subviews.last !== view { container.bringSubviewToFront(view) }
-    }
+    if show && container.subviews.last !== view { container.bringSubviewToFront(view) }
     let visibilityChanged = view.isHidden == show
     if visibilityChanged { view.isHidden = !show }
-    if moved || visibilityChanged {
-      report()
-      nativeViewsShown(host)
-    }
+    if moved || visibilityChanged { report() }
+    if moved || visibilityChanged || coverageChanged { nativeViewsShown(host) }
   }
 }
 

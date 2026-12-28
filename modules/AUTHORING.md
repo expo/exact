@@ -4258,8 +4258,10 @@ covers the widget's page, or while the widget or an ancestor has
 
 On iOS, calls also pause while search results cover the page. A Back swipe
 that reveals the page resumes calls. Cancelling the swipe pauses them again.
-Scrolling the widget out of sight, covering it with another box or showing a
-sheet that leaves the page partly visible keeps the calls going.
+The host tracks which pages participate in the presentation. Scrolling out of sight or
+drawing another box on top keeps the calls going. So do sheets and iOS
+overlays that keep the page behind a backdrop, even if the overlay paints
+over every pixel.
 `context.frames` in an `ExactModule` follows the module's lifetime.
 
 On iOS and macOS, if a Swift widget fails its first update, the app shows

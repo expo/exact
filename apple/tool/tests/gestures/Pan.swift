@@ -11,7 +11,7 @@ final class SessionView: UIView {
   let revision = 1
   let generation: UInt32 = 1
   func node(_: UInt32) -> SessionView? { self }
-  func withoutBox(_: UInt32) -> Bool { false }
+  func hiddenInScene(_: UInt32) -> Bool { false }
   func postNativeSize(_: UInt32, _: String, _: (Bool) -> Void) {}
   func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {}
 }

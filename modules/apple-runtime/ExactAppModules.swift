@@ -294,9 +294,9 @@ public final class ExactNativeEvents {
   }
 
   /// Call `body` on each display frame while the host shows the page or pane that holds this view.
-  /// The calls stop while another page or pane covers it, and continue on the same instance when
-  /// it returns, also during a Back swipe that reveals it. Keep the ticket: releasing or stopping
-  /// it ends the calls. They also end when the view is destroyed.
+  /// A Back swipe resumes calls as the page appears. An overlay that leaves the page behind a
+  /// backdrop lets it keep drawing. Keep the ticket while drawing. Releasing or stopping it ends
+  /// the calls, as does destroying the view.
   public func frames(_ body: @escaping (ExactFrameTick) -> Void) -> ExactTicket {
     guard clock != nil else { return ExactTicket {} }
     let id = nextFrame
