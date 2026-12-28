@@ -139,6 +139,32 @@ unsafe fn create_app(
     }
 }
 
+/// Name the collection of a new app and the folder of its records.
+#[cfg(exact_collection)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_CollectionNative_bind(
+    env: JNIEnv,
+    _class: JClass,
+    app: JLong,
+    declaration: JByteArray,
+    files: JString,
+) {
+    if app == 0 {
+        throw_refusal(env, "A collection requires an Android app session");
+        return;
+    }
+    let app = &*(app as *const crate::window::AndroidApp);
+    let Some(declaration) = read_byte_array(env, declaration) else {
+        return;
+    };
+    let Some(files) = try_read_jstring(env, files) else {
+        return;
+    };
+    if let Err(refusal) = app.keep_collection(&declaration, files.as_ref()) {
+        throw_refusal(env, &refusal);
+    }
+}
+
 /// # Safety
 /// The delivery host must own the new app exclusively and bind it before opening any window.
 #[cfg(exact_android_delivery)]
