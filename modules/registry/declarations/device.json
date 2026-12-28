@@ -48,6 +48,38 @@
         "name": "NetworkState"
       },
       "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "requestPinWidget",
+      "options": {
+        "configuration": {
+          "optional": true,
+          "type": "option<WidgetChoice[]>",
+          "wire": {
+            "item": {
+              "kind": "named",
+              "name": "WidgetChoice"
+            },
+            "kind": "list",
+            "max_len": null
+          }
+        },
+        "kind": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "pin"
     }
   ],
   "publishedValues": {},
@@ -160,6 +192,24 @@
           "kind": "bool"
         }
       }
+    },
+    "WidgetChoice": {
+      "name": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "value": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
     }
   },
   "slices": {
@@ -199,6 +249,20 @@
         "ios": "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
         "macos": "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
         "web": "exitReasons works on Android. A browser keeps no such record for an app."
+      }
+    },
+    "pin": {
+      "adapterSources": {
+        "android": [
+          "android/PinWidget.kt"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_device_pin",
+      "targetRefusals": {
+        "ios": "requestPinWidget works on Android. The system lets no app offer its widget: tell the person how to add it themselves.",
+        "macos": "requestPinWidget works on Android. The system lets no app offer its widget: tell the person how to add it themselves.",
+        "web": "requestPinWidget works on Android. An app has no widgets here."
       }
     }
   },

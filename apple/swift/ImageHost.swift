@@ -255,9 +255,9 @@ extension SessionView {
       #else
         let session = snapshot.header.session
       #endif
-      #if CANONICAL
-        if let given = view.canonicalPicture {
-          CanonicalPages.of(self)?.give(given.source, given.image)
+      #if UNIFORM
+        if let given = view.uniformPicture {
+          UniformPages.of(self)?.give(given.source, given.image)
         }
       #endif
       self.queueImageSize(session, revision, id, n.generation, source, size)

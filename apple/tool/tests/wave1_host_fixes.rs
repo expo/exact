@@ -14,6 +14,9 @@ use std::process::Command;
 
 use own_simulator::{acquire_simulator, SimulatorLease};
 
+#[path = "../src/build/activation.rs"]
+mod activation;
+
 fn repo_root() -> PathBuf {
     let tool = Path::new(env!("CARGO_MANIFEST_DIR"));
     tool.ancestors().nth(2).unwrap().to_owned()
@@ -59,7 +62,11 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         let harness_path = dir.join("Harness.swift");
         let bin_path = dir.join(name);
         fs::write(&style_path, src).unwrap();
-        fs::write(&harness_path, STYLE_HARNESS_SWIFT).unwrap();
+        let mut harness = STYLE_HARNESS_SWIFT.to_owned();
+        activation::emit(&mut harness, "extension SceneControl", false);
+        activation::emit(&mut harness, "extension TextControl", false);
+        harness.push_str(include_str!("../../clip/TextClip.swift"));
+        fs::write(&harness_path, harness).unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -70,6 +77,10 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
                 &triple,
                 "-swift-version",
                 "5",
+                repo_root()
+                    .join("apple/clip/InsetClip.swift")
+                    .to_str()
+                    .unwrap(),
                 style_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",

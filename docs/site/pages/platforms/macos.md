@@ -137,6 +137,37 @@ component App:
 
 The menu item shows the button's label and shortcut and follows its `disabled` and `aria-checked`. It acts on the window in front. The values are `app`, `about`, `file`, `edit`, `view`, `go`, `window`, `help` and `menu(Title)` for a menu of your own. `separator` draws a line above the item.
 
+To make a submenu, place the button that opens a `role="menu"` popover. Here Message lists Reply and Move to. The folder buttons need no placement. AppKit lists them under Move to and updates that submenu when `folders` changes.
+
+```contract app.contract
+type Folder = {
+  id: string,
+  name: string,
+}
+
+component App:
+  state folders: Folder[] = [Folder(id="in", name="Inbox"), Folder(id="ar", name="Archive")]
+  state moved = ""
+  action move(id: string):
+    moved = id
+  view:
+    column:
+      button "Message" popovertarget="message-menu"
+      column popover="auto" role="menu" id="message-menu":
+        button "Reply" -exact-menu="menu(Message)" aria-keyshortcuts="Meta+R" press=move("reply")
+        hr
+        button "Move to" -exact-menu="separator menu(Message)" popovertarget="folders"
+      column popover="auto" role="menu" id="folders":
+        column role="group" aria-label="Folders":
+          for f in folders key=f.id:
+            button f.name aria-checked=(moved == f.id) press=move(f.id)
+        hr
+        button "Trash" aria-keyshortcuts="Meta+K" press=move("trash")
+      text moved
+```
+
+The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+
 With `only`, the item takes the button's place. The window has no button, no gap for it and no Tab stop. To dim the item, set `disabled`. To remove it, put the button inside `if`. iOS, Android and the web draw the button, and Linux and Windows refuse the word. To write the button for the Mac alone, put it inside `if page.platform == "macos":`, with `page` from `exactPage()`.
 
 With `alternate`, Option reveals the item in the place of the one above it. Write it directly after that button, in the same menu, with the same shortcut plus Alt. Both shortcuts work with the menu closed. When an editor or a standard command takes one shortcut, the menu hides both shortcut labels to keep the pair on one row. The other shortcut still works.

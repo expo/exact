@@ -1,6 +1,6 @@
 import AppKit
 
-// A text that the canonical renderer draws gets a view only for what asks for one: assistive
+// A text that the uniform renderer draws gets a view only for what asks for one: assistive
 // technology that reads the window, a press that can start a selection, a list that keeps its
 // reading position, or a command with that text (LLP 1172.023.007 D11).
 

@@ -82,7 +82,7 @@ component App:
 
 ### A full-width box is wider than its parent
 
-Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. So is a button with its own background or border, but a native button includes its padding. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
+Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. So is a text field, and a button with its own background or border, but a native button includes its padding. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
 
 ### A scroll area doesn't scroll
 
@@ -270,7 +270,7 @@ While `welcomed` is false, `welcome` has no Back button and `home` draws nothing
 
 ### The app shows the wrong component
 
-Exact opens the first component in the file. If you put a helper above `App`, the app can pass `exact check` and open with just the helper on screen. Tests then fail to find controls in `App`. Move the root component above the helper.
+Exact opens the first component in the file. If you put a helper above `App`, the app opens with just the helper on screen, and tests fail to find controls in `App`. Move the root component above the helper. The compiler warns with `lower-unshown-app` when nothing shows `App`, or a component of another name that uses the first one.
 
 ### A counter of elapsed time stands still
 
@@ -452,6 +452,12 @@ No build accepts a hatch with Swift in `modules/apple/` in an app that uses a co
 ### Buttons made by a loop are refused
 
 `web.repeated-active-site` names a button or a changing text in a `for` loop on a site that lists its pages in `web.url_states`. The script of such a page can't distinguish the rows. Write each button out, and move a text that is the same in each row out of the loop. Other sites accept both.
+
+### Markdown shows its `##` and `**`
+
+On a page with `web_live_markdown`, one link in a changing `text` with `markup="markdown"` leaves the whole text as it was written, while native apps format it. To format such a text, add `markdown-links` to the `data` list of `app.json` and write `data-markdown-links="true"` on the `text`.
+
+If only the end of a long text shows its source, the text is over the limit of 16 KiB of UTF-8, where a curly quote or a dash takes three bytes. The same attribute raises the limit to 64 KiB. See [Preview a selected Markdown document](../../@main/web/DATA.md#preview-a-selected-markdown-document).
 
 ### A route has no page
 
