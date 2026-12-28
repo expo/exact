@@ -168,8 +168,8 @@ fn only_fitted_layouts_need_a_scrolling_second_pane() {
 fn fixed_panes_require_a_box() {
     for child in [
         "text \"B\"",
-        "image",
-        "button \"Draw\"",
+        r#"image alt="Sample""#,
+        r#"button "Draw" disabled=true"#,
         "textarea aria-label=\"Notes\"",
     ] {
         let found = told(r#""split""#, &format!("Words()\n{child}"), Some("ios"));
