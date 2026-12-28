@@ -7,7 +7,7 @@ final class SceneAudioView: UIView {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    if MediaPlayback.background { audio.activate = Self.activate }
+    if configureAudioSession { audio.activate = Self.activate }
   }
 
   @available(*, unavailable)
@@ -55,10 +55,8 @@ final class SceneAudioView: UIView {
   func stop() { audio.stop() }
 
   private static func activate() {
-    let session = AVAudioSession.sharedInstance()
     do {
-      try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
-      try session.setActive(true)
+      try activateSoundSession(longForm: true)
     } catch {
       NSLog("Could not configure audio playback: %@", error.localizedDescription)
     }

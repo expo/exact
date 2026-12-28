@@ -131,7 +131,10 @@ sound.
 
 On iOS the first voice activates the audio session with the category of
 `audio_session` in `app.json`. A category that a player or a recording
-has set stays.
+has set stays. An `audio` element uses the same session when it first plays
+audibly. Without the key it leaves the session alone. With `playback` it
+selects the [long-form audio route](https://developer.apple.com/documentation/avfoundation/supporting-airplay-in-your-app)
+so a chapter can play through AirPlay.
 
 ## D9. Android output
 

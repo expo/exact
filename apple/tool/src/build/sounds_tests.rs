@@ -60,6 +60,9 @@ fn only_an_app_with_sounds_links_the_player() {
 fn the_manifest_chooses_the_audio_session() {
     let pad = plan(PAD);
     let product = select(&pad, BuildAction::Link, true).unwrap();
+    let audio =
+        contract::compile("component App:\n  view:\n    audio \"assets/tone.wav\"\n").unwrap();
+    let reader = select(&audio, BuildAction::Link, true).unwrap();
     for (session, playback, mixes) in [
         ("ambient", false, false),
         ("playback", true, false),
@@ -67,6 +70,9 @@ fn the_manifest_chooses_the_audio_session() {
     ] {
         let expected = format!("let soundSession = (playback: {playback}, mixes: {mixes})");
         assert!(linked(&product, &pad, session).1.contains(&expected));
+        let (header, registry, sources) = linked(&reader, &audio, session);
+        assert!(registry.contains(&expected) && registry.contains("configureAudioSession = true"));
+        assert!(header.is_empty() && sources.is_empty());
     }
 }
 

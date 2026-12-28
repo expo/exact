@@ -1,18 +1,53 @@
 use super::{check_simulator_probe, fs, repo_root};
 
 /// The player and its view, without the scene that configures them.
-fn player() -> String {
+fn player(choice: Option<&str>) -> String {
+    let choice = exact_apple_tool::build::sounds::session(choice);
+    let session = include_str!("../../../sound/AudioSession.swift");
     let (view, _) = include_str!("../../../video/Audio.swift")
         .split_once("extension SessionView {")
         .unwrap();
     let silence = include_str!("Silence.swift");
     let player = include_str!("../../../video/AudioPlayer.swift");
-    format!("enum SceneNativeEvent {{ case play, waiting, playing, pause, ended, mediaerror, timeupdate, durationchange }}\n{player}\n{silence}\n{view}")
+    format!("{choice}{session}\nenum SceneNativeEvent {{ case play, waiting, playing, pause, ended, mediaerror, timeupdate, durationchange }}\n{player}\n{silence}\n{view}")
+}
+
+#[test]
+fn the_first_play_selects_the_session_for_a_chapter() {
+    let policy = exact_apple_tool::admit::Playback::default().swift();
+    let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
+    let probe = r#"@main struct SessionTest {
+  @MainActor static func main() throws {
+    let shared = AVAudioSession.sharedInstance()
+    try shared.setCategory(.soloAmbient)
+    let view = SceneAudioView()
+    view.resume()
+    let root = FileManager.default.temporaryDirectory
+    let file = root.appendingPathComponent("assets/tone.wav")
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try silence(seconds: 2, at: file)
+    func set(_ flags: UInt32) {
+      view.audio.configure(source: "assets/tone.wav", flags: flags, volume: 1, rate: 1.25, bundle: root)
+    }
+    set(1)
+    precondition(shared.category == .soloAmbient)
+    set(0)
+    precondition(shared.category == .playback && shared.routeSharingPolicy == .longFormAudio)
+    view.stop()
+    print("audio session passed")
+  }
+}
+"#;
+    check_simulator_probe(
+        &format!("{policy}{files}\n{}\n{probe}", player(Some("playback"))),
+        "audio session passed",
+    );
 }
 
 #[test]
 fn foreground_audio_loops_pauses_and_releases_on_retirement() {
-    let view = player();
+    let view = player(None);
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
     let probe = include_str!("../AudioPlayback.swift");
     let policy = exact_apple_tool::admit::Playback {
@@ -41,7 +76,7 @@ fn the_level_of_a_sound_follows_its_file() {
     check_simulator_probe(
         &format!(
             "{level}\n{policy}{}\n{}\n{}",
-            player(),
+            player(None),
             include_str!("../../../image-pipeline/ExactAppFiles.swift"),
             include_str!("../AudioLevel.swift").replace(
                 "clip.mp4",
@@ -120,7 +155,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     }
     .swift();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
-    let audio = player();
+    let audio = player(Some("playback"));
     let video = include_str!("../../../video/VideoView.swift")
         .split_once("extension SessionView {")
         .unwrap()

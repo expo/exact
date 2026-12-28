@@ -594,7 +594,8 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). The owner waiver of 2026-12-23
   also releases standalone macOS `audio` with the same controls, ranges, seeks and
-  playback events as foreground iOS `audio`. Standalone iOS
+  playback events as foreground iOS `audio`. It covers `audio_session` for foreground
+  iOS playback too. Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
   so do both elements in an Android app. A standalone iOS or Mac app can also listen for
