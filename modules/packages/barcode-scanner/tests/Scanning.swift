@@ -91,6 +91,36 @@ struct Scanning {
       "the corners do not run clockwise from the top left")
     check(values() == ["ticket 42"], "the code has the wrong value")
 
+    #if os(macOS)
+      let view = scanner.view
+      let preview = view.layer as! AVCaptureVideoPreviewLayer
+      let original = preview.isGeometryFlipped
+      let rect = CGRect(x: 20, y: 42, width: 60, height: 35)
+      let outline = [
+        CGPoint(x: 20, y: 42), CGPoint(x: 20, y: 77),
+        CGPoint(x: 80, y: 77), CGPoint(x: 80, y: 42),
+      ]
+      for flipped in [false, true] {
+        preview.isGeometryFlipped = flipped
+        check(preview.bounds.size == CGSize(width: 160, height: 240), "wrong preview size")
+        let sighting = Sighting(
+          format: .qrCode, value: "layer-\(flipped)", box: view.convertToLayer(rect),
+          corners: outline.map { view.convertToLayer($0) })
+        camera.report?(camera.id, .found([sighting]))
+        check(events.count == 1, "the preview lost a code")
+        let detected = events.removeFirst().value
+        check(
+          detected["boundingBox"] as? [String: Double]
+            == ["x": 20, "y": 42, "width": 60, "height": 35],
+          "wrong preview bounds")
+        check(
+          detected["cornerPoints"] as? [[String: Double]]
+            == [0, 3, 2, 1].map { ["x": outline[$0].x, "y": outline[$0].y] },
+          "wrong preview corners")
+      }
+      preview.isGeometryFlipped = original
+    #endif
+
     scanner.view.frame.size.width = 320
     camera.show(picture)
     check(values() == ["ticket 43"], "a second code did not report itself alone")
@@ -262,9 +292,6 @@ struct Scanning {
     window.addSubview(scanner.view)
     try await until("the camera did not start before destroy") { camera.running }
     #if os(macOS)
-      check(scanner.view.layer is AVCaptureVideoPreviewLayer, "the preview is not the view's layer")
-      let point = CGPoint(x: 20, y: 42)
-      check(scanner.view.convertToLayer(point) == point, "the preview changed the code coordinates")
       scanner.view.isHidden = true
       check(!camera.running, "a hidden view kept scanning")
       scanner.view.isHidden = false

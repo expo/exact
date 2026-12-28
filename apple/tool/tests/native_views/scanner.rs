@@ -211,6 +211,18 @@ const MAC_SEEDS: &[(&str, &str, &str, &str)] = &[
         "visibility = nil",
         "a hidden window kept scanning",
     ),
+    (
+        "BarcodeScanner.swift",
+        "picture.convertFromLayer(code.box)",
+        "code.box.offsetBy(dx: 0, dy: picture.bounds.height - 2 * code.box.midY)",
+        "wrong preview bounds",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "picture.convertFromLayer($0)",
+        "CGPoint(x: $0.x, y: $0.y + 1)",
+        "wrong preview corners",
+    ),
 ];
 
 /// The Simulator has no camera, so `FileCamera` reads pictures from a file.

@@ -143,7 +143,15 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   }
 
   private func found(_ codes: [Sighting]) {
-    let shown = codes.filter { picture.bounds.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) }
+    let shown = codes.compactMap { code -> Sighting? in
+      #if os(macOS)
+        let code = Sighting(
+          format: code.format, value: code.value, box: picture.convertFromLayer(code.box),
+          corners: code.corners.map { picture.convertFromLayer($0) })
+      #endif
+      let center = CGPoint(x: code.box.midX, y: code.box.midY)
+      return picture.bounds.contains(center) ? code : nil
+    }
     for code in sightings.arrivals(shown, at: ProcessInfo.processInfo.systemUptime) {
       try? emitDetect(code)
     }
