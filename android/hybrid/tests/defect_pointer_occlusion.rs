@@ -842,13 +842,15 @@ fn sheet_after_press(
 #[cfg(all(exact_native, exact_android_canvas, exact_dialogs))]
 #[test]
 fn sheet_pan_ignores_repeated_shows_but_an_ancestor_close_interrupts_it() {
-    for (command, expected) in [
-        ("showModal(\"top\")", "Offset 50"),
-        ("showModal(\"lower\")", "Offset 50"),
-        ("close(\"lower\")", "Offset -1"),
-        ("close(\"top\")\n    showModal(\"top\")", "Offset -1"),
+    let sheet = r#"closedby="any""#;
+    for (top, command, expected) in [
+        (sheet, "showModal(\"top\")", "Offset 50"),
+        (sheet, "showModal(\"lower\")", "Offset 50"),
+        (sheet, "close(\"lower\")", "Offset -1"),
+        (sheet, "close(\"top\")\n    showModal(\"top\")", "Offset -1"),
+        (r#"popover="manual""#, "close(\"top\")", "Offset 50"),
     ] {
-        let mut app = nested_pan(command, "pancancel=abort");
+        let mut app = sheet_contact(command, "pancancel=abort", top, "");
         let (id, mount) = app.target(app.node("inside"));
         let stack = [app.node("lower"), app.node("top")];
         let deadline = app.session.next_deadline().unwrap();

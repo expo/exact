@@ -109,6 +109,8 @@ A `manual` popover stays open on an outside tap or Back. Give it a button with `
 
 If a `dialog` has a `popover` attribute, `showModal()` and `command="show-modal"` still open it as a modal dialog. The page dims and receives no touches until the dialog closes.
 
+A dialog closes the way it opened, as in a browser. Opened as a popover, it stays open on `close(id)`, `command="close"` and `command="request-close"`, and its `cancel` and `close` actions do not run. Hide it with `popovertargetaction="hide"` or `command="hide-popover"`. Those two do nothing to a dialog that `showModal()` or `command="show-modal"` opened.
+
 Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list with that name, as it does for a native popup menu. A `role="alertdialog"` popover uses a modal native alert. Its default allows Back only.
 
 ## Known limits
