@@ -298,6 +298,7 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
             &mut title,
             0,
             &mut inline::Parts::default(),
+            false,
         );
         (title, styles)
     };
@@ -402,6 +403,7 @@ fn a_text_has_the_glyphs_that_pango_picks_for_its_language() {
             &mut title,
             0,
             &mut inline::Parts::default(),
+            false,
         )[..] else {
             panic!("{id} has one run");
         };
@@ -472,6 +474,7 @@ fn selectable_symbol_keeps_its_size_when_the_paragraph_wraps_in_either_direction
             &mut title,
             1,
             &mut parts,
+            false,
         );
         let [piece] = parts.spaces.as_slice() else {
             panic!("one inline symbol")
@@ -562,6 +565,7 @@ fn a_padded_run_collapses_the_spaces_around_it_and_fits_its_box() {
             &mut title,
             1,
             &mut parts,
+            false,
         );
         let signs = parts.spaces.iter().map(|p| p.space.byte);
         assert_eq!(

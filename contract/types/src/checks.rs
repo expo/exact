@@ -576,6 +576,10 @@ pub(super) fn check_command(
     component: &str,
     span: Span,
 ) -> Result<(), TypeError> {
+    // Expansion made this command from a `forget` it accepted.
+    if name == contract_syntax::inline::forget::FORGET {
+        return Ok(());
+    }
     if !HOST_COMMANDS.contains(&name) {
         // A name some component declares as an action is told where it is
         // (LLP 1089 D10): this component's own and its action props and
@@ -873,8 +877,11 @@ fn check_view_element(
             sink.keep(infer(p, scope, shapes));
         }
     }
+    let dates = contract_syntax::payload_control(tag, attrs) == Some("date multiple");
     for a in attrs {
-        if a.name == "surface" {
+        if dates && a.name == "value" {
+            sink.keep_unit(check_days(&a.value, scope, shapes));
+        } else if a.name == "surface" {
             match check_surface(a, scope, shapes) {
                 Ok(checked) => sink.surface_arguments(instance, a.span, checked),
                 Err(error) => sink.push(error),
@@ -883,6 +890,23 @@ fn check_view_element(
             sink.keep_unit(check_attr(a, scope, shapes));
         }
     }
+}
+
+/// Normalization joins the days of a date input with `multiple`. The author wrote the list.
+fn check_days(value: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    let days = match value {
+        Expr::Call(_, args, _) => &args[0],
+        other => other,
+    };
+    let given = infer(days, scope, shapes)?;
+    if accepts_expr(&Ty::List(Box::new(Ty::String)), days, &given, scope, shapes) {
+        return Ok(());
+    }
+    err(
+        "type-argument",
+        format!("`value` of a date input with `multiple` is a `string[]` of days, given `{given}`"),
+        days.span(),
+    )
 }
 
 #[inline(never)]

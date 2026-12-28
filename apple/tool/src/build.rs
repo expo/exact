@@ -83,7 +83,9 @@ pub use core_product::{
 pub mod dev_host;
 pub(crate) mod images;
 pub mod module_pack;
-pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents};
+pub use images::{
+    emit_edges, image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents,
+};
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
 mod linked;
@@ -116,6 +118,7 @@ mod page;
 mod products;
 pub mod range_frames;
 pub mod text_language;
+mod text_size_limit;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -516,6 +519,7 @@ fn build_at(
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         own.config.text_language = enabled(exact_core_plan::text_language);
+        own.config.text_size_limit = enabled(exact_core_plan::text_size_limit);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         let textarea = hooks.select_fields(
             &mut own.config,
@@ -691,6 +695,7 @@ fn build_at(
             &plan,
             canvas
                 || own.config.uikit.hatches
+                || own.config.box_edges
                 || dynamic_core
                 || main_thread_paint
                 || flags.nav_chrome,
@@ -925,6 +930,9 @@ fn build_at(
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
+        if hooks.text_size_limit {
+            text_size_limit::emit(companion, &mut header, &mut registry);
+        }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
@@ -1003,17 +1011,6 @@ fn build_at(
         hooks.image_acceptance =
             images && development && matches!(app, "apple-images" | "apple-image-mount");
         sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
-        if account_images {
-            header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
-            registry += core_product::CORE_IMAGE_SHIMS;
-            registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
-        }
-        if companion {
-            let (image_header, image_swift) =
-                images::image_api(flags.scene_admission, own.config.modal_panels)?;
-            header += &image_header;
-            registry += &image_swift;
-        }
         sources.swift(
             images || media || app_upload || app_download || hooks.drag_files,
             "image-pipeline/ExactAppFiles",
@@ -1241,6 +1238,13 @@ fn build_at(
             own.packages.launches(),
         )?;
         hooks.select_image_readers(&plan, reloadable);
+        hooks.link_images(
+            &own.config,
+            flags.scene_admission,
+            account_images,
+            &mut header,
+            &mut registry,
+        )?;
         keyboard_host = hooks.keyboard_host();
         sources.swift(
             keyboard_host && enabled(selection::keyboard_drag),

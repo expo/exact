@@ -190,6 +190,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_no_shared_streams",
         ),
         (plan.date_picker, "exact_date_input"),
+        (plan.uikit.multiple_dates, "exact_multiple_dates"),
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
@@ -313,6 +314,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
+        (true, "exact_multiple_dates"),
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
@@ -322,6 +324,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
+        (true, "exact_box_edges"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -343,6 +346,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_metrics"),
         (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
+        (true, "exact_text_size_limit"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
@@ -464,6 +468,7 @@ pub struct UIKitFeatures {
     pub(super) button_metrics: bool,
     pub(super) slider_thumbless: bool,
     pub(super) select_wheel: bool,
+    pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -530,6 +535,7 @@ pub struct CoreArchivePlan {
     pub modal_panels: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
+    pub box_edges: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -613,6 +619,7 @@ pub struct CoreArchivePlan {
     pub scroll_metrics: bool,
     pub swipe_toggles: bool,
     pub text_language: bool,
+    pub text_size_limit: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -684,6 +691,7 @@ impl CoreArchivePlan {
         self.slider_limits = hooks.slider_limits;
         self.suggestions = hooks.suggestions;
         self.date_picker = hooks.date_picker.any();
+        self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
     }
 
@@ -802,6 +810,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
+        (plan.box_edges, "exact_box_edges"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
@@ -818,6 +827,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.text_size_limit, "exact_text_size_limit"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.suggestions, "exact_suggestions"),
     ])

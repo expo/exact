@@ -104,6 +104,7 @@ struct ExactSceneNode {
 struct ExactSceneSlop { var top: Float = 0; var left: Float = 0; var bottom: Float = 0; var right: Float = 0 }
 struct ExactSceneImageSource { var kind: UInt32 = 0 }
 struct ExactSceneImageStyle {
+  var symbol_rendering: UInt32 = 4
   var fit: UInt32 = 0; var tint: UInt32 = 0; var light: UInt32 = 0; var dark: UInt32 = 0; var extend: UInt32 = 0
 }
 struct ExactSceneTextStyle { var weight: UInt32 = 0 }
@@ -137,6 +138,9 @@ final class SceneImageView: UIView {
   }
   var hasActiveImageInterest = false
   var recycledImage = false
+  var renewed = false
+  var symbolSource = ""
+  let symbolFace = UIImageView()
   var listSymbol = false
   var preferredSymbolConfiguration: UIImage.SymbolConfiguration?
   var imageEdges: UInt32 = 0
@@ -150,7 +154,14 @@ final class SceneImageView: UIView {
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?,
     onNatural: @escaping (CGSize?) -> Void
-  ) {}
+  ) {
+    if symbolFace.superview == nil { addSubview(symbolFace) }
+    if symbolSource != source || symbolFont != nil {
+      let size = symbolFont.map { UIImage.SymbolConfiguration(font: $0) }
+      symbolFace.image = UIImage(systemName: source, withConfiguration: size)
+    }
+    (symbolSource, renewed) = (source, false)
+  }
 }
 
 func exact_images_snapshot_source(
@@ -228,6 +239,7 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     case .imagesource: return imageSources[id] as? T
+    case .imagestyle: return ExactSceneImageStyle() as? T
     default: return nil
     }
   }
@@ -821,5 +833,177 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
         "W1 seed dropping generation check must fail:\n{out}"
     );
 
+    Ok(())
+}
+
+const REPLACEMENT_CHECKS: &str = r#"
+    // UIKit's own methods count the transitions. The shipped sources stay as they are.
+    var calls: [UIImageView] = []
+    for name in [
+      "setSymbolImage:withContentTransition:", "setSymbolImage:withContentTransition:options:",
+      "setSymbolImage:withContentTransition:options:completion:",
+    ] {
+      let method = class_getInstanceMethod(UIImageView.self, NSSelectorFromString(name))!
+      let show: @convention(block) (UIImageView, UIImage) -> Void = { view, image in
+        calls.append(view)
+        view.image = image
+      }
+      method_setImplementation(method, imp_implementationWithBlock(show))
+    }
+    let button = SceneButton(type: .system)
+    button.frame = CGRect(x: 15, y: 60, width: 90, height: 60)
+    (button.host, button.tag) = (host, 10)
+    let image = SceneImageView(frame: CGRect(x: 15, y: 160, width: 50, height: 50))
+    (host.views[10], host.views[12]) = (button, image)
+    host.addSubview(button)
+    host.addSubview(image)
+    snap.nodes[10] = ExactSceneNode(node: 10, generation: 1, kind: SceneKind.button.rawValue)
+    snap.childrenMap[10] = [11]
+    let moves = !UIAccessibility.isReduceMotionEnabled
+    print("moves \(moves)")
+    func show(_ source: String, _ generation: UInt32 = 1, moves: Bool, _ step: String) {
+      calls = []
+      snap.setSymbol(11, gen: generation, source: source)
+      snap.setSymbol(12, gen: generation, source: source, font: snap.fonts[12])
+      host.controlFace(10)
+      host.imageFace(12)
+      window.layoutIfNeeded()
+      // UIKit unmounts the image view of a button without a symbol and leaves its glyph in it.
+      let shown = [button.imageView, image.symbolFace].compactMap { $0 }
+        .filter { $0.superview != nil }
+      check(calls == (moves ? shown : []), "\(step) made \(calls.count) transitions")
+      for view in shown {
+        let left = view.image.map { "\($0)" } ?? "nothing"
+        let expected = UIImage(systemName: source) == nil ? "nothing" : source
+        check(left.contains(expected), "\(step) left \(left)")
+      }
+    }
+    show("play.fill", moves: false, "the first symbol")
+    show("pause.fill", moves: moves, "a changed symbol")
+    snap.fonts[12] = .systemFont(ofSize: 30)
+    show("pause.fill", moves: false, "a refresh in another size")
+    show("play.fill", moves: moves, "a second change")
+    show("exact.unavailable", moves: false, "an unavailable symbol")
+    show("play.fill", moves: false, "a symbol after none")
+    host.resetRecycledButton(button)
+    image.renewed = true
+    show("pause.fill", 2, moves: false, "a recycled view")
+    print("PASS")
+  }
+}
+"#;
+
+#[test]
+#[ignore = "counts symbol transitions on an owned ephemeral iOS simulator"]
+fn ios_symbol_replacement_moves_once_for_each_change() -> exact_apple_tool::Result<()> {
+    let root = repo_root();
+    let tmp = tempfile::tempdir().unwrap();
+    let (prelude, _) = BUTTON_FACE_HARNESS
+        .split_once("    let prior = SessionView()")
+        .unwrap();
+    let harness = tmp.path().join("Harness.swift");
+    fs::write(
+        &harness,
+        prelude.replacen(
+            "// PRODUCTION_HOOKS_PLACEHOLDER",
+            &extract_production_button_hooks(&root),
+            1,
+        ) + REPLACEMENT_CHECKS,
+    )
+    .unwrap();
+    // Two files share the name Button.swift, which one Swift module refuses.
+    let button = tmp.path().join("ButtonReplace.swift");
+    fs::copy(root.join("apple/symbol-replace/Button.swift"), &button).unwrap();
+    let source = fs::read_to_string(root.join("apple/symbol-replace/Image.swift")).unwrap();
+    let shared = [
+        "swift/Button.swift",
+        "swift/ImageHost.swift",
+        "glass/ButtonConfiguration.swift",
+        "image-pipeline/ButtonSymbol.swift",
+        "image-pipeline/SymbolVariantStub.swift",
+    ]
+    .map(|path| root.join("apple").join(path));
+    let call = "view.setSymbolImage(next, contentTransition: .replace)";
+    let cases = [
+        ("shipped", "", "", None),
+        ("plain", call, "view.image = next", Some("a changed symbol")),
+        (
+            "refresh",
+            "symbolName(old) != symbolName(new)",
+            "true",
+            Some("a refresh in another size"),
+        ),
+        ("recycled", ", !view.renewed", "", Some("a recycled view")),
+        (
+            "missing",
+            "next !== previous, ",
+            "",
+            Some("an unavailable symbol made"),
+        ),
+        (
+            "motion",
+            "!UIAccessibility.isReduceMotionEnabled,",
+            "",
+            Some("a changed symbol"),
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (name, from, to, _) in &cases {
+            let (harness, button, shared, source) = (&harness, &button, &shared, &source);
+            let dir = tmp.path().join(name);
+            scope.spawn(move || {
+                fs::create_dir(&dir).unwrap();
+                let image = dir.join("Image.swift");
+                assert_eq!(
+                    source.matches(from).count() == 1,
+                    !from.is_empty(),
+                    "{name}"
+                );
+                let mut text = source.replacen(from, to, 1);
+                if *name == "refresh" {
+                    text = text.replacen("old != new, ", "", 1);
+                }
+                fs::write(&image, text).unwrap();
+                let mut files: Vec<&Path> = shared.iter().map(PathBuf::as_path).collect();
+                files.extend([button.as_path(), &image, harness]);
+                compile_swift(&files, &dir.join("probe"));
+            });
+        }
+    });
+    let sim = Simulator::fresh_named("symbol-replace")?;
+    for reduced in ["NO", "YES"] {
+        let setting = [
+            "spawn",
+            &sim.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ];
+        exact_apple_tool::simulator::simctl(&setting)?;
+        for (name, _, _, refusal) in &cases {
+            // Each seed breaks one rule, which shows only with the setting that the rule reads.
+            if reduced == "YES" && !matches!(*name, "shipped" | "motion")
+                || reduced == "NO" && *name == "motion"
+            {
+                continue;
+            }
+            // The first process on a new device can take a minute to start.
+            let out = Command::new("xcrun")
+                .args(["simctl", "spawn", &sim.id])
+                .arg(tmp.path().join(name).join("probe"))
+                .output()
+                .expect("simctl spawn");
+            let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert!(
+                text.contains(&format!("moves {}", reduced == "NO")),
+                "{name}: {text}"
+            );
+            assert_eq!(out.status.success(), refusal.is_none(), "{name}: {text}");
+            assert!(text.contains(refusal.unwrap_or("PASS")), "{name}: {text}");
+        }
+    }
     Ok(())
 }

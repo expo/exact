@@ -617,9 +617,11 @@ fn main() {
         "vector_images",
         "sdui",
         "text_language",
+        "box_edges",
         "scroll_clip",
         "hover_look",
         "scroll_zoom",
+        "text_size_limit",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -693,6 +695,9 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    if !optional::named("box_edges") {
+        omit(&mut table, &["tables"], "box_edges");
+    }
     native_build::select_fields(&mut table);
     codegen_layout::select_keyboard_text(&mut table);
     select_geometry(&mut table, env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some());
@@ -747,7 +752,9 @@ fn main() {
     select_standalone(&mut table, |name| !runtime.native && optional::named(name));
     runtime.filter(&mut table);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        for feature in ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom"] {
+        for feature in
+            ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom", "text_size_limit"]
+        {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);
             }

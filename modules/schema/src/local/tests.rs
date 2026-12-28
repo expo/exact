@@ -742,7 +742,15 @@ fn meter_schema(source: &str) -> ModuleSchema {
 }
 
 #[test]
-fn installed_web_players_follow_the_active_take_or_utterance() {
+fn installed_web_providers_follow_their_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, source) in install::files("gamepad").unwrap() {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    let gamepad = dir.path().join("web/shortcuts.test.mjs");
+    fs::copy("src/local/install/gamepad/shortcuts.mjs", &gamepad).unwrap();
     let output = std::process::Command::new("bun")
         .args([
             "test",
@@ -752,6 +760,7 @@ fn installed_web_players_follow_the_active_take_or_utterance() {
             "./src/local/install/microphone/tap.test.mjs",
             "./src/local/install/camera/preview.test.mjs",
         ])
+        .arg(gamepad)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

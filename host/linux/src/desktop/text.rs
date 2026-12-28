@@ -45,10 +45,12 @@ pub(super) fn runs(
     title: &mut String,
     visit: u64,
     parts: &mut inline::Parts,
+    moves: bool,
 ) -> Vec<Run> {
     let inline::Parts { spans, spaces } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
+    let own_ink = palette.enter(companion, node).text_ink(scene, node);
     let mut runs = Vec::new();
     let mut first = Some((node, palette, None::<usize>));
     let mut stack = Vec::new();
@@ -126,12 +128,19 @@ pub(super) fn runs(
                 })
             });
         }
+        let ink = palette.text_ink(scene, id);
         // A run that changes with the whole text takes its colour from the widget.
-        let follows = own != [None; 3] && owners(id) == own;
+        let inherits = || {
+            std::iter::successors(Some(id), |&id| scene.parent(id))
+                .take_while(|&id| id != node)
+                .all(|id| companion.nodes.get(&id).is_none_or(|m| !m.own_ink))
+        };
+        let moving = || moves && ink == own_ink && inherits();
+        let follows = (own != [None; 3] || moving()) && owners(id) == own;
         runs.push(from_meta(
             m,
             title.len() as u32,
-            palette.text_ink(scene, id).filter(|_| !follows),
+            ink.filter(|_| !follows),
             language(scene, id),
         ));
     }
@@ -172,9 +181,7 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         start = run.end;
     }
     if c.runs.is_empty() {
-        let ink = c
-            .ink
-            .filter(|_| !c.hover.as_ref().is_some_and(|h| h.inks()));
+        let ink = c.ink.filter(|_| !native::hover::inked(c));
         let mut run = from_meta(&c.meta, u32::MAX, ink, c.language);
         run.face.size = c.font.unwrap_or_default();
         if let Some(style) = c.style {

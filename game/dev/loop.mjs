@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
 import { parseDevArgs, Refusal } from './line.mjs';
+import { presentationPath, presentationSource, presentationWorker } from './presentation.mjs';
 import { assetName, pageHeaders } from './place.mjs';
 import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
@@ -604,6 +605,7 @@ export function startWebReloadServer({
   keyMap = {},
   defaultArgs,
   files,
+  presentation,
   htmlFile,
 }) {
   const resources = new Set(files);
@@ -677,6 +679,10 @@ function sender(messagesIn, post, options) {
     ['/host.mjs', pageHost],
     ['/dev/bridge-read.mjs', 'const BRIDGE = true;\n' + readFileSync(join(webRoot, 'wire.mjs'), 'utf8')],
   ]);
+  if (presentation) {
+    const worker = '/dev/web-worker.mjs';
+    generated.set(worker, presentationWorker(readFileSync(modules.get(worker), 'utf8'), presentation));
+  }
   let generation;
   let diagnostic;
 
@@ -780,7 +786,11 @@ window.addEventListener('load', async () => {
     url: `http://127.0.0.1:${server.port}`,
     port: server.port,
     pageInputs: { descriptor, pageFiles: resources, htmlFile, keyMap, defaultArgs },
+    checkPage(next) {
+      if (presentation) presentationSource(next.get(presentation)?.toString('utf8') ?? '');
+    },
     setPage(next, digest) {
+      this.checkPage(next);
       page = next;
       pageDigest = digest;
     },
@@ -807,7 +817,10 @@ export async function loadPageShellOptions(gameDir) {
   const keyMap = desc.keys && typeof desc.keys === 'object' ? desc.keys : {};
   const defaultArgs =
     typeof desc.start === 'function' ? desc.start({}) : desc.defaultArgs;
-  return { descriptor, keyMap, defaultArgs, files: desc.files?.map(assetName), htmlFile: desc.html && posix.normalize(desc.html) };
+  const presentation = presentationPath(desc);
+  const files = desc.files?.map(assetName);
+  const htmlFile = desc.html && posix.normalize(desc.html);
+  return { descriptor, keyMap, defaultArgs, files: presentation ? [...files ?? [], presentation] : files, presentation, htmlFile };
 }
 
 // Coalesce edits while the compilers share one snapshot. Publish the Wasm and schema together.
@@ -860,7 +873,8 @@ export function createWebBuildLoop({
       const { digest, snapshotMs, page, pageDigest } = snapshot;
       sourceChanged = snapshot.sourceChanged;
       starting = false;
-      if (page && !published) webServer.setPage(page, pageDigest);
+      if (page && published) webServer.checkPage(page);
+      else if (page) webServer.setPage(page, pageDigest);
       if (digest === published?.digest) {
         if (manual) output.log(`game dev: gen ${published.result.gen} unchanged`);
         webServer.broadcast('retry');

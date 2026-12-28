@@ -675,6 +675,19 @@ impl Parser<'_> {
                         }
                     }
                     TokenKind::Ident(w) if w == "mediasession" => self.tap_media_session()?,
+                    TokenKind::Ident(w) if w == "action" => {
+                        self.next();
+                        let at = self.peek().span;
+                        let name = self.str_lit("the action's name, as a screen reader speaks it")?;
+                        if name.trim().is_empty() {
+                            return Err(SyntaxError {
+                                id: "syntax-expected-step",
+                                message: "`action` takes the nonblank name that a screen reader speaks, as `tap \"qty\" action \"Reset quantity\"`".into(),
+                                span: at,
+                            });
+                        }
+                        TapForm::Action(name)
+                    }
                     TokenKind::Ident(w) if w == "history" => {
                         self.next();
                         let delta = self.step_number("the history delta, a nonzero integer")?;

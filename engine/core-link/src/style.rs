@@ -673,6 +673,7 @@ fn set(
         K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
         K::SymbolVariant => Some(|p| p.symbol_variant as u16),
         K::AllowsTightening => Some(|p| p.allows_tightening as u16),
+        K::MaxTextSize => Some(|p| p.max_text_size as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
         | K::FontSize
@@ -1363,6 +1364,7 @@ pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, T
 
 #[path = "open_colours.rs"]
 mod open_colours;
+pub use open_colours::follows_view;
 pub(super) use open_colours::{android, caret_follows_host, invalid_initial_colour, open_roles};
 
 pub(super) fn is_length(id: StyleId) -> bool {

@@ -96,7 +96,7 @@ When `selectedId` or `nowMs` changes, the resource asks again. In `data/`, one
 `query` function receives the name and the arguments.
 
 The crate also answers `nextTrains`, the `refresh` that `app.json` names for the
-widget. An iPhone widget does not call a crate. It shows
+widget. A widget of an iPhone or an Android device does not call a crate. It shows
 [a value of the app's root component](../../@main/contract/reference/APP-JSON.md#iphone-widgets),
 and Caltrain has none with that name.
 

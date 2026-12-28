@@ -321,11 +321,198 @@ class SurfaceHostTest {
         expect(listOf("args a=1", "focus false"), mounted().calls)
     }
 
+    fun onlyTheVisibleMountAnnouncesChangedText() {
+        val manager = page.context.manager
+        shows(row(4, "meter", ""))
+        val first = mounted()
+        manager.isEnabled = true
+        expect(listOf(false, true), first.readers)
+        first.describe("one")
+        first.describe("two")
+        activity.settle()
+        expect(null, first.description)
+        val node = android.view.accessibility.AccessibilityNodeInfo()
+        node.contentDescription = "Meter"
+        page.describeSurface(SceneNode(4, 1), node)
+        expect("two", node.text)
+        expect("Meter, two", node.contentDescription)
+        expect(1, node.liveRegion)
+        expect(1, page.ax.changes)
+        first.describe("two")
+        activity.settle()
+        expect(1, page.ax.changes)
+        page.ax.visible = false
+        first.describe("three")
+        activity.settle()
+        expect(1, page.ax.changes)
+        page.ax.visible = true
+        shows(row(4, "meter", "", 2))
+        expect(listOf(true), mounted().readers)
+        first.describe("late")
+        mounted().describe("other generation")
+        activity.settle()
+        expect(1, page.ax.changes)
+        manager.isEnabled = false
+        expect(listOf(true, false), mounted().readers)
+        host.onDestroy()
+        check(manager.listeners.isEmpty())
+    }
+
+    fun theCanvasKeepsContactsUntilThePageTakesThem() {
+        shows(row(4, "meter", ""))
+        check(touch(0, 8 to 40f))
+        touch(5, 8 to 40f, 3 to 80f)
+        touch(6, 8 to 40f, 3 to 80f)
+        touch(2, 3 to 100f)
+        touch(1, 3 to 100f)
+        val events = mounted().events
+        expect(listOf("0/0 10.0,25.0", "0/1 30.0,25.0", "1/0 10.0,25.0", "2/1 40.0,25.0", "1/1 40.0,25.0"), events)
+        events.clear()
+        touch(0, 2 to 40f)
+        touch(5, 2 to 40f, 9 to 80f)
+        touch(2, 9 to 120f, 2 to 40f)
+        touch(3)
+        expect(listOf("3/0 10.0,25.0", "3/1 50.0,25.0", "pinch 0 30.0 1.0", "pinch 2 30.0 2.0", "pinch 3 30.0 1.0"), events.drop(2))
+        check(page.dispatchGenericMotionEvent(android.view.MotionEvent(8, 0 to 40f)))
+        expect("wheel 10.0 -40.0", events.last())
+        page.topId = 7
+        check(!touch(0, 1 to 40f))
+        page.topId = 4
+        expect(emptyList<Int>(), page.heard)
+        shows(ShownSurface(4, 2, "meter", byteArrayOf(), 1))
+        touch(0, 5 to 40f)
+        touch(2, 5 to 80f)
+        expect(listOf("0/0 10.0,25.0", "3/0 10.0,25.0"), mounted().events)
+        check(!touch(2, 5 to 90f)) { "the scroller lost its touch" }
+        expect(listOf(0, 2), page.heard)
+        page.heard.clear()
+        touch(0, 5 to 40f)
+        touch(5, 5 to 40f, 6 to 60f)
+        touch(2, 5 to 40f, 6 to 79f)
+        touch(1, 5 to 40f)
+        expect(listOf(0, 5, 2, 3), page.heard)
+    }
+
+    /** A back gesture, a page or dialog over the canvas, a pause and another window end the touch once. */
+    fun whatTakesTheTouchCancelsItOnce() {
+        shows(ShownSurface(4, 1, "meter", byteArrayOf(), 1))
+        val events = mounted().events
+        fun ends(name: String, by: () -> Unit) {
+            events.clear()
+            page.heard.clear()
+            touch(0, 5 to 40f)
+            by()
+            check(touch(2, 5 to 60f) && touch(5, 5 to 60f, 6 to 70f) && touch(1, 5 to 60f)) { name }
+            check(events == listOf("0/0 10.0,25.0", "3/0 10.0,25.0")) { "$name: $events" }
+            check(page.heard == listOf(0, 3)) { "$name: the page heard ${page.heard}" }
+        }
+        ends("the page takes it") { page.cancelSurfaces() }
+        ends("a page covers it") {
+            page.scene.covered = true
+            page.recheckSurfaces()
+            page.scene.covered = false
+        }
+        ends("a pause") { host.onPause() }
+        ends("another window") { host.onWindowFocusChanged(false) }
+        events.clear()
+        page.goingBack = true
+        check(!touch(0, 5 to 40f) && !touch(2, 5 to 60f))
+        page.goingBack = false
+        check(!touch(1, 5 to 60f))
+        expect(emptyList<String>(), events)
+    }
+
+    fun aHeldKeyIsReleasedOnce() {
+        shows(row(4, "meter", ""))
+        val events = mounted().events
+        fun key(action: Int, code: Int = 29) = host.dispatchKeyEvent(android.view.KeyEvent(action, code))
+        check(!key(0) && !key(1))
+        touch(0, 8 to 40f)
+        touch(1, 8 to 40f)
+        events.clear()
+        check(!key(0, ExactAppSurface.UNCLAIMED) && !key(1, ExactAppSurface.UNCLAIMED))
+        check(key(0) && key(0) && key(1) && !key(1))
+        expect(listOf("key 0 29", "key 0 29", "key 1 29"), events)
+        fun leaves(name: String, by: () -> Unit) {
+            touch(0, 8 to 40f)
+            touch(1, 8 to 40f)
+            events.clear()
+            check(key(0)) { name }
+            by()
+            check(!key(1)) { name }
+            check(events == listOf("key 0 29", "key 1 29")) { "$name: $events" }
+        }
+        leaves("a press elsewhere") {
+            page.topId = 7
+            touch(0, 1 to 40f)
+            check(!key(0))
+            page.topId = 4
+        }
+        leaves("a field") { page.clearFocus() }
+        leaves("another window") { host.onWindowFocusChanged(false) }
+        leaves("a page over it") {
+            page.scene.covered = true
+            page.recheckSurfaces()
+            page.scene.covered = false
+        }
+    }
+
+    fun mouseHoverFollowsTheTopCanvasWithoutTakingKeys() {
+        shows(row(4, "log", ""), row(5, "terminal", ""))
+        val (log, terminal) = ExactAppSurface.opened.map { it.events }
+        fun hover(action: Int, x: Float) = page.dispatchGenericMotionEvent(android.view.MotionEvent(action, 0 to x))
+        check(touch(0, 8 to 40f) && touch(1, 8 to 40f))
+        log.clear()
+        page.topId = 5
+        check(hover(9, 40f))
+        check(hover(7, 60f))
+        check(host.dispatchKeyEvent(android.view.KeyEvent(0, 29)))
+        page.topId = 4
+        check(hover(7, 40f))
+        expect(listOf("9/0 10.0,25.0", "7/0 20.0,25.0", "10/0 20.0,25.0"), terminal)
+        page.topId = 7
+        check(!hover(7, 70f))
+        check(!hover(10, 80f))
+        expect(listOf("key 0 29", "7/0 10.0,25.0", "10/0 10.0,25.0"), log)
+        log.clear()
+        page.topId = 4
+        check(hover(7, 40f))
+        hover(10, 90f)
+        expect(listOf("7/0 10.0,25.0", "10/0 10.0,25.0"), log)
+    }
+
+    fun aTouchAndItsKeysReachOnePane() {
+        shows(row(4, "log", ""), row(5, "terminal", ""))
+        val (log, terminal) = ExactAppSurface.opened.map { it.events }
+        fun press(pane: Int) {
+            page.topId = pane
+            check(touch(0, 8 to 40f) && touch(1, 8 to 40f))
+        }
+        val down = android.view.KeyEvent(0, 29)
+        press(5)
+        check(host.dispatchKeyEvent(down))
+        press(4)
+        check(page.dispatchGenericMotionEvent(android.view.MotionEvent(8, 0 to 40f)))
+        check(host.dispatchKeyEvent(down))
+        val tap = listOf("0/0 10.0,25.0", "1/0 10.0,25.0")
+        expect(tap + listOf("key 0 29", "key 1 29"), terminal)
+        expect(tap + listOf("wheel 10.0 -40.0", "key 0 29"), log)
+    }
+
+    private fun touch(action: Int, vararg points: Pair<Int, Float>) =
+        page.listener!!.onTouch(page, android.view.MotionEvent(action, *points))
+
     private fun expect(expected: Any?, actual: Any?) =
         check(expected == actual) { "expected $expected, got $actual" }
 }
 
 fun main() {
+    SurfaceHostTest().theCanvasKeepsContactsUntilThePageTakesThem()
+    SurfaceHostTest().whatTakesTheTouchCancelsItOnce()
+    SurfaceHostTest().aHeldKeyIsReleasedOnce()
+    SurfaceHostTest().mouseHoverFollowsTheTopCanvasWithoutTakingKeys()
+    SurfaceHostTest().aTouchAndItsKeysReachOnePane()
+    SurfaceHostTest().onlyTheVisibleMountAnnouncesChangedText()
     SurfaceHostTest().aCachedParentNeverReplaysTheTexture()
     SurfaceHostTest().theSurfaceTracksTheCanvasAndItsClip()
     SurfaceHostTest().aSurfaceGetsItsArgumentsBeforeWhatThePageSends()

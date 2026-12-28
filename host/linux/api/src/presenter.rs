@@ -10,12 +10,23 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
+pub const DROP_REPAIR: &str = "On Linux, `dropAccept` is one type of your app, such as `x-exact/card`. It takes no list. Give a drag source in the same app that type. A window takes no files, text or links from other apps.";
+
 /// These windows take only the commands of their game or their activities.
 pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     if exact_core_link::plan_closes_window(plan) {
         return Err("A Linux game and a Linux app with live activities cannot close their window from an action. Remove `close()` from this entry. The person closes the window with its close button.".into());
     }
     Ok(())
+}
+
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust modules or queries, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+
+/// Whether an element handles a pointer event.
+pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
+    events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
 }
 
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
@@ -69,6 +80,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
@@ -135,6 +147,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::motion::used(plan) {
         protocol.push_str("-moves");
     }
+    if exact_core_plan::pointer_events(plan) {
+        protocol.push_str("-pointers");
+    }
     if clock(app, plan) {
         protocol.push_str("-clock");
     }
@@ -181,6 +196,8 @@ pub fn field_groups(plan: &Plan) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionWindow {
     Commands,
+    /// A device-local collection, whose boxes move without a gesture.
+    Origin,
     Local,
     Reads,
     Sends,
@@ -199,6 +216,11 @@ impl MotionWindow {
                 Provider::Commands,
                 "commands-motion-v4",
                 "exact-linux-commands-motion",
+            ),
+            Self::Origin => (
+                Provider::OriginCommands,
+                "origin-motion-v1",
+                "exact-linux-origin-motion",
             ),
             Self::Local => (
                 Provider::LocalCommands,
@@ -251,6 +273,8 @@ pub enum DataWindow {
     Local,
     Reads,
     Sends,
+    #[cfg(feature = "script")]
+    Script,
     /// An app.ts that sends requests, whose replies can be files of the app.
     #[cfg(feature = "script")]
     ScriptHttp,
@@ -273,6 +297,12 @@ impl DataWindow {
                 MotionWindow::Sends,
                 "sends-transfer-v3",
                 "exact-linux-sends-transfer",
+            ),
+            #[cfg(feature = "script")]
+            Self::Script => (
+                MotionWindow::Script,
+                "script-transfer-v1",
+                "exact-linux-script-transfer",
             ),
             #[cfg(feature = "script")]
             Self::ScriptHttp => (
@@ -391,6 +421,18 @@ impl Provider {
         }
         match self.base() {
             Self::Commands => true,
+            #[cfg(feature = "script")]
+            Self::Script | Self::Documents => true,
+            base => base.data_commands(),
+        }
+    }
+
+    /// Whether this presenter links the pointer events.
+    pub(super) fn sends_pointers(self) -> bool {
+        match self.base() {
+            Self::Commands => true,
+            #[cfg(feature = "wall-clock")]
+            _ if self == Self::TimedCommands => true,
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
             base => base.data_commands(),
@@ -587,11 +629,12 @@ impl App {
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
                 let motion = interactions(plan, false).motion;
-                if !super::script::sends(module) {
-                    return MotionWindow::Script.presenter(motion);
-                }
+                let window = match super::script::sends(module) {
+                    true => DataWindow::ScriptHttp,
+                    false => DataWindow::Script,
+                };
                 let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
-                return DataWindow::ScriptHttp.presenter(motion, transfer);
+                return window.presenter(motion, transfer);
             }
             #[cfg(feature = "script")]
             Some(Payload::Documents(..)) => {
@@ -604,6 +647,9 @@ impl App {
                     false => Provider::OriginScript,
                 }
             }
+            Some(Payload::Device(_)) if super::motion::used(plan) => {
+                return MotionWindow::Origin.presenter(true)
+            }
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
@@ -615,6 +661,7 @@ impl App {
             motion,
             collection_commands,
             other_commands,
+            ..
         } = interactions(plan, false);
         let window = collection_commands
             || other_commands

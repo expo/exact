@@ -1221,8 +1221,18 @@ impl ModuleSchema {
                     fix: "reference a declared slice".into(),
                 });
             }
+            // Web-only CSS names never reach the native bindings. Check for
+            // collisions with the equivalent field name all the same.
+            let mut props = std::borrow::Cow::Borrowed(&v.props);
+            if self.package_id == local::media::PACKAGE_ID && v.name == local::media::VIEW {
+                for prop in props.to_mut() {
+                    if local::media::WEB_VIEW_PROPS.contains(&prop.name.as_str()) {
+                        prop.name = names::swift_case(&prop.name);
+                    }
+                }
+            }
             names::fields(
-                &v.props,
+                &props,
                 Position::Property,
                 type_names,
                 |field| format!("views.{}.props.{field}", v.name),

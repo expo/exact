@@ -16,6 +16,7 @@ object ListPlacementTest {
         var viewport = 200f
         var wrappers = emptyList<List<String>>()
         var spacer = 0
+        var snap: String? = null
 
         init {
             scene.placements.attach({ report ->
@@ -42,7 +43,13 @@ object ListPlacementTest {
                 buf.putInt(7).put((MASK_GEOM or MASK_SCROLL or MASK_CHILDREN).toByte())
                 buf.putInt(generation).put(KIND_SCROLL.toByte()).put(0.toByte())
                 buf.putInt(FLAG_SCROLLS).putInt(0)
-                buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(viewport).put(if (top == null) 0.toByte() else 8.toByte())
+                buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(viewport)
+                buf.put((if (snap != null) 32 else if (top == null) 0 else 8).toByte())
+                snap?.let {
+                    buf.put(2).put(3)
+                    repeat(4) { buf.putFloat(0f) }
+                    buf.putInt(it.length).put(it.encodeToByteArray())
+                }
                 if (top != null) buf.putFloat(top)
                 buf.putFloat(320f).putFloat(extent)
                 buf.putFloat(Float.NEGATIVE_INFINITY).putFloat(quietHi)
@@ -59,7 +66,11 @@ object ListPlacementTest {
                         buf.putInt(1).putInt(child)
                         buf.putInt(child).put(MASK_GEOM.toByte()).putInt(gen.toInt())
                         buf.put(KIND_BOX.toByte()).put(0).putInt(0).putInt(id.toInt())
-                        buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(height.toFloat()).put(0)
+                        buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(height.toFloat())
+                        if (snap == null) buf.put(0) else {
+                            buf.put(64).putInt(7).put(0).put(1).put(0)
+                            buf.putFloat(0f).putFloat(y.toFloat()).putFloat(320f).putFloat(height.toFloat())
+                        }
                     }
                 }
             } else {
@@ -196,6 +207,29 @@ object ListPlacementTest {
     @JvmStatic
     fun main(args: Array<String>) {
         checkDelivery()
+        for (shift in listOf(0f, 20f)) with(Trace()) {
+            extent = 20000f
+            wrappers = listOf(listOf("8", "1", "0", "100"))
+            snap = "1 0 0 0 200 100"
+            publish()
+            val gesture = Any()
+            begin(gesture)
+            val fling = android.widget.OverScroller(null)
+            scene.beginSnap(node, false, fling, 1f)
+            check(fling.releaseScroll(scene, node, false, 68960f, 50, 1f))
+            check(fling.finalY == 17200 && scene.placements.owns(node))
+            scene.beginGlide(fling, 1f)
+            node.scrollY = if (shift == 0f) 9900f else 10200f
+            // Row 100 grew by 20 and another row arrived at the end.
+            extent += 120f
+            snap = "1 0 0 0 100 100 1 120 100 100"
+            wrappers = listOf(listOf("8", "2", "10000", "120"))
+            publish(sequence = 1, run = 1, total = shift, incremental = true)
+            node.scrollY = fling.finalY + scene.glideShift(node, scene.scrollStart(node, false))
+            scene.endGlide()
+            rest(gesture)
+            check(node.scrollY == 17220f) { "placed list stopped at ${node.scrollY} with shift $shift" }
+        }
         // Native sheets queue authored writes after decode but before placement commits.
         with(Trace()) {
             fun publishSheet(top: Float, placed: Boolean) {

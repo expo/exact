@@ -28,6 +28,12 @@ pub(crate) struct AppleOnly {
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::multiple_dates,
+        site: |sites| sites.multiple_dates,
+        message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,
         message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
@@ -303,13 +309,13 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     ))
 }
 
-/// The options that `target` cannot honor, with the name of the source whose call passes each.
+/// Options and view properties that `target` cannot honor, with the imported name.
 pub(crate) fn option_refusals<'a>(
     plan: &'a Plan,
     target: &'a str,
 ) -> impl Iterator<Item = (&'a str, String)> {
     use local::clipboard::{EXPIRES_IN, SENSITIVE};
-    plan.modules.iter().flat_map(move |row| {
+    let calls = plan.modules.iter().flat_map(move |row| {
         let call = plan.str(row.declared);
         let options = match local::provider_interface(plan.str(row.package)) {
             CLIPBOARD => &local::CLIPBOARD_OPTIONS[..],
@@ -331,7 +337,17 @@ pub(crate) fn option_refusals<'a>(
             let name = plan.str(plan.source(row.source).name);
             Some((name, format!("Remove `{option}` from `{call}` on `{target}`: {why}.")))
         })
-    })
+    });
+    let preview = plan.views.iter().find(|v| {
+        matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER
+    });
+    calls.chain(preview.into_iter().flat_map(move |view| {
+        local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
+            uses_view_prop(plan, plan.str(view.tag), prop).then(|| {
+                (local::media::VIEW, format!("Viewfinder supports `{prop}` only on the web. Remove `{prop}` on `{target}` to use the default framing."))
+            })
+        })
+    }))
 }
 
 pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<CompileError> {
