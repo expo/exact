@@ -3,6 +3,7 @@ use super::calls::{at_class, swift_errors};
 use super::library::Library;
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
+pub use crate::build::widgets::own::Files as WidgetFiles;
 use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
@@ -69,6 +70,7 @@ pub struct Packages {
     live_activities: bool,
     /// A server starts a Live Activity of the app by push.
     push_start: bool,
+    pub mac_widgets: Option<Box<WidgetFiles>>,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -302,6 +304,20 @@ pub(crate) fn check_with_requests(
         reminder_paths: local::routed_reminders(plan),
         ..Packages::default()
     };
+    if target == Target::Macos {
+        let manifest = contract::Manifest::read(app).map_err(general)?;
+        if let Some(value) = manifest.json.pointer("/host/macos/widgetBundle") {
+            let name = value.as_str().ok_or_else(|| {
+                general("Set host.macos.widgetBundle to the Swift source folder.".into())
+            })?;
+            if result.routes.contains_key("exact3") {
+                return Err(general("host.macos.widgetBundle uses exact3. Choose another scheme in protocol_handlers.".into()));
+            }
+            let files = crate::build::widgets::own::sources(app, name, "macos")
+                .map_err(|e| general(e.to_string()))?;
+            result.mac_widgets = Some(Box::new(files));
+        }
+    }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
         let legacy = super::discover_swift_sources(app).map_err(general)?;
         if !legacy.is_empty() {
@@ -909,7 +925,7 @@ impl Packages {
     }
 
     fn can_register(&self) -> bool {
-        !self.temporary_files
+        self.mac_widgets.is_none() && !self.temporary_files
             && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.

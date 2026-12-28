@@ -4,6 +4,8 @@
 mod compatibility;
 #[path = "prebuilt.rs"]
 mod prebuilt;
+#[path = "widgets.rs"]
+mod widgets;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
 #[path = "build_plan.rs"]
 mod plan;
@@ -544,6 +546,8 @@ fn build_compiled(
     )?;
     local::check_apple_client(plan, &manifest.json, &config.bundle_id)
         .map_err(BuildError::Admission)?;
+    reject_if!(use_pack && packages.mac_widgets.is_some() =>
+        BuildError::Admission("host.macos.widgetBundle needs a dedicated build. Omit the host pack options.".into()));
     let groups = plan::app_groups(&manifest);
     plan::check_groups(&groups, options, packages.needs_profile())?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
@@ -751,6 +755,17 @@ fn build_compiled(
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
+    if let Some(files) = &packages.mac_widgets {
+        widgets::embed(
+            files,
+            &contents_dir,
+            &config,
+            &groups,
+            &driver,
+            work_dir,
+            options,
+        )?;
+    }
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
     let binary =
         compiled
