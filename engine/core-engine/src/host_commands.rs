@@ -965,17 +965,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 0
             } else {
                 let path = exact_core_plan::native_tables::invocation_scope(session.core(), slot);
-                if path.len() > scope.len() || !path.iter().zip(scope).all(|(a, b)| a == b) {
-                    return None;
-                }
-                path.len()
+                path.into_iter()
+                    .zip(scope)
+                    .take_while(|(a, b)| *a == b.as_str())
+                    .count()
             };
             Some((id, CommandTarget { node, slot, unique }, depth))
         };
         let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
         let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
         mounted
-            .small_sort_by_key(|(_, target, depth)| (core::cmp::Reverse(*depth), covered(target)));
+            .small_sort_by_key(|(_, target, depth)| (covered(target), core::cmp::Reverse(*depth)));
         for (id, target, _) in mounted {
             let entry = targets.entry(id);
             entry
