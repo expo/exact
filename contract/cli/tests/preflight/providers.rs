@@ -1520,3 +1520,41 @@ component App:
         assert!(files.iter().all(|path| !path.contains("Prompt")));
     }
 }
+
+#[test]
+fn language_model_download_is_android_only() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": ["@exact/language-model"]}));
+    app.write(
+        "app.contract",
+        r#"use availability, LanguageModelAvailability, downloadModel from "@exact/language-model"
+
+component App:
+  resource status = availability() as shape LanguageModelAvailability
+  mutation downloaded as shape bool then recheck
+  action install:
+    send downloaded = downloadModel()
+  action recheck:
+    refresh status
+  view:
+    column:
+      text status.availability
+      if pending(downloaded):
+        text "Downloading"
+      elif status.availability == "downloadable":
+        button "Download model" press=install
+"#,
+    );
+    contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").unwrap();
+    for host in ["ios", "macos", "web", "windows", "linux", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            diagnosed(
+                &errors,
+                "contract-module-target-unsupported",
+                "downloadModel"
+            ),
+            "{errors:?}"
+        );
+    }
+}

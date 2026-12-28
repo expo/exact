@@ -1007,7 +1007,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (sensors::PACKAGE_ID, "core", sensors::HINGE) => matches!(target, "ios" | "android"),
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
-        (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
+        (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
+        | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
         | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {

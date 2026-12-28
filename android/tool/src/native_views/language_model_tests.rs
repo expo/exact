@@ -10,7 +10,23 @@ fn links_offline_and_retires_the_client() {
     let dir = tempfile::tempdir().unwrap();
     let fixtures =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/language-model/tests");
-    let app = fixtures.join("chat");
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(fixtures.join("chat/app.json"), app.join("app.json")).unwrap();
+    let chat = fs::read_to_string(fixtures.join("chat/app.contract")).unwrap();
+    let source = chat
+        .replace("use availability", "use downloadModel, availability")
+        .replace(
+            "  action ask:",
+            "  mutation downloaded as shape bool\n  action install:\n    send downloaded = downloadModel()\n  action ask:",
+        )
+        .replace(
+            "          text reason",
+            r#"          text reason
+          if status.availability == "downloadable":
+            button "Download model" press=install"#,
+        );
+    fs::write(app.join("app.contract"), source).unwrap();
     let staged = dir.path().join("chat");
     let plan = android_plan(&app);
     crate::native_views::stage_or_check(&plan, &app, Some(&staged), None, true).unwrap();

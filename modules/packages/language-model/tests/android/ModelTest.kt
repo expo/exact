@@ -1,6 +1,7 @@
 package exact.android
 
 import android.app.Activity
+import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.common.GenAiException.ErrorCode
@@ -11,6 +12,8 @@ import kotlin.coroutines.*
 fun main() {
     val activity = Activity()
     val calls = LocalCalls(activity)
+    val entry = exact.android.app.GeneratedLocalCalls()
+    check(entry.presentation("local/@exact/language-model", "downloadModel") == emptySet<String>())
     fun read(code: Int, name: String, reason: String?, failure: Exception? = null) {
         Generation.failure = failure
         Generation.status = code
@@ -48,6 +51,36 @@ fun main() {
     ask("before resume", "aborted")
     calls.resumeCalls()
     ask("blocked", "unavailable")
+    fun install(expected: Boolean?, count: Int) {
+        val context = ExactModuleContext(activity, session = calls.moduleContext)
+        var result: Result<Boolean>? = null
+        val call = suspend { downloadModel(context) }
+        call.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
+        if (expected == null) {
+            check(result == null && Generation.open == 1)
+            context.close()
+            check(result?.exceptionOrNull() is java.util.concurrent.CancellationException)
+        } else {
+            check(result?.getOrThrow() == expected)
+        }
+        check(Generation.open == 0 && Generation.downloads == count && Generation.prompts == 0)
+    }
+    install(false, 0)
+    read(FeatureStatus.UNAVAILABLE, "unavailable", "device-not-eligible")
+    install(false, 0)
+    read(FeatureStatus.DOWNLOADABLE, "downloadable", "model-not-ready")
+    ask("blocked", "unavailable")
+    check(Generation.downloads == 0)
+    Generation.failure = IllegalStateException()
+    install(false, 0)
+    Generation.failure = null
+    install(null, 1)
+    Generation.finish = DownloadStatus.DownloadFailed(GenAiException(Exception(), ErrorCode.UNKNOWN))
+    install(false, 2)
+    Generation.finish = DownloadStatus.DownloadCompleted
+    install(true, 3)
+    check(Generation.status == FeatureStatus.AVAILABLE)
+    install(true, 3)
     read(FeatureStatus.AVAILABLE, "available", null)
     ask("finish", "complete", "First", "First second")
     ask("empty", "failed")

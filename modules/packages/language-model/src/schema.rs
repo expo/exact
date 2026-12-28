@@ -1,8 +1,9 @@
-//! A read and a foreground stream over the system's local model (LLP 1133.016).
+//! Access to the system's local model (LLP 1133.016).
 use super::*;
 
 pub const PACKAGE_ID: &str = "@exact/language-model";
 pub const STREAM: &str = "promptStreaming";
+pub const DOWNLOAD: &str = "download";
 const STATUS: &str = "status";
 const PROMPT: &str = "prompt";
 
@@ -21,15 +22,33 @@ pub fn schema() -> ModuleSchema {
         },
         "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
     );
+    for target in &mut schema.providers[0].targets {
+        if matches!(target.target, Target::Ios | Target::Macos) {
+            target.predicates.push(SupportPredicate {
+                field: SLICE_PREDICATE.into(),
+                allowed_values: vec![STATUS.into(), PROMPT.into()],
+            });
+            target.refusal_reason = Some("Use downloadModel only on Android. On Apple devices the system manages installation. Check availability instead.".into());
+        }
+    }
     schema.operations[0].slice = STATUS.into();
+    schema.operations[1].slice = DOWNLOAD.into();
     schema.streams[0].slice = PROMPT.into();
     let core = schema.slices.pop().unwrap();
-    for (slice, source) in [(STATUS, "Availability"), (PROMPT, "Prompt")] {
+    for (slice, source) in [
+        (STATUS, "Availability"),
+        (PROMPT, "Prompt"),
+        (DOWNLOAD, "Download"),
+    ] {
         schema.slices.push(SliceDecl {
             name: slice.into(),
             link_unit: format!("exact_pkg_language_model_{slice}"),
-            contributions: [Target::Ios, Target::Macos, Target::Android]
-                .map(|target| {
+            contributions: schema.providers[0]
+                .targets
+                .iter()
+                .filter(|row| row.refusal_for_slice(slice).is_none())
+                .map(|row| {
+                    let target = row.target;
                     let (dir, ext) = if target == Target::Android {
                         ("android", "kt")
                     } else {
@@ -43,7 +62,7 @@ pub fn schema() -> ModuleSchema {
                         ],
                     }
                 })
-                .into(),
+                .collect(),
             ..core.clone()
         });
     }
@@ -55,7 +74,11 @@ pub fn linked(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String>
         plan,
         id,
         schema(),
-        &[(STATUS, &["availability"]), (PROMPT, &[STREAM])],
+        &[
+            (STATUS, &["availability"]),
+            (PROMPT, &[STREAM]),
+            (DOWNLOAD, &["downloadModel"]),
+        ],
         include_bytes!("../../../registry/declarations/language-model.json"),
     )
 }
