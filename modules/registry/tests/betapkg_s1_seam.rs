@@ -427,7 +427,17 @@ fn apple_probe(name: &str, schema: exact_module_schema::ModuleSchema) {
             .arg(&app));
         let package = modules_root().join("packages").join(name);
         let mut sources = std::collections::BTreeSet::new();
+        let support = schema
+            .default_provider(host)
+            .unwrap()
+            .targets
+            .iter()
+            .find(|t| t.target == host)
+            .unwrap();
         for slice in &schema.slices {
+            if support.refusal_for_slice(&slice.name).is_some() {
+                continue;
+            }
             let file = out.join(format!("{}Bindings.swift", slice.name));
             let stub = generate_swift6(&schema, &slice.name, "ExactModules").unwrap();
             std::fs::write(&file, stub.content).unwrap();
@@ -562,6 +572,7 @@ fn photos_belong_to_the_requesting_window() {
         &exact_pkg_photos::schema(),
         &[
             package.join("swift/ExactPhotos.swift"),
+            package.join("swift/Module.swift"),
             package.join("swift/PickerProvider.swift"),
             package.join("tests/Windows.swift"),
         ],
