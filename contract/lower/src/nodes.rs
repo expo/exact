@@ -1444,7 +1444,7 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(rows)
         } else if let Some(face) = face {
             std::borrow::Cow::Owned(face)
-        } else if let Some(parts) = parted.or(disclosed) {
+        } else if let Some(parts) = parted.or(buttons).or(disclosed) {
             std::borrow::Cow::Owned(parts)
         } else if let Some(bodies) =
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)

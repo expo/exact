@@ -1,8 +1,42 @@
+@MainActor private final class AlertKeyProbe: NSObject {
+  var pressed: NSButton?
+  @objc func press(_ button: NSButton) { pressed = button }
+
+  func check() {
+    for titles in [["Cancel"], ["Keep"], ["Keep", "Save"], ["Save", "Keep"]] {
+      let alert = NSAlert()
+      for title in titles {
+        let button = alert.addButton(withTitle: title)
+        button.target = self
+        button.action = #selector(press(_:))
+      }
+      alert.layout()
+      let cancel = titles.firstIndex { $0 != "Save" }!
+      let enter = titles.count == 1 ? 0 : alert.buttons.firstIndex { $0.keyEquivalent == "\r" }!
+      installAlertEscape(alert, cancel)
+      for (key, code, index) in [
+        ("\r", UInt16(36), enter), ("\u{1b}", 53, cancel),
+      ] {
+        pressed = nil
+        let event = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: alert.window.windowNumber, context: nil, characters: key,
+          charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+        _ = alert.window.performKeyEquivalent(with: event)
+        precondition(
+          pressed === alert.buttons[index], "Wrong key equivalent for \(titles), \(code)")
+      }
+    }
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker
     else { fatalError("missing window or wrong owner") }
+    let probe = AlertKeyProbe()
+    probe.check()
     let dialogs = MacDialogHost(background: false)
     dialogs.host = host
     host.dialogHostStorage = dialogs

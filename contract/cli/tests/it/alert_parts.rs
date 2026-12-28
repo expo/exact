@@ -125,6 +125,8 @@ fn a_prompt_can_name_its_cancel_action() {
     let cancel = OK.replace("button", &format!("button press=go {role}"));
     let prompt = dialog(LABELLED, &[field, SAVE, &cancel]);
     assert_eq!(parts(&prompt), "f actions(save,ok)");
+    let ungrouped = prompt.replace(LABELLED, &format!("{LABELLED} gap=10"));
+    assert_eq!(parts(&ungrouped), "f save cancel(?)");
     for (source, reason) in [
         (prompt.replace(role, ""), "one cancel"),
         (
@@ -386,4 +388,33 @@ fn the_message_box_is_a_group_named_by_the_title() {
         named(&dialog(UNLABELLED, &[title, &text("m"), OK])),
         group("Remove Book?")
     );
+}
+
+fn with_cancel(extra: &str) -> String {
+    let button = format!(
+        r#"  button {extra} press=go -exact-button-role="cancel" commandfor="c" command="close""#
+    );
+    app(&dialog(LABELLED, &[&text("question"), SAVE, &button]))
+}
+
+#[test]
+fn alert_cancel_needs_a_name() {
+    let error = contract::compile(&with_cancel("padding=12")).unwrap_err();
+    assert_eq!(error.id, "lower-control-unnamed");
+}
+
+#[test]
+fn alert_cancel_explains_why_it_cannot_supply_a_press_record() {
+    let source = with_cancel("\"Keep\"").replace("action go", "action go(e: MouseEvent)");
+    let error = contract::compile(&source).unwrap_err();
+    assert!(
+        error.message.contains("Cancel button") && error.message.contains("no parameter"),
+        "{error}"
+    );
+}
+
+#[test]
+fn alert_cancel_must_be_available() {
+    let error = contract::compile(&with_cancel("\"Keep\" inert=busy")).unwrap_err();
+    assert!(error.message.contains("inert"), "{error}");
 }

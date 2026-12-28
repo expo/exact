@@ -507,14 +507,13 @@ component App
 - An alert that only tells ("Couldn't save.") is a `text` and one closing button, no action:
   the platform's one-button alert. Set the message in state, then `showModal(id)`
   (`contract vocab error-alert`). Leave `closedby` unwritten: iOS has no dismissible form of it.
-- An alert has no outside: Escape and Back cancel it (the Mac's one-button alert takes Return,
-  not Escape, as AppKit's does), a tap beside it does nothing. Leave
-  `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
-  (an action sheet on an iPhone, a dialog a click outside closes on the web).
-- Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
-  alert: iOS shows a sheet of actions, which a tap beside it closes. To act on a cancel, use the
-  dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
-  that `close=` reads.
+- Escape and Back cancel an alert. A tap beside it does nothing. On the Mac, a lone
+  Cancel button also takes Return. Leave `closedby` unwritten. Use `closedby="any"`
+  for an action sheet on an iPhone or a dialog a click outside closes on the web.
+- A closing button without `press` is Cancel. To run an action on cancellation, give
+  that button a name and add `press=abandon -exact-button-role="cancel"`. Have
+  `abandon` take no parameter. Clicking the button, Escape or Back runs it once.
+  Save and programmatic close skip it. Use the dialog's `close=` for every close.
 - Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
   opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
   write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,

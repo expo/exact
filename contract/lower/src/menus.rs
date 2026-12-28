@@ -796,10 +796,10 @@ pub(crate) fn alert_cancel(
     if has(attrs, "cancel") {
         return refuse("The Cancel button supplies the alert's `cancel=` action. Remove `cancel=` from the dialog or leave the button without a role and `press`.");
     }
-    if has(button, "disabled") || has(button, "destructive") {
-        return refuse("An alert's Cancel must always be available. Remove `disabled` and `destructive` from this button.");
+    if has(button, "disabled") || has(button, "inert") || has(button, "destructive") {
+        return refuse("An alert's Cancel must always be available. Remove `disabled`, `inert` and `destructive` from this button.");
     }
-    let Some(press) = button.iter().find(|a| a.name == "press") else {
+    let Some(press) = button.iter().rev().find(|a| a.name == "press") else {
         return refuse("A closing button without `press` is already Cancel. Leave off `-exact-button-role` or add a `press` action.");
     };
     if literal(attrs, "id").is_none()

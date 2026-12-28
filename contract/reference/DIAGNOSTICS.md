@@ -6041,9 +6041,10 @@ An action sheet cannot take `-exact-return-presses="default"`. Remove it or use 
 An alert has only one Cancel button. Remove the second cancel role.
 An alert has room for one `image`, outside `for`. Remove this one, or use a plain `dialog`.
 An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.
-An alert's Cancel must always be available. Remove `disabled` and `destructive` from this button.
+An alert's Cancel must always be available. Remove `disabled`, `inert` and `destructive` from this button.
 Give the alert a literal `id` and its Cancel button the same `commandfor` and `command="close"`.
 Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button
+The Cancel button also runs `…` on Escape or Back, which supply no press event. Give the button an action that takes no parameter.
 The Cancel button supplies the alert's `cancel=` action. Remove `cancel=` from the dialog or leave the button without a role and `press`.
 Use a labelled, bound checkbox without `switch`, as in `input type="checkbox" bind=suppress aria-label="Do not ask again"`.
 `…` cannot show a checkbox in a native alert. …
