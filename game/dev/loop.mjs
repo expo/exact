@@ -17,10 +17,15 @@ function watchGame(game, snapshotDir, edit, pageFiles = []) {
   // An edit arrives under the file's name on the disk. The page may name it through a linked directory, or in
   // another case on a volume that ignores case. The last place found still names a file that was deleted.
   const places = new Map();
-  const served = name => pageFiles.some(declared => {
-    try { places.set(declared, pageFile(game.dir, declared) ?? places.get(declared)); } catch {}
-    return name === declared || name === places.get(declared);
-  });
+  const served = name => {
+    for (const declared of pageFiles) {
+      try {
+        const place = pageFile(game.dir, declared);
+        if (place) places.set(declared, place);
+      } catch {}
+    }
+    return pageFiles.includes(name) || [...places.values()].includes(name);
+  };
   served();
   return fsWatch(game.dir, { recursive: true }, (_, filename) => {
     const name = filename && String(filename).replace(/\\/g, '/');

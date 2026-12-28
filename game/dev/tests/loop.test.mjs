@@ -1248,6 +1248,46 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   }, 15_000);
 
+  test('web dev reports a deleted page file in a linked output directory when the game has no HTML of its own', async () => {
+    const game = makeFakeGame();
+    const app = join(game.dir, 'dist/app.js');
+    mkdirSync(join(game.dir, 'dist'));
+    writeFileSync(app, 'app');
+    symlinkSync('dist', join(game.dir, 'public'));
+    writeFileSync(join(game.dir, 'page.mjs'), "export default { files: ['public/app.js'] };");
+    const stopped = Promise.withResolvers();
+    const timeout = setTimeout(() => stopped.reject(new Error('missed the deletion')), 5_000);
+    let probe;
+    const errors = [];
+    try {
+      await dev(game, ['--port', '0'], {
+        env: { EXACT_GAME_DEV_CACHE: makeTemp('exact-page-delete-') },
+        stopped: stopped.promise,
+        compileWasm: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
+        generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+        output: {
+          error(message) {
+            errors.push(message);
+            stopped.resolve();
+          },
+          log(line) {
+            if (!line.includes(' ready ')) return;
+            // Confirm the watch with a source file: an event in dist would record where the page file is.
+            if (!probe) probe = setInterval(() => writeFileSync(join(game.dir, 'src/lib.rs'), 'edited'), 50);
+            else {
+              clearInterval(probe);
+              rmSync(app);
+            }
+          },
+        },
+      });
+      expect(errors).toEqual([expect.stringContaining('Missing page file public/app.js')]);
+    } finally {
+      clearInterval(probe);
+      clearTimeout(timeout);
+    }
+  }, 15_000);
+
   test('createLoopController serializes close() and restart() against in-flight reload without TypeError or leaked instances', async () => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-loop-race-');
