@@ -108,6 +108,7 @@ fn origin_archive_matches_the_swift_readers() {
             root_settings: false,
             system_spacing: false,
             text_language: false,
+            text_size_limit: false,
             conditional_pan: false,
             slider_limits: false,
             suggestions: false,

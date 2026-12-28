@@ -595,6 +595,13 @@ pub fn slider_thumbless(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SliderThumbless)
 }
 
+/// Whether an element limits the text size of what it holds.
+pub fn text_size_limit(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
+}
+
 /// Whether a slider limits selection independently of its track.
 pub fn slider_limits(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::EnabledMin)
@@ -604,6 +611,19 @@ pub fn slider_limits(plan: &Plan) -> bool {
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
+}
+
+/// Whether an inline calendar selects several days.
+pub fn multiple_dates(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.bindings
+            .iter()
+            .any(|id| plan.binding(id).is_prop(crate::vocab::PropId::Multiple))
+            && matches!(
+                sites::form_control(plan, &n),
+                Some(exact_core::layout_seam::LayoutKind::Date)
+            )
+    })
 }
 
 /// Whether a date picker limits selection to the listed days.
@@ -754,8 +774,13 @@ fn draws_look(plan: &Plan, held: u8) -> bool {
     })
 }
 
-/// Whether an element declares the language of the texts in it.
+/// Whether a catalog or a lang attribute sets the language of the text.
 pub fn text_language(plan: &Plan) -> bool {
+    plan.locale.is_some() || declares_text_language(plan)
+}
+
+/// Only an authored lang attribute requires a host that can typeset each run in its language.
+pub fn declares_text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 

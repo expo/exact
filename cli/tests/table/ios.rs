@@ -385,14 +385,14 @@ fn a_text_says_that_it_is_cut_where_the_host_can_tell() {
 
 #[test]
 fn module_refusal_names_only_unlinked_calls_and_explains_the_repair() {
-    let entry = br#"use PhotoAsset, pickMedia as attach from "@exact/photos"
+    let entry = br#"use PhotoAsset, queryLibrary as browse from "@exact/photos"
 use scheduleLocal from "@exact/notifications"
 use writeText from "@exact/clipboard"
 component Recorder:
   mutation saved as shape PhotoAsset[]
   action record:
     writeText(text="Recording")
-    send saved = attach()
+    send saved = browse()
     scheduleLocal(id="meal", title="Log a meal")
   view:
     button "Record" press=record
@@ -401,7 +401,8 @@ component Recorder:
       "app": {"id": "com.example.sample", "name": "Sample"},
       "host": {"ios": {}},
       "packages": ["@exact/photos", "@exact/notifications", "@exact/clipboard"],
-      "grants": ["notifications.deliver", "clipboard.write"]
+      "grants": ["photos.library", "notifications.deliver", "clipboard.write"],
+      "apple":{"permissions":{"NSPhotoLibraryUsageDescription":"Show photos."}}
     }"#;
     let (out, _) = run(
         "exact check ios",
@@ -417,7 +418,7 @@ component Recorder:
         .map(|c| c.actual.as_deref().unwrap())
         .collect();
     assert_eq!(consequences, ["completion.modules", "send.modules"]);
-    for detail in ["no linked provider", "`pickMedia` from `@exact/photos`"] {
+    for detail in ["no linked provider", "`queryLibrary` from `@exact/photos`"] {
         assert!(d.message.contains(detail), "{d:?}");
     }
     assert!(!d.message.contains("clipboard") && !d.message.contains("scheduleLocal"));

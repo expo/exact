@@ -51,12 +51,14 @@ struct PickerValue: Equatable {
     Self.stepped(time, minuteStep, rule)
   }
 
-  init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?) {
+  init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?, locale: Locale? = nil) {
     self.kind = kind
     let minuteStep = max(1, Int(bounds?.step ?? 0))
     self.minuteStep = minuteStep
     let local = Calendar(identifier: .gregorian)
-    calendar = kind == .day ? local : Self.utc
+    var display = kind == .day ? local : Self.utc
+    display.locale = locale
+    calendar = display
     let format =
       switch kind {
       case .day: Self.scene
@@ -133,7 +135,8 @@ struct PickerValue: Equatable {
     return chosen.formatted(
       Date.FormatStyle(
         date: kind == .time ? .omitted : .abbreviated, time: kind == .day ? .omitted : .shortened,
-        calendar: calendar, timeZone: calendar.timeZone))
+        locale: calendar.locale ?? .autoupdatingCurrent, calendar: calendar,
+        timeZone: calendar.timeZone))
   }
 
   /// Include the entire upper day. Without limits the date syntax allows years 1 through 9999.

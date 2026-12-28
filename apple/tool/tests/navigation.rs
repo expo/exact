@@ -575,6 +575,8 @@ mod inset_work;
 #[path = "navigation/late_scroll.rs"]
 mod late_scroll;
 
+#[path = "navigation/text_limits.rs"]
+mod text_limits;
 #[path = "navigation/title_growth.rs"]
 mod title_growth;
 

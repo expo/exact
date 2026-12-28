@@ -299,6 +299,7 @@ impl Receipt {
             let own = |name: &String| {
                 name == "resources.arsc"
                     || name == super::network::FILE
+                    || name == crate::activity::LOCALES
                     || name.contains("/exact_app_icon.")
                     || name.contains("/exact_widget")
                     || name == crate::hybrid_verify::TV_BANNER

@@ -114,6 +114,25 @@ impl Action {
     }
 }
 
+#[cfg(all(feature = "origin", feature = "providers"))]
+impl Action {
+    /// Whether the person pressed something whose action can use the clipboard.
+    pub(in crate::desktop) fn presses(&self) -> bool {
+        #[cfg(feature = "commands")]
+        if matches!(self, Action::Link(..) | Action::Choose(..)) {
+            return true;
+        }
+        #[cfg(feature = "tray")]
+        if matches!(self, Action::Status(..)) {
+            return true;
+        }
+        matches!(
+            self,
+            Action::Press(_) | Action::Click(..) | Action::Menu(..)
+        )
+    }
+}
+
 pub(in crate::desktop) enum Action {
     Jump(Box<Jump>),
     #[cfg(feature = "signed-live")]

@@ -413,6 +413,7 @@ def stage_mac_sources(core):
         "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
         "modules/packages/passkeys/swift/*.swift",
+        "modules/packages/photos/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):
@@ -514,8 +515,8 @@ def stage_android(core, directory, commit):
                  "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                  "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
                  "android/hybrid/consumer_rules.py",
-                 "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
-                 "android/hybrid/widgets.sh",
+                 "android/hybrid/rust-modules.sh", "android/hybrid/rust-queries.sh",
+                 "android/hybrid/sounds.sh", "android/hybrid/widgets.sh",
                  "android/hybrid/compile/compile-only.txt",
                  "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
