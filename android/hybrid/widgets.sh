@@ -3,18 +3,16 @@
 # The APK of an app without one holds nothing of them (P9).
 
 has_widgets=0 widget_pictures=0 widget_choices=0 widget_painters=
-if [ -f "$app_dir/app.json" ]; then
-    # With a reason to leave the widgets out, the tool warns of it and does not check what they draw.
-    no_widgets=""
-    if [ "$installed$export_kit" != 0 ]; then
-        no_widgets="this toolchain has no widget library. Build it from a source checkout"
-    elif [ "$has_delivery" = 1 ]; then
-        no_widgets="a signed update cannot replace their plans yet"
-    fi
-    widget_facts=$(host_tool exact-android-tool \
-        stage-widgets "$app_dir" "$stage/assets/app.plan" "$nv_stage/widgets" "$no_widgets")
-    eval "$widget_facts"
+# With a reason to leave the widgets out, the tool warns of it and does not check what they draw.
+no_widgets=""
+if [ "$installed$export_kit" != 0 ]; then
+    no_widgets="this toolchain has no widget library. Build it from a source checkout"
+elif [ "$has_delivery" = 1 ]; then
+    no_widgets="a signed update cannot replace their plans yet"
 fi
+widget_facts=$(host_tool exact-android-tool \
+    stage-widgets "$app_dir" "$stage/assets/app.plan" "$nv_stage/widgets" "$no_widgets")
+eval "$widget_facts"
 if [ "$has_widgets" = 1 ]; then
     cp -R "$nv_stage/widgets/assets/widgets" "$stage/assets/"
     export EXACT_ANDROID_WIDGETS="$nv_stage/widgets/res"

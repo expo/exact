@@ -112,7 +112,7 @@ pub mod vectors;
 pub mod video;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub mod wall_clock;
-#[cfg(any(exact_widget_values, not(exact_core_product)))]
+#[cfg(any(exact_widget_values, test))]
 mod widgets;
 pub mod window;
 mod wire;

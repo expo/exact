@@ -54,7 +54,10 @@ internal class WidgetChoosing(private val configuration: WidgetConfiguration, sa
 
     /** Takes a row, and says whether it was the last choice. */
     fun choose(row: WidgetRow): Boolean {
-        choices[parameter.name] = row.id
+        // What the person chose within another row does not belong to this one.
+        if (choices.put(parameter.name, row.id) != row.id) {
+            for (inner in configuration.parameters) if (inner.within == parameter.name) choices.remove(inner.name)
+        }
         return !move(1)
     }
 
@@ -166,14 +169,14 @@ class WidgetConfigure : Activity() {
         label.text = parameter.title
         search.visibility = if (choosing.searches) View.VISIBLE else View.GONE
         if (search.text.toString() != choosing.query) search.setText(choosing.query)
-        val nothing = parameter.entity != null && saved.isEmpty()
-        empty.visibility = if (nothing) View.VISIBLE else View.GONE
-        empty.text = "Open ${applicationInfo.loadLabel(packageManager)} to load this list."
         fill()
     }
 
     private fun fill() {
         shown = choosing.rows(saved)
+        val unloaded = choosing.parameter.entity != null && saved.isEmpty()
+        empty.visibility = if (unloaded || shown.isEmpty()) View.VISIBLE else View.GONE
+        empty.text = if (unloaded) "Open ${applicationInfo.loadLabel(packageManager)} to load this list." else "Nothing found."
         list.adapter = Rows(this, shown)
         val chosen = shown.indexOfFirst { it.id == choosing.chosen }
         if (chosen >= 0) list.setItemChecked(chosen, true)

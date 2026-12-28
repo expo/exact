@@ -103,7 +103,8 @@ pub fn restore_choices(
 
 /// The answer to `placedWidgets(kind=…)` that a host read at `read_at`. `values` holds those of
 /// `names` for each placement in turn, separated by NUL, and an empty text for a parameter without
-/// a choice. The placements of the answer `last` keep the time of their first read.
+/// a choice. Each distinct placement is there once, in an order that does not depend on that of the
+/// widgets, and the placements of the answer `last` keep the time of their first read.
 pub fn placed_answer(last: &str, read_at: f64, names: &str, values: &str) -> String {
     let names: Vec<_> = names.split('\0').collect();
     let values: Vec<_> = values.split('\0').collect();
@@ -115,7 +116,8 @@ pub fn placed_answer(last: &str, read_at: f64, names: &str, values: &str) -> Str
     });
     // Without a placement `values` is one empty text, and each placement has a `family`.
     let placements = placements.filter(|_| values != [""]);
-    let placements = placements.collect::<Vec<_>>().join(",");
+    let placements: Vec<_> = placements.collect::<BTreeSet<_>>().into_iter().collect();
+    let placements = placements.join(",");
     let answer = format!("\"placements\":[{placements}]}}");
     if last.ends_with(&answer) {
         last.to_owned()

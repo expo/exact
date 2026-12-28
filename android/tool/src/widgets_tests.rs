@@ -150,8 +150,38 @@ fn only_an_entry_for_a_home_screen_counts_as_a_widget() {
     let small = widget("a", r#""systemSmall""#);
     let lock = widget("a", r#""accessoryRectangular""#).replace("Preview", "systemSmall");
     for (widgets, has) in [(&*small, true), (&lock, false), ("", false)] {
-        let (app, _) = app(&format!(r#", "widgets": [{widgets}]"#));
-        assert_eq!(has_widgets(app.path()), Ok(has), "{widgets}");
+        let (app, plan) = app(&format!(r#", "widgets": [{widgets}]"#));
+        let left_out = leaves_out_widgets(app.path(), &plan, "the reason");
+        assert_eq!(left_out, Ok(has), "{widgets}");
+    }
+}
+
+/// An APK without widgets refuses the resource that would read them, for whatever reason it has none.
+#[test]
+fn an_apk_without_widgets_refuses_the_app_that_reads_them() {
+    let plan = contract::compile(CHOICES).unwrap();
+    let lock = format!(
+        r#", "widgets": [{}]"#,
+        widget("a", r#""accessoryRectangular""#)
+    );
+    for widgets in [None, Some(""), Some(&*lock)] {
+        let (app, _) = app(widgets.unwrap_or_default());
+        if widgets.is_none() {
+            fs::remove_file(app.path().join("app.json")).unwrap();
+        }
+        let staged = stage_widgets(app.path(), &plan, &app.path().join("out"));
+        let refused = staged.unwrap_err().to_string();
+        assert!(
+            refused.contains("has the kind `a`"),
+            "{widgets:?}: {refused}"
+        );
+        let left_out = leaves_out_widgets(app.path(), &plan, "the reason");
+        let refused = left_out.unwrap_err().to_string();
+        assert!(refused.contains("the reason"), "{widgets:?}: {refused}");
+        fs::write(app.path().join("app.contract"), CHOICES).unwrap();
+        let windows = crate::windows_host::compile(app.path(), None, true);
+        let refused = windows.unwrap_err();
+        assert!(refused.contains("on Windows"), "{widgets:?}: {refused}");
     }
 }
 

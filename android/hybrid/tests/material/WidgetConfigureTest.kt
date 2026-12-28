@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ListView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +80,37 @@ class WidgetConfigureTest {
         assertEquals(provider, shadowOf(app).broadcastIntents.last().component)
         // The choice can change later.
         assertEquals(0, open().get().list.checkedItemPosition)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun aRowThatIsGoneStaysOnlyInItsCountry() {
+        assertTrue(saveChoices(app, "a", WIDGET, mapOf("land" to "no", "city" to "bergen", "unit" to "c")))
+        val activity = open().get()
+        activity.pick("Norway")
+        assertEquals(listOf("City", "Oslo", "Ålesund\nNorth"), activity.rows)
+        activity.onBackPressed()
+        activity.pick("France")
+        assertEquals(listOf("Paris"), activity.rows)
+    }
+
+    @Test
+    fun anEmptyListSaysSo() {
+        write("country.rows", """[{"id":"se","title":"Sweden"}]""")
+        val activity = open().get()
+        fun says(text: String): Boolean {
+            val found = ArrayList<View>()
+            activity.window.decorView.findViewsWithText(found, text, View.FIND_VIEWS_WITH_TEXT)
+            return found.any { it.visibility == View.VISIBLE }
+        }
+        assertFalse(says("Nothing found."))
+        activity.search.setText("x")
+        assertTrue(says("Nothing found."))
+        activity.search.setText("")
+        assertFalse(says("Nothing found."))
+        activity.pick("Sweden")
+        assertTrue(activity.rows.isEmpty())
+        assertTrue(says("Nothing found."))
     }
 
     @Test

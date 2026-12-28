@@ -76,7 +76,10 @@ component App:
         let read = answer(5., &[Some("oslo"), None]);
         assert_eq!(place("forecast", 5., two), (true, read.clone()));
         // The same widgets keep the time of their first read and wake nothing.
-        assert_eq!(place("forecast", 6., two), (false, read));
+        // The first widget can be gone while a later one still shows the same.
+        let turned = "systemSmall\0\0systemSmall\0oslo\0systemSmall\0";
+        assert_eq!(place("forecast", 6., two), (false, read.clone()));
+        assert_eq!(place("forecast", 6., turned), (false, read));
         assert_eq!(place("forecast", 7., ""), (true, answer(7., &[])));
     }
 }

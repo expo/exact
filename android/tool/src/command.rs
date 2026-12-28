@@ -223,13 +223,14 @@ fn command(args: Vec<OsString>) -> Result<()> {
         }
         [command, app, plan, out, no_widgets] if command == "stage-widgets" => {
             let app = Path::new(app);
+            let plan = read_plan(Path::new(plan))?;
+            let no_widgets = no_widgets.to_str().ok_or(USAGE)?;
             let staged = if no_widgets.is_empty() {
-                host::stage_widgets(app, &read_plan(Path::new(plan))?, Path::new(out))?
+                host::stage_widgets(app, &plan, Path::new(out))?
             } else {
-                if host::has_widgets(app)? {
+                if host::leaves_out_widgets(app, &plan, no_widgets)? {
                     eprintln!(
-                        "warning: This APK leaves out the `widgets` of app.json: {}.",
-                        no_widgets.display()
+                        "warning: This APK leaves out the `widgets` of app.json: {no_widgets}."
                     );
                 }
                 host::Staged::default()

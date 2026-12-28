@@ -255,9 +255,14 @@ fn choices(kind: &str, configuration: &Configuration, kinds: &[EntityKind]) -> S
     )
 }
 
-/// Whether app.json has a widget for a home screen.
-pub fn has_widgets(app_dir: &Path) -> Result<bool> {
-    let widgets = contract::Manifest::read(app_dir)?.widgets()?;
+/// Whether an APK that has no widgets for the given `reason` lacks one of app.json for a home screen.
+/// Refuses an app that reads its placed widgets.
+pub fn leaves_out_widgets(app_dir: &Path, app: &Plan, reason: &str) -> Result<bool> {
+    let manifest = contract::Manifest::read(app_dir)?;
+    let needs = format!("the widgets of the app, which this APK leaves out: {reason}");
+    contract::placed_widgets(&manifest, app, Some(&needs))
+        .map_err(|errors| contract::format_compile_errors(&errors))?;
+    let widgets = manifest.widgets()?;
     Ok(widgets.iter().any(Widget::on_home_screen))
 }
 
@@ -266,13 +271,13 @@ pub fn has_widgets(app_dir: &Path) -> Result<bool> {
 pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<Staged> {
     let manifest = contract::Manifest::read(app_dir)?;
     let refused = |errors: Vec<_>| contract::format_compile_errors(&errors);
+    let placed = contract::placed_widgets(&manifest, app, None).map_err(refused)?;
     let entries = compile_android(app_dir, &manifest).map_err(refused)?;
     if entries.is_empty() {
         return Ok(Staged::default());
     }
     let saved = timelines(&entries, app).map_err(refused)?;
     let offered = row_lists(&manifest, app).map_err(refused)?;
-    let placed = contract::placed_widgets(&manifest, app, None).map_err(refused)?;
     let widgets = manifest.widgets()?;
     let kinds = manifest.entity_kinds(&widgets)?;
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
