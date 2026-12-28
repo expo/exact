@@ -26,7 +26,7 @@ fn a_caption_or_a_filled_row_beside_the_list_is_named_with_the_repair() {
         "below the list",
         "hard line",
         "section's `header` or `footer`",
-        "list-rows.md",
+        "contract vocab list-rows",
     ] {
         assert!(note.message.contains(phrase), "{phrase}: {}", note.message);
     }

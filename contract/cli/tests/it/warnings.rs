@@ -626,7 +626,7 @@ fn a_dialog_role_on_a_box_is_named_with_its_repair() {
             && m.contains("no Escape")
             && m.contains("a route with `navigationPresentation=\"modal\"`")
             && m.contains("`dialog role=\"alertdialog\"`, opened with `showModal(id)`")
-            && m.contains("docs/recipes/navigation-stack.md"),
+            && m.contains("contract vocab navigation-stack"),
         "{m}"
     );
     let alert =

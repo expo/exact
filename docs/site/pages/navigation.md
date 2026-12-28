@@ -541,18 +541,6 @@ column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "me
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 
-To let the sheet reach the top edge of the screen on Android, add `navigationFullSizeContent="true"` to the same outer element:
-
-```text
-column navigationKey=`${e.id}` navigationFullSizeContent="true" background-color="-exact-background" position="absolute" inset=0:
-```
-
-- At a stop as tall as the window, such as `large`, the sheet's background goes on behind the status bar and the camera cutout. The page, or its `header`, still starts below the status bar, so do not add padding for it. A lower stop looks the same as without the attribute.
-- The upper corners are square at the top of the screen and round again as the sheet is dragged down. A `border-radius` on the page keeps its own corners.
-- The status bar icons become light or dark to suit the sheet's background, and change back when the sheet moves down or closes. On a sheet narrower than the window they stay as they are.
-- The first page of the sheet decides for the pages pushed inside it. The value can be computed.
-- iOS, macOS and the web accept the attribute on a sheet, and it changes nothing there.
-
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On macOS, Android, Linux and Windows a page cannot set `navigationDetent`.
 
 Three other route options change the presentation.

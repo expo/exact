@@ -148,11 +148,6 @@ pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
 }
 
-/// Whether a page asks its sheet to reach the top of the screen.
-pub fn full_size_content(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::NavigationFullSizeContent)
-}
-
 /// Whether a `scroll` lets a person zoom its child.
 pub fn max_zoom(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::MaxZoom)

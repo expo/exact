@@ -658,7 +658,6 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationDetentRequest" => Prop(NavigationDetentRequest),
         "navigationSelectedDetent" => Prop(NavigationSelectedDetent),
         "navigationGrabber" => Prop(NavigationGrabber),
-        "navigationFullSizeContent" => Prop(NavigationFullSizeContent),
         // @ref LLP 1125 D11 — the Screen Wake Lock API's one type, on any element.
         "wakelock" => Prop(Wakelock),
         // @ref LLP 1133.029 D1 — the Screen Orientation API's lock types, on any element.
