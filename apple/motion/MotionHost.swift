@@ -10,6 +10,9 @@ private let maxGhostPixels: CGFloat = 2048.0
 private let pressEaseOutTiming = CAMediaTimingFunction(name: .easeOut)
 
 @inline(__always)
+private func trackLinkPress(_: some UIControl, _: Bool) {}
+
+@inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 
 @inline(__always)
@@ -528,6 +531,7 @@ final class MotionHost: NSObject {
     let previous = pressStates[id]
     let same = previous?.control === control
     if !same {
+      if owner != id, let control { trackLinkPress(control, true) }
       control?.addTarget(
         self, action: #selector(handlePressDown), for: [.touchDown, .touchDragEnter])
       control?.addTarget(
@@ -567,9 +571,14 @@ final class MotionHost: NSObject {
 
   /// Stop listening to a control that no row shows any more.
   private func unhook(_ control: UIControl?) {
-    guard let control, !pressStates.values.contains(where: { $0.control === control })
-    else { return }
-    control.removeTarget(self, action: nil, for: .allEvents)
+    guard let control else { return }
+    var tracksSelf = false
+    for (id, state) in pressStates where state.control === control {
+      if state.owner != id { return }
+      tracksSelf = true
+    }
+    trackLinkPress(control, false)
+    if !tracksSelf { control.removeTarget(self, action: nil, for: .allEvents) }
   }
 
   @objc private func handlePressDown(_ control: UIControl) {
