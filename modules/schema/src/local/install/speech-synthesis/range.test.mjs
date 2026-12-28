@@ -16,7 +16,7 @@ async function readAlong(seed) {
   assert.equal(cancels, 0);
   const stream = reader.speechSynthesisState();
   const take = async () => (await stream.next()).value;
-  const idle = {utterance: "", charIndex: 0, charLength: 0};
+  const idle = {utterance: "", charIndex: 0, charLength: 0, paused: false};
   assert.deepEqual(await take(), idle);
   const tea = reader.speak({text: "🍵を飲む", lang: "ja-JP"});
   const first = current;
@@ -28,7 +28,7 @@ async function readAlong(seed) {
   assert.equal(first.text.slice(mark.charIndex, mark.charIndex + mark.charLength), "を");
 
   first.onboundary({charIndex: 4, charLength: 1});
-  assert.deepEqual(await take(), {utterance: tea.id, charIndex: 4, charLength: 1});
+  assert.deepEqual(await take(), {paused: false, utterance: tea.id, charIndex: 4, charLength: 1});
 
   const next = reader.speak({text: "本を読む", lang: "ja-JP"});
   current.onstart();
@@ -41,7 +41,7 @@ async function readAlong(seed) {
   first.onerror();
   current.onboundary({charIndex: 3, charLength: 2});
   current.onboundary({charIndex: 2, charLength: 0});
-  assert.deepEqual(await take(), {utterance: next.id, charIndex: 0, charLength: 1});
+  assert.deepEqual(await take(), {paused: false, utterance: next.id, charIndex: 0, charLength: 1});
   current.onend();
   current.onboundary({charIndex: 1, charLength: 1});
   assert.deepEqual(await take(), idle);
@@ -156,5 +156,53 @@ test("queued speech changes the mark only on start and ends independently", asyn
   assert.equal(await current(), "");
   assert.equal((await b.end).error, "interrupted");
   assert.equal((await c.end).error, "canceled");
+  reader.destroy();
+});
+
+test("pause follows the current voice callback and replacement clears it", async () => {
+  const spoken = [];
+  const engine = {
+    speak(u) { spoken.push(u); },
+    cancel() {},
+    pause() { this.paused = true; },
+    resume() { this.paused = false; },
+  };
+  const reader = implementation({}, {SpeechSynthesisUtterance: class {}, speechSynthesis: engine});
+  async function sample() {
+    const stream = reader.speechSynthesisState();
+    const {value} = await stream.next();
+    stream.return();
+    return value;
+  }
+  const args = {text: "Tea time", lang: "en"};
+  const a = reader.speak(args);
+  const b = reader.enqueueSpeech(args);
+  const [first, second] = spoken;
+  first.onstart();
+  first.onboundary({charIndex: 4, charLength: 4});
+  const mark = {utterance: a.id, charIndex: 4, charLength: 4, paused: false};
+  assert.equal(reader.pauseSpeech(b), false);
+  assert.equal(reader.pauseSpeech(a), true);
+  assert.deepEqual(await sample(), mark);
+  first.onpause();
+  first.onboundary({charIndex: 0, charLength: 3});
+  assert.equal(reader.resumeSpeech(a), true);
+  assert.deepEqual(await sample(), {...mark, paused: true});
+  first.onresume();
+  assert.deepEqual(await sample(), mark);
+  first.onend();
+  assert.equal(reader.pauseSpeech(a), false);
+  second.onstart();
+  assert.equal((await sample()).utterance, b.id);
+  assert.equal(spoken.length, 2);
+  reader.pauseSpeech(b);
+  second.onpause();
+  const c = reader.speak(args);
+  spoken[2].onstart();
+  assert.equal(engine.paused, false);
+  assert.equal(reader.resumeSpeech(b), false);
+  second.onpause();
+  second.onend();
+  assert.deepEqual(await sample(), {...mark, utterance: c.id, charIndex: 0, charLength: 0});
   reader.destroy();
 });

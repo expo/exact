@@ -12,6 +12,24 @@ final class SpeechSynthesisModule: ExactModule {
     try await reader.speak(args.text, lang: args.lang, rate: args.rate, queue: args.queue == true)
   }
 
+  func enqueueSpeech(
+    context: CallContext, args: LocalSpeechSynthesis_EnqueueSpeechArgs
+  ) async throws -> SpeechUtteranceInfo {
+    try await reader.speak(args.text, lang: args.lang, queue: true)
+  }
+
+  func pauseSpeech(context: CallContext, args: LocalSpeechSynthesis_PauseSpeechArgs) async throws
+    -> Bool
+  {
+    reader.control(args.id, pause: true)
+  }
+
+  func resumeSpeech(context: CallContext, args: LocalSpeechSynthesis_ResumeSpeechArgs) async throws
+    -> Bool
+  {
+    reader.control(args.id, pause: false)
+  }
+
   func speechSynthesisEnd(
     context: CallContext, args: LocalSpeechSynthesis_SpeechSynthesisEndArgs
   ) async throws -> SpeechSynthesisEnd {
@@ -55,7 +73,9 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   /// How the last utterances ended, for a caller that asks later.
   private var ends = [SpeechSynthesisEnd]()
   private var readers = [UUID: AsyncStream<SpeechSynthesisState>.Continuation]()
-  private var state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0) {
+  private var state = SpeechSynthesisState(
+    utterance: "", charIndex: 0, charLength: 0, paused: false)
+  {
     didSet {
       guard state != oldValue else { return }
       for reader in readers.values { reader.yield(state) }
@@ -142,6 +162,11 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     return await withCheckedContinuation { request.waiting.append($0) }
   }
 
+  func control(_ id: String, pause: Bool) -> Bool {
+    guard state.utterance == id, submitted.first?.id == id else { return false }
+    return pause ? voice.pauseSpeaking(at: .immediate) : voice.continueSpeaking()
+  }
+
   func stop() {
     for item in loading { item.reply.resume(throwing: CancellationError()) }
     loading.removeAll()
@@ -149,6 +174,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
       for request in submitted { settle(request, request.cancellation) }
       submitted.removeAll()
       voice.stopSpeaking(at: .immediate)
+      if voice.isPaused { _ = voice.continueSpeaking() }
     }
     clearIfIdle()
   }
@@ -162,7 +188,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
 
   private func clearIfIdle() {
     if submitted.isEmpty && loading.isEmpty {
-      state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0)
+      state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0, paused: false)
     }
   }
 
@@ -179,7 +205,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   private func mark(_ range: NSRange, _ request: Request) {
-    guard state.utterance == request.id else { return }
+    guard !state.paused, state.utterance == request.id else { return }
     let text = request.words.speechString as NSString
     guard range.location >= 0, range.length > 0, range.location <= text.length,
       range.length <= text.length - range.location,
@@ -189,7 +215,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     else { return }
     state = SpeechSynthesisState(
       utterance: state.utterance, charIndex: Double(range.location),
-      charLength: Double(range.length))
+      charLength: Double(range.length), paused: false)
   }
 
   // Compare identity only. Retain the object until delivery so its address cannot be reused.
@@ -216,7 +242,8 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     deliver(utterance) { reader, request in
       guard !request.began else { return }
       request.began = true
-      reader.state = SpeechSynthesisState(utterance: request.id, charIndex: 0, charLength: 0)
+      reader.state = SpeechSynthesisState(
+        utterance: request.id, charIndex: 0, charLength: 0, paused: false)
     }
   }
 
@@ -225,6 +252,28 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     utterance: AVSpeechUtterance
   ) {
     deliver(utterance) { $0.mark(range, $1) }
+  }
+
+  private nonisolated func report(_ utterance: AVSpeechUtterance, paused: Bool) {
+    deliver(utterance) { reader, request in
+      let mark = reader.state
+      guard mark.utterance == request.id else { return }
+      reader.state = SpeechSynthesisState(
+        utterance: request.id, charIndex: mark.charIndex, charLength: mark.charLength,
+        paused: paused)
+    }
+  }
+
+  nonisolated func speechSynthesizer(
+    _ sender: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance
+  ) {
+    report(utterance, paused: true)
+  }
+
+  nonisolated func speechSynthesizer(
+    _ sender: AVSpeechSynthesizer, didContinue utterance: AVSpeechUtterance
+  ) {
+    report(utterance, paused: false)
   }
 
   nonisolated func speechSynthesizer(

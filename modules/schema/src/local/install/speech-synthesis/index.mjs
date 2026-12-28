@@ -6,12 +6,12 @@ export function implementation(context, host = globalThis) {
   const ends = new Map();
   const pending = new Map();
   let serial = 0;
-  let state = {utterance: "", charIndex: 0, charLength: 0};
+  let state = {utterance: "", charIndex: 0, charLength: 0, paused: false};
 
-  function publish(utterance, charIndex = 0, charLength = 0) {
+  function publish(utterance, charIndex = 0, charLength = 0, paused = false) {
     if (state.utterance === utterance && state.charIndex === charIndex &&
-        state.charLength === charLength) return;
-    state = {utterance, charIndex, charLength};
+        state.charLength === charLength && state.paused === paused) return;
+    state = {utterance, charIndex, charLength, paused};
     for (const reader of readers) reader.notify();
   }
 
@@ -30,43 +30,61 @@ export function implementation(context, host = globalThis) {
     if (!pending.size) return;
     for (const [id, request] of pending) finish(id, request.began ? "interrupted" : "canceled");
     voice.cancel();
+    if (voice.paused) voice.resume();
+  }
+
+  function control(id, action) {
+    if (!pending.has(id) || state.utterance !== id) return false;
+    voice[action]();
+    return true;
+  }
+
+  function speak({text, lang, rate, queue}) {
+    if (!voice || !text || !lang) throw Error("Speech requires a voice, text and language");
+    if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
+    const u = new host.SpeechSynthesisUtterance(text);
+    u.lang = lang;
+    if (rate != null) u.rate = rate;
+    const id = String(++serial);
+    const splitsPair = i => i < text.length && (text.charCodeAt(i) & 0xfc00) === 0xdc00;
+    u.onboundary = ({charIndex: start, charLength: length}) => {
+      if (state.paused || !pending.has(id) || state.utterance !== id || !Number.isInteger(start) || !Number.isInteger(length) ||
+          start < 0 || length <= 0 || start + length > text.length ||
+          splitsPair(start) || splitsPair(start + length)) return;
+      publish(id, start, length);
+    };
+    u.onstart = () => {
+      const request = pending.get(id);
+      if (!request || request.began) return;
+      request.began = true;
+      publish(id);
+    };
+    const report = paused => {
+      if (pending.has(id) && state.utterance === id)
+        publish(id, state.charIndex, state.charLength, paused);
+    };
+    u.onpause = () => report(true);
+    u.onresume = () => report(false);
+    u.onend = () => finish(id);
+    u.onerror = event => finish(id, event?.error || "synthesis-failed");
+    if (!queue) cancelSpeech();
+    const request = {began: false};
+    request.answer = new Promise(resolve => { request.settle = resolve; });
+    pending.set(id, request);
+    try {
+      voice.speak(u);
+    } catch (error) {
+      u.onerror();
+      throw error;
+    }
+    return {id};
   }
 
   return {
-    speak({text, lang, rate, queue}) {
-      if (!voice || !text || !lang) throw Error("Speech requires a voice, text and language");
-      if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
-      const u = new host.SpeechSynthesisUtterance(text);
-      u.lang = lang;
-      if (rate != null) u.rate = rate;
-      const id = String(++serial);
-      const splitsPair = i => i < text.length && (text.charCodeAt(i) & 0xfc00) === 0xdc00;
-      u.onboundary = ({charIndex: start, charLength: length}) => {
-        if (!pending.has(id) || state.utterance !== id || !Number.isInteger(start) || !Number.isInteger(length) ||
-            start < 0 || length <= 0 || start + length > text.length ||
-            splitsPair(start) || splitsPair(start + length)) return;
-        publish(id, start, length);
-      };
-      u.onstart = () => {
-        const request = pending.get(id);
-        if (!request || request.began) return;
-        request.began = true;
-        publish(id);
-      };
-      u.onend = () => finish(id);
-      u.onerror = event => finish(id, event?.error || "synthesis-failed");
-      if (!queue) cancelSpeech();
-      const request = {began: false};
-      request.answer = new Promise(resolve => { request.settle = resolve; });
-      pending.set(id, request);
-      try {
-        voice.speak(u);
-      } catch (error) {
-        u.onerror();
-        throw error;
-      }
-      return {id};
-    },
+    speak,
+    enqueueSpeech: args => speak({...args, queue: true}),
+    pauseSpeech: ({id}) => control(id, "pause"),
+    resumeSpeech: ({id}) => control(id, "resume"),
     speechSynthesisEnd({utterance}) {
       const end = pending.get(utterance)?.answer ?? ends.get(utterance);
       if (!end) throw Error("Pass the ID of one of the last utterances");

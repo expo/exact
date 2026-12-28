@@ -862,12 +862,19 @@ component Reader:
 ```
 
 To prepare the next sentence while the first plays, call
-`speak(text="本を読む", lang="ja-JP", queue=true)`. Each call returns a
+`enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
 when the voice starts it, even if the voice gives no word ranges. The
 previous mark stays until the next sentence starts or the queue empties.
 `cancelSpeech()` stops the whole queue. A dictionary pronunciation can
 replace it by omitting `queue`.
+
+On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
+`resumeSpeech(id=word.utterance)`. A true result means the host accepted
+the request. Switch the button when `word.paused` changes. The highlight
+stays in place and queued sentences wait. Use `speak` to skip ahead.
+Both calls return false for an old ID and on Android, where the engine
+cannot resume at the playback position.
 
 Use `word.charIndex` and `word.charLength` to paint a
 highlight over the original string without moving the selection. Both

@@ -25,6 +25,13 @@ suspend fun speak(
     }
 }
 
+suspend fun enqueueSpeech(context: ExactModuleContext, text: String, lang: String) =
+    speak(context, text, lang, null, true)
+
+// TextToSpeech cannot resume at the engine's playback position.
+suspend fun pauseSpeech(context: ExactModuleContext, id: String) = false
+suspend fun resumeSpeech(context: ExactModuleContext, id: String) = false
+
 suspend fun speechSynthesisEnd(context: ExactModuleContext, utterance: String): SpeechSynthesisEnd {
     val reader = context.reader()
     return suspendCoroutine { reply -> reader.main.post { reader.end(utterance, reply) } }
@@ -61,7 +68,7 @@ private class Subscription {
 // Serialize engine callbacks, subscription changes and foreground requests on the main looper.
 private class Reader : UtteranceProgressListener(), AutoCloseable {
     val main = Handler(Looper.getMainLooper())
-    val idle = SpeechSynthesisState(utterance = "", charIndex = 0.0, charLength = 0.0)
+    val idle = SpeechSynthesisState(paused = false, utterance = "", charIndex = 0.0, charLength = 0.0)
     private var engine: TextToSpeech? = null
     private var initializing = mutableListOf<Continuation<Int>>()
     private var closed = false
@@ -160,7 +167,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
             val text = pending[id]?.text ?: return@post
             if (id == state.utterance && start >= 0 && end > start && end <= text.length &&
                 !text[start].isLowSurrogate() && (end == text.length || !text[end].isLowSurrogate())) {
-                state = SpeechSynthesisState(utterance = id, charIndex = start.toDouble(), charLength = (end - start).toDouble())
+                state = SpeechSynthesisState(paused = false, utterance = id, charIndex = start.toDouble(), charLength = (end - start).toDouble())
             }
         }
     }

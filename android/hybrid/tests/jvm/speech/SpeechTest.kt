@@ -9,7 +9,7 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
-data class SpeechSynthesisState(val charIndex: Double, val charLength: Double, val utterance: String)
+data class SpeechSynthesisState(val charIndex: Double, val charLength: Double, val utterance: String, val paused: Boolean)
 data class SpeechSynthesisEnd(val error: String?, val utterance: String)
 data class SpeechUtteranceInfo(val id: String)
 
@@ -25,7 +25,7 @@ fun main() {
     }
     fun expect(id: String = "", start: Int = 0, length: Int = 0) {
         Handler.drain()
-        check(marks.last() == SpeechSynthesisState(start.toDouble(), length.toDouble(), id))
+        check(marks.last() == SpeechSynthesisState(start.toDouble(), length.toDouble(), id, false))
     }
     var ended = false
     val stream = call()
@@ -117,7 +117,12 @@ fun main() {
     val a = say()
     events.onStart(a)
     expect(a)
-    readTea(queue = true)
+    val controls = suspend {
+        check(!pauseSpeech(call(), a) && !resumeSpeech(call(), a))
+        enqueueSpeech(call(), "B", "ja-JP")
+    }
+    controls.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
+    Handler.drain()
     val b = replies.last().getOrThrow().id
     check(voice.mode == TextToSpeech.QUEUE_ADD)
     expect(a)

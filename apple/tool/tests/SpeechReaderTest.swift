@@ -12,6 +12,7 @@ struct SpeechSynthesisEnd: Sendable, Equatable {
 struct SpeechSynthesisState: Equatable {
   let utterance: String
   let charIndex, charLength: Double
+  let paused: Bool
 }
 
 enum ModuleCallError: Error {
@@ -49,6 +50,16 @@ class AVSpeechSynthesizer {
   weak var delegate: SpeechReader?
   var spoken = [AVSpeechUtterance]()
   func speak(_ utterance: AVSpeechUtterance) { spoken.append(utterance) }
+  var isPaused = false
+  var accepts = true
+  func pauseSpeaking(at: Boundary) -> Bool {
+    isPaused = accepts
+    return accepts
+  }
+  func continueSpeaking() -> Bool {
+    if accepts { isPaused = false }
+    return accepts
+  }
   func stopSpeaking(at: Boundary) {}
 }
 
@@ -76,12 +87,16 @@ struct ReadAlong {
       reader.speechSynthesizer(
         voice, willSpeakRangeOfSpeechString: NSRange(location: start, length: length), utterance: u)
     }
-    func check(_ id: String = "", _ start: Double = 0, _ length: Double = 0) async {
+    func check(_ id: String = "", _ start: Double = 0, _ length: Double = 0, paused: Bool = false)
+      async
+    {
       await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
       var sample = reader.states().makeAsyncIterator()
       let state = await sample.next()
       precondition(
-        state == SpeechSynthesisState(utterance: id, charIndex: start, charLength: length))
+        state
+          == SpeechSynthesisState(
+            utterance: id, charIndex: start, charLength: length, paused: paused))
     }
     await check()
     reader.speechSynthesizer(voice, didStart: old)
@@ -90,11 +105,16 @@ struct ReadAlong {
     range(old, 1, 2)
     range(old, 4, 2)
     await check(first.id, 2, 1)
+    precondition(reader.control(first.id, pause: true))
+    reader.speechSynthesizer(voice, didPause: old)
+    await check(first.id, 2, 1, paused: true)
     let next = try await reader.speak("本を読む", lang: "ja-JP")
     precondition(next.id != first.id)
+    precondition(!voice.isPaused && !reader.control(first.id, pause: false))
     let current = voice.spoken[1]
     reader.speechSynthesizer(voice, didStart: current)
     range(current, 3, 1)
+    reader.speechSynthesizer(voice, didPause: old)
     range(old, 0, 2)
     reader.speechSynthesizer(voice, didFinish: old)
     reader.speechSynthesizer(voice, didCancel: old)
@@ -128,6 +148,19 @@ struct ReadAlong {
     let b = try await reader.speak("B", lang: "en", queue: true)
     let two = voice.spoken.last!
     precondition(two !== one)
+    await check(a.id, 0, 1)
+    voice.accepts = false
+    precondition(!reader.control(a.id, pause: true))
+    await check(a.id, 0, 1)
+    voice.accepts = true
+    precondition(!reader.control(b.id, pause: true))
+    precondition(reader.control(a.id, pause: true))
+    await check(a.id, 0, 1)
+    reader.speechSynthesizer(voice, didPause: one)
+    await check(a.id, 0, 1, paused: true)
+    precondition(reader.control(a.id, pause: false))
+    await check(a.id, 0, 1, paused: true)
+    reader.speechSynthesizer(voice, didContinue: one)
     await check(a.id, 0, 1)
     async let bEnd = reader.end(of: b.id)
     reader.speechSynthesizer(voice, didFinish: one)
