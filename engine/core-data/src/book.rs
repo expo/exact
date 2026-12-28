@@ -398,7 +398,7 @@ book! {
     #[cfg(any(not(exact_core_product), exact_event_streams))]
     fn subscribed(&mut self, index: usize) {
         let held = &mut self.resources[index].held;
-        held.in_flight_http = None;
+        held.http = Http::Idle;
         #[cfg(exact_rereads)]
         {
             held.reread = false;
@@ -993,6 +993,7 @@ book! {
         }
         match target {
             Target::Resource(index) => {
+                self.resources[index].held.http.finish(refused.is_none() && outcome.is_ok());
                 if let Some(cause) = refused {
                     self.pending_failures.push((target, 0, cause));
                 } else if !PAGINATED || self.resources[index].pages().is_none() {
@@ -1014,7 +1015,6 @@ book! {
                     sequence.set(0);
                 }
                 row.held.active = None;
-                row.held.in_flight_http = None;
             }
             Target::Member { .. } => {
                 if let Some(cause) = refused {

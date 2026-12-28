@@ -62,7 +62,7 @@ pub use computed::{
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
     Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
-    Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
+    Issued as IssuedCall, IssuedHttp, Picture, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]

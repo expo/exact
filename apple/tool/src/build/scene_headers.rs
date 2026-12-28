@@ -23,11 +23,11 @@ impl super::core_product::Selected {
         let hints = self.config.button_hints;
         if !native && !admission && (keys || hints) {
             Standalone(keys, hints, typography, vectors, images, tier2).headers()
-        } else if audio || hatches || self.config.uikit.field_decorations {
+        } else if audio || hatches || self.config.field_decorations {
             Native(
                 audio,
                 hatches,
-                self.config.uikit.field_decorations,
+                self.config.field_decorations,
                 admission,
                 vectors,
                 images,

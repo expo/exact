@@ -221,13 +221,25 @@ fn render(
     Ok(xml)
 }
 
-pub(crate) fn module_entitlements(packages: &Packages, id: &str, development: bool) -> String {
+pub(crate) fn module_entitlements(
+    packages: &Packages,
+    id: &str,
+    development: bool,
+    groups: &[&str],
+) -> String {
     let mut xml =
         String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
     for name in &packages.entitlements {
         write!(xml, "<key>{name}</key><true/>").unwrap();
     }
     write_info_keys(&mut xml, &packages.macos_icloud(id, development));
+    if !groups.is_empty() {
+        xml.push_str("<key>com.apple.security.application-groups</key><array>");
+        for group in groups {
+            write!(xml, "<string>{}</string>", xml_escape(group)).unwrap();
+        }
+        xml.push_str("</array>");
+    }
     if packages.apple_sign_in {
         xml.push_str(
             "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>",
