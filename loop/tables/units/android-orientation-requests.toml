@@ -12,6 +12,7 @@ package = "exact-android"
 paths = [
     "android/hybrid/app/src/main/java/exact/android/orientation",
     "android/hybrid/build.sh",
+    "android/hybrid/host-sources.sh",
     "android/hybrid/src/jni/orientation.rs",
     "android/hybrid/tests/device",
     "android/hybrid/tests/fixtures/orientation-lock",

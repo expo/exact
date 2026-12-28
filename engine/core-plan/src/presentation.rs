@@ -1143,7 +1143,7 @@ fn dataset_key<const PRESENCE: bool>(
     dataset_expression::<PRESENCE>(plan, node.arm, dataset.expr, key, expected)
 }
 
-/// Native values of `data-pane-layout`. An axis limits which folds divide an overlay.
+/// Fixed values of `data-pane-layout`. An axis limits which folds divide an overlay.
 /// In other poses the first pane overlaps the second. A fitted split asks for the
 /// second pane's content height when stacked and leaves the axis to UIKit.
 pub const PANE_LAYOUTS: [&str; 9] = [
@@ -1158,9 +1158,47 @@ pub const PANE_LAYOUTS: [&str; 9] = [
     "overlay vertical",
 ];
 
+/// Both iOS diagnostics and live datasets admit the same pane layouts.
+pub fn native_pane_layout(layout: &str) -> bool {
+    if PANE_LAYOUTS.contains(&layout) {
+        return true;
+    }
+    if let Some(edges) = layout.strip_prefix("overlay ") {
+        let mut words = edges.split_ascii_whitespace();
+        let mut edge = || {
+            matches!(
+                words.next(),
+                Some("top" | "bottom" | "leading" | "trailing")
+            )
+        };
+        return edge() && edge() && words.next().is_none();
+    }
+    fn ordered(range: &str) -> bool {
+        let mut words = range.split_ascii_whitespace();
+        let mut last = 0.;
+        for _ in 0..3 {
+            let Some(value) = words
+                .next()
+                .and_then(|word| word.strip_suffix('%')?.parse::<f64>().ok())
+            else {
+                return false;
+            };
+            if !(last..=100.).contains(&value) {
+                return false;
+            }
+            last = value;
+        }
+        words.next().is_none()
+    }
+    layout
+        .strip_prefix("automatic ")
+        .and_then(|ranges| ranges.split_once('/'))
+        .is_some_and(|(width, height)| ordered(width) && ordered(height))
+}
+
 pub fn uses_native_panes(dataset: &str) -> bool {
     let layout = exact_core_eval::native_props::string_property(dataset, "pane-layout");
-    layout.is_none_or(|word| PANE_LAYOUTS.contains(&word.as_str()))
+    layout.as_deref().is_none_or(native_pane_layout)
 }
 
 pub fn fits_secondary_pane(dataset: &str) -> bool {
