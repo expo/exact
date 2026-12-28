@@ -73,6 +73,8 @@ extension SessionView {
     guard let snapshot = snapshot, let button = views[id] as? SceneButton else { return }
     var ids = snapshot.subtree([id])
     // Resolve the symbol before the title so the two fonts stay independent.
+    let replace = buttonReplacement(self, snapshot, button)
+    defer { replace?() }
     _ = symbolUpdate?(snapshot, &ids, button)
     let slop: ExactSceneSlop? = snapshot.row(id, .slop)
     button.slop = slop.map { negatedEdgeInsets($0.top, $0.left, $0.bottom, $0.right) } ?? .zero
@@ -230,6 +232,9 @@ extension SessionView {
 @MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
   _: T, _: UInt32, _: ExactSceneNode?, _: Bool
 ) -> ButtonInkKeep? { nil }
+@MainActor @inline(__always) private func buttonReplacement<T: UIView>(
+  _: T, _: Snapshot, _: SceneButton
+) -> (() -> Void)? { nil }
 @MainActor @inline(__always) private func refreshButtonInk<T: UIView>(_: T) {}
 @MainActor @inline(__always) private func shrinkButtonTitle<T: UIView>(
   _: T, _: UIButton, _: UInt32

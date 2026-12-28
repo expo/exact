@@ -1178,8 +1178,7 @@ impl Links {
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
-                        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
-                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::TextShadow as u16))
+                        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
@@ -1212,13 +1211,10 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
-                .or_else(|| metadata((apple || authored || host == AdmissionHost::AndroidCanvas) && matches!(key,
+                .or_else(|| metadata((apple || authored || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
-                // A range tells the start and the end of a press. The walk refuses other elements.
-                .or_else(|| metadata(host == AdmissionHost::Gtk && matches!(key,
-                    "handlers.event.pointerdown" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {

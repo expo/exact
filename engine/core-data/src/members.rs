@@ -187,6 +187,7 @@ fn apply_question(
     }
     member.asked.in_flight_http = None;
     member.asked.closed = matches!(question, Question::Close | Question::Unmount(_));
+    member.asked.unmounted = matches!(question, Question::Unmount(_));
     member.failure = None;
     member.asked.asked = match question {
         Question::Close | Question::Unmount(_) => {
@@ -455,7 +456,7 @@ impl Family {
             positions.resize(draft.by_id.len(), Positions::Empty);
             order.reserve(items.len());
         }
-        let (mut calls, mut changed) = (BTreeMap::new(), false);
+        let (mut calls, mut changed, mut dropped) = (BTreeMap::new(), false, false);
         let (mut argument_reads, mut unique_seen) = (BTreeSet::new(), 0usize);
         for (i, item) in items.iter().enumerate() {
             let keyed = run(
@@ -542,6 +543,12 @@ impl Family {
                 let was_pending = member.asked.active.is_some();
                 let was_stale = !member.asked.is_current_asked(resource.context);
                 let had_failure = member.failure.is_some();
+                if matches!(question, Question::Unmount(_))
+                    && !exact_core_eval::equivalent(&member.value, &self.initial)
+                {
+                    member.value = self.initial.clone();
+                    dropped = true;
+                }
                 apply_question(
                     member,
                     id,
@@ -572,7 +579,7 @@ impl Family {
             reads.append(&mut argument_reads);
         }
         let values_changed = if same_order {
-            false
+            dropped
         } else {
             let live = live.as_mut().unwrap();
             live.pending = 0;
@@ -628,7 +635,8 @@ impl Family {
             let order_changed = order != *self.live.order;
             live.order = Rc::new(order);
             live.positions = Rc::new(positions);
-            let values_changed = prior.is_some_and(|l| l.changed)
+            let values_changed = dropped
+                || prior.is_some_and(|l| l.changed)
                 || order_changed
                     && (live.order.len() != self.live.order.len()
                         || live
@@ -638,12 +646,12 @@ impl Family {
                             .any(|(&new, &old)| {
                                 !exact_core_eval::equivalent(live.value(new), self.live.value(old))
                             }));
-            if values_changed {
-                live.aggregate.take();
-            }
             changed |= order_changed;
             values_changed
         };
+        if values_changed {
+            live.as_mut().unwrap().aggregate.take();
+        }
         Ok(changed.then(|| {
             let live = live.unwrap();
             Question::Family(ListChange {

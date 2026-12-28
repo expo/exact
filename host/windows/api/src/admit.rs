@@ -451,6 +451,7 @@ const STANDARD: &[&str] = &[
     "event streams",
     "packed fonts",
     "the marks of a slider",
+    "pictures downloaded by TypeScript",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -827,6 +828,8 @@ impl Report<'_> {
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
+                } else if style == StyleId::SymbolEffect {
+                    message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
                 return self.refuse(message, Some(site));
             }
@@ -1244,11 +1247,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
     }
-    if app.id == crate::package::UNNAMED && crate::keeps(app, plan) {
-        report.refuse(
-            "Set app.id in app.json, so that what this app saves is its own.".into(),
-            None,
-        );
+    if let Err(message) = app.check_id(plan) {
+        report.refuse(message, None);
     }
     if !app.start.is_empty() {
         let found = match plan.router {

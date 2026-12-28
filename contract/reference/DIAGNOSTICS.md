@@ -7925,6 +7925,12 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-live-page`
+
+```text
+`…` is `live`, but in a route's page or a list's row the native apps ask for it once and do not see later changes. Declare it in the root component and pass its value here, or `refresh` it
+```
+
 ### `lower-lowest-param`
 
 ```contract
@@ -10100,7 +10106,6 @@ Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
-Viewfinder from @exact/media needs iOS or Android. On the web remove the view and call takePhoto directly.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only

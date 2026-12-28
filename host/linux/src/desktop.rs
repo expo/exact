@@ -25,6 +25,8 @@ pub mod canvas;
 mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
+#[cfg(feature = "commands")]
+mod contacts;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
 pub mod data;
 #[cfg(feature = "wayland-desktop")]
@@ -139,13 +141,6 @@ fn drawing_area(widget: &Widget) -> DrawingArea {
     }
 }
 
-type Gesture = fn(
-    &Control,
-    &Widget,
-    Sender<Action>,
-    Rc<Cell<Receipt>>,
-) -> Result<Rc<Cell<photo::Pose>>, String>;
-
 type Widgets = HashMap<Target, Native>;
 
 fn refill(map: &mut Widgets, spare: Option<Widgets>, count: usize) -> Widgets {
@@ -171,7 +166,7 @@ struct WindowState {
     workspace: Option<workspace::Workspace>,
     #[cfg(feature = "tray")]
     tray: Option<tray::Tray>,
-    gesture: Option<Gesture>,
+    gesture: Option<gesture::Attach>,
     motion: Option<Box<dyn motion::Play>>,
     reorder: Option<reorder::Update>,
     receipt: Rc<Cell<Receipt>>,
@@ -447,6 +442,7 @@ impl WindowState {
                         &new.widget,
                         self.input.clone(),
                         self.receipt.clone(),
+                        self.motion.as_ref().map(|m| m.dragged()),
                     )?);
                 }
                 if c.meta.interest.is_some() {
@@ -822,7 +818,7 @@ struct Options {
     dev: bool,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
-    gesture: Option<Gesture>,
+    gesture: Option<gesture::Attach>,
     motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
     reorder: bool,
     drain_on_close: bool,

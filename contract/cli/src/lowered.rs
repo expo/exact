@@ -849,7 +849,10 @@ fn compile_loaded_once(
             let ships_ios = || manifest.json.pointer("/host/ios").is_some();
             if host.map_or_else(ships_ios, |host| host == "ios") {
                 let layouts = &exact_core_plan::presentation::PANE_LAYOUTS;
-                let panes = contract_analyze::check_arranged_panes(&file, layouts);
+                let panes = contract_analyze::check_arranged_panes(&file, layouts, |tag| {
+                    contract_lower::tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View)
+                });
                 own.extend(panes.into_iter().map(|e| CompileError {
                     pass: "warning",
                     ..e.into()

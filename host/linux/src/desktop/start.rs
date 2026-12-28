@@ -165,7 +165,7 @@ pub fn run_providers(
                 options.badges = badges;
             }
             return window(app.name.clone(), options, move |font, channels| {
-                origin::run(
+                origin::run::<false>(
                     data_dir(&app)?,
                     app,
                     envelope,

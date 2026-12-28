@@ -263,6 +263,29 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
 }
 
 #[test]
+fn only_extended_containers_link_their_reader() {
+    for (node, extended) in [
+        ("column -exact-safe-area-extend=\"start end\"", true),
+        ("view -exact-safe-area-extend=\"none\"", false),
+        (
+            "image \"symbol:star\" -exact-safe-area-extend=\"top\"",
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {node}\n")).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        assert_eq!(own.config.box_edges, extended, "{node}");
+        assert_eq!(
+            crate::selection::image_edges(&plan),
+            node.starts_with("image"),
+            "{node}"
+        );
+    }
+}
+
+#[test]
 fn only_layered_backgrounds_link_their_reader() {
     let dir = tempfile::tempdir().unwrap();
     for (image, layered) in [

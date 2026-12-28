@@ -934,7 +934,7 @@ class ExactCanvasView(
                         if (INLINE_ATOMS) layAtoms(node, textWidth)
                         if (!TEXT_SELECTION || !INLINE_ATOMS || !drawSelectedPills(canvas, node)) {
                             if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
-                            primitives.drawTextFast(canvas, node, textWidth, ink())
+                            primitives.drawTextFast(canvas, node, textWidth, ink(), scene)
                         }
                     }
                 }

@@ -937,6 +937,40 @@ for await (const chunk of Bun.stdin.stream()) {
     expect(readFileSync(join(cacheRoot, first.schemaUrl), 'utf8')).toBe('original');
   });
 
+  test('web dev refuses an invalid presentation loader before compiling and publishes the next valid edit', async () => {
+    const game = makeFakeGame();
+    const cacheRoot = makeTemp('exact-web-loader-');
+    writeFileSync(join(game.dir, 'page.mjs'), "export default { presentation: 'load.mjs' };");
+    let builds = 0;
+    const errors = [];
+    const webServer = startWebReloadServer({ ...await loadPageShellOptions(game.dir), cacheRoot });
+    try {
+      const loop = createWebBuildLoop({
+        game, cacheRoot, webServer,
+        output: { log() {}, error: message => errors.push(message) },
+        compileWasm: async ({ snapshotDir }) => {
+          builds++;
+          return { ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') };
+        },
+        generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+      });
+      const save = async source => {
+        writeFileSync(join(game.dir, 'load.mjs'), source);
+        return [await loop.trigger(), await (await fetch(webServer.url + '/load.mjs')).text()];
+      };
+      const first = 'export default () => Uint8Array.of(1);';
+      const second = 'export default () => Uint8Array.of(2);';
+      expect(await save(first)).toMatchObject([{ gen: 1 }, first]);
+      expect(await save("import './other.mjs';\n" + first)).toMatchObject([{ ok: false }, first]);
+      expect(errors.join()).toContain('export a default loader with no imports');
+      expect(builds).toBe(1);
+      expect(await save(second)).toMatchObject([{ gen: 2 }, second]);
+      expect(builds).toBe(2);
+    } finally {
+      webServer.stop();
+    }
+  });
+
   test('interrupting the first build drains it without publishing or reporting one-shot success', async () => {
     const game = makeFakeGame();
     const env = { EXACT_GAME_DEV_CACHE: makeTemp('exact-dev-interrupt-') };

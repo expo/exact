@@ -34,6 +34,7 @@ pub(in crate::desktop) struct Field {
 impl Field {
     pub(in crate::desktop) fn new(target: Target, tx: Sender<Action>) -> Self {
         let button = Button::new();
+        button.add_css_class(contacts::FIELD);
         let display = Rc::new(RefCell::new(Display::default()));
         let owner = display.clone();
         button.connect_unmap(move |_| owner.borrow().close());

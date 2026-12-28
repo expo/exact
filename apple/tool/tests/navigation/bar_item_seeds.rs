@@ -316,6 +316,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a loading badge became a text button",
         ),
         (
+            "parts.isEmpty && radius > 0",
+            "false",
+            "an empty badge must keep its fill and spoken name",
+        ),
+        (
             "scene.node(id)?.generation == generation",
             "true",
             "stale image generation reached a badge",

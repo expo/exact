@@ -378,6 +378,7 @@ class CanvasProbe : Instrumentation() {
                 }
             }
             checkGlassPixels(activity)
+            onMain { checkGlyphShadow(activity) }
             checkInk(activity)
             checkNativeHoles(activity)
         } finally {

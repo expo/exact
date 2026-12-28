@@ -674,7 +674,7 @@ fn show_collection(
     change(&mut options);
     let store = root.join("data");
     window(app.name.clone(), options, move |font, channels| {
-        origin::run(
+        origin::run::<false>(
             store,
             app,
             envelope,
