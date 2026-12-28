@@ -20,6 +20,7 @@ fn finish_binding_sizes(mut list: Vec<((u32, u32), u64)>) -> BindingSizes {
 pub(super) struct Checks<'a, F> {
     frame: &'a Frame,
     existing: &'a Map,
+    rate_maps: Option<&'a BTreeMap<u32, rate::RateMap>>,
     /// A registered variant of a key: for these vertex layouts, or any when `None`.
     variants: F,
     max_threads: [u32; 3],
@@ -70,6 +71,7 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
         Self {
             frame,
             existing,
+            rate_maps: None,
             variants,
             max_threads: [1024, 1024, 1024],
             max_total_threads: 1024,
@@ -95,6 +97,11 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
             #[cfg(all(test, debug_assertions))]
             draw_checks: [0; 2],
         }
+    }
+
+    pub fn with_rate_maps(mut self, maps: &'a BTreeMap<u32, rate::RateMap>) -> Self {
+        self.rate_maps = Some(maps);
+        self
     }
 
     pub fn with_compute_limits(mut self, max_threads: [u32; 3], max_total_threads: u64) -> Self {
@@ -145,6 +152,31 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
             self.mesh_draw()?;
         }
         match c {
+            WriteTexture(h, rect, ..)
+            | WriteTextureMip(h, rect, ..)
+            | CopyTexture {
+                target: h,
+                region: rect,
+                ..
+            } => {
+                if let Some(Object::Texture(t)) =
+                    self.existing.get(&(Kind::Texture as u32, h.index))
+                    && let Some(atlas) = &t.sparse
+                {
+                    let target = match c {
+                        CopyTexture { x, y, .. } => Rect {
+                            x: *x,
+                            y: *y,
+                            ..*rect
+                        },
+                        _ => rect.clone(),
+                    };
+                    require(
+                        atlas.residency.covers(&target),
+                        "map all atlas tiles before writing",
+                    )?;
+                }
+            }
             // The executor keeps 8 bind group and 16 vertex buffer slots.
             SetBindGroup(slot, _) if *slot as usize >= self.groups.len() => {
                 return Err("Metal bind group slot limit; fix: use a slot below 8".into());
@@ -240,6 +272,12 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 let mut check_att = |att_view: &Handle<TextureView>, clear_discard, msg| {
                     let d = view.attachment(att_view)?;
                     self.extent = Some(view.attachment_size(att_view)?);
+                    if let Some(map) = self.rate_maps.and_then(|maps| maps.get(&p.pass)) {
+                        require(
+                            self.extent == Some(map.screen) && d.samples == SampleCount::One,
+                            "Metal rate map requires single-sample attachments matching its screen",
+                        )?;
+                    }
                     require(!is_transient(d) || clear_discard, msg)
                 };
                 for a in &p.colors {

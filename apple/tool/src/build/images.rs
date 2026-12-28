@@ -179,7 +179,12 @@ impl swift_hooks::SwiftHooks {
             *registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if self.image_companion {
-            let (image_header, image_swift) = image_api(admission, config.modal_panels)?;
+            let (image_header, image_swift) = image_api_from(
+                SESSION_HEADER,
+                admission,
+                config.modal_panels,
+                config.shared_labels,
+            )?;
             *header += &image_header;
             *registry += &image_swift;
         }
@@ -305,10 +310,16 @@ pub(super) fn refresh_assets(
 const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
 
 /// The image consumer has the same C surface, selected by its generated host registry.
+#[cfg(test)]
 pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
-    image_api_from(SESSION_HEADER, admission, modal_panels)
+    image_api_from(SESSION_HEADER, admission, modal_panels, false)
 }
-fn image_api_from(source: &str, admission: bool, modal_panels: bool) -> Result<(String, String)> {
+fn image_api_from(
+    source: &str,
+    admission: bool,
+    modal_panels: bool,
+    shared_labels: bool,
+) -> Result<(String, String)> {
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -348,6 +359,9 @@ fn image_api_from(source: &str, admission: bool, modal_panels: bool) -> Result<(
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>
             "image export {name} must have one declaration; restore Session.h");
+        if !shared_labels && name == "exact_snapshot_visit_shared_labels" {
+            continue;
+        }
         if !modal_panels
             && matches!(
                 name,

@@ -1,0 +1,32 @@
+use ash::vk::FormatFeatureFlags as Features;
+
+/// Pick the matching compute shader and resource layout before recording.
+/// Both 64-bit paths pack depth and ID into a single unsigned key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisibilityReduction {
+    Dual32,
+    Buffer64,
+    Image64,
+}
+
+impl VisibilityReduction {
+    pub(crate) fn select(int64: bool, buffer: bool, image: bool, format: Features) -> Self {
+        if !int64 || !buffer {
+            return Self::Dual32;
+        }
+        let required =
+            Features::STORAGE_IMAGE | Features::STORAGE_IMAGE_ATOMIC | Features::TRANSFER_DST;
+        if image && format.contains(required) {
+            Self::Image64
+        } else {
+            Self::Buffer64
+        }
+    }
+
+    pub fn supports_buffer_atomic64(self) -> bool {
+        self != Self::Dual32
+    }
+    pub fn supports_image_atomic64(self) -> bool {
+        self == Self::Image64
+    }
+}

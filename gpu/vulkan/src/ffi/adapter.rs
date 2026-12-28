@@ -3,6 +3,10 @@ use crate::profile::{Features, Path, Profile};
 use exact_gpu_device::{Capabilities, Capability};
 
 impl VulkanAdapter {
+    pub fn visibility_reduction(&self) -> crate::VisibilityReduction {
+        self.adapter.visibility
+    }
+
     /// The capabilities this selected physical device supports.
     pub fn supported_capabilities(&self) -> Capabilities {
         self.adapter.profile.supported_capabilities()
@@ -22,6 +26,8 @@ pub(super) struct Adapter {
     pub properties: vk::PhysicalDeviceProperties,
     pub driver_id: Option<vk::DriverId>,
     pub profile: Profile,
+    pub rate_2x2: bool,
+    pub visibility: crate::VisibilityReduction,
     pub sampled_indexing: bool,
     pub extended_storage: bool,
     pub max_buffer_size: u64,
@@ -113,6 +119,18 @@ impl Adapter {
             let mut maintenance1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default();
             let mut features = Features::default();
             let mut query = vk::PhysicalDeviceFeatures2::default();
+            let mut rate = vk::PhysicalDeviceFragmentShadingRateFeaturesKHR::default();
+            if api >= vk::API_VERSION_1_2 && has(khr::fragment_shading_rate::NAME) {
+                query = query.push_next(&mut rate);
+            }
+            let mut image_atomic64 = vk::PhysicalDeviceShaderImageAtomicInt64FeaturesEXT::default();
+            if has(ext::shader_image_atomic_int64::NAME) {
+                query = query.push_next(&mut image_atomic64);
+            }
+            let mut atomic64 = vk::PhysicalDeviceShaderAtomicInt64Features::default();
+            if api >= vk::API_VERSION_1_2 || has(khr::shader_atomic_int64::NAME) {
+                query = query.push_next(&mut atomic64);
+            }
             let mut indexing = vk::PhysicalDeviceDescriptorIndexingFeatures::default();
             if api >= vk::API_VERSION_1_2 || has(ext::descriptor_indexing::NAME) {
                 query = query.push_next(&mut indexing);
@@ -220,12 +238,29 @@ impl Adapter {
                     present_fences = true;
                 }
             }
+            let image = image_atomic64.shader_image_int64_atomics != 0;
+            let format = if image {
+                driver
+                    .get_physical_device_format_properties(physical, vk::Format::R64_UINT)
+                    .optimal_tiling_features
+            } else {
+                vk::FormatFeatureFlags::empty()
+            };
+            let visibility = crate::VisibilityReduction::select(
+                features.core.shader_int64 != 0,
+                atomic64.shader_buffer_int64_atomics != 0,
+                image,
+                format,
+            );
             Ok(Self {
                 physical,
                 family,
                 properties,
                 driver_id: (about.driver_id.as_raw() != 0).then_some(about.driver_id),
                 profile,
+                rate_2x2: rate.pipeline_fragment_shading_rate != 0
+                    && rate::supports_2x2(instance, physical),
+                visibility,
                 extended_storage: features.core.shader_storage_image_extended_formats != 0,
                 sampled_indexing: indexing.shader_sampled_image_array_non_uniform_indexing != 0
                     && features.core.shader_sampled_image_array_dynamic_indexing != 0,
@@ -277,6 +312,22 @@ impl Adapter {
             .storage_buffer16_bit_access(true)
             .uniform_and_storage_buffer16_bit_access(true);
         let mut extensions = p.extensions::<M>();
+        let enable_rate = self.rate_2x2 && instance.rate_entry.is_some();
+        let mut rate = vk::PhysicalDeviceFragmentShadingRateFeaturesKHR::default()
+            .pipeline_fragment_shading_rate(true);
+        if enable_rate {
+            extensions.push(khr::fragment_shading_rate::NAME.as_ptr());
+        }
+        let mut image_atomic64 = vk::PhysicalDeviceShaderImageAtomicInt64FeaturesEXT::default()
+            .shader_image_int64_atomics(true);
+        if self.visibility.supports_image_atomic64() {
+            extensions.push(ext::shader_image_atomic_int64::NAME.as_ptr());
+        }
+        let mut atomic64 = vk::PhysicalDeviceShaderAtomicInt64Features::default()
+            .shader_buffer_int64_atomics(true);
+        if self.visibility.supports_buffer_atomic64() && p.api_version < vk::API_VERSION_1_2 {
+            extensions.push(khr::shader_atomic_int64::NAME.as_ptr());
+        }
         let program = instance
             .program
             .filter(|_| mesh_pipeline::supported(instance, self));
@@ -308,7 +359,6 @@ impl Adapter {
         let enable_f16 = requested.has(Capability::ShaderF16);
         if enable_f16 && p.api_version < vk::API_VERSION_1_2 {
             extensions.push(khr::shader_float16_int8::NAME.as_ptr());
-            extensions.push(khr::_16bit_storage::NAME.as_ptr());
         }
         let mut maintenance1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default()
             .swapchain_maintenance1(true);
@@ -319,6 +369,7 @@ impl Adapter {
             }
         }
         let features = vk::PhysicalDeviceFeatures::default()
+            .shader_int64(self.visibility.supports_buffer_atomic64())
             .robust_buffer_access(true)
             .shader_sampled_image_array_dynamic_indexing(self.sampled_indexing)
             .shader_storage_image_extended_formats(self.extended_storage)
@@ -353,6 +404,15 @@ impl Adapter {
             .queue_create_infos(&queues)
             .enabled_extension_names(&extensions)
             .enabled_features(&features);
+        if enable_rate {
+            info = info.push_next(&mut rate);
+        }
+        if self.visibility.supports_image_atomic64() {
+            info = info.push_next(&mut image_atomic64);
+        }
+        if self.visibility.supports_buffer_atomic64() {
+            info = info.push_next(&mut atomic64);
+        }
         if program.is_some() {
             info = info.push_next(&mut mesh);
         }
