@@ -217,6 +217,8 @@ impl Compiler {
 
 /// A colour of the canvas's place as CSS, in sRGB, and what it says about the page's scheme.
 fn colour(plan: &Plan, text: &str) -> Result<(String, Sides), String> {
+    // The page's own CSS has the design's colour of a role.
+    let text = text.split_once('=').map_or(text, |(role, _)| role);
     let binding = BindingsRow {
         kind: BindingKind::Style,
         id: StyleId::BackgroundColor as u16,

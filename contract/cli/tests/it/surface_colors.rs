@@ -201,3 +201,36 @@ theme
         assert!(why.contains("follows a mode or a dial"), "{why}");
     }
 }
+
+#[test]
+fn a_refusal_names_the_file_of_the_canvas() {
+    let source = "use Board from \"./board.contract\"\ncomponent App:\n  view:\n    Board()\n";
+    let app = App::new(DESIGN, source);
+    let board =
+        "component Board:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
+    std::fs::write(app.0.join("board.contract"), board).unwrap();
+    let (plan, map) = app.compile();
+    let errors = contract::check_plan_target(&plan, "ios", Some(&map), &app.entry()).unwrap_err();
+    let error = errors
+        .iter()
+        .find(|e| e.message.contains("`a=color(…)`"))
+        .unwrap();
+    let file = error.file.as_ref().and_then(|file| file.file_name());
+    assert_eq!(file.unwrap(), "board.contract");
+    assert_eq!(error.span.line, 3);
+}
+
+#[test]
+fn a_role_that_the_design_gives_a_wide_colour_has_it_in_srgb() {
+    let given = "light-dark(#0055cc, oklch(0.7 0.15 250))";
+    let design = format!(
+        "forma t\n\ntheme\n  AccentColor = {given}\n  Canvas = {given}\n  board = AccentColor\n"
+    );
+    let source = "component App:\n  view:\n    canvas surface=board(a=color(\"AccentColor\"), b=color(\"Canvas\"), c=color(\"board\"), d=color(\"LinkText\")) height=8\n";
+    let (plan, map) = App::new(&design, source).compile();
+    let srgb = "light-dark(#0055ccff, #4ba3f7ff)";
+    let accent = format!("AccentColor={srgb}");
+    assert_eq!(colours(&plan), [&*accent, srgb, srgb, "LinkText"]);
+    let entry = std::path::Path::new("app.contract");
+    contract::check_plan_target(&plan, "android", Some(&map), entry).unwrap();
+}

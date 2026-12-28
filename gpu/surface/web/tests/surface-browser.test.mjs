@@ -513,6 +513,21 @@ test('a color is what a box at the same place shows, and a new scheme binds and 
   await shows(['51,102,153',DAY,NIGHT,NIGHT]);
   expect(await page.text('page')).toBe(light+dark+dark+light);
   expect(await page.text('night')).toBe(night);
+
+  // A browser can write a color as rgb(). A form that nothing here reads leaves the last color.
+  let heard=light+dark+dark+light;
+  for(const [written,colors] of [
+    ['rgba(1, 2, 3, 0.5)','[1, 2, 3, 128] [1, 2, 3, 128];'],
+    ['rgb(4 5 6)','[4, 5, 6, 255] [4, 5, 6, 255];'],
+    ['lab(50% 40 59.5)','[4, 5, 6, 255] [4, 5, 6, 255];'],
+  ]){
+    await page.evaluate(`{const read=CSSStyleDeclaration.prototype.getPropertyValue;
+      CSSStyleDeclaration.prototype.getPropertyValue=function(name){return name.startsWith('--exact-surface-')?'${written}':read.call(this,name);}}`);
+    await page.press('flip');
+    heard+=colors;
+    for(let end=Date.now()+5000;Date.now()<end&&await page.text('page')!==heard;)await Bun.sleep(50);
+    expect(await page.text('page')).toBe(heard);
+  }
 }));
 
 test('exact dev web builds the crates beside the app again after each edit, also after a first build that failed',async()=>{

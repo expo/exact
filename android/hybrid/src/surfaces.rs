@@ -1,7 +1,17 @@
 //! The canvases that an app's own `Surface` draws (LLP 1009): what the host mounts and passes on,
 //! and what a surface sends back.
 use crate::Session;
+use exact_core_plan::{scheme_colour, surface_colour_value, SurfaceColour};
 use exact_scene::NativeEvent;
+
+/// The role that a design or a canvas names.
+#[cfg(exact_dynamic_colours)]
+fn role(name: &str) -> Option<exact_scene::ColourRole> {
+    let name = name.strip_prefix("-exact-").unwrap_or(name);
+    let mut roles = (0..=u8::MAX).map_while(exact_schema::metrics::role_of);
+    let index = roles.position(|role| role.name.eq_ignore_ascii_case(name))?;
+    exact_scene::ColourRole::of(index as u32 + 1)
+}
 
 impl Session {
     /// The mounted canvases that name a surface, when they or an argument changed since the last
@@ -31,23 +41,37 @@ impl Session {
         Some(rows)
     }
 
-    /// A colour that a canvas passes, as a box at the same place shows it. A canvas that the host's
-    /// scene does not have yet has no place.
+    /// A colour that a canvas passes. A canvas that the host's scene does not have yet has no place.
     fn surface_colour(&self, node: u32, text: &str) -> Option<[u8; 4]> {
         self.snapshot.item(node)?;
+        let rgba = self.colour_at(self.engine.plan(), node, text);
+        Some(rgba.unwrap_or_default())
+    }
+
+    /// `AccentColor` is the nearest `accent-color`. That and every other role is else the design's
+    /// colour for it, and else the system's.
+    pub(crate) fn colour_at(
+        &self,
+        plan: &exact_plan::Plan,
+        node: u32,
+        text: &str,
+    ) -> Option<[u8; 4]> {
         let dark = crate::material::effective_dark(&self.snapshot, node, self.dark, false);
-        let value = exact_core_plan::surface_colour_value(self.engine.plan(), text)?;
-        let fixed = exact_core_plan::scheme_colour(value, dark);
+        let SurfaceColour { value, own } = surface_colour_value(plan, text)?;
+        #[cfg(exact_dynamic_colours)]
+        use crate::dynamic_colours::{argb_to_rgba, effective_accent_argb, resolve_ink};
+        #[cfg(exact_dynamic_colours)]
+        if value.eq_ignore_ascii_case("AccentColor") {
+            if let Some(accent) = effective_accent_argb(&self.snapshot, node, dark) {
+                return Some(argb_to_rgba(accent).to_be_bytes());
+            }
+        }
+        let fixed = scheme_colour(own.unwrap_or(value), dark);
         #[cfg(exact_dynamic_colours)]
         let fixed = fixed.or_else(|| {
-            let name = value.strip_prefix("-exact-").unwrap_or(value);
-            let mut roles = (0..=u8::MAX).map_while(exact_schema::metrics::role_of);
-            let role = roles.position(|role| role.name.eq_ignore_ascii_case(name))?;
-            let role = exact_scene::ColourRole::of(role as u32 + 1)?;
             let palette = self.dynamic_colours.palette.as_ref();
-            let snapshot = &self.snapshot;
-            crate::dynamic_colours::resolve_ink(snapshot, node, role, dark, self.dark, palette)
-                .map(crate::dynamic_colours::argb_to_rgba)
+            let role = own.and_then(role).or_else(|| role(value))?;
+            resolve_ink(&self.snapshot, node, role, dark, self.dark, palette).map(argb_to_rgba)
         });
         fixed.map(u32::to_be_bytes)
     }

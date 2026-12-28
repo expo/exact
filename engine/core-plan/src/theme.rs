@@ -149,7 +149,8 @@ pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
     colour_with(p, name, |_| false)
 }
 
-/// The text of a surface's argument that `color(…)` gives, or None for any other argument.
+/// The colour that `color(…)` gives a surface, or None for any other argument. A role that the
+/// design gives a colour outside sRGB has that colour in sRGB after it, as in `AccentColor=#0055ccff`.
 pub fn surface_colour(p: &Plan, arg: SurfaceArgsId) -> Option<&str> {
     if !p.is_surface_color(arg) {
         return None;
@@ -160,21 +161,37 @@ pub fn surface_colour(p: &Plan, arg: SurfaceArgsId) -> Option<&str> {
     }
 }
 
-/// What the text of a [`surface_colour`] stands for: a token's value, or the text itself. A token
-/// that follows a mode or a dial has no fixed value.
-pub fn surface_colour_value<'p>(p: &'p Plan, text: &'p str) -> Option<&'p str> {
+/// What a [`surface_colour`] stands for.
+pub struct SurfaceColour<'p> {
+    /// A token's value, or the colour or role itself.
+    pub value: &'p str,
+    /// The design's colour for the role that `value` names.
+    pub own: Option<&'p str>,
+}
+
+/// None for a token or a role that follows a mode or a dial.
+pub fn surface_colour_value<'p>(p: &'p Plan, text: &'p str) -> Option<SurfaceColour<'p>> {
     let fixed = |row: &ThemeRow| {
         let value = p.str(row.value);
         (row.slices.len == 0 && !value.contains("var(")).then_some(value)
     };
-    let value = entry_of(p, text, |k| k == 0).map_or(Some(text), fixed)?;
-    // The value can be a role that the design gives a colour of its own.
+    if let Some((value, own)) = text.split_once('=') {
+        let own = Some(own);
+        return Some(SurfaceColour { value, own });
+    }
+    let value = match entry_of(p, text, |k| k == 0) {
+        // The design's colour for a role is a row with the role's name.
+        Some(row) if !p.str(row.role).is_empty() => p.str(row.role),
+        Some(row) => fixed(row)?,
+        None => text,
+    };
     let bare = |name: &'p str| name.strip_prefix("-exact-").unwrap_or(name);
-    let role = p
-        .theme
-        .iter()
-        .find(|r| bare(p.str(r.role)).eq_ignore_ascii_case(bare(value)));
-    role.map_or(Some(value), fixed)
+    let named = |r: &&ThemeRow| bare(p.str(r.role)).eq_ignore_ascii_case(bare(value));
+    let own = match p.theme.iter().find(named) {
+        Some(row) => Some(fixed(row)?),
+        None => None,
+    };
+    Some(SurfaceColour { value, own })
 }
 
 /// The RGBA of a hex colour, or of the side of a `light-dark(#hex, #hex)` pair.

@@ -223,7 +223,10 @@ fn passes_colour_role(p: &Plan) -> bool {
         && args.any(|arg| {
             exact_core_plan::surface_colour(p, arg)
                 .and_then(|text| exact_core_plan::surface_colour_value(p, text))
-                .is_some_and(|value| exact_core_plan::scheme_colour(value, false).is_none())
+                .is_some_and(|colour| {
+                    let text = colour.own.unwrap_or(colour.value);
+                    exact_core_plan::scheme_colour(text, false).is_none()
+                })
         })
 }
 

@@ -308,12 +308,16 @@ component App
 /// An app whose `app.forma` has the one token.
 #[cfg(all(exact_native, exact_scene_admission))]
 fn designed(token: &str, source: &str) -> AndroidApp {
+    AndroidApp::from_bytes(&compile_with(token, source).encode()).unwrap()
+}
+
+#[cfg(all(exact_native, exact_scene_admission))]
+fn compile_with(token: &str, source: &str) -> exact_plan::Plan {
     let dir = tempfile::tempdir().unwrap();
     let design = format!("forma t\n\ntheme\n  {token}\n");
     std::fs::write(dir.path().join("app.forma"), design).unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
-    let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    AndroidApp::from_bytes(&plan.encode()).unwrap()
+    contract::compile_path(&dir.path().join("app.contract")).unwrap()
 }
 
 /// The colours in the arguments of each canvas, in the order of the page.
@@ -392,5 +396,91 @@ fn a_surface_gets_a_token_outside_srgb_and_the_designs_colour_for_a_role() {
         session.take_and_acknowledge_delta().unwrap();
         let rows = session.take_shown_surfaces().unwrap_or_default();
         assert_eq!(passed(&rows), [light, dark], "{token}");
+    }
+}
+
+/// What the scene draws for `background-color="AccentColor"` with the plan's design.
+#[cfg(all(exact_native, exact_scene_admission, exact_dynamic_colours))]
+fn accent_of_a_box(plan: &exact_plan::Plan, dark: bool) -> [u8; 4] {
+    use exact_core_plan::{paint::PaintValue, vocab::StyleId, BindingKey, Declaration};
+    let mut bindings = plan.bindings.iter();
+    let binding = bindings
+        .find(|b| b.is_style(StyleId::BackgroundColor))
+        .unwrap();
+    let value = exact_plan::Value::str("AccentColor");
+    match exact_core_link::parse_style(plan, &binding, &value) {
+        Some(Declaration::Paint(op)) => match op.value {
+            PaintValue::Pair(pair) => pair[usize::from(dark)].to_be_bytes(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+#[cfg(all(exact_native, exact_scene_admission, exact_dynamic_colours))]
+fn a_surface_gets_the_nearest_accent_then_the_designs_then_the_systems() {
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    let page = |colour: &str| {
+        let canvas = format!("canvas surface=board(a=color(\"{colour}\")) width=9 height=9");
+        format!(
+            r##"component App
+  view
+    column background-color="AccentColor"
+      {canvas}
+      column color-scheme="dark"
+        {canvas}
+      column accent-color="#ff0000"
+        {canvas}
+        column accent-color="auto"
+          {canvas}
+"##
+        )
+    };
+    let mut session = open(&compile(&page("AccentColor")), 1, || {});
+    session
+        .set_dynamic_palette(&[0xff12_3456_u32 as i32; 24])
+        .unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let system = [0x12, 0x34, 0x56, 255];
+    let shown = passed(&session.take_shown_surfaces().unwrap());
+    assert_eq!(shown, [system, system, RED, system]);
+
+    // Android opens no plan whose design gives a role a colour outside hex, so the page above asks
+    // for each design's colour, and only a hex one has a box to compare.
+    let mut nodes = Vec::new();
+    let every = |node, _: &str| {
+        nodes.push(node);
+        Some([0; 4])
+    };
+    session.engine.shown_surfaces_with(every);
+    for (own, light, dark) in [
+        ("#0055cc", [0, 0x55, 0xcc, 255], [0, 0x55, 0xcc, 255]),
+        (
+            "oklch(0.6 0.15 250)",
+            [0x27, 0x84, 0xd5, 255],
+            [0x27, 0x84, 0xd5, 255],
+        ),
+        (
+            "light-dark(#0055cc, oklch(0.7 0.15 250))",
+            [0, 0x55, 0xcc, 255],
+            [0x4b, 0xa3, 0xf7, 255],
+        ),
+    ] {
+        // The design's token is the design's colour, which no `accent-color` changes.
+        for (colour, near) in [("AccentColor", RED), ("board", light)] {
+            let design = format!("AccentColor = {own}\n  board = AccentColor");
+            let plan = compile_with(&design, &page(colour));
+            let text = exact_core_plan::surface_colour(&plan, exact_plan::SurfaceArgsId(0));
+            let given = nodes
+                .iter()
+                .map(|&node| session.colour_at(&plan, node, text.unwrap()).unwrap());
+            let given: Vec<_> = given.collect();
+            assert_eq!(given, [light, dark, near, light], "{own} {colour}");
+            if own.starts_with('#') {
+                let boxes = [false, true].map(|dark| accent_of_a_box(&plan, dark));
+                assert_eq!(boxes, [light, dark], "{own}");
+            }
+        }
     }
 }

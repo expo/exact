@@ -180,28 +180,40 @@ impl Lowerer<'_> {
 
 /// The text that the plan holds for `color("text")`: a token's name or a role's as it is declared,
 /// and any other colour as sRGB hex, one or a `light-dark()` pair. A token with one value outside
-/// sRGB is hex too, since a running app reads no other CSS colour.
+/// sRGB is hex too, and so is such a colour of a role, since a running app reads no other CSS colour.
 fn canonical(design: &[ThemeEntry], text: &str, span: Span) -> Result<String, LowerError> {
     let text = text.trim();
     let (value, read) = theme::recorded(|| {
         ColorValue::parse_light_dark(text).or_else(|| Color::parse(text).map(ColorValue::Fixed))
     });
+    let hex = |c: Color| format!("#{:08x}", c.0);
+    let srgb = |value: ColorValue| match value.fallback() {
+        ColorValue::LightDark(a, b) => format!("light-dark({}, {})", hex(a), hex(b)),
+        one => hex(one.resolve(false)),
+    };
+    let varies = |e: &ThemeEntry| !e.slices.is_empty() || !e.open.is_empty();
+    // The bound theme leaves out the design's `AccentColor`, which the nearest `accent-color` precedes.
+    if let Some(ColorValue::Role(id)) = value {
+        let role = edits::spelled(&COLOR_ROLES[usize::from(id)]);
+        let own = design
+            .iter()
+            .find(|e| e.role.as_deref() == Some(&role) && !varies(e));
+        let own = own.and_then(|e| ColorValue::parse_light_dark(&e.value));
+        if let Some(own @ ColorValue::Wide(_)) = own {
+            return Ok(format!("{role}={}", srgb(own)));
+        }
+    }
     if let Some(name) = read.first().filter(|_| value.is_some()) {
         let named = |e: &&ThemeEntry| *e.name == **name || e.role.as_deref() == Some(name);
-        let varies = |e: &ThemeEntry| !e.slices.is_empty() || !e.open.is_empty();
         let wide = matches!(value, Some(ColorValue::Wide(_)));
         if !wide || design.iter().find(named).is_none_or(varies) {
             return Ok(name.to_string());
         }
     }
-    let hex = |c: Color| format!("#{:08x}", c.0);
     match value {
         Some(ColorValue::Role(id)) => Ok(edits::spelled(&COLOR_ROLES[usize::from(id)])),
         Some(value @ (ColorValue::Fixed(_) | ColorValue::LightDark(..) | ColorValue::Wide(_))) => {
-            Ok(match value.fallback() {
-                ColorValue::LightDark(a, b) => format!("light-dark({}, {})", hex(a), hex(b)),
-                one => hex(one.resolve(false)),
-            })
+            Ok(srgb(value))
         }
         _ => {
             let mut names = theme::colours();

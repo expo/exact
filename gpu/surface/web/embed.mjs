@@ -24,15 +24,18 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   for(const i of colors)
     try{CSS.registerProperty({name:property(i),syntax:'<color>',inherits:false,initialValue:'transparent'});}
     catch{} // Another canvas registered it.
-  const rgba=color=>{
-    const [r,g,b,a=1]=color.slice('color(srgb '.length,-1).split(/[\s/]+/).map(Number);
-    return [r,g,b,a].map(n=>Math.round(Math.min(1,Math.max(0,n))*255));
+  const known=args.map(()=>[0,0,0,0]);
+  const rgba=(color,i)=>{
+    const [,space,numbers]=/^(color\(srgb|rgba?\() *([-+.\de,/ ]+)\)$/.exec(color)??[];
+    if(!numbers)return known[i];
+    const [r,g,b,a=1]=numbers.split(/[,/ ]+/).map(Number),unit=space==='color(srgb'?1:255;
+    return known[i]=[r/unit,g/unit,b/unit,a].map(n=>Math.round(Math.min(1,Math.max(0,n))*255));
   };
   const pass=()=>{
     const live=JSON.parse(given);
     if(!worker||!args.length||live.length+colors.length<args.length)return;
     const style=colors.length&&getComputedStyle(canvas);
-    const text=JSON.stringify(args.map((_,i)=>colors.includes(i)?rgba(style.getPropertyValue(property(i))):live.shift()));
+    const text=JSON.stringify(args.map((_,i)=>colors.includes(i)?rgba(style.getPropertyValue(property(i)),i):live.shift()));
     if(text===passed)return;
     passed=text;
     send('args',text);

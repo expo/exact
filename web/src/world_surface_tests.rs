@@ -237,3 +237,27 @@ fn a_module_for_another_page_holds_no_surface() {
     let expected = "surface \"meter\": a surface needs a live standalone document";
     assert!(why.contains(expected), "{why}");
 }
+
+#[test]
+fn a_page_with_a_canvas_always_has_a_script_and_its_scheme() {
+    let source = r##"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        canvas surface=meter(ink=color("light-dark(#fff, #000)")) height=80
+        link "About" href="/about"
+      if top(nav).name == "about":
+        link "Home" href="/"
+"##;
+    let (home, files) = build(MANIFEST, source, compile).unwrap();
+    let about = std::str::from_utf8(&files["about/index.html"]).unwrap();
+    // The page without the canvas can open the one with it.
+    for page in [&home, about] {
+        assert!(page.contains("--exact-surface-0:"), "{page}");
+        assert!(page.contains("<script"), "{page}");
+        assert!(page.contains("color-scheme:light dark"), "{page}");
+    }
+}
