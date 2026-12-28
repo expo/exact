@@ -931,11 +931,24 @@ fn live_video_plays_generated_frames() {
 
 #[cfg(target_os = "macos")]
 fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::process::Command {
+    build_view_for(app, selected, fixture, None)
+}
+
+#[cfg(target_os = "macos")]
+fn build_view_for(
+    app: &Path,
+    selected: &Packages,
+    fixture: Option<&str>,
+    simulator: Option<&str>,
+) -> std::process::Command {
     use std::process::Command;
     let provider = &selected.providers[0];
     fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
     let swift = || {
         let mut cmd = Command::new("xcrun");
+        if simulator.is_some() {
+            cmd.args(["--sdk", "iphonesimulator"]);
+        }
         cmd.current_dir(app).args([
             "swiftc",
             "-swift-version",
@@ -944,6 +957,9 @@ fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::pr
             "-I",
             ".",
         ]);
+        if let Some(target) = simulator {
+            cmd.args(["-target", target]);
+        }
         cmd
     };
     for name in ["ExactModules", "ExactAppModules"] {
@@ -1406,3 +1422,7 @@ fn accessibility_examples_stay_in_their_apps() {
 
 #[path = "scanner_tests.rs"]
 mod scanner;
+
+#[cfg(target_os = "macos")]
+#[path = "outline_tests.rs"]
+mod outline;

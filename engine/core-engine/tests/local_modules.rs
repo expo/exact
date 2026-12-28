@@ -247,6 +247,51 @@ fn local_call_carries_its_qualified_identity_and_one_options_record() {
 }
 
 #[test]
+fn folder_outline_keeps_the_expanded_child() {
+    let app =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-list/outline");
+    let entry = app.join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let (mut engine, mut scene) = boot_plan(&plan);
+    let node = scene
+        .tables()
+        .items
+        .iter()
+        .map(|item| item.node.node)
+        .find(|&node| scene.row::<NativeViewData>(node).is_some())
+        .unwrap();
+    for (id, expanded) in [
+        ("a", r#"["a"]"#),
+        ("b", r#"["a","b"]"#),
+        ("a", r#"["b"]"#),
+        ("a", r#"["b","a"]"#),
+    ] {
+        let target = Target::new(
+            scene.header.revision,
+            node,
+            scene.item(node).unwrap().node.generation,
+        );
+        let event = Event::Native {
+            target,
+            kind: NativeEvent::Message,
+            request: 0,
+            value: serde_json::json!({"exact:event":"toggled", "args":[id]}).to_string(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        let (_, data) = scene.row::<NativeViewData>(node).unwrap();
+        let props: serde_json::Value =
+            serde_json::from_str(data.split_once('\0').unwrap().1).unwrap();
+        assert_eq!(props["expanded"], expanded);
+    }
+}
+
+#[test]
 fn local_event_decodes_a_record_and_updates_only_the_mounted_view() {
     let (_, mut engine, mut snapshot) = boot();
     let node = find(&mut engine, "meter");
