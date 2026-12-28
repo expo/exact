@@ -1217,6 +1217,7 @@ component App:
 - When a `send` to a declared `source` settles, every live resource on screen asks again. If a request for the resource is already out, its answer may be older than the write, so Exact drops it and asks once more when that request ends. If [your server holds the request](#hold-a-live-request), Exact replaces it once it has been out for a second. To replace either as soon as the write settles, name the resource in the mutation's `refreshes`, as above.
 - A write does not restart a resource that is waiting after a failure or has stopped after a refusal, as described below, unless the mutation names it in `refreshes`.
 - A `send` to a module or to a function in `app.ts` does not make a live resource ask again. If the call changes the resource's answer, name the resource in the mutation's `refreshes`.
+- Two live resources that one change on the server alters get their new answers separately, in either order. Do not take the answer of one as a sign that the other is new. [Announce what other people change](accessibility.md#announce-what-other-people-change) shows what goes wrong and how to write it.
 - To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
@@ -1458,8 +1459,8 @@ api potluck:
 
 component App:
   state sending = ""
-  resource items = potluck.dishes()
   state problem = ""
+  resource items = potluck.dishes()
   mutation claimed as shape Saved
     refreshes items
     then done
@@ -1468,11 +1469,11 @@ component App:
   action take(id: string):
     if !pending(claimed):
       sending = id
-      send claimed = potluck.claim(id)
       problem = ""
-  view:
+      send claimed = potluck.claim(id)
   action done:
     sending = ""
+  view:
     column:
       for dish in items key=dish.id:
         DishRow(dish=dish, busy=pending(claimed) && sending == dish.id, problem=(sending == dish.id ? problem : ""), take=take)
@@ -1486,9 +1487,9 @@ component DishRow(dish: Dish, busy: bool, problem: string, take: action(string))
         text(problem)
 ```
 
-- `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
 The clauses of a mutation go under it in this order: `queue` or `parallel`, `refreshes`, `then` and `on failed(e):`. The first line takes no `:`, and the actions of `on failed(e):` go on the lines below it, indented once more.
 
+- `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).

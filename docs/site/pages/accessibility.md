@@ -266,6 +266,57 @@ component App:
 - **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
 - **On Android, a region inside another region** is spoken by itself and left out of the outer one.
 
+### Announce what other people change
+
+A [`live`](contract.md#keep-a-resource-up-to-date) resource brings other people's changes, and a task with `change` runs when its key changes. Give each resource a task, a state for what was heard and a region of its own:
+
+```contract
+type Note = { id: string, text: string }
+type Handover = { id: string, by: string }
+api ward:
+  url "https://ward.example"
+  source getNotes() -> Note[50]:
+    get "/notes"
+    live
+  source getHandovers() -> Handover[50]:
+    get "/handovers"
+    live
+
+component App:
+  state noteHeard = ""
+  state handoverHeard = ""
+  state noteNews = ""
+  state handoverNews = ""
+  resource notes = ward.getNotes()
+  resource handovers = ward.getHandovers()
+  derive note = notes.at(-1)?.id ?? ""
+  derive handover = handovers.at(-1)?.id ?? ""
+  task noteArrived when note != "" key=note:
+    change(tellNote)
+  task handoverArrived when handover != "" key=handover:
+    change(tellHandover)
+  action tellNote:
+    if noteHeard != "":
+      noteNews = `New note: ${notes.at(-1)?.text ?? ""}.`
+    noteHeard = note
+  action tellHandover:
+    if handoverHeard != "":
+      handoverNews = `${handovers.at(-1)?.by ?? ""} signed the handover.`
+    handoverHeard = handover
+  view:
+    column gap=8:
+      text noteNews role="status" aria-live="polite" height=(noteNews == "" ? "0px" : "auto") testId="note-news"
+      text handoverNews role="status" aria-live="polite" height=(handoverNews == "" ? "0px" : "auto") testId="handover-news"
+      if failed(notes) || failed(handovers):
+        text "Not up to date." role="status"
+      for n in notes key=n.id:
+        text n.text
+```
+
+One change on the server can alter both lists, such as a nurse who signs a handover and leaves a note with it. The two answers still arrive separately, in either order, and `noteArrived` can run before the new handover is there. If both tasks wrote one `heard` state, the first answer would mark the other as heard, and nobody would be told of it. The app would fail only now and then, because the order varies.
+
+The first answer after launch sets the state without a message, because it holds what was there before.
+
 ## Focus
 
 `focus("id")` moves keyboard focus. On iOS and Android it reaches a text field, and these elements when they have `tabindex` and `keydown` or `keyup`:
