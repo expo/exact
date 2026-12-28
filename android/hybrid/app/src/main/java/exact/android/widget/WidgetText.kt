@@ -1,11 +1,6 @@
 package exact.android
 
-import android.content.res.AssetManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.text.LineBreaker
 import android.text.Layout
@@ -13,7 +8,6 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.DisplayMetrics
 import android.util.TypedValue
-import java.io.IOException
 import kotlin.math.ceil
 
 /** The ids of the generic families in `contract/lower/src/fonts.rs`. */
@@ -59,35 +53,5 @@ internal class WidgetText(private val metrics: DisplayMetrics) {
         val baseline = layout.getLineBaseline(0) / metrics.density
         if (lineHeight > 0) return floatArrayOf(widest / metrics.density, count * lineHeight, baseline + (lineHeight - natural) / 2)
         return floatArrayOf(widest / metrics.density, layout.getLineBottom(count - 1) / metrics.density, baseline)
-    }
-}
-
-/** A picture of `assets/` in the pixels of its box: the launcher holds the pictures of a widget in memory. */
-internal fun widgetPicture(assets: AssetManager, item: WidgetItem, density: Float): Bitmap? {
-    val width = Math.round(item.width * density)
-    val height = Math.round(item.height * density)
-    if (width <= 0 || height <= 0) return null
-    val name = "app_${item.picture}"
-    val facts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    val source = try {
-        assets.open(name).use { BitmapFactory.decodeStream(it, null, facts) }
-        val shrink = minOf(facts.outWidth / width, facts.outHeight / height)
-        val options = BitmapFactory.Options().apply { inSampleSize = Integer.highestOneBit(maxOf(1, shrink)) }
-        assets.open(name).use { BitmapFactory.decodeStream(it, null, options) }
-    } catch (_: IOException) {
-        null
-    } ?: return null
-    val (across, down) = width.toFloat() / source.width to height.toFloat() / source.height
-    // The check admits `fill`, which is also the default, `contain` and `cover`.
-    val (x, y) = when (item.fit) {
-        2 -> minOf(across, down).let { it to it }
-        3 -> maxOf(across, down).let { it to it }
-        else -> across to down
-    }
-    val left = (width - source.width * x) / 2
-    val top = (height - source.height * y) / 2
-    val box = RectF(left, top, left + source.width * x, top + source.height * y)
-    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-        Canvas(it).drawBitmap(source, null, box, Paint(Paint.FILTER_BITMAP_FLAG))
     }
 }

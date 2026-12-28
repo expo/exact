@@ -129,7 +129,9 @@ extension MacImageLoader {
     }
     writer.start()
     let noticed = Date().addingTimeInterval(10)
-    while try loader.appFiles.imageBytes("app:/data/d/busy.png").file != nil {
+    while try loader.appFiles.imageBytes("app:/data/d/busy.png", limit: ImagePixels.encodedLimit)
+      .file != nil
+    {
       precondition(Date() < noticed, "a file can change while it is read")
     }
     writer.cancel()

@@ -152,9 +152,10 @@ pub fn emit_image_loader_hooks(source: &mut String) {
 
 impl SwiftHooks {
     fn emit_image_loader(&self, out: &mut String) {
-        out.push_str(&super::image_loader_swift(
+        out.push_str(&super::images::image_readers(
             self.image_data,
             self.image_cache_only,
+            self.source_pictures,
         ));
         out.push_str("extension SceneImageView {\n");
         methods! { out, "@inline(__always) ";
@@ -435,6 +436,7 @@ pub(super) struct SwiftHooks {
     pub image_events: super::images::ImageEvents,
     pub later_rows: bool,
     pub image_data: bool,
+    pub source_pictures: bool,
     pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
@@ -854,6 +856,10 @@ struct HistoryPop {
             (self.field, "fieldFace(id);"),
             (
                 self.field_decorations,
+                " (views[id] as? UITextField)?.applyDecorations();",
+            ),
+            (
+                self.field_decorations && self.textarea,
                 " (views[id] as? DecoratedTextArea)?.applyDecorations();",
             ),
             (
@@ -1037,6 +1043,7 @@ struct HistoryPop {
                 self.line_field().0
             );
             out.when(!self.padded_fields, "  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
+            out.when(self.field_decorations, "  func retireDecorations(_ input: TextInputView) { FieldPaintCompletion.cancel(input) }\n");
             let listens = self.field_input
                 || self.development
                 || self.navigation_acceptance

@@ -5964,6 +5964,12 @@
    "absent": false,
    "inherited": true
   },
+  "text_wrap_style=\"pretty\"": {
+   "generated": "position:relative;display:flex;text-wrap-style:pretty;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
   "text_wrap_style=<absent>": {
    "generated": "position:relative;display:flex;",
    "same": true,

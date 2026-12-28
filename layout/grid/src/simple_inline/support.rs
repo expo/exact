@@ -4,7 +4,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::placement::placement;
+use crate::placement::{placement, GridPlacement};
 use crate::GridFrame;
 use exact_layout::*;
 
@@ -139,8 +139,18 @@ pub(super) struct Placer {
     items: usize,
     dense: bool,
     names_rows: Option<bool>,
+    /// An item takes a cell that only a search finds, and so may those after it.
+    searches: bool,
     row: i64,
     column: i64,
+}
+
+/// Where an item of a grid goes.
+pub(super) enum Cell {
+    /// Its row, its first column and the one after its last.
+    At(usize, usize, usize),
+    /// `search_cells` finds it.
+    Searched,
 }
 
 impl Placer {
@@ -151,6 +161,7 @@ impl Placer {
             items,
             dense: grid.grid_container.auto_flow.packing == GridPacking::Dense,
             names_rows: None,
+            searches: false,
             row: 0,
             column: 0,
         }
@@ -160,40 +171,75 @@ impl Placer {
         self.names_rows == Some(true)
     }
 
-    /// The next item's row, its first column and the one after its last.
+    /// `None` if the item is over several rows, or outside the columns of the template, or in a
+    /// row far past the others, which would take a track for each one between.
     #[inline]
-    pub fn next(&mut self, item: &GridItemStyle) -> Option<(usize, usize, usize)> {
+    pub fn next(&mut self, item: &GridItemStyle) -> Option<Cell> {
         let [(column, span), (row, rows)] =
             [0, 1].map(|axis| placement(item.placement[axis], self.explicit[axis]));
+        let first = column.unwrap_or(0);
+        let far = |row: i64| row < 0 || row > self.explicit[1] + self.items as i64;
+        if rows != 1 || first < 0 || first + span > self.columns || row.is_some_and(far) {
+            return None;
+        }
         let named = row.is_some();
-        if rows != 1 || *self.names_rows.get_or_insert(named) != named {
-            return None;
-        }
-        let (row, start) = match (row, column) {
-            (Some(row), Some(start)) => (row, start),
-            (Some(row), None) if self.items == 1 => (row, 0),
-            (Some(_), None) => return None,
-            (None, _) => {
-                let fits = self.column + span <= self.columns;
-                let start = column.unwrap_or(if fits { self.column } else { 0 });
-                // Dense packing could fill the cells that this one skips.
-                if self.dense && start != self.column {
-                    return None;
-                }
-                (self.row + i64::from(start < self.column), start)
-            }
+        self.searches |= *self.names_rows.get_or_insert(named) != named;
+        let fits = self.column + span <= self.columns;
+        let start = column.unwrap_or(if fits && !named { self.column } else { 0 });
+        // An item after others may find a cell of its row taken. Dense packing could fill the
+        // cells that this one skips.
+        self.searches |= match row {
+            Some(_) => column.is_none() && self.items != 1,
+            None => self.dense && start != self.column,
         };
-        let end = start + span;
-        // A row far past the others would take a track for each one between.
-        if start < 0 || end > self.columns || row < 0 || row > self.explicit[1] + self.items as i64
-        {
-            return None;
+        if self.searches {
+            return Some(Cell::Searched);
         }
+        let row = row.unwrap_or(self.row + i64::from(start < self.column));
+        let end = start + span;
         let full = end == self.columns;
         self.row = row + i64::from(full);
         self.column = if full { 0 } else { end };
-        Some((row as usize, start as usize, end as usize))
+        Some(Cell::At(row as usize, start as usize, end as usize))
     }
+}
+
+/// Gives `items`, which `Placer` has let through, the cells that take a search for free ones, and
+/// returns the last row. `None` if they need more columns, or there are many rows to search.
+#[cold]
+#[inline(never)]
+pub(super) fn search_cells(
+    tree: &dyn LayoutTree,
+    grid: NodeKey,
+    columns: usize,
+    items: &mut [PlacedGridItem],
+) -> Option<usize> {
+    // The one column of a grid without a template is implicit, and lines count back from it.
+    let tracks = &tree.style(grid).grid;
+    let (rows, explicit) = (tracks.rows.len(), [tracks.columns.len(), tracks.rows.len()]);
+    let mut cells = GridPlacement::new(tree, grid, explicit, BoxChildren::measured).ok()?;
+    // An item in a far row leaves many to search.
+    let mut steps = 256 + 32 * items.len();
+    while !cells.step(tree).ok()? {
+        steps = steps.checked_sub(1)?;
+    }
+    // The items of one row can need a column after those of the template.
+    if cells.end[0] != columns as i64
+        || cells.end[1] > (rows + items.len()) as i64
+        || cells.items.len() != items.len()
+    {
+        return None;
+    }
+    debug_assert_eq!(cells.first, [0; 2]);
+    let mut last = 0;
+    for (item, cell) in items.iter_mut().zip(&cells.items) {
+        debug_assert_eq!(item.node, cell.node);
+        let [cols, rows] = [0, 1].map(|axis| cell.range(axis, 0));
+        debug_assert_eq!(rows.len(), 1);
+        (item.row, last) = (rows.start as u16, last.max(rows.start));
+        (item.col_start, item.col_end) = (cols.start as u8, cols.end as u8);
+    }
+    Some(last)
 }
 
 /// The columns of a grid in row flow. Without a template its items share one implicit
@@ -859,6 +905,83 @@ pub(super) fn simple_item_geometry(
         size,
         fit_inline,
     })
+}
+
+/// Whether an item is a square as wide as its column, with nothing around it. Content can make it
+/// higher.
+#[cold]
+pub(super) fn is_square_tile(style: &BoxStyle) -> bool {
+    matches!(style.display, Display::Block | Display::Flex)
+        && style.aspect_ratio == Some(AspectRatio::new(1., 1.))
+        && style.size == [LengthValue::Percent(1.), LengthValue::Auto]
+        && [style.min_size, style.max_size] == [[LengthValue::Auto; 2]; 2]
+        && style.border == LayoutSides::default()
+        && !style.has_gutter()
+        && all_zero_edges(&style.padding)
+        && all_zero_edges(&style.margin)
+}
+
+/// Whether a grid has columns of one flexible size, and rows as high as their items.
+pub(super) fn has_equal_columns(grid: &BoxStyle) -> bool {
+    let columns = &grid.grid.columns;
+    matches!(columns.first(), Some(GridTrackSize::Fr(_)))
+        && columns.iter().all(|column| *column == columns[0])
+        && grid.grid.rows.is_empty()
+        && grid.grid_container.auto_tracks[1].is_empty()
+}
+
+/// Whether square tiles that take their width from the row (CSS Grid 2 §12.1, step 3) fill all rows.
+/// A last row that is not full would keep the height it has in the first columns.
+pub(super) fn tiles_fill_rows(
+    tree: &dyn LayoutTree,
+    items: &[PlacedGridItem],
+    columns: usize,
+) -> bool {
+    let is_next_tile = |(i, it): (usize, &PlacedGridItem)| {
+        let style = tree.style(it.node);
+        (usize::from(it.row), usize::from(it.col_start)) == (i / columns, i % columns)
+            && it.align[1].0 == AlignSelf::Normal
+            && style.automatic_content_minimum(0)
+            && is_square_tile(style)
+    };
+    items.len() % columns == 0 && items.iter().enumerate().all(is_next_tile)
+}
+
+/// Whether a grid holds only empty square tiles and no box gives it a height, which its rows would
+/// share and the tiles would take their width from. A column asks for the width at such a height,
+/// unless it lays the grid out at one width.
+pub(super) fn holds_empty_tiles(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    grid: &BoxStyle,
+    kids: &[NodeKey],
+    input: &IntrinsicInput,
+) -> bool {
+    // The question does not name every height that the box around gives the grid.
+    let sizes = |p: &BoxStyle| match p.display {
+        Display::Flex | Display::InlineFlex if p.flex_direction.is_column() => {
+            !grid.flex_basis.is_auto() || grid.flex_grow != 0. || !grid.keeps_width_in_column(p)
+        }
+        Display::Flex | Display::InlineFlex => grid.cross_alignment(p, 1).1,
+        display => display.child_solver() == Solver::Grid,
+    };
+    let is_empty_tile = |&child: &NodeKey| {
+        let info = tree.node_info(child);
+        is_square_tile(info.style)
+            && super::plain_item(&info)
+            && info.style.grid_item == GridItemStyle::default()
+            && info.children.is_empty()
+            && !info.has_leaf
+    };
+    has_equal_columns(grid)
+        && [grid.size[1], grid.min_size[1]] == [LengthValue::Auto; 2]
+        && [
+            input.percent_basis[1],
+            input.definite_block,
+            input.stretch_fit[1],
+        ] == [None; 3]
+        && !(tree.parent(node)).is_some_and(|parent| sizes(tree.style(parent)))
+        && kids.iter().all(is_empty_tile)
 }
 
 /// Whether an item laid out to measure its row, in the column it is placed in, already has
