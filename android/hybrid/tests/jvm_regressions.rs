@@ -1134,6 +1134,22 @@ object PlainStubParityTest {
             .arg(&image_classes),
         "kotlinc images without handlers",
     );
+    // Most apps with pictures ask for no size of one.
+    let small_kt = image_kt.iter().map(|p| match p.file_name().unwrap() {
+        name if name == "ImageSizes.kt" => java.join("ImageSizesStub.kt"),
+        _ => p.clone(),
+    });
+    let small_kt = small_kt.filter(|p| !p.ends_with("ImageSizesTest.kt"));
+    let unsized_classes = stage.0.join("unsized-classes");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stub_cp)
+            .args(small_kt)
+            .arg("-d")
+            .arg(unsized_classes),
+        "kotlinc images without sizes",
+    );
     for stub in ["ImageResultsStubKt", "ImageDataStubKt"] {
         fs::remove_file(image_classes.join(format!("exact/android/images/{stub}.class"))).unwrap();
     }
