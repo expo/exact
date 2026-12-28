@@ -81,7 +81,7 @@ fn any(nodes: &[Node], test: &dyn Fn(&Node) -> bool) -> bool {
 /// Where a node stands among the screens that `outlet` puts in for declared `routes`. Their
 /// `navigationKey` is not written yet, so `NavPlace` does not see them.
 #[derive(Clone, Copy, PartialEq)]
-enum Spot {
+pub(super) enum Spot {
     /// The app's view.
     Root,
     /// A child of the view's element, or of a tab panel in it, where iOS looks for screens.
@@ -89,6 +89,28 @@ enum Spot {
     /// The branches and roots of the screens.
     Screen,
     Deeper,
+}
+
+impl Spot {
+    pub(super) fn element(self, root: bool, attrs: &[Attr]) -> Self {
+        if root || self == Self::Child && literal(attrs, "role") == Some("tabpanel") {
+            Self::Child
+        } else {
+            Self::Deeper
+        }
+    }
+
+    pub(super) fn block(self, node: &Node, first_root: bool) -> Result<Self, &'static str> {
+        let named = matches!(node, Node::Let { .. } | Node::WithStyle { .. });
+        match (node, self) {
+            (Node::Each { var, .. }, Self::Child) if outlet(var) => Ok(Self::Screen),
+            (Node::Each { var, .. }, _) if outlet(var) => {
+                Err("a view around the `outlet` keeps iOS from finding its screens")
+            }
+            (_, Self::Root) if !(first_root && named) => Ok(Self::Deeper),
+            _ => Ok(self),
+        }
+    }
 }
 
 struct Check<'a> {
@@ -118,15 +140,9 @@ impl Check<'_> {
                 ..
             } = node
             else {
-                let named = matches!(node, Node::Let { .. } | Node::WithStyle { .. });
-                let (spot, route) = match (node, spot) {
-                    (Node::Each { var, .. }, Spot::Child) if outlet(var) => (Spot::Screen, route),
-                    (Node::Each { var, .. }, _) if outlet(var) => (
-                        Spot::Deeper,
-                        Err("a view around the `outlet` keeps iOS from finding its screens"),
-                    ),
-                    (_, Spot::Root) if !(first_root && named) => (Spot::Deeper, route),
-                    _ => (spot, route),
+                let (spot, route) = match spot.block(node, first_root) {
+                    Ok(next) => (next, route),
+                    Err(why) => (Spot::Deeper, Err(why)),
                 };
                 for list in node.child_lists() {
                     self.walk(list, place, spot, route);
@@ -163,12 +179,7 @@ impl Check<'_> {
             } else {
                 route
             };
-            let panel = spot == Spot::Child && literal(attrs, "role") == Some("tabpanel");
-            let spot = if first_root || panel {
-                Spot::Child
-            } else {
-                Spot::Deeper
-            };
+            let spot = spot.element(first_root, attrs);
             self.walk(children, &next, spot, inside);
         }
     }

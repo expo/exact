@@ -1203,3 +1203,9 @@ fn compact_receipt(manifest: &mut BundleManifest) -> Result<Vec<u8>> {
 fn reads_both(schema: Schema, current: u32, migrated: u32) -> bool {
     schema.reads(current) && schema.reads(migrated)
 }
+
+#[cfg(feature = "refusals")]
+#[path = "refusal.rs"]
+mod refusal;
+#[cfg(feature = "refusals")]
+pub use refusal::{Refusal, RefusedReason};

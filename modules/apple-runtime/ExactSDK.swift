@@ -310,6 +310,16 @@ extension ExactModuleContext {
       return window
     }
   }
+#else
+  extension ExactModuleContext {
+    /// Attach an interaction to the session that owns the call. Remove it when the stream ends.
+    public func attach(_ interaction: UIInteraction, for call: CallContext) throws {
+      guard let view = try sdk(call).anchor else {
+        throw ModuleCallError.cancelled(requestId: call.requestId)
+      }
+      view.addInteraction(interaction)
+    }
+  }
 #endif
 
 // The file provider supplies the concrete overload only for apps with a temporary file grant.

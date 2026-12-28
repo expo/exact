@@ -131,8 +131,8 @@ fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
     longer.get(common).map(|(name, _)| name.as_str())
 }
 
-/// A reusable link can add package resources and Swift runtime libraries.
-/// Providers with their own frameworks cannot reuse a link.
+/// Capture simulator frameworks and Swift runtime libraries before signing. The signer seals them again
+/// on each restore. Providers copy their own resource bundles on every build.
 fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
     let mut pending = vec![app.to_owned()];
@@ -200,7 +200,14 @@ impl SimulatorLink {
         };
         write(Path::new(name), &old.executable, true)?;
         for (path, bytes) in &old.resources {
-            write(path, bytes, path.starts_with("Frameworks"))?;
+            let executable = (path.parent() == Some(Path::new("Frameworks"))
+                && path.extension() == Some(OsStr::new("dylib")))
+                || path.starts_with("Frameworks")
+                    && path.parent().is_some_and(|dir| {
+                        dir.extension() == Some(OsStr::new("framework"))
+                            && dir.file_stem() == path.file_name()
+                    });
+            write(path, bytes, executable)?;
         }
         eprintln!("exact dev (iOS): reusing the linked simulator executable");
         Ok(true)

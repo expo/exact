@@ -192,6 +192,7 @@ fn row_default(mounts: &Mounts, node: &NodesRow, b: &BindingsRow, glyph_conflict
             && exact_core_plan::theme_fixed_literal(plan, value).is_none()
     };
     match (StyleId::from_bit(u32::from(b.id)), b.written) {
+        (Some(StyleId::TextWrapStyle), _) => exact_core_plan::tier1_text_wrap(value),
         (Some(StyleId::OverflowWrap), written) => match value {
             // A run cannot restore the minimum width of a paragraph that breaks anywhere.
             "break-word" => {
