@@ -43,6 +43,6 @@ component Detail(visitId: string):
     goBack: action()
   view:
     column navigationKey=visitId navigationBar="none" position="absolute" inset=0 overflow-y="auto" background-color="#ffffff":
-      row background-color="#808080":
+      row background-color="#808080" transform="translateX(40px)":
         text "Grey"
       button "Back" id="back" press=goBack testId="back"
