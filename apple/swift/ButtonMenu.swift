@@ -150,13 +150,24 @@ final class OpenMenu {
     objc_getAssociatedObject(host, key) as? OpenMenu
   }
 
-  private weak var control: UIControl?
-  fileprivate private(set) weak var button: UIButton?
+  weak var interaction: UIContextMenuInteraction?
+  private let read: (SessionView?) -> (String?, [UIMenuElement])
   private(set) var items: [UIMenuElement]
 
-  init(_ host: SessionView?, _ control: UIControl?, _ button: UIButton?) {
-    (self.control, self.button) = (control, button)
-    items = buttonMenuElements(host, control)
+  convenience init(_ host: SessionView?, _ control: UIControl?, _ button: UIButton?) {
+    self.init(host, button?.contextMenuInteraction, buttonMenuElements(host, control)) {
+      [weak control] host in
+      (buttonMenuTitle(host, control), buttonMenuElements(host, control))
+    }
+  }
+
+  init(
+    _ host: SessionView?, _ interaction: UIContextMenuInteraction?, _ items: [UIMenuElement],
+    read: @escaping (SessionView?) -> (String?, [UIMenuElement])
+  ) {
+    self.interaction = interaction
+    self.items = items
+    self.read = read
     if let host {
       objc_setAssociatedObject(host, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
@@ -165,12 +176,12 @@ final class OpenMenu {
   /// Replacing equal choices would restart UIKit's animation, so the shown menu stays unless a
   /// choice or the title changed. UIKit asks for the menu and for each submenu that is open.
   func refresh(_ host: SessionView?, _ shown: UIMenu) -> UIMenu {
-    let now = buttonMenuElements(host, control)
+    let (name, now) = read(host)
     if shown.identifier.rawValue.hasPrefix(Self.submenu) {
       let menu = openSubmenu(now, submenuRow(shown)) ?? shown.replacingChildren([])
       return sameMenuItems([menu], [shown]) ? shown : menu
     }
-    let title = buttonMenuTitle(host, control) ?? shown.title
+    let title = name ?? shown.title
     if title == shown.title && sameMenuItems(now, items) { return shown }
     items = now
     return UIMenu(title: title, children: now)
@@ -213,7 +224,7 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
 func refreshButtonMenus(_ host: SessionView) {
   refreshLinkContent(host)
   guard let open = OpenMenu.of(host) else { return }
-  open.button?.contextMenuInteraction?.updateVisibleMenu { [weak host] in open.refresh(host, $0) }
+  open.interaction?.updateVisibleMenu { [weak host] in open.refresh(host, $0) }
 }
 
 /// The row that opens a submenu, by its identifier without the symbol, which can change.

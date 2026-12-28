@@ -51,22 +51,35 @@ class LinkMenu: UIContextMenuInteraction {
         && live.hrefValue(self.id) == destination && root.node == menu.node
         && root.generation == menu.generation && self.navigationItem === item
     }
+    // Refresh from this opening without dispatching the context action again.
+    func present(
+      _ host: SessionView, _ link: LinkMenu, _ scene: Snapshot,
+      _ complete: ([UIMenuElement]) -> Void
+    ) {
+      let items = menuElements(host, scene, menu, of: link.id, valid: valid)
+      _ = OpenMenu(host, link, items) { [weak link] host in
+        guard let host, let link, let live = host.snapshot, valid(live) else { return (nil, []) }
+        return (link.title(host), menuElements(host, live, menu, of: link.id, valid: valid))
+      }
+      complete(items)
+    }
     let provider: Provider = { [weak host, weak self] complete in
       guard let host, let self, let current = host.snapshot, host.acknowledgement == nil,
         valid(current)
       else { return complete([]) }
       guard let (aim, value) = self.action(host, point) else {
-        return complete(menuElements(host, current, menu, of: self.id, valid: valid))
+        return present(host, self, current, complete)
       }
       guard let target = current.nativeTarget(aim),
         host.postNativeInput(target, .contextmenu, value: value)
       else { return complete([]) }
       // A repeated aim may succeed without changing any row.
-      host.runPosted(shown: true, immediately: host.canResolveMenuNow) { [weak host] delivered in
-        guard delivered, let host, let applied = host.snapshot, valid(applied) else {
+      host.runPosted(shown: true, immediately: host.canResolveMenuNow) {
+        [weak host, weak self] delivered in
+        guard delivered, let host, let self, let applied = host.snapshot, valid(applied) else {
           return complete([])
         }
-        complete(menuElements(host, applied, menu, of: self.id, valid: valid))
+        present(host, self, applied, complete)
       }
     }
     let preview = PreviewID { [weak self] link, scene in link === self && valid(scene) }

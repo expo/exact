@@ -172,6 +172,14 @@ pub(super) fn link_menu() -> Probe {
     host.item.menu = barMenu(host, 7, host.item)
     check(host.item.preferredMenuElementOrder == .fixed, "a new bar item has the wrong menu order")
     check(host.item.menu?.title == "Sorting", "a new bar item has no menu title")
+    let deferred = host.item.menu!.children[0].value(forKeyPath: "elementProvider.providerBlock")
+    typealias Rows = @convention(block) (@escaping @convention(block) ([UIMenuElement]) -> Void) -> Void
+    var rows: [UIMenuElement] = []
+    unsafeBitCast(deferred as AnyObject, to: Rows.self)({ rows = $0 })
+    scene.checked = true
+    let changed = OpenMenu.of(host)?.refresh(host, UIMenu(children: rows))
+    check((changed?.children.first as? UIAction)?.state == .on, "the open bar menu missed a checkmark")
+    scene.checked = false
     scene.binding = 6
     refreshBarMenus(host)
     check(host.item.preferredMenuElementOrder == .automatic, "a bar item kept the order of a menu it lost")
@@ -590,6 +598,11 @@ pub(super) fn link_menu() -> Probe {
     check(immediate?.children.first is UIMenu && host.posted.isEmpty && host.aims == [8],
           "a ready menu waited for another turn")
     check(immediate?.title == "Lake", "a link menu lost its title")
+    scene.hidden = [3]
+    let refreshed = OpenMenu.of(host)?.refresh(host, immediate!)
+    check(refreshed?.children.isEmpty == true && host.aims == [8],
+          "the open link menu kept a hidden action or aimed twice")
+    scene.hidden = []
     host.aims = []
     host.postedRuns = 1
     let busy = provided(8)
