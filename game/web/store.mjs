@@ -42,11 +42,13 @@ function identityOf(bytes) {
 }
 
 export function unpack(bytes) {
-  if (bytes.length < 4) throw refusal('fault');
-  const n = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
-  if (n > bytes.length - 4) throw refusal('fault');
-  try { return { save: bytes.slice(4, 4 + n), resume: JSON.parse(new TextDecoder().decode(bytes.slice(4 + n))) }; }
-  catch { throw refusal('fault'); }
+  try {
+    const end = 4 + new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(0, true);
+    // An end past the record leaves no text, which does not parse.
+    const resume = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.slice(end)));
+    return { save: bytes.slice(4, end), resume };
+  } catch {}
+  throw refusal('fault');
 }
 
 /** Restores a page's settings and save before its worker starts. */
@@ -57,28 +59,34 @@ export async function page(own, config, supplied) {
   const storage = supplied ?? await open(config);
   let keys = { ...own };
   const storedSettings = await storage.get(config.settings);
-  let volumes = {}, surfaced = null;
+  let volumes = {};
+  let surfaced = null;
   if (storedSettings) {
     let value;
     try { value = JSON.parse(new TextDecoder().decode(storedSettings)); } catch {}
-    if (!settingsValid(value)) {
+    if (settingsValid(value)) ({ keys, volumes } = value);
+    else {
       surfaced = refusal('fault');
       await storage.drop(config.settings);
-    } else {
-      ({ keys, volumes } = value);
     }
   }
   const storedBlob = await storage.get(config.save);
-  let stored = null, damaged = false;
-  try { if (storedBlob) stored = unpack(storedBlob); } catch (error) { surfaced ??= error; damaged = true; }
-  const { settings: found, wall } = stored?.resume ?? {}, invalid = [];
+  let stored = null;
+  try { if (storedBlob) stored = unpack(storedBlob); } catch (error) { surfaced ??= error; }
+  const damaged = storedBlob && !stored;
+  const { settings: found, wall } = stored?.resume ?? {};
+  const invalid = [];
   if (found !== undefined) {
-    keys = { ...own }; volumes = Object.fromEntries(usableVolumes(found?.volumes));
-    if (keysValid(found?.keys)) keys = { ...found.keys }; else invalid.push('key bindings');
+    keys = { ...(keysValid(found?.keys) ? found.keys : own) };
+    volumes = Object.fromEntries(usableVolumes(found?.volumes));
+    if (!keysValid(found?.keys)) invalid.push('key bindings');
     if (!volumesValid(found?.volumes)) invalid.push('volumes');
   }
-  if (AWAY && wall !== undefined && (!Number.isSafeInteger(wall) || wall < 0)) { invalid.push('time'); stored.resume.wall = Date.now(); }
-  if (invalid.length) surfaced ??= refusal('partly', new Intl.ListFormat('en').format(invalid));
+  if (AWAY && wall !== undefined && (!Number.isSafeInteger(wall) || wall < 0)) {
+    invalid.push('time');
+    stored.resume.wall = Date.now();
+  }
+  if (invalid.length) surfaced = refusal('partly', new Intl.ListFormat('en').format(invalid));
   const settings = () => ({ keys: { ...keys }, volumes: { ...volumes } });
   if (stored && stored.save.length === 0) stored = null;
   let tail = Promise.resolve();
@@ -111,7 +119,7 @@ export async function page(own, config, supplied) {
     get stored() { return stored; },
     get holding() { return holding; },
     error: surfaced,
-    reject: report => enqueue(async () => { await setAside(); if (holding) report(holding); }),
+    reject: report => enqueue(setAside).then(() => { if (holding) report(holding); }),
     controls({ request, release, stop }) {
       return {
         storage: () => storage.status,
@@ -175,11 +183,6 @@ export default function use(kind, ...args) {
   throw Error('unknown store use; fix: choose page or restore');
 }
 
-const wait = request => new Promise((resolve, reject) => {
-  request.onsuccess = () => resolve(request.result);
-  request.onerror = () => reject(request.error);
-});
-
 export const opened = (name, factory = indexedDB) => new Promise((resolve, reject) => {
   const request = factory.open(name, 1);
   let finished = false;
@@ -217,8 +220,9 @@ export async function open(config, database = 'exact-game-small-store', factory 
   let db;
   try { db = await opened(database, factory); } catch (error) { throw error?.code ? error : refusal('unavailable'); }
   const aside = save => IDBKeyRange.bound(['refused', save], ['refused', save, []]);
-  const read = (store, key) => transaction(db, store, 'readonly', (object, result) => {
-    const request = object.get(key); request.onsuccess = () => result(request.result);
+  const read = (store, key, all = false) => transaction(db, store, 'readonly', (object, result) => {
+    const request = all ? object.getAllKeys() : object.get(key);
+    request.onsuccess = () => result(request.result);
   });
   try {
     const persistent = await origin?.persisted?.().catch(() => false) ?? false;
@@ -254,12 +258,7 @@ export async function open(config, database = 'exact-game-small-store', factory 
       await transaction(db, 'meta', 'readwrite', object => object.add(kept, ['refused', save, identity?.logic ?? '', identity?.content ?? '']), kept.bytes.byteLength);
     },
     dropRefused: save => transaction(db, 'meta', 'readwrite', object => object.delete(aside(save))),
-    async names() {
-      const keys = await transaction(db, 'blobs', 'readonly', (object, result) => {
-        const request = object.getAllKeys(); request.onsuccess = () => result(request.result);
-      });
-      return keys.map(validName).sort();
-    },
+    names: async () => (await read('blobs', null, true)).map(validName).sort(),
       close() { db.close(); },
     };
   } catch (error) {

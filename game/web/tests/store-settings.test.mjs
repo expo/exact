@@ -133,6 +133,12 @@ test('a report lists every setting that cannot be used', async () => {
   assert.match(String(keeper.error), /the save's key bindings, volumes, and time cannot be used/);
 });
 
+test('a report names the invalid setting of a save, whatever an older settings record holds', async () => {
+  const bytes = pack(Uint8Array.of(9), { settings: { keys: {}, volumes: { master: 5000 } } });
+  const { keeper } = await (await host(page, new Map([['settings', encoded(true)], ['save', bytes]]))).launch();
+  assert.match(String(keeper.error), /the save's volumes cannot be used/);
+});
+
 test('stored key bindings that cannot be used leave the volumes beside them', async () => {
   const settings = { keys: { KeyD: 5, KeyB: 'jump' }, volumes: { master: 300 } };
   const read = await (await host(page, new Map([['save', pack(Uint8Array.of(9), { settings })]]))).launch();
@@ -200,13 +206,13 @@ test('seeded setting that takes any object for a table is refused', async () => 
 });
 
 test('seeded load that trusts a save\'s settings is refused', async () => {
-  const make = await mutated('if (keysValid(found?.keys))', 'if (true)');
+  const make = await mutated("if (!keysValid(found?.keys)) invalid.push('key bindings');", '');
   await assert.rejects(loadRefused(make), /a save's settings with keys that are true are refused/);
 });
 
 test('seeded load that refuses a save for one setting is refused', async () => {
-  const make = await mutated("if (invalid.length) surfaced ??= refusal('partly', new Intl.ListFormat('en').format(invalid));",
-    "if (invalid.length) { surfaced ??= refusal('partly', new Intl.ListFormat('en').format(invalid)); await storage.drop(config.save); stored = null; }");
+  const make = await mutated("if (invalid.length) surfaced = refusal('partly', new Intl.ListFormat('en').format(invalid));",
+    "if (invalid.length) { surfaced = refusal('partly', new Intl.ListFormat('en').format(invalid)); await storage.drop(config.save); stored = null; }");
   await assert.rejects(loadRefused(make), /keeps its world/);
   await assert.rejects(recovered(make));
 });
