@@ -25,6 +25,10 @@ out by the app’s field host. Their lines must stand where a label’s do, also
 with a glyph of a taller font, and must fill the box without scrolling. Their
 caret must keep the height that Android gives it.
 
+A large word that wraps behind the ellipsis of a clamped text must not change
+its height or its baseline until the box is wide enough to show the word. A
+`nowrap` line counts the word, as Chromium does.
+
 To run the frames through the paragraph measurer too, add
 `--features inline-text` to the library build.
 

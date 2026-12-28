@@ -1,5 +1,6 @@
 use super::*;
 use exact_scene::text::{OverflowWrap, Paragraph, TextRun};
+use exact_schema::TextOverflow;
 
 #[derive(Default)]
 struct Calls(Cell<usize>);
@@ -492,6 +493,68 @@ fn material_titles_and_captions_reach_measurement_before_wrapping() {
         assert_eq!(size(title), dp[7]);
         assert!((style.line_height - dp[9]).abs() < 0.00001);
         assert_eq!(size(cap), dp[7].min(32.));
+    }
+}
+
+/// The words behind the ellipsis of a clamped line wrap away, and those of a `nowrap` line do not.
+#[test]
+fn a_clamped_line_is_as_high_as_the_words_that_wrap_into_it() {
+    /// Lines of 20, and 60 where the text has room for its last word.
+    struct Tail;
+    impl AndroidMeasure for Tail {
+        fn measure(&self, _: &str, _: f32, _: u16, _: f32, _: bool, _: f32) -> Metrics {
+            unreachable!()
+        }
+        fn measure_lines(
+            &self,
+            _: &str,
+            _: ResolvedStyle,
+            _: &[u8],
+            width: f32,
+            lines: u32,
+        ) -> Metrics {
+            assert_eq!(lines, 1);
+            let height = if width >= 200. { 60. } else { 20. };
+            Metrics::new(width.min(200.), height, height / 2.)
+        }
+    }
+    let cache = CachedMeasure::new(Tail);
+    let style = ResolvedStyle::initial();
+    let large = ResolvedStyle {
+        font_size: 48.,
+        ..style
+    };
+    let styled = [
+        TextRun::new("Several ", style),
+        TextRun::new("words", large),
+    ];
+    let measure = |runs: &[TextRun<'_>], width, change: fn(&mut Paragraph)| {
+        let mut paragraph = Paragraph {
+            line_clamp: 1,
+            ..Paragraph::initial(style)
+        };
+        change(&mut paragraph);
+        let m = cache.measure(&Measurement {
+            runs,
+            paragraph,
+            width: AxisOffer::Definite(width),
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        });
+        (m.width, m.height, m.baseline)
+    };
+    assert_eq!(measure(&styled, 100., |_| {}), (100., 20., 10.));
+    assert_eq!(measure(&styled, 200., |_| {}), (200., 60., 30.));
+    // A glyph of another font can stand behind the ellipsis of a plain text.
+    let glyph = [TextRun::new("Several \u{5c71}", style)];
+    assert_eq!(measure(&glyph, 100., |_| {}), (100., 20., 10.));
+    for runs_on in [
+        (|p| p.white_space = WhiteSpace::Nowrap) as fn(&mut Paragraph),
+        |p| p.white_space = WhiteSpace::Pre,
+        |p| p.text_overflow = TextOverflow::ExactMiddle,
+    ] {
+        assert_eq!(measure(&styled, 100., runs_on), (100., 60., 30.));
     }
 }
 

@@ -76,9 +76,10 @@ pub trait AndroidMeasure: 'static {
         let alphabetic_end = max_lines & ALPHABETIC_END != 0;
         let max_lines = max_lines & !ALPHABETIC_END;
         let mut metrics = self.measure_paragraph(text, style, runs, max_width);
-        if max_lines > 1 || alphabetic_end {
+        let clamps = max_lines > 1 || max_lines == 1 && max_width.is_finite();
+        if clamps || alphabetic_end {
             let line = self.measure_paragraph("M", style, &[], f32::INFINITY);
-            if max_lines > 1 {
+            if clamps {
                 metrics.height = metrics.height.min(line.height * max_lines as f32);
             }
             if alphabetic_end {
@@ -125,6 +126,16 @@ pub(crate) fn line_limit(whitespace: u32, clamp: u32) -> u32 {
     (whitespace == WhiteSpace::Nowrap as u32)
         .then_some(1)
         .unwrap_or_else(|| clamp.min(i32::MAX as u32))
+}
+
+/// `text-overflow: -exact-middle` in the wire.
+pub(crate) const CUTS_MIDDLE: u32 = 2;
+
+/// Whether a clamp to one line hides words that wrap to the next. Other text of one line runs on
+/// behind its ellipsis, and one cut in the middle shows its end.
+pub(crate) fn wraps_into_one_line(whitespace: u32, clamp: u32, overflow: u32) -> bool {
+    let runs_on = [WhiteSpace::Nowrap as u32, WhiteSpace::Pre as u32].contains(&whitespace);
+    clamp == 1 && !runs_on && overflow != CUTS_MIDDLE
 }
 
 #[derive(PartialEq, Eq)]
@@ -290,7 +301,20 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
             AxisOffer::Definite(w) if limit != 1 => self.cached(r, w, limit),
             AxisOffer::Definite(w) => {
                 let line = self.cached(r, f32::INFINITY, 1);
-                Metrics::new(line.width.min(w.max(0.0)), line.height, line.baseline)
+                let width = line.width.min(w.max(0.0));
+                // Only another font behind the ellipsis can change the height of the line.
+                let mixed = r.runs.len() > 1 || r.runs.iter().any(|run| !run.text.is_ascii());
+                // `-exact-gap()` alone is less than zero and leaves the height to the font.
+                let natural = p.strut.line_height.is_none_or(|height| height <= 0.0);
+                let hides = line.width > w && w > 0.0 && natural && mixed;
+                let wraps =
+                    wraps_into_one_line(p.white_space as u32, p.line_clamp, p.text_overflow as u32);
+                let shown = if hides && wraps {
+                    self.cached(r, w, 1)
+                } else {
+                    line
+                };
+                Metrics::new(width, shown.height, shown.baseline)
             }
             _ => self.cached(r, f32::INFINITY, limit),
         }

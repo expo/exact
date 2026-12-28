@@ -16,7 +16,7 @@ internal val TextPaint.hasLineGap: Boolean get() = false
 internal fun TextPaint.lineBox(density: Float): LineBox = LineBox(0, 0)
 internal class LineBoxes(val baseline: Int, val bottom: Int)
 internal fun Layout.placedLines(): LineBoxes? = null
-internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {}
+internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) = false
 internal inline val TextView.linePitchPx: Int get() = lineHeight
 internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room: Int): Int {
     if (!node.growsWithContent && edit.lineSpacingExtra != room.toFloat()) edit.setLineSpacing(room.toFloat(), 1f)

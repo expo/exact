@@ -86,10 +86,11 @@ internal class LineBoxes(
 internal fun Layout.placedLines(): LineBoxes? =
     (text as? Spanned)?.getSpans(0, text.length, LineBoxes::class.java)?.firstOrNull()
 
-/** Gives the lines of a text the height of their fonts, if one of these has a line gap. */
-internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {
-    if (!paint.hasLineGap && !text.hasInlineGap()) return
+/** Gives the lines of a text the height of their fonts, if one of these has a line gap. Returns whether it has. */
+internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int): Boolean {
+    if (!paint.hasLineGap && !text.hasInlineGap()) return false
     text.setSpan(LineBoxes(paint, density, end()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    return true
 }
 
 /** The px between the baselines of an editor's lines, without the gap that `lineHeight` counts. */

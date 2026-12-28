@@ -125,6 +125,58 @@ internal fun checkParagraphs(draw: CanvasPrimitives, measurer: PlanTextMeasurer,
     }
 }
 
+/**
+ * One clamped line is as high as the words that wrap into it, until the box is wide enough for the rest. A `nowrap`
+ * line counts all of its text, also behind the ellipsis. Chromium has the same heights.
+ */
+internal fun checkHiddenWords(draw: CanvasPrimitives, measurer: PlanTextMeasurer, density: Float, failures: MutableList<String>) {
+    for (family in listOf(8, 0)) for (limit in listOf(1, 2)) for (wraps in listOf(true, false)) {
+        if (!wraps && limit > 1) continue
+        fun shape(width: Float, hidden: Float): List<Float> {
+            val runs = listOf(Run("One two three four five ", 16f, family), Run("six", hidden, family))
+            val scene = SceneState()
+            val label = SceneNode(1).apply {
+                kind = KIND_TEXT
+                fontSize = 16f
+                fontFamily = family
+                maxLines = limit
+                textFlags = if (wraps) 128 else 192
+                children = intArrayOf(2, 3)
+            }
+            val records = ByteBuffer.allocate(runs.size * 18).order(ByteOrder.LITTLE_ENDIAN)
+            var end = 0
+            runs.forEachIndexed { index, run ->
+                scene.nodes[index + 2] = SceneNode(index + 2).apply {
+                    kind = KIND_TEXT
+                    parentId = 1
+                    text = run.text
+                    fontSize = run.size
+                    fontFamily = family
+                }
+                end += run.text.length
+                records.putInt(end).putFloat(run.size).putShort(400).putShort(family.toShort()).put(0).put(0).putFloat(0f)
+            }
+            val out = FloatArray(3)
+            // The core measures a line that cannot wrap without a width (`measure.rs`).
+            val offer = if (wraps) width else Float.POSITIVE_INFINITY
+            measurer.measureRuns(runs.joinToString("") { it.text }, 16f, 400, family, false, 0f, 0f, false, offer, limit, out, records.array())
+            draw.drawParagraph(null, scene, label, width * density, Color.BLACK)
+            val layout = checkNotNull(label.cachedLayout)
+            val name = "density=$density family=$family limit=$limit wraps=$wraps, $width wide with a last word of $hidden"
+            if (layout.lineCount > limit) failures.add("$name drew ${layout.lineCount} lines")
+            if (kotlin.math.abs(layout.height / density - out[1]) >= 1f || kotlin.math.abs(layout.getLineBaseline(0) - out[2] * density) > 1f) {
+                failures.add("$name drew ${layout.height / density} dp and a baseline of ${layout.getLineBaseline(0) / density}, measured ${out.toList()}")
+            }
+            return listOf(out[1], out[2])
+        }
+        val name = "density=$density family=$family limit=$limit wraps=$wraps"
+        val (plain, large) = listOf(16f, 48f).map { shape(80f, it) }
+        if ((plain == large) != wraps) failures.add("$name has $plain, and $large with a larger hidden word")
+        val (open, wide) = listOf(16f, 48f).map { shape(600f, it) }
+        if (wide[0] <= open[0] || wide[1] <= open[1]) failures.add("$name does not grow for the word when it shows: $wide")
+    }
+}
+
 /** The editors of [scene] as the app's host lays them out. */
 internal class Editors(context: Context, scene: SceneState, fonts: ExactFontRegistry?, density: Float) {
     private val own = context.createConfigurationContext(
@@ -336,6 +388,7 @@ class LineHeightTest : Instrumentation() {
                     checkSpacing(targetContext, registry, draw, measurer, density, failures)
                     checkNormalLines(draw, nodes, density, failures)
                     checkParagraphs(draw, measurer, density, failures)
+                    checkHiddenWords(draw, measurer, density, failures)
                     checkEditors(targetContext, registry, measurer, density, failures)
                 }
                 val editors = Editors(targetContext, scene, registry, density).apply { layout() }
