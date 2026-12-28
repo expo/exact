@@ -236,3 +236,27 @@ final class Observe: XCTestCase {
     XCTAssertEqual(findings, [])
   }
 }
+
+extension Observe {
+  func testVerticalInput() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.vertical-input-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let editor = app.textViews["address"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+    let height = editor.frame.height
+    let url = "https://example.org/" + String(repeating: "a", count: 82)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let done = app.keyboards.buttons["Done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
+    editor.typeText(url)
+    XCTAssertGreaterThan(editor.frame.height, height)
+    done.tap()
+    let receipt = app.staticTexts["receipt"]
+    XCTAssertTrue(receipt.wait(for: \.label, toEqual: "1 " + url, timeout: 5), app.debugDescription)
+    XCTAssertEqual(editor.value as? String, url)
+    editor.typeText("\n")
+    XCTAssertTrue(receipt.wait(for: \.label, toEqual: "2 " + url, timeout: 5), app.debugDescription)
+    XCTAssertEqual(editor.value as? String, url)
+  }
+}

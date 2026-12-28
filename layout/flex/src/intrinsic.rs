@@ -769,7 +769,7 @@ fn simple_flex_intrinsic(
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
-        || s.uses_ratio()
+        || s.aspect_ratio.is_some()
         || s.block.is_some()
         || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || s.flex_item_keywords != FlexItemKeywords::default()
