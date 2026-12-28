@@ -1,10 +1,15 @@
-use inline-tip from "local/inline-tip"
+use inline-tip, completeLesson from "local/inline-tip"
 
 component App:
   state retired = false persist
+  mutation completed as shape bool
   state opened = 0
   action retire:
     retired = true
+  action add:
+    if !retired:
+      send completed = completeLesson(lesson="browse-decks")
+    browse()
   action browse:
     retired = true
     opened = opened + 1
@@ -13,5 +18,5 @@ component App:
       text "Collection" testId="collection"
       if !retired:
         inline-tip(lesson="browse-decks", browse=browse, dismissed=retire, width="100%", min-height=1)
-      button "Add" press=browse
+      button "Add" press=add
       text `Opened ${opened}` testId="opened"

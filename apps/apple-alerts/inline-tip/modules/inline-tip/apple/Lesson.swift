@@ -2,6 +2,8 @@ import ExactAppModules
 import SwiftUI
 import TipKit
 
+import struct ExactModules.CallContext
+
 struct Lesson: Tip {
   let id: String
   var title: Text { Text("Start your collection") }
@@ -17,7 +19,19 @@ final class InlineTipModule: ExactModule {
 
   required init(context: ExactModuleContext) {
     super.init(context: context)
-    try? Tips.configure()
+    // TipKit shares one store across all sessions in the process.
+    do {
+      try Tips.configure()
+    } catch {
+      NSLog("Tips.configure() failed: %@", String(describing: error))
+    }
+  }
+
+  func completeLesson(context: CallContext, args: LocalInlineTip_CompleteLessonArgs) async throws
+    -> Bool
+  {
+    Lesson(id: args.lesson).invalidate(reason: .actionPerformed)
+    return true
   }
 }
 
@@ -25,6 +39,7 @@ final class InlineTip: LocalInlineTip_InlineTip {
   private let slot = TipSlot()
   private var observation: Task<Void, Never>?
   private var lesson: Lesson?
+  private var lastSize = CGSize.zero
   override var view: ExactNativeView { slot }
 
   override func update(_ props: Props) {
@@ -32,7 +47,11 @@ final class InlineTip: LocalInlineTip_InlineTip {
     destroy()
     let tip = Lesson(id: props.lesson)
     lesson = tip
-    slot.measured = { [weak self] size in self?.events.intrinsicSize(size) }
+    slot.measured = { [weak self] size in
+      guard let self, lastSize != size else { return }
+      lastSize = size
+      events.intrinsicSize(size)
+    }
     observation = Task { [weak self] in
       for await status in tip.statusUpdates {
         guard !Task.isCancelled, let self else { return }
@@ -72,7 +91,7 @@ final class InlineTip: LocalInlineTip_InlineTip {
     observation?.cancel()
     observation = nil
     lesson = nil
-    slot.measured = nil
     slot.clear()
+    slot.measured = nil
   }
 }

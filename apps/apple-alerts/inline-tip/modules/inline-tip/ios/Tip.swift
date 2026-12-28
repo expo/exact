@@ -28,5 +28,6 @@ final class TipSlot: UIView {
   func clear() {
     tip?.removeFromSuperview()
     tip = nil
+    measured?(.zero)
   }
 }

@@ -1107,7 +1107,7 @@ fn review_undo() -> exact_apple_tool::Result<()> {
 #[test]
 #[ignore = "opens and closes a TipKit lesson with fresh simulator history"]
 fn inline_tip() -> exact_apple_tool::Result<()> {
-    for test in ["testBrowse", "testClose"] {
+    for test in ["testBrowse", "testClose", "testAdd"] {
         check_fixture_on(
             exact_apple_tool::simulator::Simulator::fresh_named,
             "k-apple-module-examples-tip",
