@@ -367,6 +367,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || list_placement && icon_rows(plan)
         || selection_actions(plan)
         || keyboard_actions(plan)
+        || scan_text(plan)
         || marked_input(plan)
         || composition(plan)
         || paste(plan)
@@ -395,6 +396,7 @@ pub fn menu_commands(plan: &Plan) -> bool {
                             | "search"
                             | "separator"
                             | "keyboard"
+                            | "capture-text-from-camera"
                     )
                 })
             })
@@ -413,6 +415,10 @@ pub fn selection_actions(plan: &Plan) -> bool {
 
 pub(crate) fn keyboard_actions(plan: &Plan) -> bool {
     exact_core_plan::native_tables::plan_uses_menu_placement(plan, "keyboard")
+}
+
+pub(crate) fn scan_text(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "capture-text-from-camera")
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {

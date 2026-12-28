@@ -43,9 +43,12 @@ pub(super) fn selection_actions(
                     editor = None;
                     continue;
                 };
+                let scan = word(attrs, "command") == Some("capture-text-from-camera");
                 let keyboard = word(attrs, "toolbarPlacement") == Some("keyboard");
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
-                let (attr, value) = if keyboard {
+                let (attr, value) = if scan {
+                    ("command", "capture-text-from-camera")
+                } else if keyboard {
                     ("toolbarPlacement", "keyboard")
                 } else if let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu))
                 {
@@ -55,7 +58,18 @@ pub(super) fn selection_actions(
                     continue;
                 };
                 let has = |name| attrs.iter().any(|a| a.name == name);
-                let fix = if keyboard && !matches!(host, None | Some("ios")) {
+                let target = if scan { "commandfor" } else { "aria-controls" };
+                let fix = if scan && !matches!(host, None | Some("ios")) {
+                    "requires iOS. Omit the button and let the person type or paste here."
+                } else if scan
+                    && (tag != "button"
+                        || has("press")
+                        || has("popovertarget")
+                        || has("-exact-menu")
+                        || has("toolbarPlacement"))
+                {
+                    "needs a button with commandfor. Put any other action or placement on a separate button."
+                } else if keyboard && !matches!(host, None | Some("ios")) {
                     "requires iOS. Omit the placement and use a page button on this host."
                 } else if keyboard
                     && (tag != "button"
@@ -67,9 +81,10 @@ pub(super) fn selection_actions(
                     "needs a button with press=. Use a separate button for a menu, command or popover."
                 } else if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
-                } else if editor.is_none_or(str::is_empty) || word(attrs, "aria-controls") != editor
-                {
-                    "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
+                } else if editor.is_none_or(str::is_empty) || word(attrs, target) != editor {
+                    &format!(
+                        "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's {target} to it."
+                    )
                 } else {
                     continue;
                 };

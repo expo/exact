@@ -1262,3 +1262,9 @@ fn vertical_input_edits() -> Result<()> {
 fn mounted_field_actions() -> Result<()> {
     run_editors("field-actions", include_str!("field-actions.contract"))?.delete()
 }
+
+#[test]
+#[ignore = "delivers a camera result to mounted UIKit editors"]
+fn scan_text_reaches_only_its_editor() -> Result<()> {
+    run_editors("scan-text", include_str!("scan-text.contract"))?.delete()
+}

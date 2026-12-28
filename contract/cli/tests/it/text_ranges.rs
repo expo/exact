@@ -212,3 +212,38 @@ fn keyboard_buttons_take_the_named_editors_range_on_ios() {
         assert_eq!(refused(&broken, "ios").0, "lower-menu-placement");
     }
 }
+
+#[test]
+fn scan_text_names_one_mounted_editor_on_ios() {
+    let source = r#"component App:
+  state sentence = "a red book"
+  view:
+    column:
+      textarea id="sentence" bind=sentence aria-label="Sentence"
+      button "Scan Text" commandfor="sentence" command="capture-text-from-camera"
+"#;
+    for tag in ["input", "textarea"] {
+        assert_eq!(refused(&source.replace("textarea", tag), "ios").2, "");
+    }
+    for host in ["macos", "web", "android", "linux", "windows"] {
+        let (_, line, message) = refused(source, host);
+        assert_eq!(line, 6, "{host}: {message}");
+        assert!(
+            message.contains("capture-text-from-camera") && message.contains("requires iOS"),
+            "{message}"
+        );
+    }
+    for broken in [
+        source.replace("commandfor=\"sentence\"", "commandfor=\"other\""),
+        source.replace("textarea", "input type=\"password\""),
+        source.replace("textarea", "input type=\"search\""),
+        source.replace("commandfor", "popovertarget=\"menu\" commandfor"),
+    ] {
+        let (_, line, message) = refused(&broken, "ios");
+        assert_eq!(line, 6, "{message}");
+        assert!(
+            message.contains("capture-text-from-camera") && message.contains("commandfor"),
+            "{message}"
+        );
+    }
+}

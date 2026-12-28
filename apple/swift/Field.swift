@@ -312,7 +312,9 @@ extension SessionView: UITextFieldDelegate {
     if !composing { input.textInputText = "" }
   }
   @inline(__always) func endEditorActions<T>(_ input: T) {}
+  @inline(__always) private func retireScan<T>(_ input: T) {}
   func retireField(_ id: UInt32, _ input: TextInputView) {
+    retireScan(input)
     endEditorActions(input as UIView)
     forgetMarkedRange(input)
     retireDecorations(input)

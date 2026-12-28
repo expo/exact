@@ -89,7 +89,9 @@ impl SwiftHooks {
         self.selection_actions = self.field && enabled(selection::selection_actions);
         self.keyboard_actions = self.field && enabled(selection::keyboard_actions);
         let actions = self.selection_actions || self.keyboard_actions;
-        sources.swift(actions, "scene/ActionButtons");
+        let scan = self.field && enabled(selection::scan_text);
+        sources.swift(scan, "keyboard/ScanText");
+        sources.swift(actions || scan, "scene/ActionButtons");
         sources.swift(actions && config.text_ranges, "selection/PressRange");
         sources.swift(self.keyboard_actions, "keyboard/KeyboardActions");
         sources.swift(self.selection_actions, "selection/SelectionActions");
@@ -260,5 +262,25 @@ fn keyboard_actions_link_without_selection_or_command_menus() {
         );
         assert!(!selection::menu_commands(&plan));
         assert!(selection::native_hints(&plan));
+    }
+}
+
+#[test]
+fn scan_text_links_only_the_camera_recipient_and_field_binding() {
+    let scan = include_str!("../../tests/fields/scan-text.contract");
+    let plain = scan
+        .lines()
+        .filter(|s| !s.contains("commandfor"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (source, enabled) in [(scan, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let (_, sources, _) = field_sources(&plan, false, false);
+        let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(linked("ScanText.swift"), enabled);
+        assert_eq!(linked("ActionButtons.swift"), enabled);
+        assert!(!linked("KeyboardActions.swift") && !linked("SelectionActions.swift"));
+        assert!(!selection::menu_commands(&plan));
+        assert!(exact_core_link::admit_ios(&plan, false).is_ok());
     }
 }

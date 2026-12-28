@@ -1,5 +1,5 @@
 extension Snapshot {
-  enum EditorAction { case menu, keyboard }
+  enum EditorAction { case menu, keyboard, scan }
 
   /// The compiler puts all the actions of an editor immediately after it (LLP 1253.001 D1).
   func selectionActions(after editor: UInt32, in place: EditorAction = .menu)
@@ -38,6 +38,7 @@ extension Snapshot {
   func editorAction(_ id: UInt32) -> EditorAction? {
     guard row(id, .menucommand) as ExactSceneMenuCommand? != nil else { return nil }
     let value = placement(id)
+    if value.hasPrefix("24:capture-text-from-camera") { return .scan }
     if value.hasPrefix("8:keyboard") { return .keyboard }
     if value.hasPrefix("9:selection") || value.hasPrefix("14:selection only") { return .menu }
     return nil

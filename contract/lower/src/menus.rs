@@ -756,6 +756,15 @@ fn text_field(row: &Row) -> bool {
     row.tag == "input" && literal(&row.attrs, "type").is_none_or(|t| TYPES.contains(&t))
 }
 
+pub(super) fn editor_placement(attr: &Attr) -> bool {
+    matches!(&attr.value, Expr::Str(value, _) if matches!((attr.name.as_str(), value.as_str()),
+        ("toolbarPlacement", "keyboard") | ("command", "capture-text-from-camera")))
+}
+
+pub(super) fn scan_text(attrs: &[Attr]) -> bool {
+    literal(attrs, "command") == Some("capture-text-from-camera")
+}
+
 pub(super) fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
         Expr::Str(v, _) => Some(v),

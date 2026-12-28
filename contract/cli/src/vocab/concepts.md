@@ -1669,7 +1669,7 @@ first launch. They come first, and one opens the path in its `UIApplicationShort
 under `url`.
 
 ## selection-menu: an app action beside Copy
-names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn, keyboard shortcuts bar, inputAssistantItem
+names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn, keyboard shortcuts bar, inputAssistantItem, Scan Text, capture-text-from-camera
 
 On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for
 selected text. Write the button directly after its `input` or `textarea`, give the field a literal
@@ -1695,6 +1695,11 @@ On iOS, put `button "Add reading" aria-controls="word" toolbarPlacement="keyboar
 directly after the field with `id="word"`. The button stays in the page. On iPad it also appears
 beside the typing suggestions while that field has focus. An `action add(r: TextRange)` receives
 the selection at the press, including an empty selection at the caret.
+
+For Scan Text on iOS, put `button "Scan Text" commandfor="sentence" command="capture-text-from-camera"`
+after a plain `input` or `textarea` with `id="sentence"`. Leave off `press`. The button is disabled
+when UIKit cannot scan. Accepted text replaces the selection or goes at the caret through the
+field’s usual `input` event. Cancel leaves the draft alone.
 
 A prompt can stay open while the text changes. `commitTextRange` with `replacement=none` answers
 `current` while the range still belongs to the same text, and `text-range` lists what ends one. The

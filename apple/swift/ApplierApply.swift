@@ -16,7 +16,7 @@ extension SessionView {
       if gateSearchTokens(self, id, view) { continue }
       applyScrollIndicators(view, n)
       worked("gates", id)
-      let available = n.flags & SceneFlag.disabled == 0
+      let available = n.flags & SceneFlag.disabled == 0 && cameraCommandAvailable(self, id, view)
       let enabled = available && !inputInert(id)
       applyPointer(self, snapshot, view, id, enabled)
       #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
@@ -995,6 +995,7 @@ private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabl
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
 private func isWheelSelect(_: some UIView) -> Bool { false }
+private func cameraCommandAvailable(_: some UIView, _: UInt32, _: UIView) -> Bool { true }
 private func gateSearchTokens(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }

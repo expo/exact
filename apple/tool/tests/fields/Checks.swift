@@ -19,6 +19,10 @@ final class FieldChecks {
       Task { @MainActor in await checkFocus(host, sheet: sheet) }
       return
     }
+    if let host, CommandLine.arguments.contains("--scan-text") {
+      Task { @MainActor in await checkScan(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--field-actions") {
       Task { @MainActor in await checkFieldActions(host) }
       return
@@ -486,6 +490,47 @@ final class FieldChecks {
       host!.views.values.compactMap { $0 as? UIButton }.first {
         ($0.accessibilityLabel ?? $0.currentTitle) == label
       }!)
+  }
+
+  @MainActor private func checkScan(_ host: SessionView) async {
+    defer { finish() }
+    await expect("mount") { host.window?.isKeyWindow == true && shows("Sentence: a red book") }
+    func button(_ label: String) -> UIButton? {
+      host.views.values.compactMap { $0 as? UIButton }.first {
+        ($0.accessibilityLabel ?? $0.currentTitle) == label
+      }
+    }
+    guard let area = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
+      let word = host.views.values.compactMap({ $0 as? UITextField }).first,
+      let scan = button("Scan Text"), let line = button("Scan word"),
+      !scan.isEnabled, !line.isEnabled, scan.allControlEvents.contains(.touchUpInside),
+      area.becomeFirstResponder()
+    else { return failures.append("expected two disabled camera buttons on the simulator") }
+    let id = UInt32(scan.tag)
+    let range = NSRange(location: 2, length: 3)
+    select(area, range)
+    // UIKit sends no insert on Cancel. A new request supersedes the abandoned recipient.
+    guard let cancelled = host.scanRecipient(id), let accepted = host.scanRecipient(id) else {
+      return failures.append("missing camera recipient")
+    }
+    cancelled.insertText("late")
+    await expect("cancel") { area.text == "a red book" && area.textInputSelection == range }
+    accepted.insertText("blue")
+    accepted.insertText("twice")
+    await expect("replacement") { area.text == "a blue book" && shows("Sentence: a blue book") }
+    area.undoManager?.undo()
+    await expect("undo") { area.text == "a red book" && shows("Sentence: a red book") }
+    select(area, range)
+    guard let late = host.scanRecipient(id) else { return failures.append("missing late scan") }
+    press("Next")
+    await expect("retire") { host.views[UInt32(area.tag)] !== area }
+    guard word.becomeFirstResponder() else { return failures.append("focus word") }
+    select(word, NSRange(location: 3, length: 0))
+    late.insertText("lost")
+    host.scanRecipient(UInt32(line.tag))?.insertText("s")
+    await expect("caret") {
+      word.text == "reds" && shows("Word: reds") && shows("Sentence: a red book")
+    }
   }
 
   @MainActor private func checkFieldActions(_ host: SessionView) async {
@@ -1068,4 +1113,8 @@ final class FieldChecks {
       .appendingPathComponent("fields.json")
     try! JSONSerialization.data(withJSONObject: row).write(to: path, options: .atomic)
   }
+}
+
+extension SessionView {
+  fileprivate func scanRecipient<T>(_ id: T) -> (UIResponder & UIKeyInput)? { nil }
 }
