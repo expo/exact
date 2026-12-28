@@ -130,6 +130,11 @@ fn a_section_margin_replaces_the_compact_space_on_its_side() {
     let gap = |i: usize| cards[i + 1].0 - cards[i].0 - cards[i].1;
     assert_eq!(gap(0), 8.);
     assert_eq!(gap(1), 6.);
+    for (choice, expected) in [("true ? 8 : none", 8.), ("false ? 8 : none", 6.)] {
+        let chosen = list.replace("margin-top=8", &format!("margin-top=({choice})"));
+        let result = rows(Column::Ios, &chosen, &["a", "b"]);
+        assert_eq!(result[1].0 - result[0].0 - result[0].1, expected);
+    }
 }
 
 /// A loop makes every section alike, so the list holds the space above the first card.

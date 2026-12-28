@@ -607,6 +607,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("width".into(), maybe()),
             ("height".into(), maybe()),
             ("duration".into(), maybe()),
+            (RELATIVE_PATH.into(), Ty::String),
         ],
     );
 }
@@ -714,8 +715,28 @@ pub fn optional_field(shape: &str, field: &str) -> Option<usize> {
         .position(|name| name.split_once('.') == Some((shape, field)))
 }
 
+/// The path of a picked file from the folder that the person chose, empty for any other file. It
+/// comes last: lowering leaves it out of an app that neither names it nor takes a folder.
+const RELATIVE_PATH: &str = "relativePath";
+
+/// Whether `Picked(…)` may leave out `field`, which is then empty.
+pub fn defaults_to_empty(shape: &str, field: &str) -> bool {
+    shape == "Picked" && field == RELATIVE_PATH
+}
+
+pub(super) fn name_path(shapes: &Shapes, shape: &str, field: &str) {
+    if defaults_to_empty(shape, field) {
+        shapes.keeps_paths.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Without a read the event has no such field, so the plan needs nothing new of a host.
 pub(super) fn drop_unread_fields(shapes: &mut Shapes) {
+    if !shapes.keeps_paths.load(Ordering::Relaxed) {
+        if let Some(fields) = shapes.map.get_mut("Picked") {
+            fields.retain(|(name, _)| !defaults_to_empty("Picked", name));
+        }
+    }
     let reads = shapes.reads_optional.clone();
     for (name, read) in OPTIONAL_EVENT_FIELDS.iter().zip(reads.iter()) {
         let (shape, field) = name.split_once('.').expect("a record and its field");

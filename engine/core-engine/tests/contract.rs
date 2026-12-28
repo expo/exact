@@ -50,6 +50,8 @@ mod button_metrics;
 mod dials;
 #[path = "contract/direction.rs"]
 mod direction;
+#[path = "contract/line_inks.rs"]
+mod line_inks;
 mod modes;
 mod sizing_titles;
 mod text;

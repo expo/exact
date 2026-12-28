@@ -255,6 +255,10 @@ pub struct Sites {
     pub date_suggestions: Option<Span>,
     /// First date picker with multiple selection.
     pub multiple_dates: Option<Span>,
+    /// First file input that takes a folder.
+    pub folder_input: Option<Span>,
+    /// First file input whose `accept` the app computes.
+    pub computed_accept: Option<Span>,
     /// First bar button with an axis preference.
     pub bar_axis: Option<Span>,
     /// First element that defers a system gesture.
