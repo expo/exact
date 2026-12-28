@@ -559,6 +559,7 @@ open class ExactActivity : ShareActivity() {
         isSurfaceActive: () -> Boolean,
     ): ExactFieldHost {
         val pairs = focusPairs(container, scene, targetCanvas)
+        if (KEY_SURFACES) targetCanvas?.pairKeys { id, gen, focused, send -> pairs.pair(id, gen, focused, send) }
         val host = ExactFieldHost(
             context = this,
             packageName = packageName,
