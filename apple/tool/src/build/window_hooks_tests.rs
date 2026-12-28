@@ -1214,3 +1214,47 @@ fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
         .unwrap()
         .success());
 }
+
+#[test]
+fn only_a_restorable_window_with_a_lookup_links_the_interval() {
+    use crate::build::{CapturedInputs, LinkSelection};
+    let mut plan = contract::compile("component App:\n  resource position = lookup() as shape number\n  view:\n    text position.toString()\n").unwrap();
+    let name = plan.resources[0].name.0 as usize;
+    for (account_view, restoration_lookup) in [(false, false), (true, true), (false, true)] {
+        plan.strings.set(
+            name,
+            if restoration_lookup {
+                "position#restore"
+            } else {
+                "position"
+            },
+        );
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let selected = restoration_lookup && !account_view;
+        let (mut header, mut swift) = (String::new(), String::new());
+        CapturedInputs::CLOCK_SHOWN.emit(
+            &mut header,
+            &mut swift,
+            LinkSelection {
+                navigation: true,
+                native: true,
+                restoration_lookup: hooks.restoration_lookup,
+                ..Default::default()
+            },
+        );
+        assert_eq!(header.contains("restoration_ticket"), selected);
+        assert_eq!(swift.contains("restoration_ticket"), selected);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        assert_eq!(code.contains("RestoringWindowHost()"), selected);
+        for name in ["RestorationInterval.swift", "RestoringWindowHost.swift"] {
+            assert_eq!(sources.iter().any(|path| path.ends_with(name)), selected);
+        }
+    }
+}
