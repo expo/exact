@@ -94,7 +94,7 @@ A property set to `var(--exact-safe-area-inset-top)` takes the inset of the elem
 
 If migration stops, the file stays unchanged. Fix each reported problem and run the command again. With `--json`, each finding has a `range` in the original file. If an error appears only after conversion, the message gives the converted line and column and `range` is `null`.
 
-Then check the app for each platform you ship. A check without a host can pass even when every target refuses the app. For example, check the iOS build with this command.
+Then check the app for each platform you ship. A check without a host covers only the hosts that `app.json` names under `host`, so it can pass when another platform refuses the app. For example, check the iOS build with this command.
 
 ```sh
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
@@ -241,7 +241,7 @@ On every host, replace the `answer` dispatcher with [one named export per app so
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | `persist window`, or a choice kept for one tab | Declare [root state with `restore`](data.md#keep-a-value-with-its-window). |
-| Durable rows | Android, standalone iOS, macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. The web refuses both forms, and Android refuses account collections. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| Durable rows | Android, standalone iOS, macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. The web and Windows refuse both forms, and Android refuses account collections. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
 | `pinch` and `pinchrelease` on a container | Keep both handlers and add `gesture="pinch(min-delta=0.05)"` to the element. The actions get the scale and the midpoint, as before. They run on the web and Android. See [Pinch a grid or a map](motion.md#pinch-a-grid-or-a-map). |
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.

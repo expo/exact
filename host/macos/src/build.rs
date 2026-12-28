@@ -408,6 +408,7 @@ impl From<crate::MacosAdmissionRefusal> for BuildError {
     fn from(refusal: crate::MacosAdmissionRefusal) -> Self {
         let mut finding = Diagnostic::new(ids::CHECK_FINDING, refusal.message);
         finding.range = refusal.range;
+        finding.actual = refusal.key;
         Self::Source(vec![finding])
     }
 }
@@ -420,16 +421,15 @@ impl From<String> for BuildError {
 
 /// The app's settings with the options that replace them.
 fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppConfig, BuildError> {
-    let refused = |reason| {
-        let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
-        finding.range = fs::read_to_string(app_dir.join("app.json"))
+    let refused = |mut refusal: crate::MacosAdmissionRefusal| {
+        refusal.range = fs::read_to_string(app_dir.join("app.json"))
             .ok()
             .and_then(|text| {
-                crate::workspace::workspace_range("app.json", &text, "host.macos.manifest")
+                crate::workspace::manifest_range("app.json", &text, refusal.key.as_deref()?)
             });
-        BuildError::Source(vec![finding])
+        BuildError::from(refusal)
     };
-    let mut config = MacosAppConfig::load(app_dir).map_err(refused)?;
+    let mut config = MacosAppConfig::load_mapped(app_dir, None).map_err(refused)?;
     if let Some(id) = &options.bundle_id_override {
         config.bundle_id = id.clone();
     }
@@ -440,7 +440,9 @@ fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppCon
         config.build_number = b.clone();
     }
     config.validate().map_err(BuildError::Admission)?;
-    config.check_containers(app_dir).map_err(refused)?;
+    config
+        .check_containers(app_dir)
+        .map_err(|e| refused(crate::admit::keyed("host.macos.manifest", e)))?;
     Ok(config)
 }
 
@@ -527,12 +529,12 @@ fn build_compiled(
     }
     let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
+    let standalone = !use_pack && origin.is_none();
     let admitted = config.workspace_columns(plan);
-    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan)) {
+    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan, standalone)) {
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
-    let standalone = !use_pack && origin.is_none();
     let (manifest, streams) = admit_manifest(
         mapped_manifest(app_dir, Some(&compiled.map))?,
         plan,

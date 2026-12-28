@@ -71,6 +71,7 @@ pub(super) fn resolve_packages(
         }
         result.temporary_files |= provider.temporary_files;
         result.picked_files |= provider.picked_files;
+        result.launch_file |= access.names.iter().any(|name| name == "fs.read doc:/");
         result.safari_services |=
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.optional_purposes);
@@ -158,7 +159,7 @@ pub(super) fn resolve_packages(
             .unwrap();
             writeln!(
                 result.launch,
-                "  if let module = host.module({module}Provider()) {{ {module}Launch(module) }}"
+                "  if let module = resolve({module}Provider()) {{ {module}Launch(module) }}"
             )
             .unwrap();
         }
