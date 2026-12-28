@@ -79,7 +79,11 @@ fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
         each(SERIES),
         if ticks { each(TICKS) } else { String::new() },
     );
-    if clip { drawing.replace(INKS[3], "-exact-system-red") } else { drawing }
+    if clip {
+        drawing.replace(INKS[3], "-exact-system-red")
+    } else {
+        drawing
+    }
 }
 
 fn still(body: &str, s: &Series, clipped: bool) -> String {
