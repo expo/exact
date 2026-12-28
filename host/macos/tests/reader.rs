@@ -177,6 +177,43 @@ fn a_document_reports_its_lost_process_only_to_an_app_that_listens() {
 }
 
 #[test]
+fn a_document_has_covered_edges_only_where_the_app_says_so() {
+    let source = r#"component App
+  state bar = 80
+  action find
+    openFind("chapter")
+  view
+    column
+      scroll scroll-padding-bottom=20 height=100
+        button "Find" press=find
+      iframe id="chapter" "data:text/html,Hello" sandbox="" COVER height=300
+"#;
+    let cfg = MacosAppConfig::defaults_for("reader");
+    for (cover, covered) in [
+        ("", false),
+        ("scroll-padding-bottom=bar", true),
+        ("scroll-padding=8", true),
+    ] {
+        for find in [true, false] {
+            let mut source = source.replace("COVER", cover);
+            if !find {
+                source = source.replace("openFind(\"chapter\")", "bar = 34");
+            }
+            let plan = contract::compile(&source).unwrap();
+            admit_plan(&plan, std::path::Path::new("."), false).unwrap();
+            let (selected, args) =
+                exact_macos::build::preview_recipe_args(&plan, &cfg, true).unwrap();
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("class EdgeReader"), covered, "{cover}");
+            assert_eq!(swift.contains(".scrollpolicy"), covered, "{cover}");
+            assert_eq!(swift.contains("class FindReader"), find, "{cover}");
+            let flag = args.iter().any(|a| a.contains("exact_reader_edges"));
+            assert_eq!(flag, covered, "{cover}");
+        }
+    }
+}
+
+#[test]
 fn seeded_reader_links_only_report_passive_frame_activations() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"routes nav
@@ -505,6 +542,29 @@ fn seeded_a_document_tells_once_that_its_process_ended() {
         ("guard gate != nil || refusal != nil else { return }", ""),
         ("deliver(lost)", "_ = lost()"),
         ("else { refuse(resized) }", ""),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles a reader and covers the edges of its document"]
+fn seeded_the_end_of_a_document_clears_a_bar_over_it() {
+    let program = "tests/reader/Covers.swift";
+    let others = ["swift/ReaderEdges.swift"];
+    assert!(run_reader(program, &others, ("", "")));
+    // The path of an earlier system, on this one.
+    assert!(run_reader(program, &others, ("macOS 26.0", "macOS 99.0")));
+    for fault in [
+        // The safe area counts twice, or the bar hides it.
+        (
+            "max(safe.bottom, covered.bottom)",
+            "safe.bottom + covered.bottom",
+        ),
+        ("max(safe.bottom, covered.bottom)", "covered.bottom"),
+        // The bar changes and the document does not hear of it.
+        ("oldValue) { needsLayout = true }", "oldValue) {}"),
     ] {
         assert!(!run_reader(program, &others, fault), "{fault:?}");
     }

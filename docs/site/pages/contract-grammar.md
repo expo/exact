@@ -2294,6 +2294,22 @@ Exact applies `scrollTop` once to each document, after its first layout. If the 
 
 The numbers are CSS pixels from the start of the document. The same number shows the same line only at the same width and text size. Give the frame a `height`: without one it is as high as its document and does not scroll. `scrollLeft` works the same way.
 
+On macOS, `scroll-padding-bottom` says how much of the frame a control over it covers, such as a playback bar. The document scrolls behind the control, and its last line scrolls clear of it.
+
+```contract
+component App
+  state chapter = "data:text/html,<p style='height:2000px'>The harbour</p><p>The end</p>"
+  state open = true
+  action turn
+    open = !open
+  view
+    view height=480
+      iframe src=chapter sandbox="" title="Chapter" width="100%" height="100%" scroll-padding-bottom=(open ? 80 : 34)
+      button "Player" press=turn position="absolute" left=0 right=0 bottom=0 height=(open ? 80 : 34)
+```
+
+Measure from the edge of the frame. If a safe area reaches into the frame there, the larger of the two counts, so do not add them. A new value keeps the document and its place. `scroll-padding-top`, `scroll-padding-left`, `scroll-padding-right` and `scroll-padding` work the same way.
+
 ### Event records
 
 The fields of each record, in order, with each field's Contract type.

@@ -226,9 +226,13 @@ fn webkit_viewport_tracks_the_readers_own_safe_area() {
     )
     .unwrap();
     fs::write(app.path().join("app.contract"), r#"component App:
+  state bar = 0
+  action turn:
+    bar = bar == 80 ? 34 : 80
   view:
     column width="100%" height="100%":
-      iframe "/message.html" sandbox="" width="100%" height=130 position="absolute" bottom=10 testId="message"
+      button "Bar" press=turn testId="bar"
+      iframe "/message.html" sandbox="" width="100%" height=130 position="absolute" bottom=10 testId="message" scroll-padding-bottom=bar
 "#).unwrap();
     fs::write(
         app.path().join("message.html"),

@@ -311,6 +311,42 @@ fn apple_readers_size_local_documents_with_scripts_off() {
 }
 
 #[test]
+fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
+    let source = r#"component App:
+  state bar = 80
+  action collapse:
+    bar = 34
+  view:
+    column:
+      iframe "data:text/html,Hello" sandbox="" title="Chapter" height=300 scroll-padding-bottom=bar
+      button "Collapse" press=collapse
+"#;
+    let page = source.replace("data:text/html,Hello", "https://example.org/chapter");
+    let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
+    for (host, source, exit) in [
+        ("macos --strict", source, 0),
+        ("ios", source, 1),
+        ("android", source, 1),
+        ("linux", source, 1),
+        ("windows", source, 1),
+        ("web", &page, 1),
+    ] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes()), ("app.json", manifest)],
+        );
+        assert_eq!(out.exit_code, exit, "{host}: {:?}", out.findings);
+        let named = |f: &exact_diag::Diagnostic| f.message.contains("Remove `scroll-padding");
+        assert_eq!(
+            out.findings.iter().any(named),
+            exit == 1,
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
 fn only_macos_says_that_a_document_lost_its_process() {
     let source = br#"component App:
   state broken = false

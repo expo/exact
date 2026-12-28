@@ -1,5 +1,5 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
-use exact_core_plan::vocab::{NodeType, PropId};
+use exact_core_plan::vocab::{NodeType, PropId, StyleId};
 use exact_core_plan::FRAME_EVENTS;
 use exact_plan::EventKind::{Close, Load, Message, Navigate, Navigateerror, Newwindow};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
@@ -32,6 +32,42 @@ pub fn web_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 pub fn names_file(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     let source = setting(plan, node, PropId::Src).flatten();
     source.is_some_and(|src| !html_data(src)) && !web_page(plan, node)
+}
+
+/// Whether controls of the app cover an edge of an `iframe`.
+pub fn covered(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| node.node_type == NodeType::WebView as u8 && covers(plan, &node).is_some())
+}
+
+/// The first `scroll-padding` of an `iframe`, by its CSS name.
+fn covers(plan: &Plan, node: &exact_plan::NodesRow) -> Option<&'static str> {
+    use exact_core_plan::{node_bindings, BindingKey};
+    let edges = [
+        (StyleId::ScrollPaddingTop, "scroll-padding-top"),
+        (StyleId::ScrollPaddingRight, "scroll-padding-right"),
+        (StyleId::ScrollPaddingBottom, "scroll-padding-bottom"),
+        (StyleId::ScrollPaddingLeft, "scroll-padding-left"),
+    ];
+    node_bindings(plan, node).find_map(|b| {
+        edges
+            .iter()
+            .find(|edge| b.is_style(edge.0))
+            .map(|edge| edge.1)
+    })
+}
+
+fn refuse_cover(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    refuse: &dyn Fn(&str) -> String,
+) -> Result<(), String> {
+    covers(plan, node).map_or(Ok(()), |edge| {
+        Err(refuse(&format!(
+            "cannot keep its document clear of a control over it. Remove `{edge}` and put the control beside the iframe"
+        )))
+    })
 }
 
 /// Whether an `iframe` of the app needs AndroidX WebKit: storage of its own, or messages from
@@ -110,6 +146,9 @@ pub fn documents(
     for (index, node) in plan.nodes.iter().enumerate() {
         if node.node_type != NodeType::WebView as u8 {
             continue;
+        }
+        if host != "macOS" {
+            refuse_cover(plan, &node, &refuse)?;
         }
         let page = web.filter(|_| web_page(plan, &node));
         let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
@@ -360,6 +399,7 @@ fn html_data(src: &str) -> bool {
 pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), String> {
     use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
     let refuse = |reason: &str| format!("Android iframe {reason}.");
+    refuse_cover(plan, &node, &refuse)?;
     let partition = setting(plan, &node, PropId::Partition);
     let origins = setting(plan, &node, PropId::MessageOrigins);
     let hears = exact_core_plan::handles(plan, &node, Message);

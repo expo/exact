@@ -433,3 +433,56 @@ fn a_document_reports_its_lost_process_while_the_app_shows_it() {
     assert_eq!(engine.run(), Verdict::Accepted);
     assert_eq!(ends(&mut engine, page), Verdict::Dropped);
 }
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_bar_over_a_document_changes_only_its_covered_edges() {
+    use exact_scene::ScrollPolicy;
+    let plan = contract::compile(
+        r#"component App
+  state bar = 80
+  action collapse
+    bar = bar == 80 ? 34 : 0
+  view
+    column
+      iframe "data:text/html,Hello" sandbox="" scroll-padding-bottom=bar scroll-padding-top="10%" height=300
+      iframe "data:text/html,Hello" sandbox="" scroll-padding-bottom=bar height=300
+      iframe "data:text/html,Hello" sandbox="" height=300
+      button "Collapse" press=collapse
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 12, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let row = scene.item(scene.tables().roots[0]).unwrap();
+    let [first, second, plain, button] = row.children[..] else {
+        panic!("{:?}", row.children)
+    };
+    let edges = |scene: &Snapshot, node| {
+        let (row, _) = scene.row::<ScrollPolicy>(node)?;
+        let edges = [
+            row.content_top,
+            row.content_right,
+            row.content_bottom,
+            row.content_left,
+        ];
+        Some((row.mode, edges))
+    };
+    let generation = scene.item(first).unwrap().node.generation;
+    for (bar, next) in [(80., Some(())), (34., Some(())), (0., None)] {
+        assert_eq!(edges(&scene, first), Some((0, [30., 0., bar, 0.])));
+        let only = (bar != 0.).then_some((0, [0., 0., bar, 0.]));
+        assert_eq!(edges(&scene, second), only);
+        assert_eq!(edges(&scene, plain), None);
+        assert_eq!(scene.item(first).unwrap().node.generation, generation);
+        if next.is_some() {
+            assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let shown = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        }
+    }
+}

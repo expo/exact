@@ -403,7 +403,7 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
-    /// Flips when the scroll spacing of a snap port or area changes.
+    /// Flips when the scroll spacing of a snap port, snap area or document changes.
     #[cfg(exact_native)]
     respaced: bool,
     /// Zero until a step changes the box's paint, then 1 and 2 by turns.
@@ -1141,7 +1141,7 @@ impl LayoutSeam {
                 }
             };
             #[cfg(exact_native)]
-            let respaced = new.snap_respaced(&row.style.get());
+            let respaced = new.respaced(&row.style.get(), row.kind);
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {
