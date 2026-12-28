@@ -1235,9 +1235,7 @@ pub(crate) fn check_release_class(
 }
 
 pub(crate) mod app_icon;
-#[cfg(test)]
-mod app_icon_tests;
-mod channels;
+pub(crate) mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;

@@ -1,6 +1,7 @@
 //! The launcher aliases in the staged manifest and in a packaged one.
 
-use super::app_icon;
+use super::run_generated_calls;
+use crate::native_views::{app_icon, channels, stage_android_native_views};
 use contract::LauncherIcons;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ fn launcher_aliases_keep_the_firebase_notification_icon() {
     )
     .unwrap();
     let base = crate::hybrid_verify::hybrid_manifest(29);
-    let push = super::channels::name_icon(app, &base).unwrap();
+    let push = channels::name_icon(app, &base).unwrap();
     let xml = app_icon::aliases(&push, &icons()).unwrap();
     let application = xml.split_once("</application>").unwrap().0;
     assert!(application.contains("com.google.firebase.messaging.default_notification_icon"));
@@ -38,11 +39,7 @@ fn launcher_aliases_keep_the_firebase_notification_icon() {
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn through_generated_calls() {
-    crate::native_views_tests::run_generated_calls(
-        "app-icon",
-        "settings",
-        "exact.android.AppIconTestKt",
-    );
+    run_generated_calls("app-icon", "settings", "exact.android.AppIconTestKt");
 }
 
 #[test]
@@ -64,7 +61,7 @@ fn a_package_without_aliases_needs_no_launcher_activity() {
         .0;
     let out = tempfile::tempdir().unwrap();
     let staged = out.path().join("staged");
-    super::stage_android_native_views(&plan, app, &staged).unwrap();
+    stage_android_native_views(&plan, app, &staged).unwrap();
     assert!(staged.join("AppIcon.kt").exists());
     assert!(!staged.join("LauncherIcons.kt").exists());
 }
@@ -104,7 +101,7 @@ fn only_an_app_with_alternate_icons_has_aliases() {
     let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
     let out = tempfile::tempdir().unwrap();
     let staged = out.path().join("staged");
-    super::stage_android_native_views(&plan, app.path(), &staged).unwrap();
+    stage_android_native_views(&plan, app.path(), &staged).unwrap();
     assert!(!staged.exists());
 }
 

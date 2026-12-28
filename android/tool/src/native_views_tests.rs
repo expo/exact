@@ -776,6 +776,8 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/app_icon_tests.rs"]
+mod app_icon;
 #[path = "native_views/maps_tests.rs"]
 mod maps;
 #[path = "native_views/media_tests.rs"]
@@ -1318,7 +1320,7 @@ fn a_swapped_id_does_not_compile() {
     assert!(reason.contains(mismatch), "{reason}");
 }
 
-pub(crate) fn run_generated_calls(package: &str, app: &str, main: &str) {
+fn run_generated_calls(package: &str, app: &str, main: &str) {
     run_with_doubles(package, app, main, &["android"]);
 }
 
