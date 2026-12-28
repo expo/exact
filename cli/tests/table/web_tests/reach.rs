@@ -125,3 +125,35 @@ test "a day before the first":
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
+
+/// Each step that waited for the stream to end would take ten seconds and then fail.
+#[test]
+#[ignore = "launches a browser"]
+fn seeded_a_stream_of_a_package_stays_open_between_steps() {
+    let app = r#"use { networkChanges, NetworkState } from "@exact/device"
+component App:
+  state presses = 0
+  resource net = networkChanges() as shape NetworkState
+  action press:
+    presses = presses + 1
+  view:
+    column:
+      text (pending(net) ? "waiting" : "ready") testId="net"
+      button "Press" press=press testId="press"
+"#;
+    let manifest = MANIFEST.replacen('{', r#"{"packages":["@exact/device"],"#, 1);
+    let suite = r#"test "the first value, then steps" on web:
+  expect text "net" == "ready"
+  tap "press"
+  tap "press"
+  expect state presses == 2
+  expect text "net" == "waiting" // wrong
+"#;
+    check(
+        &[
+            ("app.json", manifest.as_bytes()),
+            ("app.contract", app.as_bytes()),
+        ],
+        suite,
+    );
+}

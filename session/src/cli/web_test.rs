@@ -793,6 +793,13 @@ fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
     json!(names.collect::<Vec<_>>())
 }
 
+/// The module calls that go on for as long as a resource reads them.
+fn module_streams(plan: &Plan) -> Value {
+    let live = plan.modules.iter().filter(|m| m.live && !m.send);
+    live.map(|m| json!(plan.str(plan.source(m.source).name)))
+        .collect()
+}
+
 /// The paths of the page's own origin that the case answers. The page holds only these requests of
 /// `app.ts`, because it also loads its own files.
 fn local_answers(test: &TestDecl) -> Value {
@@ -920,6 +927,10 @@ pub(super) fn run(
                 let calls = held_calls(test, browser.plan().ok());
                 if calls != json!([]) {
                     settings["calls"] = calls;
+                }
+                let streams = browser.plan().map_or(json!([]), module_streams);
+                if streams != json!([]) {
+                    settings["streams"] = streams;
                 }
                 let local = local_answers(test);
                 if local != json!([]) {

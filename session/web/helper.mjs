@@ -196,7 +196,7 @@ async function fresh(carried=0){
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=[]},origin,movableDate,fireLimit){
+function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=[],streams=[]},origin,movableDate,fireLimit){
   if(location.origin!==origin||self!==top)return;
   Object.assign(exactRequests,{accounts,calls:waits,local});
   const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
@@ -241,6 +241,8 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
       const start=performance.now(),resting=exactWork();
       while(calls.size&&!exactRequests.waiting()&&!exactRequests.open()){
         const rest=await resting(),due=next(true);
+        // A stream stays open, so only its first value belongs to the step.
+        if(rest)for(const [reply,name] of calls)if(streams.includes(name))calls.delete(reply);
         if(rest&&due)return;
         if(performance.now()-start<10000)continue;
         const unanswered=exactRequests.unanswered().join(', ');
