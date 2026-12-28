@@ -413,6 +413,8 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(self.title_sizing, "embedding/TitleSurface");
+        files.swift(self.title_sizing, "embedding/TitleFit");
+        files.swift(self.title_sizing, "swift/FittingWidth");
         hooks.layout_sources(hooks.field, files);
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(
