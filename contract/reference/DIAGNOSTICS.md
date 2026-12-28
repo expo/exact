@@ -6995,6 +6995,7 @@ An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a 
 
 ```text
 `decoration …`'s `…` takes a literal value
+`decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove …, or target web.
 `…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```

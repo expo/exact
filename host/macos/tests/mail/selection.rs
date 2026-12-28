@@ -330,7 +330,7 @@ fn a_shaped_paragraph_keeps_the_button_among_its_words() {
 }
 
 #[test]
-#[ignore = "edits a grouped list without moving the field when its footer disappears"]
+#[ignore = "edits a grouped list while its header and footer change"]
 fn marked_input_updates_the_group_footer() {
     super::exercise_list_fixture(
         true,
@@ -340,6 +340,9 @@ fn marked_input_updates_the_group_footer() {
   view:
     list listStyle="inset-grouped":
       section:
+        header:
+          if name.length > 1:
+            text "Deck details" testId="heading"
         row:
           input bind=name aria-label="Deck name" testId="deck"
         footer:

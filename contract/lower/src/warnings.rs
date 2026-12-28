@@ -592,7 +592,8 @@ impl Paints {
             | StyleId::BorderColorRight
             | StyleId::BorderColorBottom
             | StyleId::BorderColorLeft
-            | StyleId::ColumnRuleColor => Some(Paints::Line),
+            | StyleId::ColumnRuleColor
+            | StyleId::TextDecorationColor => Some(Paints::Line),
             StyleId::AccentColor | StyleId::TintColor => Some(Paints::Accent),
             _ => None,
         })

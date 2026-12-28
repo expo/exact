@@ -610,7 +610,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::StrokeMiterlimit | S::FillOpacity | S::StrokeOpacity | S::StopOpacity | S::FloodOpacity
         | S::Opacity | S::Scale | S::Order | S::ColumnCount | S::Widows | S::Orphans
         | S::ZIndex => Print(Number),
-        S::CaretColor | S::TextStrokeColor | S::ColumnRuleColor => Print(Color),
+        S::CaretColor | S::TextStrokeColor | S::ColumnRuleColor | S::TextDecorationColor => Print(Color),
         S::FontStretch => Print(Percent),
         S::LineClamp => Print(Clamp),
         S::FontVariantLigatures => Print(Bits),

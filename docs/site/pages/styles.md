@@ -675,6 +675,26 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 
 `exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
+### Colour an underline or a strike
+
+Put a colour beside the line in `text-decoration`, before or after it. The letters keep their own colour:
+
+```contract
+component Price:
+  view:
+    column padding=16 gap=12:
+      text text-decoration="underline light-dark(#245c46, #7fd1ae)":
+        text "Free delivery "
+        text "this week" font-weight=600
+      text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
+```
+
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme, and the line changes with the colour scheme. In a native app the token cannot follow an [app mode](forma.md#app-modes) or a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial), and `exact check` refuses one that does.
+
+An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
+
+The web, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on iOS, macOS and Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+
 ### Put a symbol in front of a word
 
 On the web, iOS, macOS and Linux, an `image` with a `symbol:` source can stand inside a `text`, or inside one of its inner `text`s:
