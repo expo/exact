@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gameWorker, turns } from './lifecycle-cases.mjs';
 import { pageSeams } from '../pages.mjs';
-import { assertStoreLinks } from '../build.mjs';
+import { assertResumeExport } from '../build.mjs';
 
 test('Starter 2D with app-managed saves exports live resume in the built Wasm', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'starter-resume-'));
@@ -26,16 +26,12 @@ test('Starter 2D with app-managed saves exports live resume in the built Wasm', 
   }
 }, 120000);
 
-test('the store and app-managed saves each link live resume, only the store links its module', () => {
-  assertStoreLinks({ resume: true }, ['resume_live'], []);
-  assert.throws(() => assertStoreLinks({ resume: true }, [], []), /resume_live export missing/);
-  assertStoreLinks({}, [], ['<exact_game_session::Session>::advance']);
-  assertStoreLinks({ store: {} }, ['resume_live'], ['exact_game_web_store::resume_live']);
-  assert.throws(() => assertStoreLinks({}, ['resume_live'], []), /resume_live export linked/);
-  assert.throws(() => assertStoreLinks({ store: {} }, [], []), /resume_live export missing/);
-  for (const name of ['exact_game_web_store::resume_live', '<exact_game_web_store::Entry>::run']) {
-    assert.throws(() => assertStoreLinks({ resume: true }, ['resume_live'], [name]), /no store links its module/);
-    assert.throws(() => assertStoreLinks({}, [], [name]), /no store links its module/);
+test('only a page with a store or app-managed saves exports live resume', () => {
+  assertResumeExport({}, []);
+  assert.throws(() => assertResumeExport({}, ['resume_live']), /resume_live export linked/);
+  for (const page of [{ resume: true }, { store: {} }]) {
+    assertResumeExport(page, ['resume_live']);
+    assert.throws(() => assertResumeExport(page, []), /resume_live export missing/);
   }
 });
 

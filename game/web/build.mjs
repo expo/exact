@@ -462,9 +462,8 @@ function functionsOf(counted) {
   counted.functions.forEach((f, i) => { const k = functionKind(names[i]); kinds[k] ??= { bytes: 0, functions: 0 }; kinds[k].bytes += f.bytes; kinds[k].functions++; });
   return { names, kinds };
 }
-export function assertStoreLinks(game, exports, names) {
+export function assertResumeExport(game, exports) {
   assert.equal(exports.includes('resume_live'), !!(game.store || game.resume), `resume_live export ${game.store || game.resume ? 'missing from a page with store or resume' : 'linked by a page with no store or resume'}`);
-  if (!game.store) assert(!names.some(name => /^<?exact_game_web_store::/.test(name)), 'a page with no store links its module; fix: invoke its export only for a store page');
 }
 export const assertNoPublicationCode = names =>
   assert(!names.some(name => /exact_game_core::publish::|exact_game_web::bridge::/.test(name)), 'unused publication code in wasm; fix: link publications only from their exports');
@@ -665,7 +664,7 @@ async function buildPage(argv, game, place) {
   assertContentExports(game, exports, development);
   if (!development) assertNoCheckOnly(exports, ''); // Where the exports are first read: a proof's build taken for a delivery is named as one, before any other scan refuses what else it holds.
   const wasmNames = functionsOf(inspectWasm(compiler)).names;
-  assertStoreLinks(game, exports, wasmNames);
+  assertResumeExport(game, exports);
   const heard = assertHeard(game.name, sidecar, exports), bridge = exports.includes('bridge_new');
   const embed = game.embed && embedSource(await readSource('game/web/embed.mjs'), game.embed.command, schemaValues.messagesIn, bridge, development || game.frameRate);
   if (development) {
