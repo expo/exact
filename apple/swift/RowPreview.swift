@@ -40,7 +40,7 @@ import UIKit
   else { return nil }
   let site: ExactSceneSite? = scene.row(id, .site)
   let wrapper: ExactSceneSite? = scene.row(parent, .site)
-  let swipe = (wrapper?.grouped_edges ?? 0) & 16 != 0
+  let swipe = (wrapper?.grouped_edges ?? 0) & (16 | 256) != 0
   let grouped = (site?.grouped_edges ?? 0) & 1 != 0
   guard grouped || swipe || scene.role(parent) == .list else { return nil }
   let middle = CGPoint(x: row.bounds.midX, y: row.bounds.midY)
@@ -61,9 +61,11 @@ import UIKit
   }
   // UIKit briefly drops its platter clip. Give the live row the clipped paint
   // for this opening without moving either the view or its sibling layer.
+  for layer in row.layer.sublayers ?? [] where layer is PreviewLayer {
+    layer.removeFromSuperlayer()
+  }
   let preview = UITargetedPreview(view: row, parameters: parameters, target: target)
-  (row.layer.sublayers?.first as? PreviewLayer)?.removeFromSuperlayer()
-  if let paint = host.layers[id] {
+  if let paint = host.independentPaint(id) {
     let fill = PreviewPaint(paint, row, parameters.visiblePath)
     let key = Unmanaged.passUnretained(preview).toOpaque()
     objc_setAssociatedObject(preview, key, fill, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -100,11 +102,11 @@ private final class PreviewPaint {
 }
 
 @MainActor func menuHoldsRow(_ host: SessionView, _ view: UIView) -> Bool {
-  guard let rows = host.liftedRows else { return false }
-  return rows.objectEnumerator()?.allObjects.contains {
-    guard let row = $0 as? UIView else { return false }
-    return view.isDescendant(of: row)
-  } ?? false
+  guard let rows = host.liftedRows?.objectEnumerator() else { return false }
+  while let row = rows.nextObject() as? UIView {
+    if view.isDescendant(of: row) { return true }
+  }
+  return false
 }
 
 extension SessionView {

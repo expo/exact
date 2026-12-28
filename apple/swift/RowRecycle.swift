@@ -95,6 +95,11 @@ extension SessionView {
   }
   func takePooledLayer() -> CALayer? { (recyclePool as? RecyclePool)?.layers.popLast() }
 
+  func canPairView(_ id: UInt32, _ view: UIView) -> Bool {
+    !chromeOwnsReadoutView(self, id, view) && !hasActiveHatch(self, view)
+      && !menuHoldsRow(self, view)
+  }
+
   func prepareRowRecycle(_ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32])
     -> RowRecyclePlan
   {
@@ -115,8 +120,7 @@ extension SessionView {
     var (seenOld, seenNew, result) = (Set<UInt32>(), Set<UInt32>(), RowRecyclePlan())
     func matches(_ old: UInt32, _ new: UInt32) -> ExactSceneNode? {
       guard !seenOld.contains(old), !seenNew.contains(new), gone.contains(old),
-        !(views[old].map { chromeOwnsReadoutView(self, old, $0) || hasActiveHatch(self, $0) }
-          ?? false),
+        views[old].map({ canPairView(old, $0) }) ?? true,
         let a = snapshot.node(old), let b = rows[new],
         a.kind == b.kind, a.tier == b.tier, (a.flags ^ b.flags) & shapeFlags == 0
       else { return nil }
@@ -147,7 +151,6 @@ extension SessionView {
     var detached: RecycledViews = []
     detached.reserveCapacity(pairs.count)
     for (old, new) in pairs {
-      if let view = views[old], menuHoldsRow(self, view) { continue }
       let keptView = views.removeValue(forKey: old)
       if let view = keptView {
         containerAccess.remove(ObjectIdentifier(view))

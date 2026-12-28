@@ -1250,6 +1250,9 @@ fn build_at(
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         let row_previews = menus && contexts && (reloadable || selection::row_menus(&plan));
         sources.swift(row_previews, "swift/RowPreview");
+        if row_previews && !appearance {
+            registry += "extension SessionView { func independentPaint(_ id: UInt32) -> CALayer? { nil } }\n";
+        }
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
         let sandbox = simulator || development;

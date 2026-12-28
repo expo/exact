@@ -51,7 +51,10 @@ struct ExactSceneInvocation {
 struct ExactSceneContextMenu { var target: UInt32, menu_order: UInt32 = 0 }
 struct ExactSceneDialogPart { var owner: UInt32, part: UInt32 = 4, style: UInt32 = 0 }
 enum SceneKind: UInt32 { case button, text, image }
-struct ExactSceneNode { var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0, kind: UInt32 = 0 }
+struct ExactSceneNode {
+  var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0, kind: UInt32 = 0
+  var tier = 0, children_offset = 0, children_count = 0
+}
 struct ExactSceneEntry { var visit: UInt64 }
 
 final class Snapshot {
@@ -83,6 +86,7 @@ final class Snapshot {
   var grouped = false
   var sectionInert = false
   var heading: String?
+  var swipe: UInt32 = 0
   var parents: [UInt32: Int64] = [:]
   func role(_ id: UInt32) -> SceneRole {
     if id == 14 { return .list }
@@ -91,6 +95,7 @@ final class Snapshot {
     return id == 2 || id == 4 ? .menu : .none
   }
   func node(_ id: UInt32) -> ExactSceneNode? {
+    if id == 40 || id == 41 { return nil }
     let inert = id == 2 && menuInert || id == 20 && sectionInert
     let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
@@ -138,7 +143,7 @@ final class Snapshot {
       return nil
     case .site:
       guard parents[id] == 12 else { return nil }
-      return ExactSceneSite(grouped_edges: id == 15 ? 17 : 3) as? T
+      return ExactSceneSite(grouped_edges: id == 15 ? 1 | swipe : 3) as? T
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
     // Each context menu here belongs to a link.
     case .href: return ExactSceneHref() as? T
@@ -154,6 +159,8 @@ final class Snapshot {
 final class SessionView: UIView {
   var snapshot: Snapshot?
   var layers: [UInt32: CALayer] = [:]
+  var recyclePool: AnyObject?
+  var containerAccess = Set<ObjectIdentifier>()
   var views: [UInt32: UIView] = [:]
   var acknowledgement: Int?
   var presses: [UInt32] = []
@@ -875,45 +882,7 @@ extension SessionView {
       }
     }
     corners(0, 180, top: true, bottom: false)
-    // A border or colour scope moves the fill beside the view. UIKit can
-    // show the preview without its visiblePath for part of the transition.
-    let paint = CALayer()
-    paint.frame = row.frame
-    section.layer.insertSublayer(paint, below: row.layer)
-    host.layers[11] = paint
-    func artwork(_ preview: UITargetedPreview?, _ channel: Int) {
-      guard let preview, preview.view === row, row.layer.sublayers?.first?.contents != nil else {
-        check(false, "the preview left the sibling paint behind")
-        return
-      }
-      defer { withExtendedLifetime(preview) {} }
-      check(row.layer.sublayers!.first!.zPosition <= neighbour.layer.zPosition, "the fill obscured the button")
-      check(preview.parameters.backgroundColor == .clear, "the platter duplicated the fill")
-      let bitmap = CGContext(data: nil, width: 300, height: 60, bitsPerComponent: 8, bytesPerRow: 1200,
-        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-      bitmap.translateBy(x: 0, y: 60)
-      bitmap.scaleBy(x: 1, y: -1)
-      row.layer.render(in: bitmap)
-      let pixels = bitmap.data!.assumingMemoryBound(to: UInt8.self)
-      check(pixels[4 * (300 + 1) + 3] == 0, "the artwork lost its corner")
-      check(pixels[4 * (30 * 300 + 150) + channel] > 250, "the artwork lost the current fill")
-    }
-    let layers = row.layer.sublayers
-    autoreleasepool {
-      paint.backgroundColor = UIColor.blue.cgColor
-      let original = highlight(next)
-      artwork(original, 2)
-      paint.backgroundColor = UIColor.red.cgColor
-      withExtendedLifetime(original) { artwork(dismiss(), 0) }
-    }
-    check(row.layer.sublayers == layers, "the preview left a fill on the row")
-    check(row.superview === section && card.superview === row, "the preview moved live content")
-    paint.removeFromSuperlayer()
-    host.layers[11] = nil
-    row.layer.backgroundColor = UIColor.red.cgColor
-    check(highlight(next)?.view === row && dismiss()?.view === row &&
-          highlight(next)?.parameters.backgroundColor == .clear &&
-          dismiss()?.parameters.backgroundColor == .clear, "the preview painted the row twice")
+    checkRowPaint(host, row, neighbour, highlight: { highlight(next) }, dismiss: dismiss)
     corners(60, 180, top: false, bottom: false)
     corners(120, 180, top: false, bottom: true)
     corners(0, 60, top: true, bottom: true)
@@ -940,9 +909,16 @@ extension SessionView {
     swipe.addSubview(row)
     scene.parents[11] = 15
     scene.parents[15] = 12
-    check(highlight(next)?.view === row && dismiss()?.view === row, "the swipe row lifted only the link")
-    check(highlight(next)?.parameters.visiblePath?.contains(CGPoint(x: 1, y: 1)) == false,
-          "the swipe row lost the card mask")
+    for action: UInt32 in [16, 256] {
+      scene.swipe = action
+      for preview in [highlight(next), dismiss()] {
+        check(preview?.view === row, "the swipe row lifted only the link")
+        check(preview?.parameters.visiblePath?.contains(CGPoint(x: 1, y: 1)) == false,
+              "the swipe row lost the card mask")
+      }
+    }
+    scene.swipe = 0
+    check(highlight(next)?.view === card, "an ordinary wrapper lifted its content as a swipe row")
     section.addSubview(row)
     swipe.removeFromSuperview()
     section.layer.mask = nil
@@ -954,17 +930,7 @@ extension SessionView {
     section.clipsToBounds = false
     scene.parents[11] = 14
     check(highlight(next)?.view === row, "a direct list row lost its preview")
-    final class Dismissal: NSObject, UIContextMenuInteractionAnimating {
-      let previewViewController: UIViewController? = nil
-      var finish: (() -> Void)?
-      func addAnimations(_ animations: @escaping () -> Void) {}
-      func addCompletion(_ completion: @escaping () -> Void) { finish = completion }
-    }
-    let animator = Dismissal()
-    host.contextMenuInteraction(link, willEndFor: next, animator: animator)
-    check(menuHoldsRow(host, neighbour), "dismissal released the button before the portal closed")
-    animator.finish?()
-    check(!menuHoldsRow(host, row), "a dismissed row remained reserved")
+    checkRowReuse(host, scene, link, next, row, neighbour)
     scene.parents[11] = -1
     check(highlight(next)?.view === card, "a link outside a list lifted its parent")
     scene.parents[11] = 12
@@ -1039,11 +1005,37 @@ extension SessionView {
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
             &swift.join("RowPreview.swift"),
+            &swift.join("RowRecycle.swift"),
+            &repo_root().join("apple/tool/tests/native_bar_identifiers/RowPreviewChecks.swift"),
             &fixture,
         ],
         &["FIELD", "ALERTS"],
         "Link menu passed",
         &[
+            Mutation {
+                file: "RowRecycle.swift",
+                anchor: "&& !menuHoldsRow(self, view)",
+                replacement: "&& ($active || !menuHoldsRow(self, view))",
+                failure: "the recycler detached a lifted view",
+            },
+            Mutation {
+                file: "RowRecycle.swift",
+                anchor: "guard !menuHoldsRow(self, view)",
+                replacement: "guard ($active || !menuHoldsRow(self, view))",
+                failure: "the pool accepted a lifted view",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "host.independentPaint(id)",
+                replacement: "$active ? host.layers[id] : host.independentPaint(id)",
+                failure: "the translucent row drew its fill and border twice",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "where layer is PreviewLayer",
+                replacement: "where layer is PreviewLayer && (!$active || layer === row.layer.sublayers?.first)",
+                failure: "the returning row kept the old preview layer",
+            },
             Mutation {
                 file: "RowPreview.swift",
                 anchor: "guard grouped || swipe",
@@ -1100,8 +1092,14 @@ extension SessionView {
             },
             Mutation {
                 file: "RowPreview.swift",
-                anchor: "let swipe =",
-                replacement: "let swipe = !$active &&",
+                anchor: "(16 | 256)",
+                replacement: "($active ? 256 : (16 | 256))",
+                failure: "the swipe row lifted only the link",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "(16 | 256)",
+                replacement: "($active ? 16 : (16 | 256))",
                 failure: "the swipe row lifted only the link",
             },
             Mutation {
