@@ -141,6 +141,9 @@ final class Snapshot {
   func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : -1 }
   func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : [] }
 }
+@MainActor func cornerCurveHook(_ host: SessionView, _ id: UInt32) -> CALayerCornerCurve {
+  host.curve
+}
 final class SessionView: UIView {
   let session = UnsafeMutableRawPointer(bitPattern: 1)
   struct Report { var interactive = false }
@@ -167,6 +170,7 @@ final class SessionView: UIView {
   var layers: [UInt32: CALayer] = [:]
   var paintCache: [ObjectIdentifier: LayerPaint] = [:]
   var inkCache: [UInt64: UIColor] = [:]
+  var curve = CALayerCornerCurve.circular
   var paintOrderNodes = Set<UInt32>()
   var snappedRoute: CGRect?
   var snappedPort: CGRect?
@@ -547,6 +551,68 @@ struct StyleCornerClipMain {
     sample.center = CGPoint(x: 1, y: 1)
     check(visibleCentre(sample) != nil, "removed clip still hides the corner")
     sample.removeFromSuperview()
+
+    for vertical in [false, true] {
+      var radii: Radii = [(90, 40), (0, 0), (0, 0), (0, 0)]
+      if vertical { radii[0] = (40, 90) }
+      let path = roundedBoxPath(10, 10, 80, 80, radii, inset: true)
+      func filled(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        path.contains(vertical ? CGPoint(x: y, y: x) : CGPoint(x: x, y: y))
+      }
+      check(!filled(40, 18) && filled(40, 21), "inset corner changed centre")
+      check(filled(89, 50) && !filled(91, 50), "inset crossed straight edge")
+    }
+    func pixels(_ layer: CALayer) -> [UInt8] {
+      var data = [UInt8](repeating: 0, count: 80 * 80)
+      data.withUnsafeMutableBytes { bytes in
+        let ctx = CGContext(
+          data: bytes.baseAddress, width: 80, height: 80, bitsPerComponent: 8, bytesPerRow: 80,
+          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        ctx.scaleBy(x: 4, y: 4)
+        ctx.translateBy(x: -4, y: -4)
+        layer.render(in: ctx)
+      }
+      return data
+    }
+    let reference = CALayer()
+    reference.frame = box.bounds
+    let face = CALayer()
+    face.backgroundColor = UIColor.white.cgColor
+    face.frame = box.bounds.insetBy(dx: 4, dy: 4)
+    face.cornerRadius = 16
+    reference.addSublayer(face)
+    face.cornerCurve = .circular
+    let circle = pixels(reference)
+    face.cornerCurve = .continuous
+    let smooth = pixels(reference)
+    let shoulder = circle.indices.filter { abs(Int(circle[$0]) - Int(smooth[$0])) > 200 }
+    check(!shoulder.isEmpty, "native shoulder samples")
+    childBtn.backgroundColor = .white
+    var bordered = uniformPaint
+    bordered.left = 4
+    bordered.right = 4
+    bordered.top = 4
+    bordered.bottom = 4
+    s.paints[2] = bordered
+    for width: CGFloat in [120, 160] {
+      box.frame.size.width = width
+      s.nodes[2]?.frame = box.frame
+      s.clips[2] = ExactSceneClipRect(x: 4, y: 4, width: Float(width - 8), height: 72)
+      for curve in [CALayerCornerCurve.continuous, .circular] {
+        host.curve = curve
+        host.style(2)
+        let actual = pixels(box.layer)
+        let expected = curve == .continuous ? smooth : circle
+        check(shoulder.allSatisfy { abs(Int(actual[$0]) - Int(expected[$0])) < 100 }, "shoulder")
+        let mask = box.layer.mask
+        if curve == .continuous {
+          check(mask?.cornerCurve == curve && mask?.cornerRadius == 16, "inset curve")
+          check(mask?.frame == box.bounds.insetBy(dx: 4, dy: 4), "resized inset")
+        } else {
+          check(mask is CAShapeLayer, "circular repaint kept continuous mask")
+        }
+      }
+    }
 
     // A link around an image also receives its clip before its frame.
     host.views[3] = childBtn

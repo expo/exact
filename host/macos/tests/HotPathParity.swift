@@ -177,7 +177,19 @@ extension NSView {
 
 func zoomMacPresentations(_ host: SessionView) {}
 
+func hearMacReader(_ host: SessionView?) {}
+func macDrawsTextAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool {
+  false
+}
+func exact_snapshot_whole(_ snapshot: Snapshot) -> Revision? { nil }
+extension Snapshot { var raw: Snapshot { self } }
+extension Revision { convenience init(_ whole: Revision) { self.init() } }
+struct AccessUpdates { func applied(_ host: SessionView, _ revision: Revision) {} }
+struct TextMounts { var nodes = Set<UInt32>() }
+
 final class SessionView: NSView {
+  var textMounts = TextMounts()
+  let accessActions = AccessUpdates(), accessDetails = AccessUpdates(), spokenText = AccessUpdates()
   var pageZoom = MacPageZoom()
   var geometryObservers: SessionView { self }
   func moved(_ host: SessionView, _ root: UInt32) {}
@@ -362,6 +374,14 @@ struct ScrollPositionWrites {
 func drainMacWorldCommands(_ h: SessionView) {}
 func snapshotDocumentTitle(_ h: SessionView, _ s: Snapshot) -> String { "" }
 func retireMacNativeView(_ v: NSView) {}
+func retireMacAudio(_ view: NSView) {}
+func macAudioView(_ kind: UInt32, _ id: UInt32, _ scene: Snapshot, _ view: NSView?) -> NSView? {
+  nil
+}
+func configureMacAudio(_ view: NSView, _ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> Bool
+{
+  false
+}
 func retireMacVideo(_ v: NSView) {}
 func isImageSceneKind(_ k: UInt32) -> Bool { false }
 func isMacImageView(_ v: NSView) -> Bool { false }
@@ -541,6 +561,25 @@ private let uniformRounded = ExactScenePaint(
 
 @MainActor
 private func checkBoxLayerPixelParity() {
+  let smallCorners = MacBoxBorder(p: uniformRounded, dark: false).path(
+    in: CGRect(x: 1, y: 1, width: 98, height: 98), inner: true)
+  precondition(
+    !smallCorners.contains(CGPoint(x: 2, y: 2)) && smallCorners.contains(CGPoint(x: 4, y: 4)))
+  // Chromium, 100 point square with a 10 point border. The inner arc at x=40
+  // reaches y=20, and the straight side at x=90 ends the fill.
+  for vertical in [false, true] {
+    var paint = ExactScenePaint(top: 10, right: 10, bottom: 10, left: 10)
+    paint.top_left_x = vertical ? 50 : 100
+    paint.top_left_y = vertical ? 100 : 50
+    let inner = CGRect(x: 10, y: 10, width: 80, height: 80)
+    let path = MacBoxBorder(p: paint, dark: false).path(in: inner, inner: true)
+    func filled(_ x: CGFloat, _ y: CGFloat) -> Bool {
+      path.contains(vertical ? CGPoint(x: y, y: x) : CGPoint(x: x, y: y))
+    }
+    precondition(!filled(40, 18) && filled(40, 21), "inset corner changed centre")
+    precondition(filled(89, 50) && !filled(91, 50))
+  }
+
   let win = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
     styleMask: [.titled], backing: .buffered, defer: false)
