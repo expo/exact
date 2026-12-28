@@ -112,7 +112,7 @@ fn a_section_label_that_chooses_its_text_is_one_text() {
 }
 
 #[test]
-fn a_list_that_sets_its_own_opening_gap_needs_a_fixed_header() {
+fn a_windowed_section_can_choose_its_own_opening_gap() {
     let optional = view(
         r#"list listStyle="grouped" virtualized=true height=400
   for s in [1, 2] key=s
@@ -123,9 +123,8 @@ fn a_list_that_sets_its_own_opening_gap_needs_a_fixed_header() {
       row
         text "x""#,
     );
-    let e = contract::compile(&optional).unwrap_err();
-    assert_eq!(e.id, "lower-grouped-list", "{e}");
-    assert!(e.message.contains("virtualized"), "{e}");
+    contract::compile(&optional).unwrap();
+    contract::compile(&optional.replace("grouped", "grouped compact")).unwrap();
     let whole = optional.replace(" virtualized=true", "");
     contract::compile(&whole).unwrap();
     let compact = whole.replace("\"grouped\"", "\"grouped compact\"");
@@ -163,6 +162,30 @@ fn a_windowed_section_chooses_its_margin_by_the_conditions_of_its_footer() {
             "        if on\n          if busy\n            text \"Both\"",
         ] {
             compile(footer, "").unwrap();
+        }
+        if style != "plain" {
+            let both = view(&format!(
+                r#"list listStyle="{style}" virtualized=true height=400
+  for s in [1, 2] key=s
+    section
+      header
+        if busy
+          text "Busy"
+      row
+        text "x"
+      footer
+        if on
+          text "Hint""#
+            ));
+            let error = contract::compile(&both).unwrap_err();
+            assert!(
+                error.message.contains("`margin-top` or `margin-bottom`"),
+                "{error}"
+            );
+            for margin in ["margin-top", "margin-bottom"] {
+                contract::compile(&both.replace("section\n", &format!("section {margin}=8\n")))
+                    .unwrap();
+            }
         }
         let footer = "        if on\n          Hint()";
         compile(footer, &format!("{hint}    text word\n")).unwrap();

@@ -79,7 +79,7 @@ require_build_tools() {
 }
 require_ndk() {
     [ -x "$clang" ] && return
-    echo "The Android NDK lacks aarch64-linux-android$api_level-clang. Set host.android.minSdkVersion to a supported API or install an NDK for API $api_level." >&2
+    echo "The Android NDK lacks ${clang##*/}. Set host.android.minSdkVersion to a supported API or install an NDK for API $api_level." >&2
     if [ "$api_level" -le 35 ]; then
         echo "Run sdkmanager 'ndk;27.1.12297006'" >&2
     fi

@@ -648,8 +648,8 @@ impl Lowerer<'_> {
         if let Expr::Str(text, _) = value {
             return self.window_margin_text(text);
         }
-        if let Some(bottoms) = super::grouped::section_bottoms(value) {
-            return bottoms
+        if let Some(margins) = super::grouped::section_margins(value) {
+            return margins
                 .into_iter()
                 .try_for_each(|value| self.window_margin_value(value, written, row_names));
         }
