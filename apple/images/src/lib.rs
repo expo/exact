@@ -31,6 +31,10 @@ mod inset_clip {
 mod scroll_clip {
     include!(concat!(env!("OUT_DIR"), "/scroll_clip.rs"));
 }
+#[cfg(any(test, exact_scroll_zoom))]
+mod scroll_zoom {
+    include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));
+}
 #[cfg(exact_box_edges)]
 mod box_edges {
     include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));

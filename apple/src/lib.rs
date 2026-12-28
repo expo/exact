@@ -81,6 +81,8 @@ mod keyboard_context;
 mod motion_transaction;
 #[cfg(exact_scroll_clip)]
 mod scroll_clip;
+#[cfg(exact_scroll_zoom)]
+mod scroll_zoom;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;

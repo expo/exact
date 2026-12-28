@@ -30,19 +30,3 @@ pub unsafe extern "C" fn exact_revision_release(revision: *mut c_void) {
         drop(Box::from_raw(revision.cast::<Revision>()));
     }
 }
-
-/// # Safety
-/// The revision is live and count writable. The rows are borrowed until release.
-#[cfg(exact_scroll_zoom)]
-#[no_mangle]
-pub unsafe extern "C" fn exact_revision_scroll_zooms(
-    raw: *const c_void,
-    count: *mut usize,
-) -> *const exact_scene::ScrollZoom {
-    use exact_scene::ScrollZoom;
-    const _: () =
-        assert!(size_of::<ScrollZoom>() == 8 && core::mem::offset_of!(ScrollZoom, max) == 4);
-    let rows = &(*raw.cast::<Revision>()).scroll_zooms;
-    *count = rows.len();
-    rows.as_ptr()
-}

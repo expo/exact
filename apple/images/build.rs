@@ -12,6 +12,7 @@ fn main() {
         "observation",
         "inset_clip",
         "scroll_clip",
+        "scroll_zoom",
         "box_edges",
         "language",
         "sliders",
