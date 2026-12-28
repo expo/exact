@@ -143,6 +143,7 @@ pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), Maco
 pub(super) fn plan_refusals(
     plan: &Plan,
     app_dir: &Path,
+    map: Option<&contract::SourceMap>,
     is_origin: bool,
     account: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
@@ -375,7 +376,7 @@ pub(super) fn plan_refusals(
         }
     }
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.
-    let streams = contract::Manifest::read(app_dir).ok();
+    let streams = crate::build::mapped_manifest(app_dir, map).ok();
     let streams = streams.and_then(|m| {
         exact_apple_tool::build::streams::rows(&m, plan, !is_origin, account, true).err()
     });
@@ -497,7 +498,7 @@ fn macos_checker<'a>(
     read_resources: bool,
     release: bool,
 ) -> impl Fn(&Plan, bool) -> AdmissionResult + 'a {
-    let config = std::cell::LazyCell::new(move || MacosAppConfig::load(app_dir));
+    let config = std::cell::LazyCell::new(move || MacosAppConfig::load_mapped(app_dir, map));
     let preflight = std::cell::OnceCell::<AdmissionResult<_>>::new();
     move |plan, check_links| {
         let refusal = |message, node: Option<_>| MacosAdmissionRefusal {
@@ -530,7 +531,7 @@ fn macos_checker<'a>(
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
                 }
-                Ok(plan_refusals(plan, app_dir, is_origin, account))
+                Ok(plan_refusals(plan, app_dir, map, is_origin, account))
             })
             .clone()?;
         if check_links && !is_origin {

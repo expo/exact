@@ -244,7 +244,7 @@ macro_rules! view_geometry_entries {
             raw: *mut c_void,
             cursor: *mut usize,
             out: *mut $crate::ContentOwnerId,
-        ) -> u8 {
+        ) -> u16 {
             let s = &mut *raw.cast::<$session>();
             let Ok(loaded) = s.engine() else {
                 return 0;
@@ -260,10 +260,10 @@ macro_rules! view_geometry_entries {
             exact_session_update_view_geometry(
                 revision: u64, id: $crate::ContentOwnerId,
                 regions: *const $crate::LayoutRegions, guide: *const SafeAreaInsets,
-                bar: *const SafeAreaInsets, arrangement: u8
+                bar: *const SafeAreaInsets, placement: u16
             ) => update_view_geometry(
                 revision, id, regions.as_ref().copied().unwrap_or_default(),
-                guide.as_ref().copied(), bar.as_ref().copied(), arrangement
+                guide.as_ref().copied(), bar.as_ref().copied(), placement
             )
         );
     };

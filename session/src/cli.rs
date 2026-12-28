@@ -591,10 +591,6 @@ pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
 }
 
 pub fn press(request: &Request) -> Outcome {
-    if let (Some("ios"), Some(name)) = (request.host, request.string("action")) {
-        let message = format!("`exact press ios` cannot run the action {name:?}. Leave out `ios` to run it in the session's engine, or use `exact press web`.");
-        return Outcome::refused(vec![explained(ids::SESSION_REFUSED, message)]);
-    }
     run(request, |r, client| match (r.host, r.string("action")) {
         (Some(host), None) => step(client, host, Record::Press(target(r).into())),
         (Some(host), Some(name)) => {

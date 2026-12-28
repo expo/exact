@@ -8,7 +8,6 @@ use crate::components::{
 use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
 use crate::components_inputs::{expanded_style_refusals, shared_inputs, text_menu_needs_caller};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span};
-#[cfg(test)]
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -347,6 +346,22 @@ struct Around<'a> {
     tied: BTreeSet<&'a str>,
     /// Those with a `list` or a `scroll`.
     scrollers: BTreeSet<&'a str>,
+}
+
+/// Supply the same bare callback signatures to preview stubs and compiled components.
+pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
+    let file = checked.file;
+    let types = checked.types;
+    let signatures = crate::components_frames::bare_signatures(
+        file,
+        &types,
+        &Around::new(&file.components).tied,
+    );
+    let known = signatures
+        .into_iter()
+        .filter_map(|(name, props)| Some((name, props?)))
+        .collect();
+    crate::components_frames::with_signatures(file, &types, None, &known).unwrap_or(types)
 }
 
 impl<'a> Around<'a> {

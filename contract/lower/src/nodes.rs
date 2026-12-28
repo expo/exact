@@ -812,18 +812,6 @@ impl Lowerer<'_> {
         };
         let expanded = disabled.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
-            if tag != "button" {
-                if let Some(attr) = expanded.iter().find(|a| {
-                    matches!(
-                        contract_syntax::state::state_of(&a.name),
-                        Some(("destructive", _))
-                    )
-                }) {
-                    return err("lower-state-target",
-                        format!("`:destructive` reads the destructive flag of a `button`. Use the style on a button or remove this state from the style on `{tag}`."),
-                        attr.span);
-                }
-            }
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
                 .iter()
@@ -839,6 +827,7 @@ impl Lowerer<'_> {
                     .map(|e| ("color", e)),
             );
             self.fold_states(
+                tag,
                 expanded,
                 target,
                 &implied,
@@ -1147,19 +1136,23 @@ impl Lowerer<'_> {
                 } else {
                     Origin::Own(written)
                 };
-                // A folded `:disabled` or `:checked` row (LLP 1122): its base's attribute
+                // A folded state row (LLP 1122): its base's attribute
                 // where an author wrote it, and each part folded over it, each the class's
                 // by its span.
                 let fold = (states.as_ref())
                     .filter(|s| index >= s.base_len && index < s.pressed)
                     .map(|s| &s.folds[index - s.base_len]);
-                let choice = fold
-                    .and_then(|f| f.selection.clone())
-                    .or_else(|| class_choices.get(&a.name).cloned());
+                let choice = match fold {
+                    Some(f) => f
+                        .selection
+                        .as_ref()
+                        .filter(|c| !c.inputs.is_empty() || c.candidates.len() > 1),
+                    None => class_choices.get(&a.name),
+                };
                 for b in &bindings[first_binding..] {
                     if b.kind == BindingKind::Style {
                         row_choices.remove(&b.id);
-                        if let Some(c) = &choice {
+                        if let Some(c) = choice {
                             row_choices.insert(b.id, c.clone());
                         }
                     }

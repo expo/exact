@@ -564,7 +564,7 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
       }
       // With the shell script blocked, WebKit can lay out the button without
       // giving the locator the animation frames it waits for before a click.
-      else if (id.press || whole) for (const name of id.press ?? [id]) {
+      else if (id.press || whole || at !== undefined) for (const name of id.press ?? [id]) {
         const box = await page.getByTestId(name).boundingBox();
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       }
@@ -715,7 +715,8 @@ const watch = page => page.evaluate(() => {
 for (const engine of engines) test(`${engine}: an early press moves to another page or to a field`, async () => {
   const run = async (html, early, options) => (await visit(engine, html, early, [], place, options))[0];
   const {trips} = pages;
-  expect(await run(trips, ['add', 'go'])).toEqual(['other 1', 2, 'go', 0]);
+  // A click focuses no button in WebKit on a Mac.
+  expect(await run(trips, ['add', 'go'])).toEqual(['other 1', 2, engine === 'webkit' ? null : 'go', 0]);
   expect((await run(trips, ['open'])).slice(0, 2)).toEqual(['other 0', 2]);
   // A press on the button in the condition counts only as the first one.
   expect((await run(trips, ['go', 'open'])).slice(0, 2)).toEqual(['other 0', 2]);
@@ -741,8 +742,8 @@ for (const engine of engines) test(`${engine}: an early press moves to another p
   expect(await run(trips, [watch, 'next', typing])).toEqual(['home 10', 1, 'free', 0]);
   // The guard names another page, so the presses on the first one are dropped.
   const closed = {before: ['lock', page => page.evaluate(() => history.replaceState(null, '', '/'))]};
-  expect((await run(pages.guarded, ['add', 'go'])).slice(0, 2)).toEqual(['other 1', 2]);
-  expect((await run(pages.guarded, ['add', 'go'], closed)).slice(0, 2)).toEqual(['other 0', 2]);
+  expect((await run(pages.guarded, [{press: ['add', 'go']}])).slice(0, 2)).toEqual(['other 1', 2]);
+  expect((await run(pages.guarded, [{press: ['add', 'go']}], closed)).slice(0, 2)).toEqual(['other 0', 2]);
   const marked = () => document.readyState === 'complete' && [document.activeElement.dataset.testid, getSelection().toString()];
   const mark = async early => (await visit(engine, trips, early, [], marked))[0];
   expect(await mark(['mark'])).toEqual(['words', 'some words']);

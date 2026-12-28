@@ -487,7 +487,7 @@ fn solve_simple_flex_items(
                     )?;
                     guard.set(n, child_id);
                     let settled = it.read_layout(ctx.arena, child_id, cs);
-                    if !settled || (a == 1 && it.prebuilt_proof == HeightProof::Unproved) {
+                    if !settled {
                         return None;
                     }
                     // The probe holds the item to its maximum, so its flex base size is unknown.

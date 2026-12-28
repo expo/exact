@@ -279,7 +279,7 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, n| {
-        matches!((name, n), ("scrollIntoView", 4 | 7) | ("scrollBy", 3))
+        matches!((name, n), ("scrollIntoView", 4 | 7) | ("scrollBy", 2 | 3))
     })
 }
 

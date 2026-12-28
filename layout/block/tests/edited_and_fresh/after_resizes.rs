@@ -417,3 +417,36 @@ fn a_longer_text_raises_the_row_that_measured_it_before_an_edit() {
     let edits = [Edit::Text(3, 2), Edit::Text(4, 1), Edit::Text(3, 8)];
     assert_fresh(node(page, vec![inner]), &edits);
 }
+
+/// The last edit asks the growing row again at its content width, which changes. The turn then lays
+/// the row out at the width of its column and measures its height by that layout, not the first one.
+#[test]
+fn a_row_laid_out_again_in_a_turn_is_measured_by_its_later_layout() {
+    let grows = BoxStyle {
+        flex_grow: 1.,
+        ..flex(FlexDirection::Row)
+    };
+    let words = |n| text(style(Display::Block), n);
+    let wide = text(sized(px(144.), LengthValue::Auto), 1);
+    let growing = node(grows, vec![row(vec![wide]), words(6)]);
+    let column = node(flex(FlexDirection::Column), vec![growing]);
+    let page = |w| {
+        let mut s = sized(w, LengthValue::Auto);
+        s.display = Display::Grid;
+        s.grid.columns = vec![GridTrackSize::Fr(1.), GridTrackSize::Fr(2.)];
+        s
+    };
+    let unshown = text(style(Display::None), 5);
+    let root = node(
+        page(LengthValue::Auto),
+        vec![row(vec![column, words(9)]), unshown],
+    );
+    let edits = [
+        Edit::Text(5, 8),
+        Edit::Style(0, page(px(90.))),
+        Edit::Text(8, 7),
+        Edit::Style(0, page(px(200.))),
+        Edit::Text(5, 6),
+    ];
+    assert_fresh(root, &edits);
+}

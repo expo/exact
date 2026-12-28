@@ -78,6 +78,9 @@
     public static native <methods>;
 }
 -keep class exact.android.SocketStream
+-keep class exact.android.LiveUpdateNative {
+    public static native <methods>;
+}
 -keep class exact.android.PageNative {
     public static native <methods>;
 }
@@ -163,6 +166,10 @@
 -keep class dev.exact.shell.ExactWorldGlyphs {
     *;
 }
+-keep class dev.exact.shell.ExactSurfaceText {
+    private static native <methods>;
+}
+-keep class exact.android.SurfaceKeyboard
 -keep class dev.exact.shell.ExactAppSurface {
     private static native <methods>;
     private void onNativeMessage();

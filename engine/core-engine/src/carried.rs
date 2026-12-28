@@ -994,6 +994,12 @@ pub(super) fn keyboard_hints(
     };
     let search = crate::native::search_control(Some(carried));
     let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
+    #[cfg(exact_mac_first_click)]
+    let flags = flags
+        | (u32::from(matches!(
+            get(PropId::AcceptsFirstClick),
+            Some(Value::Bool(false))
+        )) << 4);
     #[cfg(exact_mac_key_groups)]
     let flags = {
         let vertical = matches!(get(PropId::AccessibilityOrientation), Some(Value::Str(way))

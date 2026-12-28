@@ -1,7 +1,6 @@
 //! A state part's row as Contract carries it (LLP 1121 D8).
 
-/// The states a part may name: the runner's (`disabled`, `checked`, `destructive`) and the
-/// host's (`active`, `hover`, `focus-visible`).
+/// The states a part may name.
 pub const STATES: [&str; 6] = [
     "active",
     "hover",
@@ -11,12 +10,9 @@ pub const STATES: [&str; 6] = [
     "destructive",
 ];
 
-/// States whose conditions the runner already knows, from lowest to highest priority.
-pub const FOLDED: [&str; 3] = ["destructive", "checked", "disabled"];
-
-/// Whether lowering folds this state into a binding on the element.
+/// A state the compiler folds into a row from the element's own attributes.
 pub fn folded(state: &str) -> bool {
-    FOLDED.contains(&state)
+    matches!(state, "disabled" | "checked" | "destructive")
 }
 
 /// The attribute a state part's row is carried as: `:disabled

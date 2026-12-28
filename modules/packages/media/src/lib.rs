@@ -214,7 +214,7 @@ pub fn schema() -> ModuleSchema {
                         min: Some(1),
                         max: None,
                     },
-                    "Width of the upright picture in pixels, on Android.",
+                    "Width of the upright picture in pixels.",
                 ),
                 option(
                     "height",
@@ -222,7 +222,7 @@ pub fn schema() -> ModuleSchema {
                         min: Some(1),
                         max: None,
                     },
-                    "Height of the upright picture in pixels, on Android.",
+                    "Height of the upright picture in pixels.",
                 ),
                 option(
                     "frameRate",
@@ -230,7 +230,7 @@ pub fn schema() -> ModuleSchema {
                         min: Some(0.0),
                         max: None,
                     },
-                    "Frames per second that the file holds, on Android.",
+                    "Frames per second that the file holds.",
                 ),
                 option(
                     "size",
@@ -238,7 +238,7 @@ pub fn schema() -> ModuleSchema {
                         min: Some(1),
                         max: None,
                     },
-                    "Bytes of the movie file, on Android.",
+                    "Bytes of the movie file.",
                 ),
             ],
             doc: "Completed media recording.".into(),
