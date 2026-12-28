@@ -336,6 +336,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_shared_labels"),
         (true, "exact_box_edges"),
         (true, "exact_scroll_clip"),
+        (true, "exact_scroll_zoom"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -566,6 +567,8 @@ pub struct CoreArchivePlan {
     pub snap_changes: bool,
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
+    pub link_drags: bool,
+    pub drag_results: bool,
     pub paste: bool,
     pub writing_suggestions: bool,
     pub paste_html: bool,
@@ -581,6 +584,7 @@ pub struct CoreArchivePlan {
     pub shared_labels: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
+    pub scroll_zoom: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -742,6 +746,8 @@ impl CoreArchivePlan {
         self.file_picker = hooks.file_picker;
         self.uikit.tab_placement = hooks.tab_placement;
         self.mac_file_drops = hooks.file_drops;
+        self.link_drags = hooks.link_moves;
+        self.drag_results = hooks.drag_results;
         self.file_cancel = hooks.file_cancel;
         self.file_error = hooks.file_error;
         self.slider_text = hooks.slider_text;
@@ -857,6 +863,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
+        (plan.link_drags, "exact_link_drags"),
+        (plan.drag_results, "exact_drag_results"),
         (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
         (plan.search_tokens, "exact_search_tokens"),
@@ -889,6 +897,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),
         (plan.scroll_clip, "exact_scroll_clip"),
+        (plan.scroll_zoom, "exact_scroll_zoom"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),

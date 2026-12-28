@@ -112,6 +112,12 @@ impl Shader {
                         ep.name, br.group, br.binding, var.space, module.types[var.ty].inner
                     ),
                 })?;
+                if stage != Stages::Compute && kind.is_image_atomic() {
+                    return Err(format!(
+                        "{}: group {} binding {} requires a compute entry",
+                        ep.name, br.group, br.binding
+                    ));
+                }
                 bindings.push(ShaderBindingReflection {
                     group: br.group,
                     binding: br.binding,
@@ -205,14 +211,14 @@ pub(crate) fn binding_kind(
                 ) if !volume => TextureUint,
                 (false, ImageClass::Depth { multi: false }) if !volume => DepthTexture,
                 #[cfg(not(target_arch = "wasm32"))]
-                (
-                    false,
-                    ImageClass::Storage {
-                        format: StorageFormat::R64Uint,
-                        access,
-                    },
-                ) if !volume && access.contains(StorageAccess::ATOMIC) => {
-                    StorageTextureAtomicR64Uint
+                (false, ImageClass::Storage { format, access })
+                    if !volume && access.contains(StorageAccess::ATOMIC) =>
+                {
+                    match format {
+                        StorageFormat::R32Uint => StorageTextureAtomicR32Uint,
+                        StorageFormat::R64Uint => StorageTextureAtomicR64Uint,
+                        _ => return Err(None),
+                    }
                 }
                 (array, ImageClass::Storage { format, access }) => {
                     if access.contains(StorageAccess::LOAD) {

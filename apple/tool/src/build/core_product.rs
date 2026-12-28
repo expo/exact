@@ -244,12 +244,7 @@ impl Selected {
             || native_views::local::has_views(plan)
     }
 
-    pub(super) fn select_app_providers(
-        &mut self,
-        plan: &exact_plan::Plan,
-        manifest: &serde_json::Value,
-        standalone: bool,
-    ) -> std::result::Result<(), String> {
+    pub(super) fn select_vector_features(&mut self, plan: &exact_plan::Plan) {
         use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
         for node in plan.nodes.iter() {
             match exact_schema::NodeType::from_wire(node.node_type) {
@@ -260,6 +255,15 @@ impl Selected {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn select_app_providers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        standalone: bool,
+    ) -> std::result::Result<(), String> {
+        self.select_vector_features(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
@@ -351,6 +355,7 @@ impl Selected {
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
+            && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
@@ -394,6 +399,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.scroll_zoom =
+            resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);

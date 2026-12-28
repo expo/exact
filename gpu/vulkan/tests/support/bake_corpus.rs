@@ -98,6 +98,9 @@ pub fn main() {
                         let text = std::str::from_utf8(arena(frame, *source).unwrap()).unwrap();
                         handles.insert(*handle, text);
                     }
+                    Command::CreateComputePipeline(_, desc) => {
+                        shaders.entry(handles[&desc.shader].into()).or_default();
+                    }
                     Command::CreateRenderPipeline(_, desc) => {
                         let text = handles[&desc.shader];
                         shaders
@@ -245,6 +248,25 @@ fn read_mip1(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 "#;
+    let atomic_wgsl = r#"
+@group(0) @binding(0) var depth: texture_storage_2d<r32uint, atomic>;
+@group(0) @binding(1) var<storage, read_write> result: array<u32>;
+
+@compute @workgroup_size(1)
+fn clear() {
+    textureStore(depth, vec2i(0), vec4u(0xffffffffu));
+}
+
+@compute @workgroup_size(64)
+fn reduce(@builtin(global_invocation_id) id: vec3u) {
+    textureAtomicMin(depth, vec2i(0), 300u - id.x);
+}
+
+@compute @workgroup_size(1)
+fn resolve() {
+    result[0] = textureLoad(depth, vec2i(0)).x;
+}
+"#;
     let reduction_wgsl = r#"
 @group(0) @binding(0) var keys: texture_storage_2d<r64uint, atomic>;
 
@@ -349,6 +371,7 @@ fn fs(v: Vertex) -> @location(0) vec4<f32> { return v.color; }
     use Specialization::{Baked, Native};
     for (name, wgsl, layouts, mode) in [
         ("baked_compute", compute_wgsl, &[][..], Baked),
+        ("baked_atomic", atomic_wgsl, &[], Baked),
         ("baked_reduction", reduction_wgsl, &[], Baked),
         ("baked_buffer_reduction", buffer_reduction_wgsl, &[], Baked),
         ("baked_texels", texels_wgsl, &[], Baked),

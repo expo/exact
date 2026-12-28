@@ -7,6 +7,16 @@ use std::sync::Arc;
 pub(crate) const MAX_WORKGROUPS_PER_DIM: u32 = 65_535;
 
 impl BindingKind {
+    pub fn is_image_atomic(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return matches!(
+            self,
+            Self::StorageTextureAtomicR32Uint | Self::StorageTextureAtomicR64Uint
+        );
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     pub fn storage_format(self) -> Option<Format> {
         match self {
             BindingKind::StorageTexture3dWriteRgba16Float
@@ -15,6 +25,8 @@ impl BindingKind {
             BindingKind::StorageTexture3dWriteR32Float
             | BindingKind::StorageTextureArrayWriteR32Float
             | BindingKind::StorageTextureWriteR32Float => Some(Format::R32Float),
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR32Uint => Some(Format::R32Uint),
             #[cfg(not(target_arch = "wasm32"))]
             BindingKind::StorageTextureAtomicR64Uint => Some(Format::R64Uint),
             BindingKind::StorageTextureWriteR32Uint => Some(Format::R32Uint),
@@ -120,7 +132,7 @@ pub(crate) fn validate_compute_binding(
                 )?;
             } else {
                 require(
-                    d.format != Format::R32Uint && d.format != Format::Depth32Float,
+                    d.format != Format::R32Uint && !d.format.is_depth(),
                     "unfilterable float texture format; fix: bind a float or normalized colour texture",
                 )?;
             }

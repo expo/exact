@@ -986,8 +986,11 @@ fn check_report(
                         }
                     }
                 }
-                Ok(omitted) if from_source => {
-                    for key in omitted {
+                Ok(advice) if from_source => {
+                    findings.extend(advice.short.into_iter().map(|(field, message)| {
+                        Diagnostic::new(ids::CHECK_WARNING, message).actual(field)
+                    }));
+                    for key in advice.unused {
                         if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
                             continue;
                         }

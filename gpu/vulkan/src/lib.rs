@@ -62,6 +62,8 @@ mod render;
 mod resources;
 mod slots;
 mod sparse;
+mod sparse_buffer;
+pub use sparse_buffer::BufferPageUpdate;
 mod thread_join;
 mod timestamps;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
@@ -433,14 +435,14 @@ impl<M: Mode> GraphicsQueue<M> {
             if self.shaders.contains_key(&key) {
                 continue;
             }
-            let local_sizes = artifact
+            let compute_checks = artifact
                 .reflection
                 .entries
                 .iter()
                 .zip(&artifact.modules)
                 .map(|(entry, words)| {
                     if entry.stage == Stages::Compute {
-                        exact_gpu_manifest::vulkan::spirv_compute_local_size(words).map(Some)
+                        preflight::ComputeChecks::new(entry, words).map(Some)
                     } else {
                         Ok(None)
                     }
@@ -482,7 +484,7 @@ impl<M: Mode> GraphicsQueue<M> {
                     },
                     artifact,
                     modules,
-                    local_sizes,
+                    compute_checks,
                 }),
             );
         }
@@ -558,6 +560,20 @@ impl<M: Mode> GraphicsQueue<M> {
     /// Select compatible compute kernels before shader registration.
     pub fn atomic_capabilities(&self) -> crate::AtomicCapabilities {
         self.cx.visibility.into()
+    }
+
+    /// Whether compute can use atomic operations on R32Uint storage textures.
+    pub fn supports_image_atomic32(&self) -> bool {
+        self.formats.supports_image_atomic32()
+    }
+
+    /// Query sparse geometry for the format and usages used at creation.
+    pub fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> Result<Size, AtlasFallback> {
+        self.cx.atlas_tile_size(format, usage)
     }
 
     /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
@@ -657,8 +673,7 @@ impl<M: Mode> GraphicsQueue<M> {
         let mut stamp = self.replay_state.stamp(self.generation());
         PreparedCommands::checked(frame, move |device: &mut Self, id, frame| {
             device.heed();
-            // Sparse depth residency cannot change acceptance. Preflight
-            // forbids copies into sparse depth and depth uploads are invalid.
+            // Atlas changes invalidate the stamp before another replay can write.
             let mut changes = device.table.unchanged();
             match stamp.check(&device.replay_state, device.generation(), || {
                 changes = device.check(frame)?;
@@ -822,7 +837,10 @@ impl<M: Mode> GraphicsQueue<M> {
                 false,
             )
         };
-        if !matches!(work, encode::Work::Atlas { .. }) {
+        if !matches!(
+            work,
+            encode::Work::Atlas { .. } | encode::Work::BufferPages { .. }
+        ) {
             self.settle();
         }
         lap!(self.cx, Completion);
@@ -836,7 +854,8 @@ impl<M: Mode> GraphicsQueue<M> {
             };
         }
         let (serial, sparse_wait) = match work {
-            encode::Work::Atlas { serial, wait, .. } => (serial, wait),
+            encode::Work::Atlas { serial, wait, .. }
+            | encode::Work::BufferPages { serial, wait, .. } => (serial, wait),
             _ => (self.reserve_submission().map_err(unavailable)?, None),
         };
         let mut batch = if self.surfaces.is_empty() && shown {
