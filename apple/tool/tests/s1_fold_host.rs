@@ -142,6 +142,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         .unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
+    let classes = include_str!("../../swift/SizeClasses.swift");
+    let classes_path = tmp.path().join("SizeClasses.swift");
+    fs::write(&classes_path, classes).unwrap();
     let app_path = tmp.path().join("App.swift");
     let fold_path = tmp.path().join("FoldHost.swift");
     let vp_path = tmp.path().join("Viewport.swift");
@@ -191,7 +194,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &root.join("apple/swift/NativeChain.swift"),
                 &root.join("apple/panes/AdjacentBar.swift"),
                 &root.join("apple/swift/ViewGeometry.swift"),
-                &root.join("apple/swift/SizeClasses.swift"),
+                &classes_path,
                 &root.join("apple/swift/ViewMargins.swift"),
                 &root.join("apple/swift/ControllerMargins.swift"),
                 &harness_path,
@@ -399,6 +402,23 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         ]
         .map(|(n, o, r, e)| (seed(&app_path, &app_src, n, o, r), e, false, None)),
     );
+    for (name, target, replacement, message) in [
+        (
+            "missing_class",
+            "traits.horizontalSizeClass.rawValue",
+            "0",
+            "wrong initial size classes",
+        ),
+        (
+            "unobserved_flattened_box",
+            "if #available(iOS 17, *) {",
+            "if #available(iOS 17, *), host.views[node] != nil {",
+            "stale horizontal size class",
+        ),
+    ] {
+        let path = seed(&classes_path, classes, name, target, replacement);
+        inline_seeds.push((path, message, false, None));
+    }
     let viewport_seeds = fold_seeds::viewport_seeds(&viewport_seed);
     let animated = fold_seeds::animated_scroll_seeds(&viewport_seed);
 

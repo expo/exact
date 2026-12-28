@@ -739,39 +739,44 @@ extension FoldHostProbeMain {
         "ordinary regions and guide changed when sampled together")
       probe_view_fields(3)
     }
-    if #available(iOS 17, *) {
-      probe_view_fields(256)
-      let initial = card.traitCollection
-      let bounds = host.window?.bounds
-      func verifyClasses() {
-        let traits = card.traitCollection
+    probe_view_fields(256)
+    let bounds = host.window?.bounds
+    func verifyClasses(_ view: UIView) {
+      let children = view.subviews
+      _ = sampleViewGeometry(host)
+      check(view.subviews == children, "size class reader added a child")
+      let initial = view.traitCollection
+      func verify(_ message: String) {
+        let traits = view.traitCollection
         check(
           probe_placement() >> 8 & 15 == traits.horizontalSizeClass.rawValue
             && probe_placement() >> 12 == traits.verticalSizeClass.rawValue
-            && host.window?.bounds == bounds, "stale local size classes")
+            && host.window?.bounds == bounds, message)
       }
-      _ = sampleViewGeometry(host)
-      verifyClasses()
-      card.traitOverrides.horizontalSizeClass =
+      verify("wrong initial size classes")
+      guard #available(iOS 17, *) else { return }
+      let takes = host.takes
+      view.traitOverrides.horizontalSizeClass =
         initial.horizontalSizeClass == .regular ? .compact : .regular
-      card.updateTraitsIfNeeded()
-      verifyClasses()
-      card.traitOverrides.verticalSizeClass =
+      view.updateTraitsIfNeeded()
+      verify("stale horizontal size class")
+      view.traitOverrides.verticalSizeClass =
         initial.verticalSizeClass == .regular ? .compact : .regular
-      card.updateTraitsIfNeeded()
-      verifyClasses()
-      card.traitOverrides.remove(UITraitHorizontalSizeClass.self)
-      card.traitOverrides.remove(UITraitVerticalSizeClass.self)
-      card.updateTraitsIfNeeded()
-      verifyClasses()
-      host.views.removeValue(forKey: 93)
-      _ = sampleViewGeometry(host)
-      check(
-        probe_placement() >> 8 & 15 == host.traitCollection.horizontalSizeClass.rawValue,
-        "flattened box missed its hosting view")
-      host.views[93] = card
-      probe_view_fields(3)
+      view.updateTraitsIfNeeded()
+      verify("stale vertical size class")
+      view.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+      view.traitOverrides.remove(UITraitVerticalSizeClass.self)
+      view.updateTraitsIfNeeded()
+      verify("retained size class override")
+      check(host.takes == takes + 3, "size class changes missed publication")
     }
+    verifyClasses(card)
+    host.views.removeValue(forKey: 93)
+    card.removeFromSuperview()
+    verifyClasses(host)
+    host.addSubview(card)
+    host.views[93] = card
+    probe_view_fields(3)
     card.frame.size.height = 6
     card.layoutIfNeeded()
     check(sampleViewGeometry(host) && probe_guide().bottom == 0, "empty readable guide lost")

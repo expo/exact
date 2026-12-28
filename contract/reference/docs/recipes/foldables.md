@@ -52,7 +52,7 @@ In a split showing both panes, `axis` is `"horizontal"` or `"vertical"`.
 An overlay has no split axis. Without a mounted arrangement the reading
 is absent.
 
-For an iOS entry, add `horizontalSizeClass: string?` and
+For a UIKit entry without Canvas, add `horizontalSizeClass: string?` and
 `verticalSizeClass: string?` to the shape returned by `exactGeometry(id)`.
 Each reads `"compact"` or `"regular"` from the view that hosts the target.
 An axis is absent before mount or when UIKit leaves it unspecified.
