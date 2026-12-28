@@ -31,6 +31,13 @@ fn button_metrics_match_independent_controls_before_mount() {
         metrics.replace(create, &format!("Probe.didCapture()\n    {create}")),
     )
     .unwrap();
+    let date = std::fs::read_to_string(apple.join("swift/DatePicker.swift")).unwrap();
+    let configuration = tmp.path().join("DateConfiguration.swift");
+    std::fs::write(
+        &configuration,
+        date.split_once("/// Keep an empty field").unwrap().0,
+    )
+    .unwrap();
     let mut sources = Vec::new();
     let mut registry = String::new();
     exact_apple_tool::build::button_metrics::emit_snapshots(
@@ -58,6 +65,10 @@ fn button_metrics_match_independent_controls_before_mount() {
             &format!("{arch}-apple-ios26.0-simulator"),
         ])
         .arg(links)
+        .arg(configuration)
+        .arg(apple.join("scene/PickerValue.swift"))
+        .arg(apple.join("glass/DateMetrics.swift"))
+        .arg(apple.join("tool/tests/buttons/Dates.swift"))
         .args(sources)
         .arg(apple.join("glass/ButtonConfiguration.swift"))
         .arg(apple.join("glass/ButtonEnvironment.swift"))
@@ -88,7 +99,9 @@ fn button_metrics_match_independent_controls_before_mount() {
     let text = String::from_utf8_lossy(&result.stdout);
     println!("{text}");
     assert!(
-        result.status.success() && text.contains("BUTTON_METRICS_PASSED 18468"),
+        result.status.success()
+            && text.contains("DATE_METRICS_PASSED 36")
+            && text.contains("BUTTON_METRICS_PASSED 18468"),
         "{text}\n{}",
         String::from_utf8_lossy(&result.stderr)
     );

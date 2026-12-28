@@ -24,31 +24,7 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
     let source = app.join("app.contract");
     fs::write(
         &source,
-        r#"component App:
-  state name = "Towering Peaks"
-  state automatic = true
-  state explicit = false
-  action edit(value: string):
-    name = value
-  action mark:
-    name = "Pressed"
-  view:
-    main:
-      column:
-        text "00000000000000000000" white-space="pre"
-        input value=name input=edit border="none" padding=16 aria-label="Padded"
-        input value=name input=edit border="none" font-size=23 aria-label="Large"
-        input value=name input=edit height=47 border="none" aria-label="Fixed"
-        field-panel width=300 height=1
-        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
-          column flex=1:
-            text "Automatic"
-          input type="checkbox" switch appearance="auto" bind=automatic aria-label="Automatic"
-        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
-          column flex=1:
-            text "Explicit"
-          input type="checkbox" switch bind=explicit width=63 press=mark aria-label="Explicit"
-"#,
+        include_str!("../../../../apps/apple-fields/native.contract"),
     )
     .unwrap();
     fs::write(app.join("modules/apple/FieldPanel.swift"), r#"import UIKit
@@ -81,8 +57,15 @@ final class FieldProbe: ExactNativeInstance {
     var fields = [UITextField]()
     var labels = [UILabel]()
     var switches = [CGRect]()
+    var dates = [String: UIButton]()
     var failures = [String]()
     func visit(_ view: UIView) {
+      if let date = view as? UIButton, let name = date.accessibilityLabel,
+        ["Day", "Empty", "Arabic", "Sized"].contains(name)
+      {
+        dates[name] = date
+        return
+      }
       if let toggle = view as? UISwitch {
         switches.append(toggle.convert(toggle.bounds, to: child))
         let name = toggle.accessibilityLabel ?? "unnamed"
@@ -117,6 +100,30 @@ final class FieldProbe: ExactNativeInstance {
       failures.append("field measurement changed a label")
     }
     let pixel = 1 / window.screen.scale
+    if dates.count != 4 { failures.append("dates \(dates.keys)") }
+    for (name, date) in dates {
+      let native = UIButton(type: .system)
+      let rtl = name == "Arabic"
+      native.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+      var face = UIButton.Configuration.gray()
+      if name == "Empty" {
+        face.image = UIImage(systemName: "calendar")
+      } else {
+        let calendar = Calendar(identifier: .gregorian)
+        let day = calendar.date(from: DateComponents(year: 2026, month: 9, day: 28))!
+        face.title = day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
+          locale: rtl ? Locale(identifier: "ar") : .current, calendar: calendar,
+          timeZone: calendar.timeZone))
+      }
+      native.configuration = face
+      let expected = name == "Sized" ? CGSize(width: 180, height: 60)
+        : native.sizeThatFits(CGSize(width: 4096, height: 4096))
+      if date.configuration?.title != face.title || abs(date.bounds.width - expected.width) > pixel
+        || abs(date.bounds.height - expected.height) > pixel
+      {
+        failures.append("\(name) \(date.bounds.size) \(date.configuration?.title ?? "-") expected \(expected) \(face.title ?? "-")")
+      }
+    }
     let fitted = UISwitch().sizeThatFits(.zero)
     switches.sort { $0.minY < $1.minY }
     if switches.count != 2 { failures.append("switches \(switches.count)") }

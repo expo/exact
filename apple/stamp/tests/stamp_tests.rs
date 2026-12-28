@@ -326,6 +326,36 @@ fn seeded_native_blockers_and_raw_entitlements_refused() {
 }
 
 #[test]
+fn only_a_date_button_needs_a_date_snapshot() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
+    );
+    let host = HostPackManifest::default_for(SdkTarget::Device);
+    for (attributes, needs_metrics) in [
+        (r#"type="date""#, true),
+        (r#"type="date" multiple=true"#, false),
+        (r#"type="time""#, false),
+    ] {
+        fs::write(
+            app.path().join("app.contract"),
+            format!("component App:\n  view:\n    input {attributes} aria-label=\"When\"\n"),
+        )
+        .unwrap();
+        let report = classify_template(app.path(), SdkTarget::Device, &host);
+        assert_eq!(
+            report
+                .native_reasons
+                .iter()
+                .any(|r| r.kind == "date_metrics_required"),
+            needs_metrics,
+            "{attributes}"
+        );
+    }
+}
+
+#[test]
 fn settings_need_the_typescript_runtime_only_beside_app_ts() {
     let app = TempDir::new().unwrap();
     write_hello_app(

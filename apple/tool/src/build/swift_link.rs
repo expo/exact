@@ -559,7 +559,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
     sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
-        button || hooks.material || (hooks.radio_segments && hooks.window_tint),
+        button
+            || own.config.uikit.date_metrics
+            || hooks.material
+            || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");

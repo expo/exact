@@ -688,8 +688,11 @@ impl CoreSession {
             use crate::scene_delta::StringProperty::{Placeholder, Value};
             if !matches!(field, Value | Placeholder)
                 || !self.layout.rows.get(id).is_some_and(|row| {
-                    matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
-                        && row.style.get().content_sized_field()
+                    (matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
+                        && row.style.get().content_sized_field())
+                        || (cfg!(exact_date_metrics)
+                            && row.kind == LayoutKind::Date
+                            && field == Value)
                 })
             {
                 return Ok(());

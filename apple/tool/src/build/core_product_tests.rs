@@ -927,6 +927,15 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&app, &serde_json::Value::Null, true).unwrap();
+        assert_eq!(own.config.uikit.date_metrics, day, "{element}");
+        assert_eq!(own.config.uikit.button_metrics, day, "{element}");
+        if day {
+            let mut links = String::new();
+            button_metrics::content(&app).emit(false, &mut sources, &mut String::new(), &mut links);
+            assert!(links.contains("typealias SessionButtonSnapshot = DateMetrics"));
+            assert!(links.contains("let admittedButtons: [ButtonFace: [String]] = [:]"));
+        }
         let hosts = swift_link::select_opt_in_hosts(
             &app,
             dir.path(),
@@ -939,6 +948,7 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
+            ("DateMetrics.swift", day),
             ("MultipleDates.swift", multiple),
             ("PickerButton.swift", button),
             ("TimePicker.swift", time || date_time),

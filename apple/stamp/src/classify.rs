@@ -1092,6 +1092,13 @@ fn classify_plan(
             None,
         );
     }
+    if crate::kinds::date_button(plan) {
+        contract_reason(
+            reasons,
+            "date_metrics_required",
+            "Build from source to measure the localized date button before layout.",
+        );
+    }
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
     }

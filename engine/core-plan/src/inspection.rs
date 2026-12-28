@@ -771,8 +771,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 if !button && sites::progress(p, &n).is_none() && form.is_none() && !controls() {
                     a.count_str("layout.control-metrics", 1, true);
                 }
-                let switch = uikit && form == Some(exact_core::layout_seam::LayoutKind::Switch);
-                (button || switch, false)
+                use exact_core::layout_seam::LayoutKind;
+                let fitted = uikit
+                    && match form {
+                        Some(LayoutKind::Switch) => true,
+                        Some(LayoutKind::Date) => {
+                            !node_bindings(p, &n).any(|b| b.is_prop(PropId::Multiple))
+                        }
+                        _ => false,
+                    };
+                (button || fitted, false)
             }
             Some("Pressable") => (false, sites::button_box(p, &n)),
             _ => (false, false),

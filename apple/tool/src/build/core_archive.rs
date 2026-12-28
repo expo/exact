@@ -228,6 +228,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.uikit.button_metrics, "exact_button_metrics"),
+            (plan.uikit.date_metrics, "exact_date_metrics"),
             (plan.uikit.sheet_return, "exact_sheet_return"),
             (plan.uikit.sheet_stops, "exact_sheet_stops"),
             (plan.uikit.modal_blur, "exact_modal_blur"),
@@ -494,6 +495,7 @@ pub struct UIKitFeatures {
     /// The plan reads the push-to-start token.
     pub(super) activities: bool,
     pub(super) button_metrics: bool,
+    pub(super) date_metrics: bool,
     pub(super) slider_thumbless: bool,
     pub(super) select_wheel: bool,
     pub(super) multiple_dates: bool,
