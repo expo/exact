@@ -90,7 +90,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.symbol_effect", r#"Use `-exact-symbol-effect="replace"` on a symbol image or omit the effect."#),
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
-        ("value.style.clip_path", "On iOS, use a literal rectangular inset() or none on text and buttons, or a local url(#id) on an SVG shape or group."),
+        ("value.style.clip_path", "On iOS, put clip-path on the enclosing text or button. Use a literal rectangular inset() or none. SVG shapes and groups accept a local url(#id)."),
         ("style.clip_path", "Remove `clip-path` on this host. Keep the control visible to preserve its accessible name and action."),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),

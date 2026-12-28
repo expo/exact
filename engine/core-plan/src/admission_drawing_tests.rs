@@ -178,6 +178,10 @@ fn inset_clip_requires_a_rectangular_literal_on_a_uikit_leaf() {
       button "Round" clip-path="inset(10% round 2)"
       text "Circle" clip-path="circle()"
       view clip-path="inset(0)"
+      text:
+        text "Run" clip-path="inset(50%)"
+      button:
+        text "Caption" clip-path="inset(50%)"
 "#,
     )
     .unwrap();
@@ -193,10 +197,10 @@ fn inset_clip_requires_a_rectangular_literal_on_a_uikit_leaf() {
         clips,
         [([50.0; 4], 15), ([2.0, 10.0, 3.0, 4.0], 2), ([4.0; 4], 0)]
     );
-    assert_eq!(report.used["style.clip_path"], 8);
-    assert_eq!(report.missing["value.style.clip_path"], 4);
+    assert_eq!(report.used["style.clip_path"], 10);
+    assert_eq!(report.missing["value.style.clip_path"], 6);
     for host in [AdmissionHost::AppKit, AdmissionHost::AndroidCanvas] {
         let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
-        assert_eq!(report.missing["style.clip_path"], 8);
+        assert_eq!(report.missing["style.clip_path"], 10);
     }
 }

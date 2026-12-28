@@ -1,7 +1,9 @@
 import UIKit
 
 // A separate type distinguishes the owner's clip from overflow masks on containers.
-private final class LeafMask: CAShapeLayer {}
+private final class LeafMask: CAShapeLayer {
+  var original: CAShapeLayer?
+}
 
 @MainActor func leafClipContains(_ view: UIView, _ point: CGPoint) -> Bool {
   guard let mask = view.layer.mask as? LeafMask else { return true }
@@ -13,7 +15,7 @@ private final class LeafMask: CAShapeLayer {}
 }
 
 @MainActor func clearButtonClip(_ button: UIButton) {
-  if button.layer.mask is LeafMask { button.layer.mask = nil }
+  resetLeafClip(button.layer)
 }
 
 extension ExactInsetClip {
@@ -29,17 +31,33 @@ extension ExactInsetClip {
   }
 }
 
+@MainActor func resetLeafClip(_ layer: CALayer) {
+  if layer.mask is LeafMask { layer.mask = nil }
+}
+
+@MainActor func removeLeafClip(_ layer: CALayer) {
+  if let mask = layer.mask as? LeafMask { layer.mask = mask.original }
+}
+
 @MainActor func maskLeaf(_ layer: CALayer, _ clip: ExactInsetClip?) {
   guard let clip else {
-    if layer.mask is LeafMask { layer.mask = nil }
+    removeLeafClip(layer)
     return
   }
   let mask = (layer.mask as? LeafMask) ?? LeafMask()
+  if layer.mask !== mask { mask.original = layer.mask as? CAShapeLayer }
   suppressLayerActions(mask)
   mask.frame = layer.bounds
   let rect = clip.rect(mask.bounds)
-  mask.path = rect.isEmpty ? CGMutablePath() : CGPath(rect: rect, transform: nil)
+  let path = rect.isEmpty ? CGMutablePath() : CGPath(rect: rect, transform: nil)
+  mask.path = mask.original?.path?.intersection(path) ?? path
   if layer.mask !== mask { layer.mask = mask }
+}
+
+// Restore the overflow and paint masks before style decides which layers it can reuse.
+@MainActor func prepareLeafClip(_ host: SessionView, _ id: UInt32) {
+  if let view = host.views[id] { removeLeafClip(view.layer) }
+  if let layer = host.layers[id] { removeLeafClip(layer) }
 }
 
 @MainActor func applyLeafClip(_ host: SessionView, _ id: UInt32) {
@@ -55,18 +73,4 @@ extension ExactInsetClip {
 
 @MainActor func hasLeafClip(_ view: UIView) -> Bool {
   view.layer.mask is LeafMask
-}
-
-// Default accessibility activation can synthesize a tap outside the visible rectangle.
-@MainActor func activateClippedButton(_ control: UIControl) -> Bool {
-  guard control.isEnabled && control.isUserInteractionEnabled else { return false }
-  control.sendActions(for: .touchUpInside)
-  return true
-}
-
-extension SceneControl {
-  override func accessibilityActivate() -> Bool {
-    guard hasLeafClip(self) else { return super.accessibilityActivate() }
-    return activateClippedButton(self)
-  }
 }

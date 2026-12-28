@@ -151,7 +151,7 @@ pub(super) fn needs_node_check<const SELECT: u32>(
     }
 }
 
-pub(super) fn style_refusal<const SELECT: u32>(
+pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
     p: &Plan,
     n: &exact_plan::NodesRow,
     b: &exact_plan::BindingsRow,
@@ -186,7 +186,7 @@ pub(super) fn style_refusal<const SELECT: u32>(
     }
     #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
     if (b.is_style(StyleId::ClipPath) || b.is_style(StyleId::SvgMask))
-        && !(sites::svg_part(n) && b.direct_text(p).is_some())
+        && !(VECTOR_CLIPS && sites::svg_part(n) && b.direct_text(p).is_some())
         && !(cfg!(any(not(exact_core_product), exact_inset_clip))
             && host == crate::AdmissionHost::UIKit
             && b.is_style(StyleId::ClipPath)
@@ -253,4 +253,30 @@ fn gradient_refusal(
         S::StopOpacity if !literal() => Some("value.style.stop_opacity"),
         _ => None,
     }
+}
+
+#[cfg(all(test, any(not(exact_core_product), exact_inset_clip)))]
+#[test]
+fn inset_clip_does_not_link_svg_clipping() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    svg width=24 height=24:
+      g clip-path="url(#c)"
+"#,
+    )
+    .unwrap();
+    let group = plan.nodes.iter().find(sites::svg_part).unwrap();
+    let binding = sites::node_bindings(&plan, &group)
+        .find(|b| b.is_style(vocab::StyleId::ClipPath))
+        .unwrap();
+    let host = crate::AdmissionHost::UIKit;
+    assert_eq!(
+        style_refusal::<0, false>(&plan, &group, &binding, true, host),
+        Some("value.style.clip_path")
+    );
+    assert_eq!(
+        style_refusal::<0, true>(&plan, &group, &binding, true, host),
+        None
+    );
 }

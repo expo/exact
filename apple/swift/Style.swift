@@ -652,6 +652,7 @@ extension SessionView {
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    prepareLeafClip(self, id)
     defer { applyLeafClip(self, id) }
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
@@ -1147,3 +1148,4 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 
 @inline(__always) private func applyLeafClip(_: some UIView, _: UInt32) {}
 @inline(__always) private func leafClipContains(_: some UIView, _: CGPoint) -> Bool { true }
+@inline(__always) private func prepareLeafClip(_: some UIView, _: UInt32) {}

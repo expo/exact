@@ -22,8 +22,23 @@ fn edges(css: &str) -> Option<[ShapeLength; 4]> {
 }
 
 pub(crate) fn leaf(plan: &Plan, node: &NodesRow) -> bool {
-    node.node_type == NodeType::Text as u8
-        || crate::sites::button(plan, node)
+    if node.node_type != NodeType::Text as u8 {
+        return button(plan, node);
+    }
+    // A caption style can lower its button to a pressable box.
+    let mut cache = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(plan, &mut cache);
+    !mounts
+        .ancestors_until(node.parent, node.arm, None, |_, _, _| true)
+        .into_iter()
+        .any(|id| {
+            let owner = plan.node(id);
+            owner.node_type == NodeType::Text as u8 || button(plan, &owner)
+        })
+}
+
+fn button(plan: &Plan, node: &NodesRow) -> bool {
+    crate::sites::button(plan, node)
         || (crate::sites::button_box(plan, node)
             && crate::sites::literal_text(plan, node, PropId::AccessibilityRole) == Some("button"))
 }
@@ -34,12 +49,12 @@ pub(crate) fn supported(css: &str) -> bool {
 
 /// Top, right, bottom and left, with one bit per percentage.
 pub fn clip(plan: &Plan, node: &NodesRow) -> Option<([f32; 4], u32)> {
-    if !leaf(plan, node) {
-        return None;
-    }
     let binding = node_bindings(plan, node)
         .filter(|b| b.is_style(StyleId::ClipPath))
         .last()?;
+    if !leaf(plan, node) {
+        return None;
+    }
     let edges = edges(binding.direct_text(plan)?)?;
     let mut percent = 0;
     let values = core::array::from_fn(|i| match edges[i] {
@@ -55,6 +70,6 @@ pub fn clip(plan: &Plan, node: &NodesRow) -> Option<([f32; 4], u32)> {
 /// Select the admission row even when every clip is explicitly cleared.
 pub fn inset_clip(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
-        leaf(plan, &node) && node_bindings(plan, &node).any(|b| b.is_style(StyleId::ClipPath))
+        node_bindings(plan, &node).any(|b| b.is_style(StyleId::ClipPath)) && leaf(plan, &node)
     })
 }

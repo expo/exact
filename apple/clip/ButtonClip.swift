@@ -8,9 +8,4 @@ extension SceneButton {
     }
     set { super.accessibilityFrame = newValue }
   }
-
-  override func accessibilityActivate() -> Bool {
-    guard hasLeafClip(self) else { return super.accessibilityActivate() }
-    return activateClippedButton(self)
-  }
 }

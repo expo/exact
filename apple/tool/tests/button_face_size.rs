@@ -25,6 +25,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../src/build/activation.rs"]
+mod activation;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -782,6 +785,7 @@ extension SessionView { var layers: [UInt32: CALayer] { [:] } }
   }
 }
 "#);
+    activation::emit(&mut source, "extension SceneButton", false);
     fs::write(&harness, source).unwrap();
     compile_swift(
         &[
