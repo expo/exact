@@ -663,11 +663,11 @@ for profile in release web; do test "$(args app_java)" = "$plain"; done
 #[test]
 fn android_build_selects_matching_tools_or_reports_the_install_command() {
     let script = include_str!("../build.sh");
-    let start = script.find("require_build_tools() {").expect("tool checks");
-    let end = start + script[start..].find("\nrequire_build_tools\n").unwrap();
-    let checks = &script[start..end];
     let selection =
         include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
+    let checks = &selection[selection
+        .find("require_build_tools() {")
+        .expect("tool checks")..];
     let tools = script.find("\nrequire_kotlin\n").expect("Kotlin check");
     assert!(
         tools < script.find("\nhost_tool exact").unwrap(),
@@ -874,6 +874,7 @@ has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
+has_quiet_push=0
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0

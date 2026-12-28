@@ -189,11 +189,10 @@ fn build_at(
     let qualify_origin =
         qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
     let unpublished = compile_only || options.reference;
-    let app_dir = match source.parent() {
-        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
-        Some(dir) => dir,
-        None => return Err("app source needs a parent directory".into()),
-    };
+    let source = &std::path::absolute(source)?;
+    let app_dir = source
+        .parent()
+        .ok_or("app source needs a parent directory")?;
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
     let any = manifest
         .updates_use_any_expression("ios")
@@ -312,6 +311,7 @@ fn build_at(
         matrix.as_deref(),
         &action,
     );
+    let out = std::path::absolute(out)?;
     let simulator_dev = simulator && development && !compile_only && resident.is_none();
     // A resident already owns its directory. Keep the generated include,
     // archive and bundle together until the release record is published.

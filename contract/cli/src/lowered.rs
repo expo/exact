@@ -457,8 +457,8 @@ fn compile_loaded_once(
     if manifest.json["quiet_push_when_shown"] == true {
         let problem = if file.routes.is_none() {
             Some("Declare routes or remove quiet_push_when_shown from app.json.")
-        } else if host.is_some_and(|h| h != "ios") {
-            Some("Only iOS supports quiet_push_when_shown. Remove it from this target's app.json.")
+        } else if host.is_some_and(|h| !matches!(h, "ios" | "android")) {
+            Some("Only iOS and Android support quiet_push_when_shown. Remove it from this target's app.json.")
         } else {
             None
         };
@@ -496,9 +496,7 @@ fn compile_loaded_once(
         host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    let draws = matches!(host, Some("ios" | "macos"));
-    let other = native && !draws || sources.allow_web_options;
-    if manifest.json["renderer"] == "canonical" && other {
+    if manifest.json["renderer"] == "canonical" && !matches!(host, None | Some("ios" | "macos")) {
         return Err(invalid_manifest(
             "Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
                 .into(),

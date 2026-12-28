@@ -1,5 +1,6 @@
 use super::*;
 use crate::tests::Measured;
+use exact_plan::Value;
 
 fn read(session: &mut Session, names: &str) -> Result<String, i32> {
     let (mut text, mut size) = (std::ptr::null(), 0);

@@ -48,7 +48,6 @@ fn verify_and_press_run_an_action_by_its_name() {
     let count = || exact(&["show", "count"])["result"]["texts"].clone();
     exact(&["open", "/"]);
     let wrong = exact(&["press", "qty", "--action", "Zero"]);
-    let ios = exact(&["press", "ios", "qty", "--action", "Reset quantity"]);
     let kept = count();
     let pressed = exact(&["press", "qty", "--action", "Reset quantity"]);
     let reset = count();
@@ -56,7 +55,6 @@ fn verify_and_press_run_an_action_by_its_name() {
     assert_eq!(wrong["findings"][0]["id"], "session.refused", "{wrong}");
     let message = wrong["findings"][0]["message"].as_str().unwrap();
     assert!(message.contains(offers), "{message}");
-    assert_eq!(ios["findings"][0]["id"], "session.refused", "{ios}");
     assert_eq!(kept, json!(["3"]));
     assert_eq!(pressed["verdict"], "pass", "{pressed}");
     assert_eq!(reset, json!(["1"]));

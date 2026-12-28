@@ -278,11 +278,13 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let app = tempfile::tempdir().unwrap();
     let span = Path::new("Frameworks/libswiftCompatibilitySpan.dylib");
     let binary = Path::new("Frameworks/Records.framework/Records");
+    let intents = Path::new("Metadata.appintents/extract.actionsdata");
     let privacy = Path::new("Records_Records.bundle/PrivacyInfo.xcprivacy");
     let nested = Path::new("Words_Words.bundle/en.lproj/Localizable.strings");
     for (path, text) in [
         (binary, "code"),
         (span, "runtime"),
+        (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),
         (Path::new("Assets/Info.plist"), "the app's own"),
@@ -298,7 +300,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let resources = package_resources(app.path(), &own).unwrap();
     assert_eq!(
         resources.keys().collect::<Vec<_>>(),
-        [binary, span, privacy, nested]
+        [binary, span, intents, privacy, nested]
     );
 
     let key = |lock: &str| vec![("modules/Package.resolved".to_owned(), lock.to_owned())];
@@ -329,6 +331,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
         (Path::new("Meter"), "linked"),
         (binary, "code"),
         (span, "runtime"),
+        (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),
     ] {

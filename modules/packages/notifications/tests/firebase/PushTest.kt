@@ -19,6 +19,10 @@ import java.util.concurrent.ExecutionException
 import java.util.zip.ZipFile
 import kotlin.coroutines.*
 
+object QuietPush {
+    fun shown(path: String) = path == "/alarms/9"
+}
+
 /** One run of the app. [answer] is what the person says to the permission request. */
 private class Watch(private val answer: Boolean? = null) {
     val android = Activity().also { it.notifications.enabled = answer == null }
@@ -87,10 +91,13 @@ private fun messagesReachTheOpenPage() {
     shown.shown.values.single().opens("/alarms/12")
     check(arrive(RemoteMessage("e2", mapOf("refresh" to "1", "navigate" to "https://example.org"))).shown.isEmpty())
     check(page.events.size == 2 && page.events[1][4] == "" && page.events[1][6] == "") { "a silent message did not reach the page" }
+    val quiet = arrive(RemoteMessage("quiet", mapOf("navigate" to "/alarms/9"), RemoteMessage.Notification("Fire", "House 9")))
+    check(quiet.shown.size == if (File("alarm/quiet-push").exists()) 0 else 1)
+    check(page.events.last()[4] == "/alarms/9")
     val second = Page(android)
     page.context.close()
     check(arrive(RemoteMessage("e3", mapOf("title" to "Late"))).shown.size == 1)
-    check(page.events.size == 2 && page.ended != null) { "a message reached a page that stopped reading" }
+    check(page.events.size == 3 && page.ended != null) { "a message reached a page that stopped reading" }
     check(second.events.single()[6] == "Late")
     second.context.close()
     check(android.broadcasts.registered.isEmpty()) { "a receiver outlives its page" }
