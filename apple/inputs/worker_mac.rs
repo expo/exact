@@ -350,7 +350,7 @@ pub(super) struct WindowRequests {
     pub(super) shortcut: Option<u64>,
     projected_shortcut: Option<(u64, bool)>,
     pub(super) probe_press: bool,
-    in_flight: bool,
+    pub(super) in_flight: bool,
     #[cfg(any(
         exact_mac_selection,
         exact_mac_replacements,
@@ -427,7 +427,9 @@ impl WorkerCore {
         };
         self.requests.in_flight = false;
         #[cfg(exact_mac_modules)]
-        self.acknowledge_view_commands();
+        if let Some(frame) = &self.last_frame {
+            self.acknowledge_view_commands(frame.commands_through);
+        }
         let host = self.loaded.engine.take_acknowledged_host_commands(ack);
         let shortcut = self
             .requests
@@ -470,8 +472,6 @@ impl WorkerCore {
             if let Some(request) = self.take_shortcut() {
                 self.requests.projected_shortcut = Some(request);
             }
-            #[cfg(exact_mac_modules)]
-            self.project_view_commands();
             self.requests.in_flight = true;
             return;
         }
@@ -479,10 +479,7 @@ impl WorkerCore {
             return;
         }
         #[cfg(exact_mac_modules)]
-        {
-            self.project_view_commands();
-            self.acknowledge_view_commands();
-        }
+        self.acknowledge_view_commands(self.modules.issued);
         // Command-only turns can wake AppKit before the mailbox is drained.
         // Cover only inputs consumed by this projection, never newer queued edits.
         #[cfg(any(
@@ -781,6 +778,8 @@ pub(super) struct Projection {
 
 #[derive(Clone, Default)]
 pub(super) struct Frame {
+    #[cfg(exact_mac_modules)]
+    pub(super) commands_through: u64,
     #[cfg(all(exact_host_appkit, exact_native))]
     resized: bool,
     #[cfg(all(exact_host_appkit, exact_native))]
@@ -942,6 +941,8 @@ impl WorkerCore {
             )
         };
         let mut names = Frame {
+            #[cfg(exact_mac_modules)]
+            commands_through: self.modules.issued,
             #[cfg(all(exact_host_appkit, exact_native))]
             resized: std::mem::take(&mut self.requests.resized),
             #[cfg(all(exact_host_appkit, exact_native))]

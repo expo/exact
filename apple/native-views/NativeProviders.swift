@@ -21,12 +21,9 @@ final class AppModuleHost {
   private var modules: [ObjectIdentifier: ExactModule] = [:]
   private var closed = false
   var requests: [UInt64: Task<Void, Never>] = [:]
-  enum CommandReply: Equatable {
-    case value(Data)
-    case targetGone
-    case failed
-  }
-  var commands: [(ticket: UInt64, apply: () -> CommandReply)] = []
+  // A missing mount returns nil. A successful null is encoded JSON.
+  typealias Command = () throws -> Data?
+  var commands: [(ticket: UInt64, apply: Command)] = []
   private struct Address: Hashable {
     let tag: String
     let id: String
@@ -71,18 +68,13 @@ final class AppModuleHost {
   }
 
   // Both the issuing and the accepted scene must identify the same unique mount.
-  func capture(tag: String, id: String, command: String, args: [String: Any]) -> () -> CommandReply
-  {
+  func capture(tag: String, id: String, command: String, args: [String: Any]) -> Command {
     let key = Address(tag: tag, id: id)
-    guard let target = unique(key) else { return { .targetGone } }
+    guard let target = unique(key) else { return { nil } }
     return { [weak self, weak target] in
       guard let target, self?.unique(key) === target, let instance = target.instance
-      else { return .targetGone }
-      do {
-        return .value(try instance.commandReply(command, args: args))
-      } catch {
-        return .failed
-      }
+      else { return nil }
+      return try instance.commandReply(command, args: args)
     }
   }
 

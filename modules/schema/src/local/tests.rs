@@ -718,6 +718,60 @@ fn seeded_a_view_command_answers_once_on_each_view_host() {
 }
 
 #[test]
+fn answering_view_commands_must_fit_the_swift_view() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/ink"]}"#);
+    app.file("modules/ink/apple/Ink.swift", "");
+    app.file("modules/ink/web/index.js", "");
+    let declare = |command: &str| {
+        app.file(
+            "modules/ink/module.contract",
+            &format!("module:\n  view ink-canvas:\n    event tick()\n    command {command} once\n"),
+        );
+    };
+    for name in [
+        "destroy",
+        "view",
+        "Props",
+        "emitTick",
+        "keyView",
+        "contentScrollView",
+        "containerAutoresizingMask",
+    ] {
+        declare(&format!("{name}() -> boolean"));
+        for target in [Target::Ios, Target::Macos] {
+            let result = load(&app.0, "local/ink", target);
+            if matches!(
+                (target, name),
+                (Target::Ios, "keyView")
+                    | (
+                        Target::Macos,
+                        "contentScrollView" | "containerAutoresizingMask"
+                    )
+            ) {
+                result.unwrap();
+            } else {
+                let reason = result.unwrap_err();
+                assert!(
+                    reason.contains(&format!("ink-canvas.{name}")) && reason.contains("Rename"),
+                    "{reason}"
+                );
+            }
+        }
+        load(&app.0, "local/ink", Target::Web).unwrap();
+    }
+    for signature in [
+        "destroy()",
+        "destroy(id: string) -> boolean",
+        "update() -> boolean",
+        "emitTick(self: string) -> boolean",
+    ] {
+        declare(signature);
+        load(&app.0, "local/ink", Target::Ios).unwrap();
+    }
+}
+
+#[test]
 fn seeded_the_answer_of_a_view_command_reserves_names_as_a_result_does() {
     let refusal = |name: &str, answer: &str| {
         meter_schema(&format!(

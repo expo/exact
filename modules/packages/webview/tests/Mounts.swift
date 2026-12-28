@@ -25,8 +25,8 @@ typealias SceneNativeEvent = ExactNativeAction
     }
     func send(_ command: String, to id: String) -> Bool {
       let (tag, name) = appModuleCommand("local/@exact/webview.Browser.\(command)")!
-      let reply = host.capture(tag: tag, id: id, command: name, args: [:])()
-      return reply == .value(Data("null".utf8))
+      let reply = try? host.capture(tag: tag, id: id, command: name, args: [:])()
+      return reply == Data("null".utf8)
     }
     func wait(_ label: String, _ condition: () -> Bool) async throws {
       let deadline = Date().addingTimeInterval(15)

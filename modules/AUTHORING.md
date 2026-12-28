@@ -2243,9 +2243,9 @@ Then [send the file](https://exact.expo.dev/docs/learn/typescript#send-an-app-fi
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in
 Contract and TypeScript. The safe range is **−9007199254740991 through
-9007199254740991**, inclusive. On iOS and macOS, an operation rejects
-the whole result if any `int` falls outside that range, even inside a
-record or list. In `app.ts`, the promise rejects before the caller sees
+9007199254740991**, inclusive. On iOS and macOS, an operation or a view
+command rejects the whole result if any `int` falls outside that range, even
+inside a record or list. In `app.ts`, the promise rejects before the caller sees
 a rounded value.
 
 If a SQLite row ID or revision counter can use all 64 bits, declare it
@@ -4517,7 +4517,7 @@ component App:
       button "Undo" press=undo
       match undone:
         some(done):
-          text `${done.remaining} strokes left`
+          text `Strokes left ${done.remaining}`
         none:
           text ""
 ```
@@ -4542,7 +4542,9 @@ override func undo() throws -> UndoResult {
 An empty canvas returns `changed: false` and `remaining: 0`. A command with
 arguments uses their declared labels, as in
 `override func undo(count: Double) throws -> UndoResult`. Only commands
-without an answer go to `perform(_:)`.
+without an answer go to `perform(_:)`. If the method conflicts with a
+Swift view member, `exact check` names the command to rename. For example,
+use `clear()` to erase a drawing. The host calls `destroy()` to retire the view.
 
 - On the web, return the value from `command(name, args)`, or a promise of it.
 - On Android, return it from `command(name, arguments)`, as the class that the

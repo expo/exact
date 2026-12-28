@@ -18,14 +18,14 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         if selected.archive_plan.development {
             swift.push_str(NO_ISSUER);
         }
-        header.push_str("uint64_t exact_worker_app_modules_acknowledged(void *);\n");
+        header.push_str("uint64_t exact_worker_app_modules_through(void *, bool);\n");
         swift.push_str(
             r#"@MainActor func captureMacViewCommands(_ view: SessionView) {
   view.pumpAppModules()
 }
 @MainActor func completeMacModuleCommands(_ view: SessionView, _ accepted: Bool) {
   guard let session = view.session else { return }
-  completeModuleCommands(view, accepted, through: exact_worker_app_modules_acknowledged(session))
+  completeModuleCommands(view, accepted, through: exact_worker_app_modules_through(session, accepted))
 }
 "#,
         );

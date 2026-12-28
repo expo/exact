@@ -171,7 +171,8 @@ func exact_app_modules_issuer(
       let expected = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! NSDictionary
       precondition(actual == expected)
     } else {
-      precondition(body == Data(text.utf8))
+      precondition(
+        body == Data(text.utf8), "unexpected reply on ticket \(ticket): \(body.count) bytes")
     }
   }
   try show(a, "a", 1)
@@ -196,7 +197,10 @@ func exact_app_modules_issuer(
   try expect(4, true, one)
   try expect(5, true, "null")
   try expect(6, true, #""AAEC""#)
-  try expect(7, false, "")
+  try expect(
+    7, false,
+    "unsafeInteger\0The module result contains an integer outside the JavaScript safe integer range. Return a decimal string instead."
+  )
   precondition(view.replies.isEmpty)
 
   send(8, "a")
@@ -210,9 +214,10 @@ func exact_app_modules_issuer(
   b.teardown()
   completeModuleCommands(view, true)
   send(11, "a")
-  completeModuleCommands(view, false)
-  for ticket: UInt64 in 8...11 { try expect(ticket, false, "targetGone\0") }
   send(12, "a")
+  completeModuleCommands(view, false, through: 11)
+  precondition(host.commands.map(\.ticket) == [12], "refusal consumed a later command")
+  for ticket: UInt64 in 8...11 { try expect(ticket, false, "targetGone\0") }
   completeModuleCommands(view, true)
   try expect(12, true, one)
   precondition(view.replies.isEmpty)

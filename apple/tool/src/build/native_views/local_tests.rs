@@ -706,13 +706,13 @@ typealias SceneNativeEvent = ExactNativeAction
     manager.applied(true)
     let old = mount.instance!
     let focus = manager.capture(tag: "local-s3-one-tap-view", id: "panel", command: "default", args: ["inout": "focus"])
-    let unit = AppModuleHost.CommandReply.value(Data("null".utf8))
-    precondition(focus() == unit)
+    let unit = Data("null".utf8)
+    precondition(try! focus() == unit)
     show("one", 1)
     precondition(old === mount.instance)
     show("one", 2)
     manager.applied(true)
-    precondition(old !== mount.instance && focus() == .targetGone)
+    precondition(old !== mount.instance && (try! focus()) == nil)
     old.events.message("late")
     show("two", 2)
     manager.applied(true)
@@ -743,7 +743,7 @@ typealias SceneNativeEvent = ExactNativeAction
     }
     func target(_ owner: NSView, _ id: String) -> () -> Bool {
       let apply = AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "default", args: ["inout": "focus"])
-      return { apply() == unit }
+      return { try! apply() == unit }
     }
     bind(a, first, "box", 1)
     bind(b, second, "box", 2)

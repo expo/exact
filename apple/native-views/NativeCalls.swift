@@ -5,6 +5,10 @@ import enum ExactModules.ModuleCallError
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
+extension _ExactUnsafeInteger {
+  fileprivate var reply: Data { Data("unsafeInteger\0\(message)".utf8) }
+}
+
 @MainActor func activateNativeModules(_ view: SessionView) {
   view.pumpAppModules(activated: true)
 }
@@ -107,7 +111,7 @@ extension SessionView {
         // Only the adapter can supply a public message. Provider errors carry a category at most.
         switch error {
         case let refusal as _ExactUnsafeInteger:
-          result = Data("unsafeInteger\0\(refusal.message)".utf8)
+          result = refusal.reply
         case ModuleCallError.busy: result = Data("busy".utf8)
         case ModuleCallError.invalidArgument: result = Data("invalidArgument".utf8)
         case ModuleCallError.permissionDenied: result = Data("PermissionDenied".utf8)
@@ -158,22 +162,19 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool, through: UInt
   host.commands.removeAll()
   for (ticket, apply) in commands {
     guard exact_app_modules_live(session, ticket) else { continue }
-    if accepted && ticket > through {
+    if ticket > through {
       host.commands.append((ticket, apply))
       continue
     }
     let success: Bool
     let body: Data
-    switch accepted ? apply() : .targetGone {
-    case .value(let data):
-      success = true
-      body = data
-    case .targetGone:
+    do {
+      let answer = accepted ? try apply() : nil
+      success = answer != nil
+      body = answer ?? Data("targetGone\0".utf8)
+    } catch {
       success = false
-      body = Data("targetGone\0".utf8)
-    case .failed:
-      success = false
-      body = Data()
+      body = (error as? _ExactUnsafeInteger)?.reply ?? Data()
     }
     guard view.session == session, AppModuleHost.attached(to: view) === host else { return }
     let delivered = body.withUnsafeBytes { bytes in

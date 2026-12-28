@@ -7,8 +7,7 @@ use exact_apple_session::app_modules::{provider_reply, Cancel, Notice, Pending, 
 #[derive(Default)]
 pub(super) struct Publisher {
     activated: bool,
-    issued: u64,
-    projected: u64,
+    pub(super) issued: u64,
     pending: Pending<<CoreEngine as Engine>::Capability>,
     notices: Vec<Notice>,
 }
@@ -97,16 +96,13 @@ impl WorkerCore {
         self.delivery_pending |= turn != engine.next_turn_index();
     }
 
-    // AppKit captures the mount as soon as the call arrives. A newer turn can
-    // issue more commands while this frame still awaits acknowledgement.
-    pub(super) fn project_view_commands(&mut self) {
-        self.modules.projected = std::mem::take(&mut self.modules.issued);
-    }
-
-    pub(super) fn acknowledge_view_commands(&mut self) {
-        let through = std::mem::take(&mut self.modules.projected);
+    // Leave a later ticket pending until its own turn can publish.
+    pub(super) fn acknowledge_view_commands(&mut self, through: u64) {
         if through == 0 {
             return;
+        }
+        if self.modules.issued == through {
+            self.modules.issued = 0;
         }
         let mut meta = self.meta.0.lock().unwrap();
         meta.appkit.modules.acknowledged = through;
@@ -165,8 +161,15 @@ worker_ffi! {
 
     /// # Safety
     /// Main owns this live worker session.
-    unsafe fn exact_worker_app_modules_acknowledged(&session) -> u64 {
-        session.meta.0.lock().unwrap().appkit.modules.acknowledged
+    unsafe fn exact_worker_app_modules_through(&session, accepted: bool) -> u64 {
+        let meta = session.meta.0.lock().unwrap();
+        let app = &meta.appkit;
+        if accepted {
+            app.modules.acknowledged
+        } else {
+            // AppKit refuses before posting the receipt to the worker.
+            app.visible.as_ref().map_or(0, |frame| frame.commands_through)
+        }
     }
 
     /// # Safety
