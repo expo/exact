@@ -56,7 +56,7 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
     defer { settlePane(self, frames, placed: retained) }
     let resize = view.frame != frame
     let width = primaryWidth(primary, width: frames[0].width, placing: resize || !retained)
-    tilePane(self)
+    tilePane(self, frames)
     if retained, !resize, preferredPrimaryColumnWidth == width { return true }
     func apply() {
       if resize { view.frame = frame }
@@ -336,7 +336,7 @@ private func adjacentSplitColumns(_ frames: [CGRect]) -> Bool {
 private func splitFrame(_: some UIViewController, _ frames: [CGRect]) -> CGRect {
   frames[0].union(frames[1])
 }
-private func tilePane(_: some UIViewController) {}
+private func tilePane(_: some UIViewController, _: [CGRect]) {}
 private func settlePane(_: some UIViewController, _ frames: [CGRect], placed: Bool) {}
 private func preserveSidebarEdit<T: UIViewController>(_ primary: T) {}
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
