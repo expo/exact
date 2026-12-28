@@ -747,11 +747,13 @@ The table lists declared capabilities, including ones a host refuses.
 
 | Capability | Package | Needed by |
 |---|---|---|
+| `app.launch` | `@exact/calls` | The `callEvents` stream on iOS, which registers for calls before the first window opens. An [app-owned module](../../modules/AUTHORING.md) can require it too. |
 | `auth.callback` | `@exact/auth-session` | `openAuthSession`. On the web, also add `"auth.callback <callback URL>"` to the same array. |
 | `background.sync` | `@exact/background` | `queryAvailability`, `registerSync`, `requestSync` and `unregisterSync` |
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
 | `clipboard.read` | `@exact/clipboard` | `readText` |
 | `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeUrl`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`) |
+| `device.calls-push` | `@exact/calls` | The `callEvents` stream on iOS, beside `device.calls` on the [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). The app ID needs Push Notifications. |
 | `geolocation` | `@exact/location` | `getCurrentPosition` and `geolocationPermission` |
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |
 | `local-auth` | `@exact/local-auth` | `authenticate` and `canAuthenticate` |
