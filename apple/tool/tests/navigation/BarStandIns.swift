@@ -11,3 +11,4 @@ import UIKit
 @MainActor func applyBarAxis(_ item: UIBarButtonItem, _ flags: UInt32) {}
 @MainActor func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}
 @MainActor func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }
+@MainActor func barBackTitle(_: some UIView, _: UInt32) -> String? { nil }

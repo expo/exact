@@ -363,6 +363,8 @@ A screen under another one stays mounted and its values stay up to date. Nobody 
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
+On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="text"` beside a screen's `navigationKey`, or on the root for every screen, to show the control's own title instead, such as Cancel in an editor. The edge swipe works as it does with the chevron: it goes back when the control's action is only `nav = back(nav)`, and is off when the action does more. `"automatic"` on a screen brings its chevron back. The other hosts refuse the word, so put it in an arm for iOS if the app has other targets.
+
 On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
 
 On Android, Back on the first screen of any tab leaves the app.

@@ -593,6 +593,11 @@ pub fn bar_axis(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::BarAxis)
 }
 
+/// Whether a route can show the title of its Back control.
+pub fn back_display(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NavigationBackDisplay)
+}
+
 /// Whether a controller needs a system gesture preference.
 pub fn gesture_edges(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)

@@ -99,6 +99,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-scroll-clip-margin" => Some(
             r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. The web and Android support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
         ),
+        "navigationBackDisplay" => Some(
+            r#"On iOS, "text" on a route or the navigation root shows the title of the control that `navigationBack` names, such as Cancel, in place of the Back chevron. The press stays, and the edge swipe works as it does with the chevron. A route's own value wins over the root's, and "automatic" restores the chevron. A control without a visible title keeps it too."#,
+        ),
         "-exact-bar-axis" => Some(r#"On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default."#),
         "-exact-button-role" => Some(
             r#"On a button directly in a `dialog role="alertdialog"`, "cancel" keeps a closing button with `press` as Cancel. Escape and Back run the same action. Leave `cancel` off the dialog.

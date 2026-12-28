@@ -211,6 +211,15 @@ impl NavPlace {
                     .map_or(span, |a| a.span),
             );
         }
+        if let Some(a) = (attrs.iter().find(|a| a.name == "navigationBackDisplay"))
+            .filter(|_| !has("navigationKey") && !has("navigationBack"))
+        {
+            return err(
+                "lower-route-bar",
+                "`navigationBackDisplay` belongs on a route (an element with a `navigationKey`) or, for every route, on the navigation root. Move it there",
+                a.span,
+            );
+        }
         // Only a route is presented, or the list of a `select` (`controls::pushed_select`). A
         // form drawn in place with no `navigationKey` would put its header under the status
         // bar, where its buttons get no touches.

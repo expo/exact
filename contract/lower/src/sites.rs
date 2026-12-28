@@ -266,6 +266,8 @@ pub struct Sites {
     pub computed_accept: Option<Span>,
     /// First bar button with an axis preference.
     pub bar_axis: Option<Span>,
+    /// First route or navigation root that chooses how Back looks.
+    pub back_display: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.

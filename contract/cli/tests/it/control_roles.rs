@@ -963,3 +963,60 @@ component App:
         );
     }
 }
+
+#[test]
+fn only_an_ios_route_shows_the_title_of_its_back_control() {
+    let path = std::path::Path::new("app.contract");
+    let view = r#"routes nav:
+  home "/":
+    edit "/edit"
+component App:
+  state draft = false
+  action cancel:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBackDisplay="text":
+          header:
+            button "Cancel" id="back" press=cancel
+            h2 "Sentence"
+          text "Body"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, view).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        let built = contract::check_plan_target(&plan, host, Some(&map), path);
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        if host == "ios" {
+            built.unwrap();
+            saved.unwrap();
+            continue;
+        }
+        let built = built.unwrap_err();
+        assert_eq!(built[0].span.line, 11);
+        assert!(built[0].message.contains("navigationBackDisplay"));
+        assert_eq!(saved.unwrap_err()[0].message, built[0].message);
+    }
+    let display = r#" navigationBackDisplay="text""#;
+    let root = (view.replace(display, "")).replace(
+        r#"navigationBack="back""#,
+        r#"navigationBack="back" navigationBackDisplay="text""#,
+    );
+    contract::compile(&root).unwrap();
+    let chosen = r#" navigationBackDisplay=(draft ? "text" : "automatic")"#;
+    contract::compile(&view.replace(display, chosen)).unwrap();
+    for (bad, reason) in [
+        (view.replace(r#"="text""#, r#"="title""#), "takes \"text\""),
+        (
+            view.replace(display, &chosen.replace("automatic", "chevron")),
+            "takes \"text\"",
+        ),
+        (
+            (view.replace(display, "")).replace("header:", &format!("header{display}:")),
+            "belongs on a route",
+        ),
+    ] {
+        let error = contract::compile(&bad).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+}

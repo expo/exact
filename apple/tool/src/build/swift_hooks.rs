@@ -532,6 +532,7 @@ pub(super) struct SwiftHooks {
     pub chrome_prominence: bool,
     pub header_default: bool,
     pub bar_axis: bool,
+    pub back_display: bool,
     pub viewport: bool,
     pub fold_env: bool,
     pub keyboard_geometry: bool,

@@ -744,6 +744,10 @@
   {
    "property": "acceptsFirstClick",
    "reason": "Remove `-exact-accepts-first-click` outside macOS."
+  },
+  {
+   "property": "navigationBackDisplay",
+   "reason": "Remove `navigationBackDisplay` outside iOS."
   }
  ],
  "View": {

@@ -651,6 +651,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "testId" => Prop(TestId),
         "navigationKey" => Prop(NavigationKey),
         "navigationBack" => Prop(NavigationBack),
+        "navigationBackDisplay" => Prop(NavigationBackDisplay),
         "navigationHistory" => Prop(NavigationHistory),
         "navigationPresentation" => Prop(NavigationPresentation),
         "navigationDetent" => Prop(NavigationDetent),

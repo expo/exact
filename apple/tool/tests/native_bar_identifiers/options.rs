@@ -1,0 +1,95 @@
+use super::{ui, Simulator};
+use exact_apple_tool::build::{self, Options};
+use std::fs;
+
+const MARKED: &str = include_str!("../navigation/bar_options.contract");
+
+/// Run `check` against the fixture, and against the same app without `option`.
+fn compare(
+    device: &Simulator,
+    name: &str,
+    option: &str,
+    check: &str,
+) -> exact_apple_tool::Result<()> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let plain = MARKED.replace(option, "");
+    assert_ne!(plain, MARKED, "{option}");
+    for (marked, source) in [(false, plain.as_str()), (true, MARKED)] {
+        let path = dir.path().join("bar-options.contract");
+        fs::write(&path, source).map_err(|e| e.to_string())?;
+        let options = Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        let app = build::build_app_core_from(options, "bar-options", &path)?;
+        device.install(&app)?;
+        let test = format!(
+            r#"import XCTest
+final class Observe: XCTestCase {{
+  let marked = {marked}
+  @MainActor func {name}() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    app.launch()
+{check}
+  }}
+}}"#,
+            app.identifier
+        );
+        ui::run_xctest(device, name, &test)?;
+    }
+    Ok(())
+}
+
+/// A tap on Cancel leaves once, a completed edge swipe leaves once, and a cancelled swipe keeps
+/// the draft. Without the option the bar shows UIKit's Back.
+#[test]
+#[ignore = "drives a linked release app on the iOS simulator"]
+fn a_pushed_editor_shows_cancel_in_place_of_back() -> exact_apple_tool::Result<()> {
+    let device = Simulator::named_for_automation(&format!("back-title-{}", std::process::id()))?;
+    compare(
+        &device,
+        "testBackTitle",
+        r#" navigationBackDisplay="text""#,
+        r#"    let edit = app.buttons["Edit"]
+    let cancel = app.navigationBars.buttons["Cancel"]
+    let field = app.textViews["Sentence"]
+    let swipe = { (distance: CGFloat, velocity: XCUIGestureVelocity) in
+      let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.6))
+        .withOffset(CGVector(dx: 2, dy: 0))
+      edge.press(
+        forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: distance, dy: 0)),
+        withVelocity: velocity, thenHoldForDuration: distance < 100 ? 0.5 : 0)
+    }
+    // The editor is the third page, so leaving twice would show the first.
+    let leftOnce = {
+      XCTAssertTrue(app.navigationBars["shelf"].waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(cancel.waitForNonExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(edit.isHittable, app.debugDescription)
+    }
+    XCTAssertTrue(app.buttons["Shelf"].waitForExistence(timeout: 20), app.debugDescription)
+    app.buttons["Shelf"].tap()
+    XCTAssertTrue(edit.waitForExistence(timeout: 10), app.debugDescription)
+    edit.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+    guard marked else {
+      XCTAssertFalse(cancel.exists, app.debugDescription)
+      XCTAssertTrue(app.navigationBars.buttons.firstMatch.exists, app.debugDescription)
+      return
+    }
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertEqual(app.navigationBars.buttons.count, 1, app.debugDescription)
+    field.tap()
+    field.typeText("A draft")
+    swipe(80, .slow)
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertEqual(field.value as? String, "A draft")
+    cancel.tap()
+    leftOnce()
+    edit.tap()
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    swipe(app.frame.width * 0.8, .default)
+    leftOnce()"#,
+    )
+}

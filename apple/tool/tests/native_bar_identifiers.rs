@@ -16,6 +16,8 @@ use std::time::Duration;
 mod holds;
 #[path = "native_bar_identifiers/menus.rs"]
 mod menus;
+#[path = "native_bar_identifiers/options.rs"]
+mod options;
 #[path = "native_bar_identifiers/outlet.rs"]
 mod outlet;
 #[path = "native_bar_identifiers/page_menus.rs"]
@@ -391,6 +393,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/tabs/TabBarHost.swift"),
         &root.join("apple/tabs/TabBarLayout.swift"),
         &root.join("apple/tabs/TabContext.swift"),
+        &root.join("apple/title/BackTitle.swift"),
         &root.join("apple/swift/ContextClick.swift"),
         &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
@@ -436,9 +439,27 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "Chrome.swift",
-                anchor: "if disabled || label != nil {",
-                replacement: "if disabled || label != nil || ($active && testIdentifier(backNode) != nil) {",
+                anchor: "if disabled || label != nil || title != nil {",
+                replacement: "if disabled || label != nil || title != nil || ($active && testIdentifier(backNode) != nil) {",
                 failure: "testId replaced UIKit Back",
+            },
+            Mutation {
+                file: "BackTitle.swift",
+                anchor: "row.flags & 1 << 20 != 0",
+                replacement: "row.flags & 1 << 20 != 0, !$active",
+                failure: "Back must show Cancel; got nil",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "let chevron = back.title == nil",
+                replacement: "let chevron = $active || back.title == nil",
+                failure: "a titled Back must drop its chevron",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "back.label ?? back.title",
+                replacement: "back.label ?? ($active ? nil : back.title)",
+                failure: "a titled Back must be named by its title",
             },
             Mutation {
                 file: "Chrome.swift",

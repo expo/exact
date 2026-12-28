@@ -98,6 +98,7 @@ impl SwiftHooks {
         self.select_chrome_extras(chrome, plan, reloadable, sources);
         config.header_default = self.header_default;
         config.bar_axis = self.bar_axis;
+        config.back_display = self.back_display;
         let menus = config.uikit.bar_menus && self.alerts;
         let contexts = self.hrefs
             && (reloadable || selection::native_property(plan, &[PropId::ContextPopover]))

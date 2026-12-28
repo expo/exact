@@ -878,6 +878,36 @@ enum Main {
       "reenabling untagged Back must use the platform item")
     detailVC.navigationItem.backAction?.performWithSender(nil, target: nil)
     check(backActionHits == 2, "restoring platform Back must preserve its guard")
+    snap.chromeItems[30] = ExactSceneChromeItem(
+      node: 30, route: 20, header: 0, ordinal: 0, flags: 1 << 20)
+    for title in ["Cancel", "Discard"] {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 30] =
+        "\(title.count):\(title)0:0:"
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      let item = detailVC.navigationItem
+      let titled = item.leftBarButtonItem
+      check(titled?.title == title, "Back must show \(title); got \(titled?.title ?? "nil")")
+      check(titled?.image == nil, "a titled Back must drop its chevron")
+      check(titled?.accessibilityLabel == title, "a titled Back must be named by its title")
+      check(
+        item.leftBarButtonItems?.count == 1 && item.hidesBackButton && item.backAction == nil,
+        "a titled Back must be the only Back control")
+    }
+    detailVC.navigationItem.leftBarButtonItem?.primaryAction?.performWithSender(nil, target: nil)
+    check(backActionHits == 3, "a titled Back must run the guard once")
+    snap.labels[30] = "Discard draft"
+    session.applyNavigationChrome(changed: false, coverage: [], touched: [30])
+    check(
+      detailVC.navigationItem.leftBarButtonItem?.title == "Discard"
+        && detailVC.navigationItem.leftBarButtonItem?.accessibilityLabel == "Discard draft",
+      "a label must name a titled Back and leave its title")
+    snap.labels[30] = nil
+    snap.chromeItems[30] = nil
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    check(
+      detailVC.navigationItem.leftBarButtonItem == nil
+        && detailVC.navigationItem.backAction != nil,
+      "a Back without a title must return to the platform item")
     let clearedTbc = rootVC.children.compactMap { $0 as? UITabBarController }.first
     check(clearedTbc != nil, "UITabBarController must remain attached after live clear")
     if #available(iOS 18.0, *) {

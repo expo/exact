@@ -186,6 +186,8 @@ impl SwiftHooks {
             let _ = writeln!(out, "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}");
         }
         swift_sources! { out;
+            self.back_display => [include_str!("../../../title/BackTitle.swift")]
+                else "@MainActor @inline(__always) func barBackTitle(_ host: SessionView, _ id: UInt32) -> String? { nil }\n";
             self.bar_axis => [include_str!("../../../panes/BarAxis.swift")]
                 else "@MainActor @inline(__always) func applyBarAxis(_ item: UIBarButtonItem, _ flags: UInt32) {}\n";
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]

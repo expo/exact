@@ -1064,6 +1064,7 @@ impl super::SwiftHooks {
         self.select_chrome_badges(chrome, sources);
         self.header_default = chrome && (reloadable || selection::header_default(plan));
         self.bar_axis = chrome && (reloadable || exact_core_plan::bar_axis(plan));
+        self.back_display = chrome && (reloadable || exact_core_plan::back_display(plan));
         self.chrome_prominence = chrome
             && self.button
             && self.native_hints
