@@ -298,7 +298,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && has_style(&row, MaxHeight)
         && !one_of(&row, OverflowY, &["hidden", "clip", "auto", "scroll"]);
     let fits = if across {
-        fits_across(plan, node, &row) && ![MarginLeft, MarginRight].into_iter().any(overlaps)
+        fits_across(plan, node, &row)
+            && ![MarginLeft, MarginRight, MarginInlineStart, MarginInlineEnd]
+                .into_iter()
+                .any(overlaps)
     } else {
         !spills
             && pixels(MinHeight)
@@ -332,7 +335,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && matches!(style(node, MinHeight), Some(Value::Number(0.0)));
     let document = !bounded && !flex_port;
     // Document ports already account for padding via the rail bounding rect.
-    let padded = !document && has_style(node, padding);
+    let padded =
+        !document && (has_style(node, padding) || across && has_style(node, PaddingInlineStart));
     if document {
         (one_of(node, Display, &["block"])
             && one_of(node, MaxHeight, &["none"])
@@ -520,8 +524,12 @@ fn fits_across(plan: &Plan, list: &NodesRow, item: &NodesRow) -> bool {
         MaxWidth,
         MarginLeft,
         MarginRight,
+        MarginInlineStart,
+        MarginInlineEnd,
         PaddingLeft,
         PaddingRight,
+        PaddingInlineStart,
+        PaddingInlineEnd,
     ];
     all(list, &[AlignItems], &side)
         && all(item, &[AlignSelf], &side)
@@ -644,7 +652,7 @@ const ACROSS: &[(&str, &str)] = &[
     ("pending.set(key,height", "pending.set(key,height+(state.gap&&slot.firstElementChild.getClientRects().length?state.gap:0)"),
     ("state.offsetAt=i=>i*pitch", "state.offsetAt=i=>i*pitch-(i&&i>=rows.length?state.gap:0)"),
     ("useVisit();state.reuse", "useVisit();if(heights.gap)pitch=state.pitch+=state.gap=heights.gap;state.reuse"),
-    ("if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;", "const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0,wide=state.nextPitch+gap;if(gap!==state.gap||pitch!==wide){state.gap=gap;if(state.heights)state.heights.gap=gap;pitch=state.pitch=wide;"),
+    ("if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;", "const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0,wide=state.nextPitch+gap;let spaced=false;if(gap!==state.gap||pitch!==wide){spaced=!invalid&&pitch===state.nextPitch+state.gap;state.gap=gap;pitch=state.pitch=wide;"),
     // Home and End scroll no strip.
     ("if(port===node&&'onscrollend'", "if(!state.across&&port===node&&'onscrollend'"),
     ("!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test", "!(state.across?/^Arrow(Left|Right)$/:/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/).test"),
@@ -1305,6 +1313,8 @@ pub(crate) fn runtime(
             // Until the reader moves or edits the list, measurements respect a pixel-only restore.
             ("recorded", record_scroll),
             ("window-kept", kept),
+            ("across", selection.across),
+            ("reuses", kept || selection.across),
             // A measured end distinguishes retreat from forward travel. The rail's
             // gesture owner only reads whether scrolling is active.
             // Back can restore a position without a scroll event. Until the first event,

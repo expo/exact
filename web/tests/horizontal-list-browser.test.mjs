@@ -9,6 +9,7 @@ const reveals = [[1500, 'start'], [700, 'center'], [900, 'end'], [903, 'nearest'
 const strip = (list, item, body = '') => `component App:
   state count = 2000
   state gap = 8
+  state guess = 120
   state hidden = -1
   state edges = ""
   action early:
@@ -17,6 +18,8 @@ const strip = (list, item, body = '') => `component App:
     edges = \`\${edges}end \`
   action spread:
     gap = 20
+  action refine:
+    guess = 84
   action hide(i: number):
     hidden = i
   action append:
@@ -31,6 +34,7 @@ ${reveals.map(([i, edge]) => `  action show${i}:
             text \`\${i}\`
       row:
         button "Spread" press=spread
+        button "Refine" press=refine
         button "Hide 1501" press=hide(1501)
         button "Append" press=append
 ${reveals.map(([i]) => `        button "Show ${i}" press=show${i}\n`).join('')}      text edges testId="edges"
@@ -94,19 +98,20 @@ published('unequal items stay under the finger on the way back', 'strip-unequal'
   }
 }, [], {}, engine);
 
-published('a keyed reveal takes the edge along the strip', 'strip-reveal',
-  strip('height=96 gap=8 padding-left=20 estimated-item-width=96', unequal), '/', async page => {
-    const box = async (name, key) => {
-      await press(page, name);
-      await frames(page);
-      return (await read(page)).items[key];
-    };
-    const middle = await box('Show 700', 700);
-    near((middle.left + middle.right) / 2, 195);
-    near((await box('Show 900', 900)).right, 390);
-    near((await box('Show 903', 903)).right, 390);
-    near((await box('Show 1500', 1500)).left, 0);
-  }, [], {}, engine);
+for (const side of ['padding-left', 'padding-inline-start'])
+  published(`a keyed reveal takes the edge along a strip with ${side}`, `strip-reveal-${side}`,
+    strip(`height=96 gap=8 ${side}=20 estimated-item-width=96`, unequal), '/', async page => {
+      const box = async (name, key) => {
+        await press(page, name);
+        await frames(page);
+        return (await read(page)).items[key];
+      };
+      const middle = await box('Show 700', 700);
+      near((middle.left + middle.right) / 2, 195);
+      near((await box('Show 900', 900)).right, 390);
+      near((await box('Show 903', 903)).right, 390);
+      near((await box('Show 1500', 1500)).left, 0);
+    }, [], {}, engine);
 
 published('a gap can change and an item without width keeps its own', 'strip-gap',
   strip('height=(gap * 12) align-items="center" gap=gap estimated-item-width=(80 + 16)',
@@ -124,6 +129,42 @@ published('a gap can change and an item without width keeps its own', 'strip-gap
     ({items} = await read(page));
     near(items[1500].left, 0);
     expect(items[1502].left - items[1500].left).toBe(136);
+  }, [], {}, engine);
+
+published('a new gap keeps the widths of the items passed', 'strip-gap-measured',
+  strip('height=96 gap=gap estimated-item-width=96', unequal), '/', async page => {
+    for (let x = 0; x <= 3000; x += 300) await scroll(page, x);
+    const before = await read(page);
+    const [key, box] = Object.entries(before.items).find(([, box]) => box.right > 0);
+    await press(page, 'Spread');
+    await frames(page);
+    const after = await read(page);
+    near(after.end - before.end, 1999 * 12);
+    near(after.items[key].left, box.left);
+    await scroll(page, 0);
+    near((await read(page)).end, after.end);
+  }, [], {}, engine);
+
+published('a new estimate keeps the item at the edge in its place', 'strip-estimate',
+  strip('height=96 gap=8 estimated-item-width=guess', 'view width=(i == 1 ? 90 : 80) height=96'), '/', async page => {
+    await press(page, 'Show 1500');
+    await frames(page);
+    const range = (seen, guess) => {
+      const most = 2000 * (guess + 8) - 8 - 390;
+      expect(seen.end).toBeLessThanOrEqual(most);
+      // The items it has shown count with their own width.
+      expect(seen.end).toBeGreaterThan(most - 40 * (guess - 80));
+    };
+    let seen = await read(page);
+    range(seen, 120);
+    near(seen.items[1500].left, 0);
+    await scroll(page, seen.at + 30);
+    await press(page, 'Refine');
+    await frames(page);
+    seen = await read(page);
+    range(seen, 84);
+    near(seen.items[1500].left, -30);
+    expect(Object.keys(seen.items).length).toBeLessThan(20);
   }, [], {}, engine);
 
 published('the ends of a strip report once each', 'strip-edges',

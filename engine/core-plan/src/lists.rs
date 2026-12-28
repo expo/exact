@@ -298,7 +298,7 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
 }
 
 /// Whether this build can window a horizontal list.
-pub(crate) const ACROSS: bool = cfg!(not(exact_core_product));
+pub(crate) const ACROSS: bool = exact_list_index::GAPS;
 
 fn windows_across(links: &crate::Links) -> bool {
     ACROSS && links.regions.is_some_and(|r| r.hostless_lists())

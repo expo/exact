@@ -191,13 +191,21 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(invalid){
       if(actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
       invalid=false;
-      tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*window-kept{*/
-      heights.width=width;
+      tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
+      // Each width holds the gap that it was measured with. An item that is not displayed has none.
+      const by=state.gap-(heights.gap??0),respaced=h=>h&&h+by;
+      heights.gap=state.gap;
+      if(by){
+        for(const [k,h] of heights)heights.set(k,respaced(h));
+        for(const content of heights.seen?.values()??[])content.height=respaced(content.height);
+      }
+      /*}else{*//*}across*//*window-kept{*/
+      heights.width=width;/*}else{*//*}window-kept*//*reuses{*/
       // Equal row keys can have different heights in another visit of the same list.
-      if(reuse)for(const [k,h] of heights){
+      if(/*across{*/spaced/*window-kept{*/||reuse/*}else{*//*}window-kept*//*}else{*/reuse/*}across*/)for(const [k,h] of heights){
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);
-      }else /*}else{*//*}window-kept*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
+      }else /*}else{*//*}reuses*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
       state.slots.forEach(measure);
     }
     const before=rows.length,after=next.length;

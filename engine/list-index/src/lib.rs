@@ -131,6 +131,10 @@ pub struct Window {
     pub segments: Vec<Range<usize>>,
 }
 
+/// Whether the rows can have a gap between them. Only a horizontal list has one, and a product has no
+/// horizontal windows (LLP 1070).
+pub const GAPS: bool = cfg!(not(exact_core_product));
+
 #[derive(Debug)]
 /// Keyed prefix sums of estimated and measured extents for one collection.
 pub struct SizeIndex {
@@ -143,7 +147,7 @@ pub struct SizeIndex {
     padding: [f64; 2],
     /// Space after each row that is not hidden. Every stored size includes it, and the extent
     /// leaves out the one after the last row.
-    gap: f64,
+    gap: [f64; GAPS as usize],
     /// What the turn that armed it changed ([`SizeIndex::arm`]).
     journal: Option<Box<Journal>>,
 }
@@ -180,7 +184,7 @@ impl SizeIndex {
             epoch: u64::from(RETAINED) + 1,
             next_generation: 0,
             padding: [0.; 2],
-            gap: 0.,
+            gap: [0.; GAPS as usize],
             journal: None,
         })
     }
@@ -410,21 +414,29 @@ impl SizeIndex {
     }
 
     fn spaced(&self, size: f64) -> f64 {
-        size + self.gap
+        if GAPS {
+            size + self.gap()
+        } else {
+            size
+        }
     }
 
     fn unspaced(&self, size: f64) -> f64 {
-        (size - self.gap).max(0.)
+        if GAPS {
+            (size - self.gap()).max(0.)
+        } else {
+            size
+        }
     }
 
     pub fn gap(&self) -> f64 {
-        self.gap
+        self.gap.first().copied().unwrap_or(0.)
     }
 
     /// Put `gap` between the rows, measured or estimated. A hidden row takes none.
     pub fn set_gap(&mut self, gap: f64) -> Result<(), IndexError> {
         let gap = valid_height(gap)?;
-        if gap == self.gap {
+        if !GAPS || gap == self.gap() {
             return Ok(());
         }
         let mut tree = self.tree.clone();
@@ -442,7 +454,7 @@ impl SizeIndex {
         if let Some(journal) = active_journal(&mut self.journal) {
             journal.undo.push(Undo::Tree(Box::new(old)));
         }
-        self.gap = gap;
+        self.gap.fill(gap);
         Ok(())
     }
 
@@ -780,7 +792,7 @@ fn valid_geometry(value: f64) -> Result<(), IndexError> {
 /// A turn's changes to an index, oldest first, after its scalars as armed.
 #[derive(Debug, Default)]
 struct Journal {
-    scalars: Option<(u64, u64, [f64; 2], f64)>,
+    scalars: Option<(u64, u64, [f64; 2], [f64; GAPS as usize])>,
     undo: Vec<Undo>,
 }
 

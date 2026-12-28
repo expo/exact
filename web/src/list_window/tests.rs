@@ -170,6 +170,8 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         ),
         (r#"height=96 align-items="baseline""#, "width=96", None),
         ("height=96", r#"width="100%""#, None),
+        ("height=96", r#"width=96 padding-inline-start="5%""#, None),
+        ("height=96", r#"width=96 margin-inline-end="5%""#, None),
         ("height=96", "width=96 flex-grow=1", None),
     ] {
         assert_eq!(window(list, item), pitch, "{list} {item}");

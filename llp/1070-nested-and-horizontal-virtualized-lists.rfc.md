@@ -49,6 +49,8 @@ list leaves out the last one. As in CSS, an item without width keeps its gap, an
 one with `display="none"` takes none. A change of the gap keeps the measured
 widths and the item under the finger.
 
+A product build has no horizontal windows, so its index has no field for the gap.
+
 ## H5. The web
 
 The page's window script reads and writes one axis. A page with a horizontal list
@@ -65,7 +67,8 @@ those out of view:
 
 ## H6. The hosts
 
-The web and the test runner window a horizontal list. iOS, macOS, Android, Linux
-and Windows refuse it in `exact check` as `list.window-axis`, whose repair says
-what works there. Their scroll views and accessibility trees still place a
-windowed row by its vertical offset.
+The web and the test runner window a horizontal list. iOS, macOS, Android and
+Linux refuse it in `exact check` as `list.window-axis`, whose repair says what
+works there. Windows refuses the property `estimated-item-width`. The scroll
+views and accessibility trees of these hosts still place a windowed row by its
+vertical offset.
