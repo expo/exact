@@ -150,6 +150,10 @@ open class ExactActivity : ShareActivity() {
         if (EXACT_WALL_CLOCK) wallClock?.register()
         if (LIVE_UPDATES) liveUpdates?.listen()
         if (ORIENTATION_LOCK) bindOrientation { owner.scheduleDrain { drainOwner() } }
+        if (WINDOW_REQUESTS) bindWindowRequests {
+            ExactPredictiveBack.ENABLED && canvasView.predictiveBack?.isActive == true ||
+                EXIT_MOTION && scene.exits.running
+        }
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.elapsedRealtime()
 
@@ -820,6 +824,7 @@ open class ExactActivity : ShareActivity() {
                         touchY,
                         ::dialogHost.isInitialized && dialogHost.hasOpenDialog(),
                     )
+                    if (WINDOW_REQUESTS) revealCapture()
                 },
                 onProgressed = { progress, edge, touchY ->
                     if (gen != backCallbackGen || !backCallbackRegistered) return@create
@@ -1056,6 +1061,7 @@ open class ExactActivity : ShareActivity() {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
         if (ORIENTATION_LOCK) exchangeOrientation(h)
+        val capture = if (WINDOW_REQUESTS) takeWindowRequests(h, delta != null, ::postOwnerResult) else 0
         val flightSeq = if (delta != null) Native.inFlightSeq(h) else 0L
         if (flightSeq > lastIssuedFlightSeq) lastIssuedFlightSeq = flightSeq
         val err = Native.lastError(h)
@@ -1241,6 +1247,7 @@ open class ExactActivity : ShareActivity() {
                         },
                         finishAndAcknowledge = {
                             if (CANVAS_CAPTURE) finishCaptures(true)
+                            if (WINDOW_REQUESTS) applyCapture(capture)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
                                 canvasView.onPredictiveBackSceneUpdated(
                                     ::dialogHost.isInitialized && dialogHost.hasOpenDialog(),

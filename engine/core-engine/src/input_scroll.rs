@@ -210,10 +210,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Read the list anchor after measuring the rows in the current window.
-    #[cfg(feature = "display-list-seek")]
+    #[cfg(not(exact_core_no_std))]
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {
         let (session, id) = self.mounted_node(node)?;
         Some(session.observed_window_position(id)?.0)
+    }
+
+    /// A desktop viewport may have moved since its last report. Apply the difference
+    /// between the two displayed revisions to its live offset.
+    #[cfg(not(exact_core_no_std))]
+    pub fn display_list_shift(&self, node: u32) -> Option<f64> {
+        let (session, id) = self.mounted_node(node)?;
+        session.list_shift(id)
     }
 
     /// Resolve a keyed row in the current scene, including an enclosing row

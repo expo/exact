@@ -13,5 +13,5 @@ fi
 # Runs once the APK is published. A development host is for this machine, so it records no name. The
 # note of a new name goes with the steps, which `exact build` shows also when the build succeeds.
 record_published_icons() {
-    [ "$all_features" = 1 ] || host_tool exact-android-tool record-icons "$app_dir" apk >&3
+    [ "$development" = 1 ] || host_tool exact-android-tool record-icons "$app_dir" apk >&3
 }

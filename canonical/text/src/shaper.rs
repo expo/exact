@@ -1,7 +1,7 @@
 use crate::{Face, inter};
 use exact_layout::{
-    FontId, FontMetrics, FontStyle, Glyph, Lang, Segmentation, ShapeRequest, ShapedRun, Shaper,
-    ShaperCapabilities,
+    FeatureSetId, FontId, FontMetrics, FontStyle, Glyph, Lang, Segmentation, ShapeRequest,
+    ShapedRun, Shaper, ShaperCapabilities,
 };
 use harfrust::{
     BufferFlags, Direction, Feature, Language, ShapeOptions, ShapePlan, ShaperData, ShaperInstance,
@@ -11,8 +11,12 @@ use skrifa::{FontRef, MetadataProvider, instance::Size};
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
 /// The letters of the default font (LLP 1172.023.007 D4): Inter's open digits, and its round
-/// quotes and commas.
-const LETTERS: [Feature; 2] = [everywhere(b"ss01"), everywhere(b"ss03")];
+/// quotes and commas. The last is for text that asks for digits of one width.
+const LETTERS: [Feature; 3] = [
+    everywhere(b"ss01"),
+    everywhere(b"ss03"),
+    everywhere(b"tnum"),
+];
 
 const fn everywhere(tag: &[u8; 4]) -> Feature {
     Feature {
@@ -23,8 +27,9 @@ const fn everywhere(tag: &[u8; 4]) -> Feature {
     }
 }
 
-/// What a shaping plan depends on besides the face: right-to-left, Latin, and the language.
-type PlanKey = (bool, bool, Lang);
+/// What a shaping plan depends on besides the face: right-to-left, Latin, digits of one width, and
+/// the language.
+type PlanKey = (bool, bool, bool, Lang);
 
 /// One face at one size.
 struct Instance {
@@ -174,6 +179,8 @@ impl Shaper for InterShaper {
         }
         buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
 
+        let tabular = req.features.has(FeatureSetId::TABULAR);
+        let letters = &LETTERS[..LETTERS.len() - usize::from(!tabular)];
         self.instance(font);
         let instance = self.instances.get_mut(&font).unwrap();
         let shaper = self
@@ -183,19 +190,13 @@ impl Shaper for InterShaper {
             .build();
         let plan = instance
             .plans
-            .entry((rtl, latin, req.lang))
+            .entry((rtl, latin, tabular, req.lang))
             .or_insert_with(|| {
-                ShapePlan::new(
-                    &shaper,
-                    direction,
-                    Some(script),
-                    language.as_ref(),
-                    &LETTERS,
-                )
+                ShapePlan::new(&shaper, direction, Some(script), language.as_ref(), letters)
             });
         let shaped = shaper.shape(
             buffer,
-            ShapeOptions::new().features(&LETTERS).plan(Some(plan)),
+            ShapeOptions::new().features(letters).plan(Some(plan)),
         );
 
         let px = |units: i32| units as f32 * font.size() / self.units_per_em;

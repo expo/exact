@@ -660,6 +660,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationGrabber" => Prop(NavigationGrabber),
         // @ref LLP 1125 D11 — the Screen Wake Lock API's one type, on any element.
         "wakelock" => Prop(Wakelock),
+        "screencapture" => Prop(Screencapture),
+        "screenbrightness" => Prop(Screenbrightness),
         // @ref LLP 1133.029 D1 — the Screen Orientation API's lock types, on any element.
         "orientationlock" => Prop(Orientationlock),
         // @ref LLP 1115.000 D5.2 — a route's say over the platform's bar:
@@ -1080,6 +1082,8 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "keepScreenOn" | "keep-screen-on" | "idleTimerDisabled" | "keepAwake" | "wakeLock" => {
             "wakelock"
         }
+        "FLAG_SECURE" | "flagSecure" | "screenCapture" | "screen-capture" => "screencapture",
+        "screenBrightness" | "screen-brightness" => "screenbrightness",
         // The web's call, Android's activity attribute, UIKit's (LLP 1133.029 D1).
         "screenOrientation"
         | "screen-orientation"

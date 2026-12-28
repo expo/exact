@@ -149,6 +149,10 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
+        P::Screencapture =>
+            NotYet("only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"),
+        P::Screenbrightness =>
+            NotYet("only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"),
         P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),
@@ -955,7 +959,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::AlertPart {
         let part: String =
             serde_json::from_str(value).map_err(|_| "alertPart needs a compiler literal")?;
-        if part == "actions" {
+        if matches!(part.as_str(), "actions" | "cancel") {
             return Ok("...{}".into());
         }
         let name = idref::alert_id(plan, site)?;
@@ -1250,7 +1254,9 @@ pub(crate) fn attribute_at(
     };
     if matches!(id, PropId::Id | PropId::AlertPart) {
         let name = if id == PropId::AlertPart {
-            if value.as_str() == Some("actions") || node.props.str(PropId::Id).is_some() {
+            if matches!(value.as_str(), Some("actions" | "cancel"))
+                || node.props.str(PropId::Id).is_some()
+            {
                 return Ok(String::new());
             }
             let dialog = node.parent.ok_or("alert part has no dialog")?;
