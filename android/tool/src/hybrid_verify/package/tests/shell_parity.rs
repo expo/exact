@@ -288,6 +288,53 @@ fn an_input_sound_or_stream_app_keeps_the_other_refusals() {
     assert!(check_resource_plan(None, &plan).is_err());
 }
 
+#[test]
+fn a_value_that_the_host_cannot_present_stops_the_build_before_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    for (from, to, name) in [
+        (" -exact-text-axis=\"vertical\"", "", "field-sizing"),
+        (
+            "aria-label=\"Note\"",
+            "aria-label=\"Note\" rotate=\"30deg\"",
+            "rotate",
+        ),
+        ("\"30deg\"", "\"x 30deg\"", "rotate"),
+        (
+            "column scale=1.5",
+            "column rotate=\"4deg\"",
+            "transform-origin",
+        ),
+        (
+            "column scale=1.5",
+            "column translate=\"4px 4px\"",
+            "transform-origin",
+        ),
+    ] {
+        let source = FIELDS.replace(from, to);
+        assert_ne!(source, FIELDS);
+        write(dir.path(), &source);
+        let error = android::compile(dir.path(), None, true).err();
+        let error = error.unwrap_or_else(|| panic!("admitted\n{source}"));
+        assert!(error.contains(&format!("`{name}`")), "{error}\n{source}");
+    }
+}
+
+#[test]
+fn an_export_has_the_mixer_of_the_app() {
+    for sound in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("host.so"), "host").unwrap();
+        if sound {
+            fs::write(dir.path().join(android::SOUND), "mixer").unwrap();
+        }
+        let dest = dir.path().join("export");
+        export_host(dir.path(), &dest).unwrap();
+        assert_eq!(fs::read(dest.join("libexact_android.so")).unwrap(), b"host");
+        let mixer = fs::read(dest.join("libexact_sound.so")).ok();
+        assert_eq!(mixer.as_deref(), sound.then_some(&b"mixer"[..]));
+    }
+}
+
 fn package_app(source: &str, export: &str) -> Vec<u8> {
     let dir = checkout_build_dir();
     write(dir.path(), source);

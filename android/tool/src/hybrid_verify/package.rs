@@ -77,15 +77,26 @@ pub(crate) fn package(
     opts.apk = sign_aligned(sdk, dir, &key)?;
     let sizes = verify_hybrid_apk(&opts)?;
     if let (None, Some(export)) = (stage, std::env::var_os("EXACT_ANDROID_EXPORT")) {
-        let dest = PathBuf::from(export);
-        io(fs::create_dir(&dest), "create Android export")?;
-        io(
-            fs::copy(dir.join("host.so"), dest.join("libexact_android.so")),
-            "export verified host",
-        )?;
+        export_host(dir, Path::new(&export))?;
     }
     io(fs::rename(opts.apk, output), "publish verified APK")?;
     Ok(sizes)
+}
+
+/// Copies the unstripped libraries, as `package-apk.sh` does.
+fn export_host(dir: &Path, dest: &Path) -> Result<()> {
+    io(fs::create_dir(dest), "create Android export")?;
+    let copy = |from: &str, to| {
+        io(
+            fs::copy(dir.join(from), dest.join(to)),
+            "export verified host",
+        )
+    };
+    copy("host.so", "libexact_android.so")?;
+    if dir.join(crate::windows_host::SOUND).is_file() {
+        copy(crate::windows_host::SOUND, "libexact_sound.so")?;
+    }
+    Ok(())
 }
 
 /// Return whether D8 compiled the payload so verification can check unshrunk classes.

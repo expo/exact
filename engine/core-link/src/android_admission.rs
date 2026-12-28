@@ -151,6 +151,13 @@ pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), Strin
     {
         return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state, declared sounds and `event_streams`. Supply --host-pack STAGE for another app.".into());
     }
+    // The core linker refuses the same values, but only after the build has staged its files.
+    let admission =
+        super::android_target().admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})?;
+    if let Some(key) = admission.missing.keys().next() {
+        let name = key.rsplit('.').next().unwrap().replace('_', "-");
+        return Err(format!("Android cannot present this use of `{name}`. Run exact check android to find it and see what Android accepts."));
+    }
     Ok(())
 }
 
