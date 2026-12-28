@@ -1143,10 +1143,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   return inv.target
 }"#], "nil";
         r#"collectAppContextMenuItems(
-  _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false
+  _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false, nodes: [UInt32]? = nil
 ) -> [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)]"# => [r#"{
   var items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
-  let nodes = snapshot.subtree([menuId])
+  let nodes = nodes ?? snapshot.subtree([menuId])
   // A submenu can be authored inside the menu that opens it.
   var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
   for sub in nodes where sub != menuId {

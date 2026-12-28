@@ -630,6 +630,15 @@ fn midi_notes_keep_the_time_of_their_virtual_source() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn seeded_shortcut_holds_release_once_and_limit_escape_to_the_hold() {
+    run_installed(
+        "shortcut-holds",
+        include_str!("../../../tests/ShortcutHoldsTest.swift"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
     run_installed(
         "desktop-accessibility",
@@ -1353,3 +1362,6 @@ fn accessibility_examples_stay_in_their_apps() {
         assert!(uses_example(app), "{app}");
     }
 }
+
+#[path = "scanner_tests.rs"]
+mod scanner;
