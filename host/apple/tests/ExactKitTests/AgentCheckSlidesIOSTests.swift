@@ -45,6 +45,41 @@ final class AgentCheckSlidesIOSTests: XCTestCase {
         (item?["beneath"] as? [String: Any])?["by"] as? Int
     }
 
+    func testScrollingAnInsetRowRevealsTheChipButStillReportsOverflowInsideTheGrid() throws {
+        let (session, p) = mount()
+        let agent = Agent(session: session)
+        let style: [String: Any] = ["overflow_x": "auto", "overflow_y": "hidden", "written": ["overflow_y"]]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "scroll", "style": style],
+            ["op": "create", "id": 3, "kind": "view", "style": ["display": "flex"]],
+            ["op": "create", "id": 4, "kind": "view", "handlers": ["press"]],
+            ["op": "create", "id": 5, "kind": "view", "style": ["display": "grid"]],
+            ["op": "create", "id": 6, "kind": "view", "handlers": ["press"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 3, "ids": [4, 5]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 800],
+            ["op": "frame", "id": 2, "x": 16, "y": 100, "w": 370, "h": 48],
+            ["op": "content", "id": 2, "w": 530, "h": 48],
+            ["op": "frame", "id": 3, "x": 0, "y": 0, "w": 370, "h": 36],
+            ["op": "frame", "id": 4, "x": 334, "y": 0, "w": 50, "h": 36],
+            ["op": "frame", "id": 5, "x": 150, "y": 0, "w": 60, "h": 36],
+            ["op": "frame", "id": 6, "x": 0, "y": 0, "w": 72, "h": 36],
+        ]))
+        p.viewport.layoutIfNeeded()
+        let strip = try XCTUnwrap(p.views[2]?.scroll)
+        for offset: CGFloat in [0, 14, 100] {
+            strip.contentOffset.x = offset
+            let items = try XCTUnwrap(agent.check([:])["items"] as? [[String: Any]])
+            XCTAssertFalse(items.contains { $0["outX"] != nil }, "offset \(offset)")
+            let spills = items.filter { $0["spill"] != nil }.compactMap { $0["id"] as? Int }
+            XCTAssertEqual(spills, [6], "offset \(offset)")
+        }
+    }
+
     func testAClippedHorizontalScrollerControlBesideAPaneIsNotReportedCovered() throws {
         let (session, p) = mount()
         let scrollX: [String: Any] = ["overflow_x": "scroll", "overflow_y": "hidden"]

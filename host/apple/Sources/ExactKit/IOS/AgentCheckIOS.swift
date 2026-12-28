@@ -460,6 +460,10 @@ extension Agent {
             let left = pb.minX + p.number("border_width_left", uniform), right = pb.maxX - p.number("border_width_right", uniform)
             let dx = max(b.maxX - right, left - b.minX)
             guard dx > 1.5 else { return nil }
+            // A strip can size its row to the scrollport and include the remaining items
+            // in its scrollable content. Only that row owns the extra width.
+            if let strip = p.superview?.scrollHolder, strip.isScrollEnabled, strip.scrollsX, !strip.scrollsY,
+               p.bounds.width >= strip.bounds.width - 1, strip.contentSize.width > strip.bounds.width + 1 { return nil }
             // Cut where it runs past a clipping ancestor: the text's own finding (`cut`) says so.
             let vis = visible(n, b)
             guard !vis.isNull, vis.minX <= b.minX + 0.5, vis.maxX >= b.maxX - 0.5 else { return nil }
@@ -570,17 +574,15 @@ extension Agent {
                     let outside = max(left, right) > 1
                     if outside, !held, !pinned(n, upTo: scope) {
                         // A vertical scroller's implicit `overflow-x: auto` still exposes layout mistakes (LLP 1116.020 D4).
-                        // A horizontal strip can reveal either edge. Allow one point for rounding.
+                        // Probe one point inside each edge. The point must clear each clip by half a point.
                         let pastLeft = left > 1 && !slides(n, b.minX + 1, horizontalOnly: true) ? left : 0
                         let pastRight = right > 1 && !slides(n, b.maxX - 1, horizontalOnly: true) ? right : 0
                         let past = max(pastLeft, pastRight)
                         if past > 0 {
                             item["outX"] = r2(past)
                             heldBelow = true
+                            outBelow = true
                         }
-                        // Scrolling a row past one edge can reveal chips beyond its other edge.
-                        // Check their viewport reach without also reporting a spill past the row.
-                        outBelow = true
                     } else if !outside, !out, let parent, let s = spill(n, b, in: parent) {
                         item["spill"] = s
                         outBelow = true
