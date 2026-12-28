@@ -1295,6 +1295,8 @@ component Feed:
           text i.title
 ```
 
+On iOS and macOS, add `keep-mounted=[editing]` to a virtualized list to keep a row mounted outside the visible area. Set `editing` to the row key on focus and clear it on blur. You can request up to 64 distinct keys. Repeated keys, missing rows and `none` add no rows. On iOS, scrolling away, inserting a row above the field and returning preserves the field, its selection and marked text. On macOS, row retention uses the same list policy. Marked text and selection still need verification in an active window.
+
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
 On the web, a list can also scroll sideways and hold only the items near the visible area. Give it a `height` in points and `display="flex"`. `height`, `gap` and `estimated-item-width` take a number or a computed number, and the estimate stands for the width of an item that has not been measured. `keep-mounted`, `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list. `scrollIntoView("shelf", 40, inline="start")` brings the item with the key 40 into view.

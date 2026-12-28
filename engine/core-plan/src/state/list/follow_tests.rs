@@ -404,6 +404,23 @@ fn admission_names_a_selection_that_the_engine_does_not_link() {
 #[path = "selection_tests.rs"]
 mod selection_tests;
 
+fn pinned(source: &str, session: u64) -> (Session, SlotId) {
+    let mut links = crate::tests::DYNAMIC.in_column(crate::StyleColumn::Ios);
+    links.native = Some(&crate::native_tables::NativeTables::UIKIT_TEST);
+    let mut s = crate::boot_selected(
+        &plan(source),
+        session,
+        Constraints::new(120 * 64, 100 * 64),
+        "/",
+        0.,
+        links,
+    )
+    .unwrap();
+    let id = s.target("chat").unwrap();
+    settle(&mut s, id, 60.);
+    (s, id)
+}
+
 const PINNED: &str = r#"component App:
   state editing = -1
   state rows: number[] = range(200)
@@ -423,14 +440,14 @@ const PINNED: &str = r#"component App:
 
 #[test]
 fn sparse_pins_track_identity_across_insertions() {
-    let (mut s, id) = chat(PINNED);
+    let (mut s, id) = pinned(PINNED, 1);
     let count = |s: &Session| s.list(id).unwrap().mounted_row_indices().count();
     let ordinary = count(&s);
     assert!(ordinary < 30 && s.target("row-150").is_none());
     s.action(ActionsId(0), &[]).unwrap();
     let row = s.target("row-150").unwrap();
     assert_eq!(count(&s), ordinary + 1);
-    let mut other = crate::boot(&plan(PINNED), 2, Constraints::new(120 * 64, 100 * 64)).unwrap();
+    let (mut other, _) = pinned(PINNED, 2);
     assert!(other.target("row-150").is_none());
     other.action(ActionsId(0), &[]).unwrap();
     let second = other.target("row-150").unwrap();
@@ -455,7 +472,7 @@ fn sparse_pins_limit_is_atomic() {
         "[some(editing), some(editing), some(500), rows.at(501)]",
         "range(editing + 65)",
     );
-    let (mut s, id) = chat(&source);
+    let (mut s, id) = pinned(&source, 1);
     let mounted = |s: &Session| {
         s.list(id)
             .unwrap()
@@ -471,7 +488,13 @@ fn sparse_pins_limit_is_atomic() {
 #[test]
 fn sparse_pins_admission_names_the_unsupported_policy() {
     let app = plan(PINNED);
-    for host in [Host::AppKit, Host::UIKit, Host::Gtk, Host::AndroidCanvas] {
+    for host in [
+        Host::AppKit,
+        Host::UIKit,
+        Host::Gtk,
+        Host::AndroidCanvas,
+        Host::Portable,
+    ] {
         let gaps = crate::tests::DYNAMIC
             .admit_on(host, &app, |_, _| {})
             .unwrap()
@@ -482,4 +505,67 @@ fn sparse_pins_admission_names_the_unsupported_policy() {
             assert_eq!(gaps.get("list.keep-mounted"), Some(&1), "{gaps:?}");
         }
     }
+}
+
+#[test]
+fn sparse_pins_scroll_reports() {
+    let scroll = |key: Option<usize>| {
+        let source = match key {
+            Some(key) => PINNED.replace("editing = -1", &format!("editing = {key}")),
+            None => PINNED.replace(
+                " keep-mounted=[some(editing), some(editing), some(500), rows.at(501)]",
+                "",
+            ),
+        };
+        let (mut s, id) = pinned(&source, 1);
+        let mut reports = Vec::new();
+        for step in 1..=200 {
+            let at = 60. + f64::from(step) * 5.;
+            if !s
+                .window_quiet_interval(id)
+                .is_some_and(|(lo, hi)| lo <= at && at <= hi)
+            {
+                settle(&mut s, id, at);
+                let list = s.list(id).unwrap();
+                reports.push((step, list.contiguous_rows(), list.lead_mult));
+            }
+        }
+        if let Some(key) = key {
+            assert!(s.target(&format!("row-{key}")).is_some());
+        }
+        reports
+    };
+    let normal = scroll(None);
+    assert!((1..100).contains(&normal.len()));
+    for key in [150, 0] {
+        let pinned = scroll(Some(key));
+        assert_eq!(pinned.len(), normal.len());
+        assert_eq!(pinned, normal);
+    }
+}
+
+#[test]
+fn sparse_pins_skip_measured_zero() {
+    let (mut s, id) = pinned(
+        &PINNED.replace("view height=20", "view height=(i == 150 ? 0 : 20)"),
+        1,
+    );
+    s.action(ActionsId(0), &[]).unwrap();
+    settle(&mut s, id, 60.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(150), Some(0.));
+    assert!(s.target("row-150").is_none());
+}
+
+#[test]
+fn sparse_pins_count_distinct_keys() {
+    let mut entries = vec!["some(150)"; 65];
+    entries.push("rows.at(500)");
+    let (s, _) = pinned(
+        &PINNED.replace(
+            "some(editing), some(editing), some(500), rows.at(501)",
+            &entries.join(", "),
+        ),
+        1,
+    );
+    assert!(s.target("row-150").is_some());
 }

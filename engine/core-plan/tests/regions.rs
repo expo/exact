@@ -335,7 +335,7 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     let gaps = admit(&pinned).unwrap().missing;
     assert_eq!(
         gaps.contains_key("list.keep-mounted"),
-        !matches!(Host::CURRENT, Host::AppKit | Host::UIKit | Host::Portable),
+        !matches!(Host::CURRENT, Host::AppKit | Host::UIKit),
         "{gaps:?}"
     );
 

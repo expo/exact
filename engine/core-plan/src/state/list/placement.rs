@@ -311,8 +311,8 @@ impl List {
             if let Some(pins) = &reader.pins {
                 let value = exact_core_eval::run(&pins.body, p, scope)?;
                 let keys = crate::lists::ListPins::requested(&value)?;
-                if keys != pins.keys {
-                    Rc::make_mut(&mut next).pins.as_mut().unwrap().keys = keys;
+                if keys != *pins.keys {
+                    Rc::make_mut(&mut next).pins.as_mut().unwrap().keys = Rc::new(keys);
                 }
             }
             Ok::<(), Trap>(())

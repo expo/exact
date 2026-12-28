@@ -1158,7 +1158,10 @@ final class RowRecycleChecks: NSObject {
       field.setMarkedText("かな", selectedRange: caret)
     }
     func revise() {
-      let button = host.views.values.compactMap { $0 as? UIButton }.first!
+      guard let button = host.views.values.compactMap({ $0 as? UIButton }).first else {
+        failures.append("missing row revision button")
+        return
+      }
       button.sendActions(for: .touchUpInside)
     }
     func checkPin() {

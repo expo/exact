@@ -1065,10 +1065,10 @@ impl List {
         (self.staged_pop_front, self.staged_pop_back) = (0, 0);
         Ok((keys, visits))
     }
-    fn children(&self) -> Result<Vec<Child>, Trap> {
+    fn children(&mut self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)
     }
-    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 4]), Trap> {
+    fn window_children(&mut self) -> Result<(Vec<Child>, [Range<usize>; 4]), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
@@ -1098,8 +1098,18 @@ impl List {
         #[cfg(exact_list_pins)]
         let ranges = {
             let mut ranges = ranges;
-            if let Some(pins) = self.options.policy.as_ref().and_then(|r| r.pins.as_ref()) {
-                pins.include(&index, &mut ranges);
+            if let Some(reader) = &mut self.options.policy {
+                if let Some(pins) = &reader.pins {
+                    // Keep the original edges even when a pin abuts the window.
+                    let ordinary = match (ranges.first(), ranges.last()) {
+                        (Some(first), Some(last)) => first.start..last.end,
+                        _ => 0..0,
+                    };
+                    pins.include(&index, &mut ranges);
+                    if pins.ordinary != ordinary {
+                        Rc::make_mut(reader).pins.as_mut().unwrap().ordinary = ordinary;
+                    }
+                }
             }
             ranges
         };

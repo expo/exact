@@ -178,7 +178,9 @@ pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool 
 }
 
 pub fn uses_pins(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| b.is_prop(PropId::KeepMounted))
+    (0..p.nodes.len())
+        .map(|i| NodesId(i as u32))
+        .any(|id| enabled(p, id) && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted)))
 }
 
 pub fn uses_selection(p: &Plan) -> bool {
@@ -610,7 +612,8 @@ pub(crate) struct PolicyReader {
 #[derive(Clone)]
 pub(crate) struct ListPins {
     pub body: Rc<[exact_core_eval::Step]>,
-    pub keys: BTreeSet<String>,
+    pub keys: Rc<BTreeSet<String>>,
+    pub ordinary: core::ops::Range<usize>,
 }
 
 /// Admission proves the expression in the list's scope. A mounted window
@@ -702,14 +705,6 @@ impl Options {
             let expr = match prop {
                 _ if prop == estimated => estimate_expr(p, b.expr)?,
                 PropId::KeepMounted => {
-                    if !cfg!(exact_list_pins)
-                        || !matches!(
-                            host,
-                            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-                        )
-                    {
-                        return Err("list.keep-mounted");
-                    }
                     match follow {
                         Follow::Check(_, lower) => {
                             lower(&p.code_at(b.expr)).map_err(|_| "list.keep-mounted")?;
@@ -722,7 +717,8 @@ impl Options {
                                     body: bodies
                                         .resolve(p, b.expr)
                                         .map_err(|_| "list.keep-mounted")?,
-                                    keys: BTreeSet::new(),
+                                    keys: Rc::default(),
+                                    ordinary: 0..0,
                                 });
                             }
                             #[cfg(not(exact_list_pins))]
@@ -880,6 +876,12 @@ pub(super) fn inspect<const SELECT: u32>(
     let n = p.node(id);
     let list = n.node_type == NodeType::List as u8;
     let virtualized = list && enabled(p, id);
+    if virtualized
+        && (!cfg!(exact_list_pins) || !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted))
+    {
+        count("list.keep-mounted".into(), AdmissionSite::Node(id));
+    }
     if virtualized && SELECT & links.property_mask & crate::WINDOWS == 0 {
         count("list.window-unlinked".into(), AdmissionSite::Node(id));
         return;
