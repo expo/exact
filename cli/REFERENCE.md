@@ -1304,17 +1304,24 @@ exact module: Manage app-owned modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` creates modules/NAME and updates app.json.
-`install NAME` adds Apple camera, contacts, reminders, scanner or speech,
-Apple/Android storage, Android documents, web camera, maps or reading-text,
-Windows global-shortcuts or screen-capture, Linux process, Mac/Windows
-desktop-window or window-capture, Android/web microphone, audio or midi
-there and on standalone iOS, or speech-synthesis also on macOS.
-`inspect ios` lists members and grants.
+`install NAME` adds a provider.
+Apple camera, contacts, reminders, scanner, speech
+Android documents
+Web camera, maps, reading-text
+Windows global-shortcuts, screen-capture
+Linux process
+Mac/Windows desktop-window, window-capture
+Apple/Android storage
+Android/web microphone
+iOS/Android/web audio, midi
+Apple/web gamepad
+Apple/Android/web speech-synthesis
+`inspect HOST` lists members and grants.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
-  <name>  required. Module name, or ios, android, macos or web for inspect.
+  <name>  required. Name or host (ios, android, macos, web).
   --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.

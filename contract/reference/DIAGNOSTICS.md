@@ -11286,7 +11286,7 @@ a … dial has a closed range: `in low..high`
 ### `forma-dial-target`
 
 ```text
-`…` changes while the app runs, which … does not show yet. Target the web, or remove `runtime` and `setDial`
+`…` changes while the app runs, which … does not show yet. Remove `runtime` and `setDial`
 ```
 
 ### `forma-duplicate`
@@ -12148,6 +12148,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 ### `snapshot-color`
 
 ```text
+`…` on `…`: `…` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.
 `…`: use an sRGB colour, a system colour role or a named colour asset
 ```
 
@@ -12255,7 +12256,9 @@ keep at most one link when declaring a small or accessory family, or declare onl
 
 ### `snapshot-manifest`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: on Android a `kind` has at most 100 letters
+```
 
 ### `snapshot-native`
 

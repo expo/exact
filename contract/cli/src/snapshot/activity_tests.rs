@@ -70,7 +70,7 @@ fn activity() -> Activity {
     }
 }
 
-fn source(leaf: &str) -> String {
+pub(super) fn source(leaf: &str) -> String {
     format!("type State = {{\n  title: string\n}}\ntype Size = {{\n  width: number\n  height: number\n}}\ncomponent App:\n  view:\n    text \"app\"\ncomponent Activity:\n  props:\n    title: string\n  inject:\n    snapshot_viewport: Size\n  view:\n    view slot=\"lockScreen\":\n      {leaf}\n    view slot=\"compactLeading\":\n      text title\n    view slot=\"compactTrailing\":\n      text title\n    view slot=\"minimal\":\n      text title\n    view slot=\"expanded\":\n      view slot=\"leading\":\n        text title\n      view slot=\"trailing\":\n        text title\n      view slot=\"center\":\n        text title\n      view slot=\"bottom\":\n        text snapshot_viewport.width.toString()\n")
 }
 

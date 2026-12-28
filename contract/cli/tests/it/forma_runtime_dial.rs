@@ -127,18 +127,14 @@ fn a_saved_plan_needs_the_same_host_for_a_runtime_dial() {
     let input = app.0.join("app.plan");
     let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
     let saved = Plan::decode(&plan.encode()).unwrap();
-    let preview = contract::CompileSession::new()
+    contract::CompileSession::new()
         .check_target(&entry, None, &mut Default::default())
-        .err()
-        .expect("the preview cannot show a runtime dial");
-    assert_eq!(preview.len(), 1);
-    assert_eq!(preview[0].id, "forma-dial-target");
-    assert_eq!(preview[0].span.line, 4);
+        .unwrap();
 
     for &target in contract::MODULE_TARGETS {
         let source = contract::check_plan_target(&plan, target, Some(&map), &entry);
         let decoded = contract::check_plan_target(&saved, target, None, &input);
-        if ["web", "linux", "android", "windows"].contains(&target) {
+        if target != "tvos" {
             source.unwrap();
             decoded.unwrap();
             continue;
@@ -152,6 +148,11 @@ fn a_saved_plan_needs_the_same_host_for_a_runtime_dial() {
         );
         assert_eq!(authored.span.line, 4);
         assert_eq!(loaded.id, authored.id);
+        assert!(
+            authored.message.ends_with("Remove `runtime` and `setDial`"),
+            "{}",
+            authored.message
+        );
         assert_eq!(loaded.message, authored.message);
         assert_eq!(loaded.file.as_deref(), Some(input.as_path()));
         assert_eq!(loaded.span.line, 0);
