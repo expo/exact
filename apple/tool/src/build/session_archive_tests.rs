@@ -28,6 +28,25 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
 }
 
 #[test]
+fn only_a_list_with_a_rotor_links_the_reader() {
+    let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
+    let plain = source.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, selected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.list_rotors, selected);
+        let files = crate::selection::element_access(&plan, false);
+        assert_eq!(files.contains(&"accessibility/ListRotors"), selected);
+        if selected {
+            assert!(crate::selection::native_hints(&plan));
+        }
+    }
+}
+
+#[test]
 fn only_a_designated_button_links_the_system_action_responder() {
     for (attr, selected) in [
         ("", false),
@@ -211,6 +230,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shortcuts: false,
             button_hints: false,
             access_options: false,
+            list_rotors: false,
             accessibility_actions: false,
             access_focus: false,
             access_disabled: false,

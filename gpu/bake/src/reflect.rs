@@ -70,26 +70,30 @@ impl Shader {
                     continue;
                 }
                 if let TypeInner::BindingArray { base, size } = module.types[var.ty].inner {
-                    if !matches!(size, naga::ArraySize::Constant(n) if n.get() == 4)
-                        || !matches!(
-                            module.types[base].inner,
-                            TypeInner::Image {
-                                dim: ImageDimension::D2,
-                                arrayed: true,
-                                class: ImageClass::Sampled {
-                                    kind: ScalarKind::Float,
-                                    multi: false
-                                },
-                            }
-                        )
-                    {
-                        return Err("expected a heap of four float texture arrays".into());
+                    let kind = match size {
+                        naga::ArraySize::Constant(n) if n.get() == 4 => BindingKind::TextureHeap,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        naga::ArraySize::Constant(n) if n.get() == 8 => BindingKind::TextureHeap8,
+                        _ => return Err("expected a heap of four or eight texture arrays".into()),
+                    };
+                    if !matches!(
+                        module.types[base].inner,
+                        TypeInner::Image {
+                            dim: ImageDimension::D2,
+                            arrayed: true,
+                            class: ImageClass::Sampled {
+                                kind: ScalarKind::Float,
+                                multi: false
+                            },
+                        }
+                    ) {
+                        return Err("expected sampled float 2D array views".into());
                     }
                     bindings.push(ShaderBindingReflection {
                         group: br.group,
                         binding: br.binding,
                         visibility: stage,
-                        kind: BindingKind::TextureHeap,
+                        kind,
                         min_binding_size: 0,
                     });
                     continue;
@@ -184,21 +188,14 @@ pub(crate) fn binding_kind(
                         kind: ScalarKind::Float,
                         multi: false,
                     },
-                ) => {
-                    if volume {
-                        if filtered {
-                            Texture3d
-                        } else {
-                            Texture3dUnfilterable
-                        }
-                    } else if a {
-                        TextureArray
-                    } else if filtered {
-                        Texture
-                    } else {
-                        TextureUnfilterable
-                    }
-                }
+                ) => match (volume, a, filtered) {
+                    (true, _, true) => Texture3d,
+                    (true, _, false) => Texture3dUnfilterable,
+                    (_, true, true) => TextureArray,
+                    (_, true, false) => TextureArrayUnfilterable,
+                    (_, _, true) => Texture,
+                    (_, _, false) => TextureUnfilterable,
+                },
                 (
                     false,
                     ImageClass::Sampled {
