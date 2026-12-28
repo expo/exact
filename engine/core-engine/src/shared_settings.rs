@@ -16,9 +16,6 @@ pub(crate) struct Saves {
     epoch: AtomicU64,
     /// For each persisted root slot, the epoch and session of its last save.
     last: Mutex<BTreeMap<u32, (u64, u64)>>,
-    /// The epoch of each `reset`, and what it left in the slots saved since the one before.
-    /// Changes only under the lock of `last`. Threads cannot share a `Value`, so these are bytes.
-    resets: Mutex<Vec<(u64, Vec<(SlotsId, Vec<u8>)>)>>,
 }
 
 /// One window's handle on the store its app shares.
@@ -32,26 +29,6 @@ pub(crate) struct Shared {
     adopting: Mutex<Vec<SlotsId>>,
     /// This window took a value, and its host has not heard of it yet.
     pub(crate) adopted: AtomicBool,
-}
-
-impl Shared {
-    /// Note the settings that a turn with a `reset` leaves behind.
-    pub(crate) fn note_reset(&self, plan: &Plan) {
-        let saves = &self.app.saves;
-        let last = saves.last.lock().unwrap();
-        let mut resets = saves.resets.lock().unwrap();
-        let before = resets.last().map_or(0, |reset| reset.0);
-        let changed = last.iter().filter(|(_, (epoch, _))| *epoch > before);
-        let left: Vec<_> = changed
-            .filter_map(|(&id, _)| {
-                let value = self.store.load(plan, SlotsId(id))?;
-                Some((SlotsId(id), value.to_bytes()))
-            })
-            .collect();
-        if !left.is_empty() {
-            resets.push((saves.epoch.load(Ordering::Relaxed), left));
-        }
-    }
 }
 
 impl RootSettings for Shared {
@@ -113,10 +90,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// differ in one turn. An absent or invalid stored value and a refused
     /// turn leave this window's value alone. No window removes a setting, so
     /// an absent value is a save the store did not keep.
-    ///
-    /// The store can already hold the token of the next person. Set over the last one's, it
-    /// would leave every `when token != ""` open, with the last person's answers on screen. So
-    /// what a `reset` left behind settles first, in a turn of its own.
     pub(crate) fn adopt_saved_settings(&mut self) {
         let Some(shared) = &self.shared_settings else {
             return;
@@ -125,63 +98,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if saves.epoch.load(Ordering::Acquire) == seen {
             return;
         }
-        let plan = &self.plan;
-        let turns = {
+        let slots: Vec<SlotsId> = {
             let last = saves.last.lock().unwrap();
             // A refused turn is not tried again: the same values would be
             // refused before every input. The slot's next save offers it again.
-            shared
-                .seen
-                .store(saves.epoch.load(Ordering::Relaxed), Ordering::Relaxed);
-            let others = last
-                .iter()
-                .filter(|(_, &(epoch, by))| epoch > seen && by != shared.session);
-            let now: Vec<(SlotsId, Value)> = others
-                .filter_map(|(&id, _)| Some((SlotsId(id), shared.store.load(plan, SlotsId(id))?)))
-                .filter(|(id, value)| value.conforms(plan, plan.slot(*id).ty))
-                .collect();
-            let resets = saves.resets.lock().unwrap();
-            // None is this window's own: each of its turns first reads the saves before it.
-            let missed = resets.iter().filter(|(epoch, _)| *epoch > seen);
-            let mut turns: Vec<Vec<_>> = missed
-                .map(|(_, left)| {
-                    let values = left
-                        .iter()
-                        .filter_map(|(id, bytes)| Some((*id, Value::from_bytes(bytes).ok()?)));
-                    // Only what has changed again since needs a turn of its own.
-                    values
-                        .filter(|(id, value)| now.iter().any(|(slot, v)| slot == id && v != value))
-                        .collect()
-                })
-                .collect();
-            turns.push(now);
-            turns
+            let epoch = saves.epoch.load(Ordering::Relaxed);
+            shared.seen.store(epoch, Ordering::Relaxed);
+            last.iter()
+                .filter(|(_, &(epoch, by))| epoch > seen && by != shared.session)
+                .map(|(&slot, _)| SlotsId(slot))
+                .collect()
         };
         // A session that has not opened reads the store when it boots.
-        if self.session.is_none() {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let plan = &self.plan;
+        let writes: Vec<(SlotsId, Value)> = slots
+            .into_iter()
+            .filter_map(|id| {
+                let value = shared.store.load(plan, id)?;
+                // A chosen language holds when the system's changes, even if both name one table.
+                let differs = session.slot(id) != Some(&value) || plan.locale == Some(id);
+                (value.conforms(plan, plan.slot(id).ty) && differs).then_some((id, value))
+            })
+            .collect();
+        if writes.is_empty() {
             return;
         }
         let shared = shared.clone();
-        for mut writes in turns {
-            let session = self.session.as_mut().expect("open session");
-            let locale = self.plan.locale;
-            // A chosen language holds when the system's changes, even if both name one table.
-            writes.retain(|(id, value)| session.slot(*id) != Some(value) || locale == Some(*id));
-            if writes.is_empty() {
-                continue;
-            }
-            *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
-            #[cfg(any(exact_native, exact_engine_development))]
-            self.start_password_turn();
-            let session = self.session.as_mut().expect("open session");
-            let settled = session.write_slots(writes, Vec::new());
-            // A guard can refuse a tab for want of the value, and resets this window. The others
-            // know: the value came from one of them, and the next person can be in there by now.
-            session.take_did_reset();
-            shared.adopting.lock().unwrap().clear();
-            if self.record_root_state(settled) == Verdict::Accepted {
-                shared.adopted.store(true, Ordering::Relaxed);
-            }
+        *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        let session = self.session.as_mut().expect("open session");
+        let settled = session.write_slots(writes, Vec::new());
+        shared.adopting.lock().unwrap().clear();
+        if self.record_root_state(settled) == Verdict::Accepted {
+            shared.adopted.store(true, Ordering::Relaxed);
         }
     }
 }

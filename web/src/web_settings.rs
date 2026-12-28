@@ -146,11 +146,6 @@ pub(crate) fn runtime(
     let script = select_template(&script, "record", records);
     let script = select_template(&script, "legacy", has_imports && !account);
     let script = select_template(&script, "window", windows > 0);
-    let fresh = &plan.facts.route_options.fresh;
-    let script = select_template(&script, "sign-out", fresh.is_some());
-    // A guard that refuses a tab for want of the value resets this page. The other tabs know.
-    let signals = fresh.is_some() && crate::routes::refusable_tabs(plan);
-    let script = select_template(&script, "signals", signals);
     let script = select_template(&script, "origin", windows < rows.len());
     let script = select_template(&script, "settings", plain < rows.len());
     let script = crate::events::compact_script(&script);

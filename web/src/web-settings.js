@@ -76,10 +76,8 @@ function persistOpen(name) {
     for (const row of PERSIST_SLOTS) {
       /*window{*/if (row[4]) continue;/*}else{*//*}window*/
       if (key !== null && key !== row[1]) continue;
-      // A newer write can overtake a queued change, even a clear. In an app with `reset`
-      // only a write of this tab counts: another tab's comes as a change of its own, and what it
-      // replaced can be the empty token of a sign-out (LLP 1212.000 D4).
-      if (storageArea.getItem(row[1]) !== newValue/*sign-out{*/ && persistSnapshot(persistDecode(row, storageArea.getItem(row[1]))) === row.saved/*}else{*//*}sign-out*/) continue;
+      // A newer write can overtake a queued change, even a clear.
+      if (storageArea.getItem(row[1]) !== newValue) continue;
       const value = newValue === null ? row.initial : persistDecode(row, newValue);
       if (value === undefined) continue;
       const next = persistSnapshot(value);
@@ -89,7 +87,6 @@ function persistOpen(name) {
   if (!updates.length) return;
   // persistSave runs inside the turn. Stage its comparison value and undo it on refusal.
   const result = turn(() => {
-    /*signals{*/routeRefused = true;/*}else{*//*}signals*/
     for (const [row, value, next] of updates) {
       row.saved = next;
       write(row[0], value);
@@ -100,20 +97,6 @@ function persistOpen(name) {
   }
 }
 addEventListener('storage', persistChange);
-/*sign-out{*/
-let resetLeft;
-// It comes after the listener that closes the channel of the fence. A request that fails as the
-// page goes can settle between the two, and must not reach the other tabs.
-addEventListener('pagehide', () => { resetLeft = routeAfRead()?.g; });
-// A browser need not tell a page in its back/forward cache what other tabs have stored. The page
-// loads again before a guard can judge the last person's token.
-addEventListener('pageshow', event => {
-  if (!event.persisted || routeAfRead()?.g === resetLeft) return;
-  event.stopImmediatePropagation();
-  document.documentElement.hidden = true;
-  location.reload();
-}, true);
-/*}else{*//*}sign-out*/
 /*}else{*//*}origin*/
 function persistSave() {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
