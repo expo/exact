@@ -26,12 +26,14 @@ on the column.
 | `data-pane-layout` | What iOS shows |
 | --- | --- |
 | `automatic`, `split` | The two panes share the box. UIKit chooses the axis. |
-| `horizontal`, `vertical` | The same, only side by side or only stacked. |
+| `automatic 25% 33% 45% / 20% 40% 50%` | UIKit chooses the axis. The second pane prefers 33% of the width beside the first or 40% of the height below it. Each group gives the minimum, preferred and maximum in order from 0% to 100%. |
+| `horizontal`, `vertical` | The panes are always side by side or always stacked. |
 | `split fit` | The same as `split`. Where the panes are stacked, the second has the height of its content. |
 | `vertical-fit` | Only stacked, and the second has the height of its content. |
 | `overlay` | The first pane over the second, which shows wherever the first paints nothing. In a partial fold each pane has its own side. |
 | `overlay horizontal` | The same, but only a fold like a book puts the panes side by side. In a fold like a laptop the first pane stays over the second. |
 | `overlay vertical` | The same, but only a fold like a laptop stacks the panes. |
+| `overlay bottom trailing` | When the panes separate, the first prefers the bottom in portrait and the trailing side in landscape. Choose each edge from `top`, `bottom`, `leading` and `trailing`. UIKit mirrors the side edges in right-to-left layouts. |
 | `css` | Your own layout. |
 
 `exact check ios` and `exact build ios` warn if the layout name is unknown,

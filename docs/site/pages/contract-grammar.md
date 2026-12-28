@@ -2460,6 +2460,8 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
 
+When the app changes the value of a focused field, for example to merge another person's edit, the caret stays beside the text it was next to on the web, iOS and macOS. Such a merge needs no `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
+
 #### Learn what a field selected
 
 `selectionchange` runs only when a selection changes. To learn what became of one `setSelectionRange`, also when the field already had that range, name an action with `then=`:

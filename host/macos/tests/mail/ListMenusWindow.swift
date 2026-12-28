@@ -118,6 +118,22 @@ extension ExactMacAppDelegate {
     shortcut()
     expect(" archive B", "the first list's shortcut")
 
+    // The menu bar can show a list's menu as a submenu.
+    let more = NSApp.mainMenu!.items.compactMap { $0.submenu?.item(withTitle: "More") }[0].submenu!
+    let below = more.item(withTitle: "Remove")!
+    more.delegate!.menuWillOpen!(more)
+    check(!below.isEnabled, "a submenu without its list")
+    more.delegate!.menuDidClose!(more)
+    click("Y", "B/Y/")
+    more.delegate!.menuWillOpen!(more)
+    check(below.isEnabled, "the submenu of the focused list")
+    click("X", "B/X/")
+    more.delegate!.menuDidClose!(more)
+    NSApp.sendAction(below.action!, to: below.target, from: below)
+    expect(" remove Y", "the choice of an open submenu")
+    click("Y", "B/Y/")
+    click("B", "B/Y/")
+
     // The letter of a closed popover belongs to the list.
     window.sendEvent(key("f", 3, in: window))
     expect(" f", "a letter")

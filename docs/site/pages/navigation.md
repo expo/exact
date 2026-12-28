@@ -116,7 +116,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 
 For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. UIKit fits it at 24 points high, preserves its proportions and tints it with the system label color. The heading still names the page for VoiceOver and Back history. Keep the buttons outside the row and leave the title position free of tabs.
 
-```contract
+```text
 header:
   row:
     image "assets/mark.png" alt="" height=24
@@ -134,7 +134,7 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
-- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. To show only the shared header, set `navigationBar="none"` on the screens.
+- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
 
 ### Offer recent searches on macOS
 
@@ -397,6 +397,15 @@ To link to a part of a page, give the part an `id`, as in `h2 "Install" id="inst
 Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it then goes to the part again.
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
+
+### Step from one item to the next
+
+A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
+
+- `nav = replace(nav, path("message", id))` changes the page on top. If the address is another one, the page is a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes.
+- `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
+
+Neither tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
 
 ## Tabs
 

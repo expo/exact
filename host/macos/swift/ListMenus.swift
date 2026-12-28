@@ -4,8 +4,10 @@ import AppKit
 /// keeps the keys of the last opening. An open menu presses with them, and any other press takes
 /// the keys of its own moment first.
 struct MacListMenus {
-  /// The list whose keys the open menu of the bar has.
-  fileprivate var opened: (request: UInt64, list: UInt32, generation: UInt32)?
+  /// The menu of the bar that took keys when it opened, and their list.
+  fileprivate var opened: (menu: NSMenu, request: UInt64, list: UInt32, generation: UInt32)?
+  /// The commands that the open menus disable.
+  fileprivate var dimmed: [NSMenuItem] = []
   /// The command that a person chose from an open menu.
   fileprivate var chosen: UInt32?
   /// The context menu opened on the list and not on a row.
@@ -104,23 +106,34 @@ extension MacMenuHost {
   }
 
   @objc(menuWillOpen:) func menuWillOpen(_ menu: NSMenu) {
-    guard menu.supermenu === NSApp.mainMenu, let host, let scene = host.snapshot else { return }
-    lists.opened = nil
+    guard let bar = NSApp.mainMenu,
+      sequence(first: menu, next: \.supermenu).contains(where: { $0 === bar }),
+      let host, let scene = host.snapshot
+    else { return }
+    if menu.supermenu === bar { lists.opened = nil }
     var list: ExactSceneNode?
     for item in menu.items where item.target === self {
-      guard let id = UInt32(exactly: item.tag), takesListKeys(scene, id) else { continue }
-      item.isEnabled = validateMenuItem(item)
-      if item.isEnabled { list = commandList(host, scene, id) }
+      guard item.isEnabled, let id = UInt32(exactly: item.tag), takesListKeys(scene, id)
+      else { continue }
+      if !validateMenuItem(item) {
+        item.isEnabled = false
+        lists.dimmed.append(item)
+      } else if !opened(self, host, scene, id) {
+        list = commandList(host, scene, id)
+      }
     }
     guard let list, captureKeys(of: list, scene) else { return }
     host.take()
-    lists.opened = (menuRequest, list.node, list.generation)
+    lists.opened = (menu, menuRequest, list.node, list.generation)
   }
 
   func listMenuClosed(_ menu: NSMenu) {
-    guard menu.supermenu === NSApp.mainMenu, let request = lists.opened?.request else { return }
+    // A shortcut needs an enabled item in a submenu, and each opening checks again.
+    for item in lists.dimmed where item.menu === menu { item.isEnabled = true }
+    lists.dimmed.removeAll { $0.menu === menu || $0.menu == nil }
+    guard let open = lists.opened, open.menu === menu else { return }
     // AppKit sends the choice after this call. The default mode runs once its tracking ends.
-    perform(#selector(forgetKeys), with: NSNumber(value: request), afterDelay: 0)
+    perform(#selector(forgetKeys), with: NSNumber(value: open.request), afterDelay: 0)
   }
 
   @objc private func forgetKeys(_ request: NSNumber) {

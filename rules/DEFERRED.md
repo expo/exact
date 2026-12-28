@@ -162,6 +162,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS, macOS and Android.
 
+- **`@exact/calls`** (LLP 1172.008.003 D2, owner waiver of 2026-12-23 for requested improvements). An iOS app with a call transport can register with PushKit at launch and receive incoming calls and CallKit actions. Outgoing calls and mute stay out.
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. The owner waiver of 2026-12-23 covers reporting account name changes, preferring immediately available credentials and returning typed failure details. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
@@ -388,6 +389,10 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web. Muting on Android remains outside it.
 
+- **Shortcut holds on macOS** (LLP 1172.008.003 D1). The owner waiver of
+  2026-12-23 releases the installable `shortcut-holds` provider for Fn and
+  Control+Fn, including optional Escape cancellation during the hold.
+
 - **Focused text on macOS** (LLP 1172.008.003 D1). The owner waiver of
   2026-12-23 for requested improvements admits the installable
   `desktop-accessibility` provider for dictation. A shortcut press can
@@ -399,6 +404,9 @@ than the beta still needs that reason answered.
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or
   with pinned dependencies (LLP 1199 D3).
+  Under the same waiver the owner released line bounds and language hints
+  in the editable scanner on iOS and macOS, and a separate example of
+  choosing a line with the live iOS camera.
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 
@@ -474,7 +482,7 @@ than the beta still needs that reason answered.
   the scene loses focus. Games select this per world. The default is one primary
   pointer. UIKit object identities stay on the device.
 
-- **Multi-touch for games on Android and the web** (owner waiver of 2026-12-23 for
+- **Multi-touch for games on iOS, Android and the web** (owner waiver of 2026-12-23 for
   requested improvements, LLP 1225.004 D2). A world or page opts in and receives up
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
