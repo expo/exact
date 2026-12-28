@@ -290,8 +290,8 @@ function styledEditor(){
   }
   function write(text,a,b,type,data,prior=snapshot()/*task{*/,box/*}else{*//*}task*/){
     if(closed()||/*fonts{*/type&&/*}else{*//*}fonts*/overLimit(text))return false;
-    const now=performance.now(),simple=type==='insertText'&&data?.length===1&&prior[1]===prior[2];
-    if(!simple||!typing||typing.pos!==prior[1]||now-typing.at>1000){
+    const now=performance.now(),simple=type==='insertText'&&data?.length===1;
+    if(!simple||!typing||prior[1]!==prior[2]||typing.pos!==prior[1]||now-typing.at>1000){
       undo.push(prior);
       let size=undo.reduce((sum,[s])=>sum+s.length,0);
       while(undo.length>1&&(undo.length>100||size>524288))size-=undo.shift()[0].length;

@@ -734,6 +734,10 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         }
         args.extend(sources.iter().map(|path| path.display().to_string()));
         args.extend([
+            harness
+                .with_file_name("FieldScene.swift")
+                .display()
+                .to_string(),
             harness.display().to_string(),
             "-o".to_owned(),
             bin.display().to_string(),

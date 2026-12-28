@@ -517,6 +517,7 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
   state count = 0
   tool addNote writes additive "Add a note by title." = addNote
     returns count
+    fails when count == 2
   action addNote(title: string):
     count = count + 1
   view:
@@ -527,10 +528,31 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
     fs::write(app.path().join("app.json"), json!({
         "id":"org.example.toolface","app":{"id":"org.example.toolface","name":"Toolface"},
         "host":{"ios":{"minimumOS":"17.0"}},
-        "intents":{"tools":{"addNote":{"title":"Add Note","parameters":{"title":{"title":"Title"}},
-        "apple":{"phrases":["Add a note in ${applicationName}"]},"doors":["apple"]}}}
+        "intents":{"tools":{"addNote":{"title":"Add Note","parameters":{"title":{"title":"Title","prompt":"What did you eat?"}},
+        "apple":{"systemImage":"fork.knife","openOnFailure":true,"phrases":["Add a note in ${applicationName}"]},"doors":["apple"]}}}
     }).to_string())?;
     let product = build_path(Options::release(true), "toolface", &source, true)?;
+    let out = product.bundle.parent().unwrap();
+    let binary = fs::read(&product.executable)?;
+    assert!(binary.windows(16).any(|s| s == b"__swift5_fieldmd"));
+    let swift = fs::read_to_string(out.join("AppTools.swift"))?;
+    let request = swift
+        .find(r#"$input.requestValue("What did you eat?")"#)
+        .unwrap();
+    assert!(request < swift.find("requestConfirmation(").unwrap());
+    assert!(swift.contains("throw needsToContinueInForegroundError()"));
+    // Xcode records requestValueDialog in the parameter initializer, outside extract.actionsdata.
+    let constants: Vec<Value> =
+        serde_json::from_slice(&fs::read(out.join("app.swiftconstvalues"))?)?;
+    let dialog = constants
+        .iter()
+        .filter_map(|intent| intent["properties"].as_array())
+        .flatten()
+        .filter_map(|property| property["value"]["arguments"].as_array())
+        .flatten()
+        .find(|arg| arg["label"] == "requestValueDialog")
+        .expect("missing Siri dialog");
+    assert_eq!(dialog["value"], "What did you eat?");
     let data = fs::read_to_string(
         product
             .bundle
@@ -544,6 +566,7 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
     assert_eq!(action["authenticationPolicy"], 1);
     assert!(action["outputType"]["primitive"].is_object());
     let shortcut = &data["autoShortcuts"][0];
+    assert_eq!(shortcut["systemImageName"], "fork.knife");
     assert_eq!(shortcut["actionIdentifier"], "ExactTool_addNote");
     assert_eq!(
         shortcut["phraseTemplates"][0]["key"],

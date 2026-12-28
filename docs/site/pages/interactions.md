@@ -904,6 +904,10 @@ component Chapters:
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
+On iOS, a right safe area can put the vertical scroll indicator over the last column of data. To draw it at the window edge, set `viewport-fit="cover"` on the root. Put `padding-right="env(safe-area-inset-right)"` and `overflow-x="hidden"` on the `scroll` itself. The padding narrows the rows while the scroll view, its document and its touch area span the window.
+
+With `screen` from [`exactViewport()`](styles.md), set `-exact-scroll-indicator-adjustment=(screen.safeAreaRight > 0 ? "none" : "auto")` on that scroller. This restores automatic adjustment when the right inset disappears. While adjustment is off, supply any clearance you need for both tracks with `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`.
+
 ### Center a short answer and keep the first line in reach
 
 Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
