@@ -509,3 +509,23 @@ fn set_dial_where_a_value_belongs_is_refused_without_a_run_time_dial_too() {
         assert_eq!(text(&r, "text"), "own b");
     }
 }
+
+#[test]
+fn the_root_of_a_scene_has_the_accent_that_follows_a_dial() {
+    let follows = "light-dark(oklch(0.54 0.15 hue), oklch(0.8 0.15 hue))";
+    let fixed = "light-dark(#0088ff, #0091ff)";
+    for (accent, root, count) in [
+        (follows, "", 1),
+        (follows, " accent-color=\"#e0218a\"", 1),
+        (fixed, "", 0),
+    ] {
+        let design = format!("{DESIGN}  AccentColor = {accent}\n");
+        let view = format!("component App:\n  view:\n    column background-color=\"bg.page\"{root}:\n      column:\n        text \"A\"\n");
+        let plan = App::new("root-accent", &design, &view).compile().unwrap();
+        let id = exact_kernel_style::StyleId::AccentColor as u16;
+        let accents = (plan.bindings.iter())
+            .filter(|b| b.kind == exact_plan::BindingKind::Style && b.id == id)
+            .count();
+        assert_eq!(accents, count, "{accent} {root}");
+    }
+}

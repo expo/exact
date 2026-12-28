@@ -238,6 +238,7 @@ macro_rules! admission {
             let readers = |out: &mut String| {
                 $($(if match PropId::$reader {
                     PropId::Maxlength => field_length,
+                    PropId::KeyboardContext => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() || env::var_os("CARGO_CFG_EXACT_KEYBOARD_CONTEXT").is_some(),
                     PropId::KeyboardAccessory => accessory,
                     PropId::WritingSuggestions => writing,
                     _ => true,
@@ -341,6 +342,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
+    println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
@@ -398,6 +400,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
     println!("cargo:rustc-check-cfg=cfg(exact_keyboard_accessory)");
     println!("cargo:rustc-check-cfg=cfg(exact_writing_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
@@ -409,6 +412,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");

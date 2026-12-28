@@ -763,6 +763,110 @@ On Windows:
 On Linux `exact check linux` refuses the module, since Wayland does not let
 an app place its window.
 
+## Read a heart rate strap
+
+Let the person choose a strap advertising the Heart Rate service (`180D`).
+Keep its Heart Rate Measurement characteristic (`2A37`) open while recording.
+The phone must be in the foreground. Use a standalone iOS or Android app
+without collections.
+
+Put the following in `app.json`. Use this package only if your app never derives
+location from scans. On Android 12 and later the scan permission declares
+[`neverForLocation`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions#assert-never-for-location),
+which can filter out some beacons. If `host.android.minSdkVersion` is 31 or
+higher, omit the `ACCESS_FINE_LOCATION` entry below. Android 10 and 11 need
+both location permission and the system Location switch for discovery.
+If `scan` fails with `LocationDisabled`, turn on Location in Settings and
+scan again.
+
+```json
+{
+  "app": {"id":"dev.exact.strap","name":"Strap"},
+  "packages": ["@exact/bluetooth"],
+  "grants": ["device.bluetooth"],
+  "apple": {"launchLink":false,"permissions":{"NSBluetoothAlwaysUsageDescription":"Connect to the heart rate strap you choose."}},
+  "permissions": {
+    "android.permission.BLUETOOTH_SCAN": "Find nearby heart rate straps.",
+    "android.permission.BLUETOOTH_CONNECT": "Read your chosen strap.",
+    "android.permission.ACCESS_FINE_LOCATION": "Android 10 and 11 require location access to find nearby straps."
+  }
+}
+```
+
+In `app.contract`, ask for permission from a press. The radio reports `on`,
+`off`, `unauthorized` or `unsupported`. The scan shows up to 128 matching
+devices with a session ID, name (possibly empty) and signal strength in dBm.
+The ID of a device you have connected to stays valid for the session.
+Selecting a strap stops the scan. Stop releases the reader.
+
+```contract
+use state as bluetoothState, requestBluetooth, scan, notifications, BluetoothState, ScanResult, Packet from "@exact/bluetooth"
+
+component App:
+  resource radio = bluetoothState() as shape BluetoothState
+  mutation access as shape bool
+  state chosen = ""
+  state looking = false
+  state last = ""
+  derive granted = match access { case some(ok) => ok, case none => false }
+  resource nearby = scan(services=["180D"]) when looking && granted && radio.status == "on" as shape ScanResult else empty()
+  resource packet = notifications(device=chosen, service="180D", characteristic="2A37") when chosen != "" as shape Packet else empty()
+  task collect when current(packet) key=packet.sequence:
+    change(record)
+  action record:
+    last = packet.value
+  action search:
+    send access = requestBluetooth()
+    looking = true
+  action pick(id: string):
+    looking = false
+    chosen = id
+    last = ""
+  action leave:
+    looking = false
+    chosen = ""
+  view:
+    scroll width="100%" height="100%":
+      text radio.status
+      button "Find a strap" press=search testId="find"
+      for strap in nearby.devices key=strap.id:
+        button `${strap.name} ${strap.rssi}` press=pick(strap.id) testId=strap.id
+      text last testId="last"
+      text (failed(packet) ? "Disconnected" : current(packet) ? "Receiving" : "Waiting") testId="status"
+      button "Stop" press=leave testId="stop"
+```
+
+Each subscription starts at sequence 1. Two successive `0048` packets are
+two readings. Key the task by sequence and save each packet in `record` with
+the video time. The example displays just the last packet. Values are
+hexadecimal in wire order. For a strap reporting an 8-bit heart rate with no
+extra fields, `0048` means 72 beats per minute.
+
+Read the cause with
+`match failure(packet) { case some(e) => e.code, case none => "" }`.
+On `Disconnected`, reconnect by choosing the strap again. On
+`PermissionDenied`, check the app's Bluetooth access. On `OverflowError`,
+discard an incomplete batch and request it again. Each reader can hold 32
+pending notifications. Readers of the same characteristic share a radio
+subscription.
+
+For stored readings, use the service and control UUIDs and command bytes
+from the device manual. Both short UUIDs and full UUIDs with hyphens work.
+Import `write` too. Declare `mutation acknowledged as shape bool` and send
+the command from an action, for example:
+
+```contract
+  action history(serviceId: string, control: string, command: string):
+    send acknowledged = write(device=chosen, service=serviceId, characteristic=control, value=command)
+```
+
+Write one to 512 bytes as pairs of hex digits. The device can impose a
+smaller limit. Writes on a connection run one at a time. A successful answer
+means the peripheral acknowledged the write. The readings arrive separately
+on its notification characteristic. A disconnect fails pending writes.
+A command still pending after ten seconds fails with `Timeout` and closes
+that connection.
+
 ## Run a command-line tool
 
 Run `exact module install process` for a Linux app. In the `grants` of
@@ -3207,6 +3311,58 @@ dependencies {
 Align the versions and checksums of shared libraries. If two JARs define a
 class, keep one copy or share
 the same JAR byte for byte, as the Stocktake camera and labels providers do.
+
+**Share the language model's dependencies.** If a local SDK and
+`@exact/language-model` need different versions of AndroidX, resolve them
+together in one selected module's `android/SDK/`. Copy
+[`build.gradle`](packages/language-model/android/prompt/build.gradle) and
+[`settings.gradle`](packages/language-model/android/prompt/settings.gradle)
+there. Put your extra dependencies in `sdk.gradle` beside them. The
+project already requests ML Kit and Android coroutines.
+
+```groovy
+dependencies {
+    runtimeClasspath 'androidx.credentials:credentials:1.6.0'
+    runtimeClasspath 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    runtimeClasspath 'com.google.android.libraries.identity.googleid:googleid:1.2.0'
+    runtimeClasspath 'com.revenuecat.purchases:purchases:11.11.1'
+    runtimeClasspath 'androidx.media3:media3-transformer:1.11.2'
+}
+```
+
+If the app also uses Exact's maps or push package, set `partner=maps`,
+`partner=push` or `partner=both` in `gradle.properties`. For immediate
+passkey sign-in set `passkeys=immediate`. For account change signals
+set `passkeys=signal` instead.
+
+In `android/SDK/`, lock both configurations in one run.
+
+```sh
+gradle --write-locks --write-verification-metadata sha256 dependencies
+```
+
+Check the report for `FAILED` even if Gradle exits successfully. If the SDK
+requests a different version of a direct package dependency, align the
+request with the version in `build.gradle` and run the command again.
+Keep metadata verification enabled without trusted artifact exemptions.
+
+Review and commit the project, lock and checksums. Gradle selects the
+versions on `runtimeClasspath`. The `exactLanguageModel` rows give Exact
+the part of that lock the standard packages use. The local module still
+needs the app's approval for its permissions and manifest entries.
+Regenerate both configurations when the SDK or the selected packages change.
+
+For maps or push, also [approve the native libraries](#approve-native-code-in-an-android-library)
+in `app.json` under `android.contributions`. Use the coordinates in
+`gradle.lockfile`. For example, an app with both packages and DataStore
+1.2.0 approves these two entries.
+
+```json
+{
+  "org.maplibre.gl:android-sdk-opengl:13.6.1": ["jni/arm64-v8a/libmaplibre.so"],
+  "androidx.datastore:datastore-core-android:1.2.0": ["jni/arm64-v8a/libdatastore_shared_counter.so"]
+}
+```
 
 ## Pin Swift dependencies
 

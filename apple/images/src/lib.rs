@@ -39,6 +39,10 @@ mod language {
 mod sliders {
     include!(concat!(env!("OUT_DIR"), "/sliders.rs"));
 }
+#[cfg(all(exact_native, exact_keyboard_context))]
+mod keyboard_context {
+    include!(concat!(env!("OUT_DIR"), "/keyboard_context.rs"));
+}
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions {
     include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));

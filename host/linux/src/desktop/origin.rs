@@ -854,10 +854,7 @@ impl Display {
         name: &str,
         release: Option<exact_engine_api::MouseRelease>,
     ) -> Result<(), String> {
-        let Some(dialog) = self.companion.nodes.iter().find_map(|(&node, meta)| {
-            (meta.id.as_deref() == Some(name) && meta.semantic_tag.as_deref() == Some("dialog"))
-                .then_some(node)
-        }) else {
+        let Some(dialog) = crate::paint::dialog(&self.companion, name) else {
             return Ok(());
         };
         let generation = self

@@ -11,6 +11,8 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
             opener: [12, 4],
             file_only: false,
         },
+        HostCommand::ShareTicket(0x1_0000_0002),
+        HostCommand::Share(None),
         HostCommand::Share(Some(Box::new(exact_core_engine::ShareRequest {
             origin: None,
             title: String::new(),
@@ -40,6 +42,9 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (107, 23),
         (108, 12),
         (109, 4),
+        (110, 2),
+        (111, 1),
+        (15, 0),
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),

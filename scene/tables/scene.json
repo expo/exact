@@ -1009,7 +1009,7 @@
     {
       "name": "boundList",
       "uikit": "",
-      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4)."
+      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4). On AppKit it is also `selected` while one of its rows is, if a menu or `delete` takes them."
     },
     {
       "name": "selectionMode",
@@ -1083,6 +1083,11 @@
       "prop": "accessibilityDisabled",
       "uikit": "notEnabled",
       "source": "aria-disabled adds UIAccessibilityTraits.notEnabled without changing hit testing."
+    },
+    {
+      "name": "horizontalGroup",
+      "uikit": "",
+      "source": "A horizontal menu group can present its radio actions in a symbol palette."
     }
   ],
   "relations": [
@@ -2755,9 +2760,9 @@
           "u32",
           [
             1,
-            5
+            6
           ],
-          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names"
+          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a checkable menu action that keeps its owner open"
         ],
         [
           "style",
@@ -3712,7 +3717,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 disabled, bit 1 checked; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
+        "flags": "bit 0 disabled, bit 1 checked, bit 2 list selection command; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
       }
     },
     {
@@ -5643,6 +5648,17 @@
         ["fade", "f32", "The milliseconds in which the image's picture fades in, 0 without a fade."],
         ["source", "str", "The picture that shows until the image's own is ready, empty without one."]
       ]
+    },
+    {
+      "name": "KeyboardContext",
+      "rows": "keyboard_contexts",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["role", "str", "The stable keyboard role of a UIKit editor."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -6600,6 +6616,7 @@
     "textReplacement",
     "smartInsertDelete",
     "writingSuggestions",
+    "keyboardContext",
     "keyboardAccessory",
     "enterKeyHint",
     "inputMode",
@@ -6916,6 +6933,10 @@
     [
       "pinch-release",
       78
+    ],
+    [
+      "share-end",
+      79
     ]
   ],
   "geometry_events": [

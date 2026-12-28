@@ -21,6 +21,11 @@ pub fn uses_canvas_capture(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "captureScreenshot")
 }
 
+/// Whether an action opens the picker of an input with `showPicker`.
+pub fn uses_show_picker(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "showPicker")
+}
+
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.
 pub fn uses_motion_transaction(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "motion")
@@ -138,8 +143,16 @@ pub fn open_url_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "openURL" && n == 1)
 }
 
+pub fn share_results_required(plan: &Plan) -> bool {
+    plan.sources
+        .iter()
+        .any(|s| plan.str(s.name) == exact_plan::SHARE_SEND)
+}
+
 pub fn share_required(plan: &Plan) -> bool {
-    plan.strings.iter().any(|name| name == "share") && any_command(plan, |name, _| name == "share")
+    share_results_required(plan)
+        || plan.strings.iter().any(|name| name == "share")
+            && any_command(plan, |name, _| name == "share")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.

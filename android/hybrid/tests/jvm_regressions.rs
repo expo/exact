@@ -219,6 +219,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/LayoutPanTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AtomsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FieldDecorationsTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/MarkdownFieldTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
         kotlinc()
@@ -853,6 +854,7 @@ object PlainStubParityTest {
         "FieldCommandsStubKt.class",
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
+        "FilePickerStubKt.class",
         "FocusPairsStubKt.class",
         "FocusStopsStubKt.class",
         "FrameCountsStubKt.class",
@@ -868,6 +870,7 @@ object PlainStubParityTest {
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "LiveUpdateStubKt.class",
+        "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
@@ -894,6 +897,7 @@ object PlainStubParityTest {
         "SharedElementsStub.class",
         "SharedElementsStubKt.class",
         "ShortcutsStubKt.class",
+        "ShowPickerStubKt.class",
         "SliderStubKt.class",
         "SnapChangesStubKt.class",
         "PinchesStubKt.class",
@@ -1005,6 +1009,9 @@ object PlainStubParityTest {
                 "SnapChangesStubKt",
                 "PinchesStubKt",
                 "FieldCommandsStubKt",
+                "MarkdownFieldStubKt",
+                "MARKDOWN_BIT",
+                "formatField",
                 "CompositionStubKt",
                 "CompositionNative",
                 "sampleComposition",
