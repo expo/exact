@@ -1224,7 +1224,10 @@ fn open_menu(s: &mut Session, name: &str) {
 /// What the menu's press saved, or `None` for a refused one.
 fn press_menu(s: &mut Session) -> Option<String> {
     let button = s.target("archive").unwrap();
-    s.dispatch(button, EventKind::Press, None).ok()?;
+    match s.dispatch(button, EventKind::Press, None) {
+        Err(ActionError::Event(EventError::UnknownTarget(_))) => return None,
+        pressed => pressed.unwrap(),
+    };
     Some(s.slot(SlotsId(2))?.as_str()?.to_owned())
 }
 
@@ -1233,10 +1236,16 @@ fn a_list_menu_refuses_the_keys_of_a_replaced_list() {
     let mut s = selection_session(LIST_MENU);
     select_row(&mut s, "A", 0);
     open_menu(&mut s, "words");
+    let old = s.target("words").unwrap();
     s.action(ActionsId(1), &[]).unwrap();
     assert_eq!(press_menu(&mut s), None);
-    s.action(ActionsId(2), &[]).unwrap();
-    assert!(s.target("A").is_some());
+    // Replace the list until one takes the slot of the first.
+    let new = (0..100).find_map(|_| {
+        s.action(ActionsId(1), &[]).unwrap();
+        s.action(ActionsId(2), &[]).unwrap();
+        s.target("words").filter(|id| id.slot == old.slot)
+    });
+    assert_ne!(new.unwrap().generation, old.generation);
     assert_eq!(press_menu(&mut s), None);
     open_menu(&mut s, "words");
     assert_eq!(press_menu(&mut s).as_deref(), Some(" A"));
