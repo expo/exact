@@ -56,6 +56,13 @@ impl Formats {
 }
 
 impl Tags {
+    /// Tell the formats again at the next update, also if they are the same.
+    fn forget(&self) {
+        if let Some(formats) = &self.formats {
+            formats.told.take();
+        }
+    }
+
     fn refresh(self: &Rc<Self>) {
         if !self.enabled.get() || self.pending.replace(true) {
             return;
@@ -117,8 +124,8 @@ impl Editor {
         let focus = tags.clone();
         view.connect_has_focus_notify(move |view| {
             // Two fields can share a toolbar, so each tells its formats when it gets the focus.
-            if let Some(formats) = focus.formats.as_ref().filter(|_| !view.has_focus()) {
-                formats.told.take();
+            if !view.has_focus() {
+                focus.forget();
             }
             focus.refresh();
         });
@@ -139,9 +146,7 @@ impl Editor {
         let changed = self.tags.enabled.replace(enabled) != enabled;
         if changed {
             self.tags.revealed.set(None);
-            if let Some(formats) = &self.tags.formats {
-                formats.told.take();
-            }
+            self.tags.forget();
         }
         if markup && !enabled {
             if self.preview.as_deref() != Some(source) {

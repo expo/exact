@@ -426,9 +426,13 @@ fn select_reports_formats_on_the_web_and_linux() {
     let plain = source
         .replace(r#" markup="markdown""#, "")
         .replace("s: MarkdownSelection", "e: InputEvent")
-        .replace("s.formats", "e.data");
+        .replace("s.formats", "e.value");
     let check = |host: &str, source: &str| {
-        let files = [("app.contract", source.as_bytes())];
+        let manifest = include_bytes!("../../../../apps/hello/app.json");
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
         run(&format!("exact check {host}"), &files).0
     };
     for host in ["web", "linux"] {
