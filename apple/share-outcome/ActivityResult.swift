@@ -5,7 +5,7 @@ extension SessionView {
     guard let ticket else { return }
     let answer = ShareAnswer(self, ticket)
     guard let sheet else { return answer.finish("failed") }
-    sheet.completionWithItemsHandler = { _, completed, _, error in
+    sheet.completionWithItemsHandler = { @Sendable _, completed, _, error in
       answer.finish(error != nil ? "failed" : completed ? "completed" : "cancelled")
     }
   }

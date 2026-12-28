@@ -168,6 +168,7 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
     let mut args = vec![
         "swiftc".to_owned(),
         "-parse-as-library".to_owned(),
+        "-enable-actor-data-race-checks".to_owned(),
         "-sdk".to_owned(),
         sdk,
         "-target".to_owned(),
@@ -314,10 +315,15 @@ final class SessionView: UIView {
   func worked(_ name: String, _ id: UInt32) {}
   func refuse(_ msg: String) {}
   var answers: [String] = []
+  var refusedPosts = 0
   @discardableResult func nativeInput(
     _ t: NativeTarget, _ k: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if k == .shareend && request == 6 {
+      refusedPosts += 1
+      return false
+    }
     if k == .shareend { answers.append("\(request) \(value)") }
     return true
   }
@@ -454,8 +460,29 @@ struct DialogPopoverAnchorMain {
       }
       check(host.answers == ["4294967297 completed", "4294967298 cancelled", "4294967299 failed",
         "4294967300 failed", "4294967301 failed"], "one reply per ticket: \(host.answers)")
+      attempt(6, [(10, 77), (12, 65), (15, 1)])
+      let extensionReply = child.shares.last!.completionWithItemsHandler!
+      DispatchQueue.global().async {
+        extensionReply(nil, true, nil, CocoaError(.fileWriteUnknown))
+        extensionReply(nil, true, nil, nil)
+      }
+      while host.answers.count < 6 && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(host.answers.last == "4294967302 failed", "extension error wins")
+      weak var pending: ShareAnswer?
+      do {
+        let rejected = ShareAnswer(host, 6)
+        pending = rejected
+        rejected.finish("cancelled")
+      }
+      while pending != nil && host.refusedPosts < 16 && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(pending == nil && host.refusedPosts > 0, "stop posting a refused answer")
+      check(host.answers.count == 6, "duplicate extension reply")
       checkClipboardPicture(in: host, chart: hero, parent: child.view)
-      check(child.shares.count == 5, "copy without presenting a share sheet")
+      check(child.shares.count == 6, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
       host.views[77] = nil

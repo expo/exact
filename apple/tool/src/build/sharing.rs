@@ -4,6 +4,13 @@ use exact_core_plan::open_url_required as uses_open_url;
 use exact_plan::Plan;
 use std::path::PathBuf;
 
+/// Both Apple hosts link the excerpt decoder for commands and mutation-bound shares.
+pub fn share_html_required(plan: &Plan) -> bool {
+    exact_core_plan::share_html_required(plan)
+        || exact_core_plan::share_results_required(plan)
+            && exact_plan_analysis::arguments::sends_share_html(plan)
+}
+
 pub(super) fn uses_share(plan: &Plan) -> bool {
     exact_core_plan::share_required(plan)
 }
@@ -130,7 +137,7 @@ pub(super) fn select(
         share,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
-        share_html: captured || exact_core_plan::share_html_required(plan),
+        share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         selection_results,

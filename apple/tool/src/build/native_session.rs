@@ -392,6 +392,8 @@ impl Host {
                 ]))
                 .collect(),
             required_cfgs: [
+                (commands.share_results, "exact_share_results"),
+                (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.inset_clip, "exact_inset_clip"),

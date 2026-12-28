@@ -114,11 +114,16 @@ extension ExactMacAppDelegate {
     func choose(_ answers: Int) -> NSSharingServiceDelegate {
       let picker = open(answers)
       let observer = picker.delegate!
-      service.delegate = observer.sharingServicePicker?(picker, delegateFor: service) ?? nil
+      if answers == 1 {
+        service.delegate = nil
+      } else {
+        service.delegate = observer.sharingServicePicker?(picker, delegateFor: service) ?? nil
+      }
       observer.sharingServicePicker?(picker, didChoose: service)
       precondition(service.subject == "Review")
       precondition(host.sharing.picker == nil)
-      return service.delegate!
+      guard let delegate = service.delegate else { fatalError("chosen service has no delegate") }
+      return delegate
     }
     let copy = choose(1)
     copy.sharingService?(service, didShareItems: [])

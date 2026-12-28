@@ -58,7 +58,9 @@ final class MacShareService: NSObject, @MainActor NSSharingServicePickerDelegate
   ) {
     guard sender === picker, sender === sharing?.picker else { return }
     sharing?.sharingServicePicker(sender, didChoose: choice)
-    if let choice { service = choice } else { finish("cancelled") }
+    guard let choice else { return finish("cancelled") }
+    service = choice
+    if choice.delegate == nil { choice.delegate = self }
   }
 
   func sharingServicePicker(
