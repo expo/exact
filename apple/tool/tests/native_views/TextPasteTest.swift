@@ -88,6 +88,10 @@ import XCTest
     answer.typeText("8")
     XCTAssertTrue(app.staticTexts["Answer [78]"].waitForExistence(timeout: 5))
     for field in fields { XCTAssertEqual(field.value as? String, "78") }
+    answer.typeText("9")
+    XCTAssertTrue(app.staticTexts["Two characters only"].waitForExistence(timeout: 5))
+    XCTAssertEqual(answer.value as? String, "78")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
   }
 }
 

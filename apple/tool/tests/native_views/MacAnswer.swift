@@ -17,8 +17,10 @@
       widget.destroy()
       window.orderOut(nil)
     }
-    func update(_ value: String, _ shape: String) throws {
-      try widget.setProps(["value": value, "shape": shape, "placeholder": "Answer"])
+    func update(_ value: String, _ shape: String, request: Int = 0) throws {
+      try widget.setProps([
+        "value": value, "shape": shape, "placeholder": "Answer", "request": String(request),
+      ])
     }
     field.setFrameSize(NSSize(width: 240, height: 0))
     for size in [NSControl.ControlSize.small, .regular, .large] {
@@ -67,5 +69,18 @@
     precondition(editor.string == "7字9" && edits.count == 5)
     try update("reset", "capsule")
     precondition(editor.string == "reset" && edits.count == 5)
+    editor.setMarkedText(
+      "草", selectedRange: NSRange(location: 1, length: 0), replacementRange: selection)
+    try update("7", "capsule")
+    precondition(!editor.hasMarkedText() && editor.string == "7" && edits.count == 5)
+    editor.insertText("8", replacementRange: NSRange(location: 1, length: 0))
+    try update("7", "capsule", request: 1)
+    precondition(editor.string == "7" && edits.count == 6 && field.currentEditor() === editor)
+    editor.insertText("9", replacementRange: NSRange(location: 1, length: 0))
+    precondition(window.makeFirstResponder(nil))
+    precondition(field.stringValue == "7" && edits.count == 7)
+    var history = Edits()
+    for n in 0..<1000 { history.sent(String(n)) }
+    precondition(history.accept("0", request: 0))
   }
 }

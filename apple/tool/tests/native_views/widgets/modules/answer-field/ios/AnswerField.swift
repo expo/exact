@@ -20,7 +20,9 @@ final class AnswerField: LocalAnswerField_AnswerField {
 
   override func update(_ props: Props) {
     model.owner = self
-    if model.edits.accept(props.value, current: model.text) { model.text = props.value }
+    if model.edits.accept(props.value, request: props.request), model.text != props.value {
+      model.text = props.value
+    }
     if model.shape != props.shape { model.shape = props.shape }
     if model.placeholder != props.placeholder { model.placeholder = props.placeholder }
   }
@@ -32,6 +34,7 @@ final class AnswerField: LocalAnswerField_AnswerField {
 
 private struct Editor: View {
   @ObservedObject var model: Model
+  @FocusState private var focused: Bool
 
   var body: some View {
     let field = TextField(
@@ -49,6 +52,12 @@ private struct Editor: View {
         field.textFieldStyle(.bordered).textInputBorderShape(border)
       } else {
         field.textFieldStyle(.roundedBorder)
+      }
+    }
+    .focused($focused)
+    .onChange(of: focused) { editing in
+      if !editing, let value = model.edits.endEditing(), model.text != value {
+        model.text = value
       }
     }
     .fixedSize(horizontal: false, vertical: true)

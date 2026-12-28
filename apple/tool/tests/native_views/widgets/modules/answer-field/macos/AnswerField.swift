@@ -25,10 +25,11 @@ final class AnswerField: LocalAnswerField_AnswerField {
     }
     field.placeholderString = props.placeholder
     field.setAccessibilityLabel(props.placeholder)
-    if field.editor?.hasMarkedText() != true, edits.accept(props.value, current: field.stringValue)
-    {
-      field.stringValue = props.value
-    }
+    guard edits.accept(props.value, request: props.request) else { return }
+    // Setting stringValue ends marked text and can synchronously report it as an edit.
+    field.owner = nil
+    field.stringValue = props.value
+    field.owner = self
   }
 
   override func destroy() {
@@ -47,6 +48,11 @@ private final class Editor: NSTextField {
     guard let owner, editor?.hasMarkedText() != true else { return }
     owner.edits.sent(stringValue)
     try? owner.emitChanged(stringValue)
+  }
+
+  override func textDidEndEditing(_ notification: Notification) {
+    super.textDidEndEditing(notification)
+    if let value = owner?.edits.endEditing(), value != stringValue { stringValue = value }
   }
 
   override func layout() {
