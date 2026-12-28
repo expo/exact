@@ -65,7 +65,12 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
                   @inline(__always) func syncMacSearchMenu(_: SessionView, _: Snapshot, _: NSToolbarItem?) {}\n");
     }
     if menus {
-        swift_sources!(swift; selected.pad_buttons => [include_str!("../../../apple/keyboard/PadKeys.swift"), include_str!("../swift/PadButtons.swift")]
+        swift_sources!(swift; selected.pad_buttons => [
+            include_str!("../../../apple/keyboard/PadKeys.swift"),
+            include_str!("../../../apple/keyboard/PadHolds.swift"),
+            include_str!("../../../apple/keyboard/PadEvent.swift"),
+            include_str!("../swift/PadButtons.swift")
+        ]
             else r#"@inline(__always) func macPadKey(_: Substring) -> String? { nil }
 "#);
         swift_sources!(swift; selected.dock => [include_str!("../swift/Dock.swift")]

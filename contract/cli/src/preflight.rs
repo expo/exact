@@ -737,7 +737,7 @@ impl ModuleRequirements {
         supported(&declared)
             .or_else(|| supported(MODULE_TARGETS))
             .map_or_else(String::new, |host| {
-                format!(" To keep it on other platforms, put the call or a component with it under `if page.platform == \"{host}\":` in Contract, where `page` is the resource `exactPage()`.")
+                format!(" To keep it on other platforms, put the call or a component with it under `if page.platform == \"{host}\":` in Contract, where `page` is the resource `exactPage()`. Declare a resource in such a component, because its `when` keeps the call.")
             })
     }
 

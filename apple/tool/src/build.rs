@@ -18,6 +18,7 @@ pub fn prebuild(simulator: bool) -> Result<()> {
 pub(crate) use catalogue::prepare as prepare_catalogue;
 pub use catalogue::{prepare_host as prebuild_host, HostInputs};
 pub use exact_apple_stamp::plist::xml_escape;
+pub use exact_module_schema::codegen::pascal_slug;
 pub use session_archive::prebuild_ibex_carrier;
 #[cfg(test)]
 mod tier2_plan_check;
@@ -653,6 +654,8 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        let late_bar = navigation && (reloadable || selection::late_bar(&plan));
+        sources.swift(late_bar, "system-bars/FirstBar");
         sources.swift(
             hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
             "tabs/TabFade",
@@ -781,7 +784,13 @@ fn build_at(
             &mut registry,
         )?;
         let moves = reloadable || crate::selection::block_moves(&plan);
-        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        swift_hooks::link_markdown(
+            markdown,
+            hooks.field_atoms,
+            moves,
+            &mut sources,
+            &mut header,
+        );
         sources.swift(
             textarea && (markdown || hooks.selection_actions),
             "selection/EditMenu",

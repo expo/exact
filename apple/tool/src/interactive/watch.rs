@@ -68,6 +68,7 @@ struct Installed {
     plan: Vec<u8>,
     info: serde_json::Value,
     sync: Vec<String>,
+    watch_state: Vec<String>,
     carried: bool,
 }
 
@@ -133,6 +134,7 @@ impl WatchApp {
             plan: plan.encode(),
             info: watch::simulator_info(&given),
             sync: entry.sync.clone(),
+            watch_state: entry.watch_state.clone(),
             carried: carried.is_some(),
         };
         if self.installed.as_ref() != Some(&wanted) {
@@ -159,7 +161,7 @@ impl WatchApp {
             .pid
             .map_or_else(String::new, |pid| format!(" [pid {pid}]"));
         let mut line = format!("running {id} on {}{pid}", watch.name);
-        if !wanted.carried && !entry.sync.is_empty() {
+        if !wanted.carried && entry.syncs() {
             line += ", without the states of `watch.sync`, which this iPhone host does not send";
         }
         self.installed = Some(wanted);

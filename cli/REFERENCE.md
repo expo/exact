@@ -5356,6 +5356,12 @@ Its result, when it passes:
         "null"
       ]
     },
+    "compiler_work": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "debian_package": {
       "type": [
         "string",

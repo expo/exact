@@ -71,7 +71,7 @@ impl Link {
         let mut passed = self.passed();
         std::mem::take(&mut passed.fresh).then(|| passed.args.clone())?
     }
-    /// Adds a hover, a wheel or a pinch step to those that wait. It takes no place in the
+    /// Adds a contact, hover, wheel or pinch step to those that wait. It takes no place in the
     /// mount's queue.
     pub fn step(&self, step: Input<'_>) {
         self.passed().steps.add(step);

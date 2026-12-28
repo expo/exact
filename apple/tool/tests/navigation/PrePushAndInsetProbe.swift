@@ -202,7 +202,10 @@ func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewContro
 @MainActor func usesOwnerViewport(_ host: SessionView) -> Bool { host.ownerViewport }
 
 func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
+@MainActor func prepareFirstBar(_ host: SessionView) { host.firstBars += 1 }
+
 final class SessionView: UIView {
+  var firstBars = 0
   var sheetStack: UINavigationController?
   var publishingLayout = false
   func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { [:] }
@@ -381,6 +384,7 @@ struct PrePushAndInsetProbeMain {
       session.snapshot = scene
       try! session.presentEntries()
       check(nav.viewControllers.count == 2, "missing restored history")
+      check(session.firstBars == 0, "a later placement asked for the first bar again")
       check(nav.largeAtInstall == large, "restored title was configured after installation")
 
       let next = SpyNav(rootViewController: UIViewController())
@@ -414,6 +418,7 @@ struct PrePushAndInsetProbeMain {
       session.modals.reportedBounds[5] = nil
       session.sheetStack = stack
       try! session.presentEntries()
+      check(session.firstBars == 1, "the first placement asked for no bar")
       check(stack.pushedRoot, "a fresh sheet replaced its first controller")
       presenter.dismiss(animated: false)
       sheetWindow.isHidden = true
