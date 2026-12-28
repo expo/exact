@@ -341,9 +341,27 @@ The web draws the alert itself and shows the `aria-label` above the texts, unles
 
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
-Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert but a list of choices, described below.
+By default, a closing button without `press` is Cancel. To run an action on Cancel, give that button `-exact-button-role="cancel"`:
 
-To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
+```contract
+component Rename:
+  state draft = "Travel"
+  state result = ""
+  action save:
+    result = draft
+  action abandon:
+    result = "Cancelled"
+  view:
+    column:
+      text result
+      button "Rename" commandfor="edit" command="show-modal"
+      dialog id="edit" role="alertdialog" aria-label="Rename deck":
+        input bind=draft aria-label="Name"
+        button "Save" press=save commandfor="edit" command="close"
+        button "Keep name" press=abandon -exact-button-role="cancel" commandfor="edit" command="close"
+```
+
+Put the button directly in the alert. Keep it enabled, leave off `destructive` and leave `cancel` off the dialog. Pressing **Keep name** or cancelling with Escape or Back runs `abandon` once. Saving or calling `close("edit")` skips it. For work after every dismissal, use the dialog's `close` event, as in [Confirm before removing a row](#confirm-before-removing-a-row).
 
 A `dialog role="alertdialog"` with no question (a `text`, a labelled `input` or a checkbox), without exactly one Cancel, or with more than three buttons is a list of choices instead of an alert. iOS shows it as an action sheet and macOS as a sheet of buttons:
 

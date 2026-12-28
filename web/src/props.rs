@@ -955,7 +955,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::AlertPart {
         let part: String =
             serde_json::from_str(value).map_err(|_| "alertPart needs a compiler literal")?;
-        if part == "actions" {
+        if matches!(part.as_str(), "actions" | "cancel") {
             return Ok("...{}".into());
         }
         let name = idref::alert_id(plan, site)?;
@@ -1250,7 +1250,9 @@ pub(crate) fn attribute_at(
     };
     if matches!(id, PropId::Id | PropId::AlertPart) {
         let name = if id == PropId::AlertPart {
-            if value.as_str() == Some("actions") || node.props.str(PropId::Id).is_some() {
+            if matches!(value.as_str(), Some("actions" | "cancel"))
+                || node.props.str(PropId::Id).is_some()
+            {
                 return Ok(String::new());
             }
             let dialog = node.parent.ok_or("alert part has no dialog")?;

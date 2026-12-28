@@ -1849,7 +1849,7 @@
       "id": 279,
       "name": "alertPart",
       "kind": "str",
-      "_comment": "The part of an alert (an alert-shaped `dialog role=\"alertdialog\"`) a child is: `title` (its first text, when it has no `aria-label`), `message` (the box of its texts) or `actions` (the box of its buttons), so a host that draws the alert can scroll a long message while the title and buttons stay in view; a host that presents the platform's alert reads through the boxes. The compiler's, never authored."
+      "_comment": "The part of an alert a child is: `title` (its first text when it has no `aria-label`), `message` (the box of its texts), `actions` (the box of its buttons) or `cancel` (a Cancel button with a press action). A host that draws the alert can scroll the message while the title and buttons stay in view. A native alert reads through the boxes. The compiler's, never authored."
     },
     {
       "id": 280,

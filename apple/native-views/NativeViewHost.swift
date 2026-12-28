@@ -50,6 +50,28 @@ final class SceneNativeViewContainer: ExactNativeView {
   }
 
   #if canImport(UIKit)
+    fileprivate var contentScrollView: UIScrollView? {
+      guard let scroll = instance?.contentScrollView, scroll.isDescendant(of: self) else {
+        return nil
+      }
+      return scroll
+    }
+
+    #if NAV_CHROME
+      fileprivate var pendingPage: PendingPage? {
+        get { objc_getAssociatedObject(self, PendingPage.key) as? PendingPage }
+        set {
+          objc_setAssociatedObject(
+            self, PendingPage.key, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+      }
+
+      override func willRemoveSubview(_ subview: UIView) {
+        pendingPage = nil
+        super.willRemoveSubview(subview)
+      }
+    #endif
+
     // Only the mounted view can claim a touch. Leave the rest to siblings below.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       let hit = super.hitTest(point, with: event)
@@ -324,22 +346,79 @@ extension SessionView {
     view is SceneNativeViewContainer || (view is UIScrollView && !(view is UITextView))
   }
 
-  // A lone native list directly under a route with no competing scroll view is
-  // the screen's scroll view. Leave mixed or ambiguous layouts to UIKit or navigationScroll.
+  #if NAV_CHROME
+    // WebKit publishes a fitting document before the real page. Selecting it then can
+    // collapse the title at the top. Wait on the mounted widget, which can move
+    // between route roots, then let the live route choose its scroller again.
+    @MainActor private final class PendingPage {
+      static let key = unsafeBitCast(PendingPage.self, to: UnsafeRawPointer.self)
+      weak var view: UIScrollView?
+      weak var session: SessionView?
+      private weak var container: SceneNativeViewContainer?
+      private var observations: [NSKeyValueObservation] = []
+
+      static func scrolls(_ view: UIScrollView) -> Bool {
+        let inset = view.adjustedContentInset
+        let height = view.bounds.height - inset.top - inset.bottom
+        return view.bounds.height > 0 && height > 0 && view.contentSize.height > height
+      }
+
+      init(_ view: UIScrollView, _ container: SceneNativeViewContainer, _ session: SessionView) {
+        self.view = view
+        self.container = container
+        self.session = session
+        observations = [
+          view.observe(\.contentSize) { [weak self] _, _ in self?.changed() },
+          view.observe(\.contentInset) { [weak self] _, _ in self?.changed() },
+          view.observe(\.safeAreaInsets, options: [.old, .new]) { [weak self] _, change in
+            if change.oldValue != change.newValue { self?.changed() }
+          },
+          view.observe(\.contentInsetAdjustmentBehavior) { [weak self] _, _ in self?.changed() },
+          view.observe(\.bounds, options: .old) { [weak self] scroll, change in
+            if change.oldValue?.height != scroll.bounds.height { self?.changed() }
+          },
+        ]
+      }
+
+      nonisolated func changed() {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, let container, let view, Self.scrolls(view) else { return }
+          container.pendingPage = nil
+          guard container.contentScrollView === view else { return }
+          session?.applyNavigationChrome(changed: true, coverage: [])
+        }
+      }
+    }
+  #endif
+
+  // Select the lone page scroller. Leave mixed layouts to UIKit or navigationScroll.
   @MainActor func nativeRootScrollView(_ session: SessionView, _ root: UIView?) -> UIScrollView? {
-    if let container = root as? SceneNativeViewContainer {
-      return container.instance?.view as? UIScrollView
+    guard let root, !(root is UIScrollView) else { return nil }
+    var owner = root as? SceneNativeViewContainer
+    var candidate = owner?.contentScrollView
+    if owner == nil {
+      for view in root.subviews where affectsNativeRootScroll(session, view) {
+        if view is UIScrollView { return nil }
+        guard let container = view as? SceneNativeViewContainer,
+          let scroll = container.contentScrollView
+        else { continue }
+        if candidate != nil { return nil }
+        owner = container
+        candidate = scroll
+      }
     }
-    if root is UIScrollView { return nil }
-    var candidate: UIScrollView?
-    for view in root?.subviews ?? [] where affectsNativeRootScroll(session, view) {
-      if view is UIScrollView { return nil }
-      guard let container = view as? SceneNativeViewContainer,
-        let scroll = container.instance?.view as? UIScrollView
-      else { continue }
-      if candidate != nil { return nil }
-      candidate = scroll
-    }
+    #if NAV_CHROME
+      if let owner, let candidate, candidate !== owner.instance?.view {
+        if !PendingPage.scrolls(candidate) {
+          let pending = owner.pendingPage
+          if pending?.view !== candidate || pending?.session !== session {
+            owner.pendingPage = PendingPage(candidate, owner, session)
+          }
+          return nil
+        }
+        owner.pendingPage = nil
+      }
+    #endif
     return candidate
   }
 #endif

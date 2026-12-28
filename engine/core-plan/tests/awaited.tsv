@@ -121,4 +121,4 @@ value.prop.inputMode	The selected native field needs a supported keyboard mode i
 value.prop.autocapitalize	The selected native field needs a supported capitalization hint in every branch	Choose a supported capitalization keyword with a closed binding.
 value.prop.autocomplete	The selected native field needs a supported autofill field and qualifiers in every branch	Choose supported autofill tokens with a closed binding.
 value.prop.closedby	A native dialog needs none, closerequest or any in every branch	Choose one of those values with a closed binding.
-value.prop.alertPart	A native alert part needs the compiler's title, message or actions marker	Use the authored alert parts.
+value.prop.alertPart	A native alert part needs the compiler's title, message, actions or cancel marker	Use the authored alert parts.

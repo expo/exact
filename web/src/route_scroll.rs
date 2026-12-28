@@ -94,7 +94,10 @@ pub(crate) fn path_rules(plan: &Plan) -> Option<String> {
             continue;
         }
         let id = RegionsId(index as u32);
-        if router_tabs(plan, id) || entry_tabs(plan, id).is_some() {
+        if router_tabs(plan, id)
+            || entry_tabs(plan, id).is_some()
+            || plan.presenting_stack(id).is_some()
+        {
             router.push(index.to_string());
         } else {
             rows = true;
