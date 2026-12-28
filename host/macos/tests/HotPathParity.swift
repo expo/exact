@@ -192,19 +192,7 @@ extension NSView {
 
 func zoomMacPresentations(_ host: SessionView) {}
 
-func hearMacReader(_ host: SessionView?) {}
-func macDrawsTextAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool {
-  false
-}
-func exact_snapshot_whole(_ snapshot: Snapshot) -> Revision? { nil }
-extension Snapshot { var raw: Snapshot { self } }
-extension Revision { convenience init(_ whole: Revision) { self.init() } }
-struct AccessUpdates { func applied(_ host: SessionView, _ revision: Revision) {} }
-struct TextMounts { var nodes = Set<UInt32>() }
-
 final class SessionView: NSView {
-  var textMounts = TextMounts()
-  let accessActions = AccessUpdates(), accessDetails = AccessUpdates(), spokenText = AccessUpdates()
   var pageZoom = MacPageZoom()
   var geometryObservers: SessionView { self }
   func moved(_ host: SessionView, _ root: UInt32) {}
@@ -393,14 +381,6 @@ struct ScrollPositionWrites {
 func drainMacWorldCommands(_ h: SessionView) {}
 func snapshotDocumentTitle(_ h: SessionView, _ s: Snapshot) -> String { "" }
 func retireMacNativeView(_ v: NSView) {}
-func retireMacAudio(_ view: NSView) {}
-func macAudioView(_ kind: UInt32, _ id: UInt32, _ scene: Snapshot, _ view: NSView?) -> NSView? {
-  nil
-}
-func configureMacAudio(_ view: NSView, _ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> Bool
-{
-  false
-}
 func retireMacVideo(_ v: NSView) {}
 func isImageSceneKind(_ k: UInt32) -> Bool { false }
 func isMacImageView(_ v: NSView) -> Bool { false }
