@@ -1204,6 +1204,7 @@ pub(crate) fn verify_hybrid_with(
     )?;
     jni::bridges(
         &decoded_plan,
+        &widgets::plans(&entries)?,
         uses_calls,
         options.all_features,
         &dex_classes,
