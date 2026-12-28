@@ -63,7 +63,12 @@ OS1.0.13.0 and POCO Launcher. The launcher's intent (`MAIN`, `LAUNCHER`, flags
 | Repair by a `MY_PACKAGE_REPLACED` receiver | Not measured | The receiver never runs, because the system does not let the app start itself. |
 | Alias that a later update has again | Not measured | It is still enabled from before. |
 
-Other launchers, and API 29, 33 and 36, are not measured.
+On an API 36 emulator with the Pixel Launcher, the activity neither stops nor
+loses its task when the icon changes, and the launcher shows one icon. A tap of
+that icon and of a reminder from before the switch return to the same task. An
+update that retires the chosen icon leaves one icon, with the app's own picture,
+and the next start from it enables the app's own alias. Other launchers, and API
+29 and 33, are not measured.
 
 ## D4. A released alias stays
 
