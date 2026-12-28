@@ -719,10 +719,18 @@ impl Dialogs {
                 let (part, destructive) = authored
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
+                let hides = root.popover
+                    && matches!(
+                        authored.and_then(|(props, _)| popover_target_cmd(props, child)),
+                        Some((target, "close" | "hide-popover")) if target == node
+                    );
                 if item.node.kind == Kind::Button as u32
                     || menus.openers.contains_key(&child)
                     || menus.actions.contains(&child)
                     || menus.dialogs.contains(&child)
+                    // A two-line button can lower to a pressable. AppKit still needs the
+                    // action that closes this menu, including its destructive style.
+                    || cfg!(exact_host_appkit) && hides && item.node.kind == Kind::Pressable as u32
                     // A styled button is drawn as a box and is still the alert's action.
                     || matches!(root.kind, 0 | 2)
                         && authored.is_some_and(|(props, pressed)| {
@@ -731,7 +739,7 @@ impl Dialogs {
                         })
                 {
                     let closes = if root.popover {
-                        matches!(authored.and_then(|(props, _)| popover_target_cmd(props, child)), Some((target, "close" | "hide-popover")) if target == node)
+                        hides
                     } else {
                         authored
                             .and_then(|(props, _)| close_id(props))

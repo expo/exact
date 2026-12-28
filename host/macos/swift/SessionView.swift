@@ -1,6 +1,29 @@
 import AppKit
 import Foundation
 
+struct MacMenuRow {
+  let title: String
+  var subtitle: String?
+  var label: String?
+  let nodeId: UInt32
+  let enabled, destructive, checked: Bool
+
+  func item(_ action: Selector) -> NSMenuItem {
+    let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+    if let subtitle {
+      if #available(macOS 14.4, *) {
+        item.subtitle = subtitle
+      } else {
+        item.title += " " + subtitle
+      }
+    }
+    if let label { item.setAccessibilityLabel(label) }
+    item.isEnabled = enabled
+    if checked { item.state = .on }
+    return item
+  }
+}
+
 @inline(__always) func refreshNavigationInsets<T: NSView>(_: T, route: UInt32? = nil) {}
 
 func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
@@ -92,8 +115,7 @@ final class SessionView: SessionViewBase {
   var hiddenByScene: Set<UInt32> = []
   var textMounts = MacTextMounts()
   var pendingContextMenu: (request: UInt64, retry: (() -> Void)?)?
-  var lastContextMenuItems:
-    [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
+  var lastContextMenuItems: [MacMenuRow] = []
   let appHandle: UnsafeMutableRawPointer?
   let sessionId: UInt64
   let isPrimaryWindow, rootedWindow: Bool

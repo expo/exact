@@ -571,6 +571,32 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, face);
             }
         }
+        // Menu labels stack in a block. Keep explicit leading placement (1) distinct
+        // from the default (0), even for a button with no image or a custom face.
+        #[cfg(exact_native)]
+        if self.dialogs
+            && matches!(kind, Kind::Button | Kind::Pressable)
+            && computed_style.as_deref().is_some_and(|s| {
+                use exact_core::style_ir::{FlexDirection, StylePropId};
+                (s.display == Display::Flex && s.written(StylePropId::DISPLAY)
+                    || s.written(StylePropId::FLEX_DIRECTION))
+                    && matches!(
+                        s.flex_direction,
+                        FlexDirection::Row | FlexDirection::RowReverse
+                    )
+            })
+            && carried_ref.is_some_and(|set| {
+                set.get(PropId::Popovertargetaction as u16).is_some()
+                    || set.get(PropId::Commandfor as u16).is_some()
+            })
+            && core.reader().child_order(row.id).len() >= 2
+        {
+            let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
+            face.node = node;
+            if face.image_placement == 0 {
+                face.image_placement = 1;
+            }
+        }
         #[cfg(not(exact_native))]
         let has_material = carried_ref
             .and_then(|c| crate::carried::column_text(c, PropId::BackgroundMaterial))

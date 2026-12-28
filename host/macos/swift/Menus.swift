@@ -782,8 +782,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         continue
       }
       guard let node = snapshot.node(entry.nodeId) else { continue }
-      let item = NSMenuItem(
-        title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
+      let item = entry.item(#selector(handleContextMenuItem(_:)))
       item.target = self
       item.tag = Int(entry.nodeId)
       let role = snapshot.role(entry.nodeId)
@@ -795,8 +794,6 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if let target = macSubmenu(snapshot, entry.nodeId), !path.contains(target) {
         item.submenu = buildMenu(target, snapshot, request, path)
       }
-      item.isEnabled = entry.enabled
-      if entry.checked { item.state = .on }
       menu.addItem(item)
     }
     return menu

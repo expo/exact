@@ -1118,6 +1118,7 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
+    swift_sources!(swift; selected.collects_menu_rows() => [include_str!("../../../apple/scene/MenuLabels.swift")]);
     hooks! { swift, selected.collects_menu_rows();
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
@@ -1127,8 +1128,8 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "nil";
         r#"collectAppContextMenuItems(
   _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false
-) -> [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)]"# => [r#"{
-  var items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
+) -> [MacMenuRow]"# => [r#"{
+  var items: [MacMenuRow] = []
   let nodes = snapshot.subtree([menuId])
   // A submenu can be authored inside the menu that opens it.
   var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
@@ -1142,14 +1143,19 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let role = snapshot.role(sub)
     let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
     if role == .separator {
-      items.append((title: "-", nodeId: 0, enabled: false, destructive: false, checked: false))
+      items.append(MacMenuRow(title: "-", nodeId: 0, enabled: false, destructive: false, checked: false))
       continue
     }
     guard part?.part == 4 || role == .menuitem || role == .menuitemcheckbox || role == .menuitemradio else { continue }
-    let label = snapshot.name(sub).isEmpty ? snapshot.text(sub) : snapshot.name(sub)
+    let name = snapshot.name(sub)
+    let fallback = name.isEmpty ? snapshot.text(sub) : name
+    let (title, subtitle) = menuLabels(snapshot, sub, fallback: fallback, hidden: snapshot.displayNone)
+    let label = (snapshot.row(sub, .label) as ExactSceneLabel?) == nil ? "" : name
+    let full = [title, subtitle].compactMap { $0 }.joined(separator: " ")
     let authored: ExactSceneAuthored? = snapshot.row(sub, .authored)
-    items.append((
-      title: label.isEmpty ? "Action" : label, nodeId: sub,
+    items.append(MacMenuRow(
+      title: title.isEmpty ? "Action" : title, subtitle: subtitle,
+      label: label.isEmpty ? (full.isEmpty ? nil : full) : label, nodeId: sub,
       enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
       destructive: (part?.style ?? 0) == 2,
       checked: ((authored?.state ?? 0) & macChoiceMask) != 0))
