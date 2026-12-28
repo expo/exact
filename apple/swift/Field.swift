@@ -315,6 +315,7 @@ extension SessionView: UITextFieldDelegate {
     retireDecorations(input)
     if let field = input as? UITextField {
       retireSuggestions(self, field)
+      retireSearchTokens(field)
       clearUnpostedFieldCapture(field)
     }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
@@ -607,4 +608,5 @@ extension SessionView: UITextFieldDelegate {
 
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
 
+@inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}

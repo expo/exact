@@ -216,6 +216,9 @@ pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
                         }
                         for option in Node::walk(children) {
                             if let Node::Element { tag, attrs, positional, children, .. } = option {
+                                if word(attrs, "value").is_some_and(|id| id.contains('\0')) {
+                                    return Err(refuse("on `select multiple` uses NUL to separate IDs. Remove the NUL character from the option's `value`."));
+                                }
                                 if tag != "option" || positional.len() != 1 || !children.is_empty()
                                     || !attrs.iter().any(|a| a.name == "value")
                                     || attrs.iter().any(|a| matches!(a.name.as_str(), "disabled" | "inert"))

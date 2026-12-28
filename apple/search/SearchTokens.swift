@@ -6,6 +6,19 @@ extension TextInputView {
   }
 }
 
+@MainActor func searchQueryRange(_ field: UISearchTextField, _ range: NSRange) -> NSRange {
+  // UISearchBar counts token attachments in its delegate range. The inline editor
+  // already reports offsets within the query.
+  let offset = field.offset(from: field.beginningOfDocument, to: field.textualRange.start)
+  return NSRange(max(0, range.location - offset)..<max(0, NSMaxRange(range) - offset))
+}
+
+@MainActor func gateSearchTokens(_ host: SessionView, _ id: UInt32, _ view: UIView) -> Bool {
+  guard view is UIButton, host.snapshot?.hasSearchTokens(id) == true else { return false }
+  inlineSearchTokens(host, id)
+  return true
+}
+
 @MainActor func inlineSearchTokens(_ host: SessionView, _ id: UInt32) {
   guard let scene = host.snapshot, let parent = UInt32(exactly: scene.parent(id)) else { return }
   let siblings = scene.children(parent)
@@ -20,15 +33,21 @@ extension TextInputView {
   _ = syncSearchTokens(host, field, scene, owner)
 }
 
+@MainActor func retireSearchTokens(_ input: UITextField) {
+  guard let field = input as? UISearchTextField,
+    objc_getAssociatedObject(field, SearchTokens.key) != nil
+  else { return }
+  objc_setAssociatedObject(field, SearchTokens.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  field.tokens = []
+  field.allowsDeletingTokens = true
+}
+
 @MainActor func syncSearchTokens(
   _ host: SessionView, _ field: UISearchTextField, _ scene: Snapshot, _ id: UInt32?
 ) -> Bool {
   let previous = objc_getAssociatedObject(field, SearchTokens.key) as? SearchTokens
   guard let id, scene.hasSearchTokens(id), let node = scene.node(id) else {
-    if previous != nil {
-      objc_setAssociatedObject(field, SearchTokens.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-      field.tokens = []
-    }
+    if previous != nil { retireSearchTokens(field) }
     return false
   }
   let binding = (id, node.generation)
@@ -114,6 +133,7 @@ extension TextInputView {
     guard let field, let host, let scene, composition == nil else { return }
     let values = keys(field)
     guard values != shown.map(\.key) else { return }
+    guard scene.acceptsTarget(binding.0, generation: binding.1) else { return apply() }
     let selected = Set(values)
     let next = scene.searchFilters(binding.0).filter { selected.contains($0.key) }
     guard next.map(\.key) != shown.map(\.key) else { return apply() }

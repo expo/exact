@@ -622,3 +622,34 @@ component App:
             .eq(flags));
     }
 }
+
+#[test]
+fn search_tokens_refuse_ambiguous_values_before_publishing_options() {
+    let source = r#"component App:
+  state other = "b"
+  state result = ""
+  action edit(value: string):
+    other = value
+  action filters(ids: string[]):
+    result = ids.join(",")
+  view:
+    column:
+      input id="q" type="search" value=other input=edit aria-label="Search" testId="q"
+      select multiple change=filters aria-controls="q" toolbarPlacement="search" testId="tokens":
+        option "Study" value="a" selected=true
+        option "Study" value=other selected=false
+      text result
+"#;
+    let results = ["a", "b\0c"].map(|invalid| {
+        let mut host = presented(source);
+        let edit = host.apply(&Op::Type("q", invalid.into()));
+        let next = host.apply(&Op::Take);
+        format!("{edit} {next}")
+    });
+    assert!(
+        results
+            .iter()
+            .all(|r| r.contains("distinct") && r.contains("NUL")),
+        "{results:?}"
+    );
+}

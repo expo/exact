@@ -274,8 +274,22 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
         let target = catalogue::target(true);
         let (_, dev) =
             delivery::archive_command(target, "account-origin", Some(archive), true).unwrap();
+        let tokens = delivery::AccountArchive {
+            search_tokens: true,
+            ..archive
+        };
+        let (_, tokens) =
+            delivery::archive_command(target, "account-origin", Some(tokens), false).unwrap();
         let (_, archive) =
             delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        for (args, selected) in [(&archive, false), (&tokens, true)] {
+            let dir = args.iter().position(|arg| arg == "--target-dir").unwrap() + 1;
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_search_tokens")),
+                selected
+            );
+            assert_eq!(args[dir].contains("-tokens"), selected, "{}", args[dir]);
+        }
         for (args, development) in [(&dev, true), (&archive, false)] {
             let dir = args.iter().position(|arg| arg == "--target-dir").unwrap() + 1;
             assert_eq!(args[dir].contains("-development"), development);

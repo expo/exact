@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func searchQueryRange<T>(_: T, _ range: NSRange) -> NSRange { range }
+
 // A sidebar clear can produce a cancel callback before the empty edit.
 // Let UIKit decide the clear and forward every other field delegate call.
 final class SearchClear: NSObject, UISearchTextFieldDelegate {
@@ -139,8 +141,10 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   func searchBar(_ bar: UISearchBar, shouldChangeTextIn range: NSRange, replacementText: String)
     -> Bool
   {
-    current(bar)?.textInputPermitsEdit(bar.searchTextField, replacing: (range, replacementText))
-      == true
+    guard let host = current(bar) else { return false }
+    let field = bar.searchTextField
+    let query = searchQueryRange(field, range)
+    return host.textInputPermitsEdit(field, replacing: (query, replacementText))
   }
 
   func searchBar(_ bar: UISearchBar, textDidChange _: String) {

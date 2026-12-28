@@ -717,6 +717,7 @@ pub(super) fn archive_command(
         ),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
+        (account.is_some_and(|a| a.search_tokens), "-tokens"),
         (
             account.is_some_and(|a| a.background_layers),
             "-background-layers",

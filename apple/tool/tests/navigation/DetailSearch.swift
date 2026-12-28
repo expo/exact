@@ -96,6 +96,16 @@ final class Snapshot {
   }
 }
 
+func applyScrollIndicators(_: UIView, _: ExactSceneNode) {}
+func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}
+func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
+func applyTextSelection(_: SessionView, _: UInt32, _: UIView, _: Bool) {}
+func applyKeySurface(_: SessionView, _: UIView, _: ExactSceneNode, enabled: Bool) {}
+func isNonInteractiveTextView(_: UIView) -> Bool { false }
+func chromeReadoutInert(_: SessionView, _: UInt32, _: Snapshot) -> Bool? { nil }
+func vectorAccessibilitySeed(_: UIView) {}
+func retireSuggestions(_: SessionView, _: UITextField) {}
+
 enum KeyboardHost {
   static func firstResponder(in window: UIWindow) -> UIView? { nil }
 }
@@ -130,6 +140,7 @@ final class SessionView: UIView {
   func scheduleOwnerReport(_ view: SceneContent) { preconditionFailure("unexpected route") }
   var unbound = false
   var editable = true
+  var proposal: NSRange?
   var fieldValues = [UInt32: String]()
   var edits = [String]()
   var symbol = ""
@@ -282,9 +293,16 @@ extension SessionView: UITextFieldDelegate {
   func remove(_ id: UInt32) { views.removeValue(forKey: id) }
   func testIdentifier(_ id: UInt32) -> String { "search" }
   func textInputPermitsEdit(_ input: UITextField, replacing: (NSRange, String)? = nil) -> Bool {
-    editable
+    proposal = replacing?.0
+    return editable
   }
   func fieldFace(_ id: UInt32) {}
+  func worked(_: String, _: UInt32) {}
+  func syncAccess(_ view: UIView, _: UInt32, _: ExactSceneNode, _: Snapshot, inert: Bool) {
+    view.isAccessibilityElement = !inert
+  }
+  func clearUnpostedFieldCapture(_: UITextField) {}
+
   func forgetMarkedRange(_ field: UITextField) {}
   func settleFieldLength(_ field: UITextField) {}
   func textInputDidBegin(_ input: UITextField) {}
@@ -417,14 +435,43 @@ func checkSearchTokens() {
   field.deleteBackward()
   precondition(host.choices.last == "all\0" && values() == ["current", "all"], "declined edit")
 
+  scene.allowed = false
+  sync()
+  precondition(!field.allowsDeletingTokens, "header deletion stayed enabled")
+  let count = host.choices.count
+  field.removeToken(at: 0)
+  NotificationCenter.default.post(name: UITextField.textDidChangeNotification, object: field)
+  precondition(host.choices.count == count && values() == ["current", "all"], "disabled edit")
+  scene.allowed = true
+  sync()
+  precondition(field.allowsDeletingTokens)
+  // The bar delegate counts attachments. A length limit uses offsets into the query.
+  let end = field.offset(from: field.beginningOfDocument, to: field.endOfDocument)
+  _ = bar.delegate?.searchBar?(
+    bar, shouldChangeTextIn: NSRange(location: end, length: 0),
+    replacementText: "abc")
+  precondition(host.proposal == NSRange(location: 4, length: 0), "header replacement range")
+
   let inline = UISearchTextField()
   inline.tag = 12
   host.views[12] = inline
   inlineSearchTokens(host, 12)
   precondition(inline.tokens.count == 2)
   scene.filters = ["tag"]
+  let placeholder = UIButton()
+  host.views[13] = placeholder
   inlineSearchTokens(host, 13)
   precondition(inline.tokens.compactMap { $0.representedObject as? String } == ["tag"])
+  for allowed in [true, false, true] {
+    scene.allowed = allowed
+    host.applyInputGates([13], scene, { _ in !allowed }, { _ in !allowed })
+    precondition(
+      !placeholder.isAccessibilityElement && placeholder.accessibilityElementsHidden,
+      "exposed inline picker")
+    precondition(inline.allowsDeletingTokens == allowed, "stale inline deletion gate")
+  }
+  host.retireEditor(inline)
+  precondition(inline.tokens.isEmpty, "recycled search retained tokens")
 }
 
 @MainActor

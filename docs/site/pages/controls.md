@@ -616,7 +616,7 @@ component App:
 
 Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
 
-On iOS, put `select multiple change=choose aria-controls="q" toolbarPlacement="search"` beside an `input id="q" type="search"` in a header or inline. Each chosen option appears as a removable token. Removing a token or undoing a removal sends the chosen IDs to `choose`. The input keeps its query. If the keyboard is composing text, changes to `selected` appear when composition ends.
+On iOS, put `select multiple change=choose aria-controls="q" toolbarPlacement="search"` beside an `input id="q" type="search"` in a header or inline. Give every option a distinct ID without a NUL character, including options the person has yet to choose. Each chosen option appears as a removable token. Removing a token or undoing a removal sends the chosen IDs to `choose`. The input keeps its query. If the keyboard is composing text, changes to `selected` appear when composition ends.
 
 For a list on a native host, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
 

@@ -145,6 +145,7 @@ component App:
     }
     for (from, to, fix) in [
         ("value=t.id", "", "distinct"),
+        ("value=t.id", "value=\"a\0b\"", "NUL"),
         (
             "selected=t.active",
             "selected=t.active disabled=true",
