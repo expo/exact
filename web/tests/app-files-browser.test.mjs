@@ -320,7 +320,8 @@ test('a file input offers the kinds that its state names when it opens', async (
 }, 30000);
 
 test('a development build names the entries of a computed list that nothing can read', async () => {
-  // `kernel/schema/src/control.rs` refuses the same entries.
+  // `file_filter` in kernel/schema/src/control.rs answers the same for each entry of this table.
+  const table = JSON.parse(readFileSync(new URL('../../kernel/schema/tests/accept.json', import.meta.url), 'utf8'));
   const refused = ['nonsense', 'image/png?x', 'a=b/c', 'text/*', '.a/b'];
   await withWebModule('Unread', folderModule, `component App:
   state kinds = "${refused.join(', ')}, .EPUB, image/*, application/epub+zip"
@@ -342,6 +343,12 @@ test('a development build names the entries of a computed list that nothing can 
     // The browser sends this when a person closes the picker without a choice.
     await input.evaluate(input => input.dispatchEvent(new Event('cancel', { bubbles: true })));
     expect(warnings).toEqual([warning, warning]);
+    warnings.length = 0;
+    for (const entry of [...table.read, ...table.ignored]) await input.evaluate((input, entry) => {
+      input.accept = entry;
+      input.dispatchEvent(new Event('cancel', { bubbles: true }));
+    }, entry);
+    expect(warnings).toEqual(table.ignored.map(entry => `exact: a file input ignores this in \`accept\`: ${entry}`));
   }, { flags: ['--dev'] });
 }, 30000);
 

@@ -98,3 +98,17 @@ pub fn file_filter(token: &str) -> bool {
         _ => word(kind) && word(sub),
     })
 }
+
+#[cfg(test)]
+#[test]
+fn an_accept_list_names_the_entries_that_a_browser_reads_too() {
+    // web/tests/app-files-browser.test.mjs reads the same table.
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/accept.json")).unwrap();
+    for (row, read) in [("read", true), ("ignored", false)] {
+        for entry in table[row].as_array().unwrap() {
+            let entry = entry.as_str().unwrap();
+            assert_eq!(file_filter(entry.trim()), read, "{entry:?}");
+        }
+    }
+}

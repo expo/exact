@@ -155,7 +155,7 @@ fn copy(paths: Vec<PathBuf>, held: Reservation, cancel: &gio::Cancellable) -> Re
         let name = name.ok_or(UNREADABLE)?.to_owned();
         Ok((path, name))
     });
-    copy_named(named.collect::<Result<_>>()?, held, cancel)
+    copy_named(named.collect::<Result<_>>()?, false, held, cancel)
 }
 
 /// The entries of an `accept` list that name a kind of file. The others reach the log.
@@ -173,19 +173,22 @@ fn kinds(accept: &str) -> Vec<&str> {
 }
 
 fn accepts(kinds: &[&str], name: &str) -> bool {
+    if kinds.is_empty() {
+        return true;
+    }
     let (content, _) = gio::content_type_guess(Some(name), None::<&[u8]>);
-    kinds.is_empty()
-        || kinds.iter().any(|kind| {
-            if kind.starts_with('.') {
-                return name.to_lowercase().ends_with(&kind.to_lowercase());
-            }
-            *kind == "*/*" || gio::content_type_is_mime_type(&content, &kind.to_lowercase())
-        })
+    kinds.iter().any(|kind| {
+        if kind.starts_with('.') {
+            return name.to_lowercase().ends_with(&kind.to_lowercase());
+        }
+        *kind == "*/*" || gio::content_type_is_mime_type(&content, &kind.to_lowercase())
+    })
 }
 
 /// The files that `accept` takes at any depth, each with its path from the folder that the person
 /// chose, in the order of the paths. A link is no part of the folder. As in a browser, neither is a
-/// folder inside it that nobody may read, nor a name that is not text.
+/// folder inside it that nobody may read, nor a name that is not text. `/` has no name to begin the
+/// paths with, so it is refused.
 fn folder(root: &Path, accept: &str, cancel: &gio::Cancellable) -> Result<Vec<(PathBuf, String)>> {
     let name = root.file_name().and_then(|n| n.to_str());
     let kinds = kinds(accept);
@@ -204,13 +207,18 @@ fn folder(root: &Path, accept: &str, cancel: &gio::Cancellable) -> Result<Vec<(P
             if cancel.is_cancelled() {
                 return Err(UNREADABLE);
             }
-            let entry = entry.map_err(|_| UNREADABLE)?;
+            let (kind, entry) = match entry.and_then(|entry| Ok((entry.file_type()?, entry))) {
+                Ok(read) => read,
+                Err(why) => {
+                    eprintln!("A file input leaves out an entry of `{parent}`: {why}");
+                    continue;
+                }
+            };
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
                 eprintln!("A file input leaves out {name:?} in `{parent}`: its name is not UTF-8.");
                 continue;
             };
-            let kind = entry.file_type().map_err(|_| UNREADABLE)?;
             let place = (entry.path(), format!("{parent}/{name}"));
             if kind.is_dir() {
                 open.push(place);
@@ -232,7 +240,7 @@ fn copy_folder(
     held: Reservation,
     cancel: &gio::Cancellable,
 ) -> Result<Batch> {
-    let batch = copy_named(folder(root, accept, cancel)?, held, cancel)?;
+    let batch = copy_named(folder(root, accept, cancel)?, true, held, cancel)?;
     let summary = match root.file_name().and_then(|n| n.to_str()) {
         Some(name) => name.to_owned(),
         None => batch.summary,
@@ -240,9 +248,40 @@ fn copy_folder(
     Ok(Batch { summary, ..batch })
 }
 
-/// Copies each file under the name that the app gets for it.
+/// Appends the file at `path` to the copies, and returns its MIME type.
+fn append(
+    copies: &mut File,
+    (path, name): (&Path, &str),
+    buf: &mut [u8],
+    reservation: &mut Reservation,
+    cancel: &gio::Cancellable,
+) -> Result<String> {
+    let mut source = regular(path)?;
+    let mut mime = None;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(UNREADABLE);
+        }
+        let n = source.read(buf).map_err(|_| UNREADABLE)?;
+        reservation.charge(0, n)?;
+        mime.get_or_insert_with(|| {
+            let (kind, _) = gio::content_type_guess(Some(name), &buf[..n]);
+            gio::content_type_get_mime_type(&kind)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "application/octet-stream".into())
+        });
+        if n == 0 {
+            return Ok(mime.unwrap());
+        }
+        copies.write_all(&buf[..n]).map_err(|_| NO_SPACE)?;
+    }
+}
+
+/// Copies each file under the name that the app gets for it. With `skips`, a file that cannot be
+/// read is left out. Without, it ends the import.
 fn copy_named(
     paths: Vec<(PathBuf, String)>,
+    skips: bool,
     mut reservation: Reservation,
     cancel: &gio::Cancellable,
 ) -> Result<Batch> {
@@ -258,29 +297,19 @@ fn copy_named(
         if cancel.is_cancelled() {
             return Err(UNREADABLE);
         }
-        let mut source = regular(path)?;
+        // What was read of a file that is left out stays between the others, and no copy holds it.
         let offset = reservation.used.bytes;
-        let mut mime = None;
-        loop {
-            if cancel.is_cancelled() {
-                return Err(UNREADABLE);
+        let source = (path.as_path(), name.as_str());
+        let mime = match append(&mut file, source, &mut buf, &mut reservation, cancel) {
+            Err(UNREADABLE) if skips && !cancel.is_cancelled() => {
+                eprintln!("A file input leaves out `{name}`, which cannot be read.");
+                continue;
             }
-            let n = source.read(&mut buf).map_err(|_| UNREADABLE)?;
-            reservation.charge(0, n)?;
-            mime.get_or_insert_with(|| {
-                let (kind, _) = gio::content_type_guess(Some(name), &buf[..n]);
-                gio::content_type_get_mime_type(&kind)
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "application/octet-stream".into())
-            });
-            if n == 0 {
-                break;
-            }
-            file.write_all(&buf[..n]).map_err(|_| NO_SPACE)?;
-        }
+            mime => mime?,
+        };
         let size = reservation.used.bytes - offset;
         let id = format!("app:/tmp/picked/{key}/{index}");
-        fields.extend([id.clone(), name.clone(), mime.unwrap(), size.to_string()]);
+        fields.extend([id.clone(), name.clone(), mime, size.to_string()]);
         records.push((id, offset as u64, size));
     }
     let summary = if records.len() == 1 {

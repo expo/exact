@@ -362,16 +362,24 @@ fn seeded_a_folder_hands_every_file_that_the_input_takes_with_its_path() {
         "z.JPG=photos/z.JPG",
     ];
     assert_eq!(choose(&mut host, &root).2, pictures);
-    // Neither a name that is not text nor a folder that nobody may read stops the import.
+    // Neither a name that is not text, nor a folder or a file that nobody may read, stops the import.
     use std::os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _};
     std::fs::write(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt")), "").unwrap();
     let locked = root.join("lost+found");
     std::fs::create_dir(&locked).unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+    let unread = root.join("2026/aa.jpg");
+    std::fs::write(&unread, "").unwrap();
+    std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0)).unwrap();
     let (heard, _, files, _) = choose(&mut host, &root);
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(heard);
     assert_eq!(files, pictures);
+
+    // `/` has no name that the paths could begin with.
+    let (heard, answer, _, rest) = choose(&mut host, Path::new("/"));
+    assert!(heard && answer == Some(Ok(None)));
+    assert_eq!(rest, "copy-failed|1");
 
     // A folder without a picture is a choice too.
     assert_eq!(choose(&mut host, &root.join("2026/empty")).2, [""]);
@@ -384,8 +392,29 @@ fn seeded_a_folder_hands_every_file_that_the_input_takes_with_its_path() {
     assert!(heard && answer == Some(Ok(None)));
     assert_eq!(
         (files, rest.as_str()),
-        (vec![String::new()], "too-many-files|1")
+        (vec![String::new()], "too-many-files|2")
     );
+}
+
+/// The process that runs the test above writes to a log of its own.
+#[test]
+fn a_folder_import_names_in_the_log_what_it_leaves_out() {
+    let test = "seeded_a_folder_hands_every_file_that_the_input_takes_with_its_path";
+    let module = module_path!().split_once("::").unwrap().1;
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([&format!("{module}::{test}"), "--exact", "--nocapture"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{log}");
+    for line in [
+        "A file input ignores `nonsense` in `accept`.",
+        "A file input leaves out the folder `photos/lost+found`: ",
+        "A file input leaves out `photos/2026/aa.jpg`, which cannot be read.",
+        "A file input leaves out \"\\xFF.txt\" in `photos`: its name is not UTF-8.",
+    ] {
+        assert!(log.contains(line), "{line}\n{log}");
+    }
 }
 
 #[test]

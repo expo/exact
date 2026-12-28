@@ -1,15 +1,15 @@
 /*login{*//*}else{*/let pickerHost;
 /*}login*//*kinds{*/// The entries of `accept` that `file_filter` in kernel/schema/src/control.rs reads, or the others.
 function fileKinds({accept}, read = true) {
-  return accept.toLowerCase().split(',').map(kind => kind.trim()).filter(kind => kind &&
-    /^(\.[^\s/\\*]+|(\*|image|audio|video)\/\*|(?!\.)[\w!#$%&'+.^`|~-]+\/[\w!#$%&'+.^`|~-]+)$/.test(kind) === read);
+  return accept.split(',').map(kind => kind.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')).filter(kind => kind && read ===
+    (/^(\*|image|audio|video)\/\*$/i.test(kind) || /^(\.[^\p{White_Space}/\\*]+|(?!\.)[\w!#$%&'+.^`|~-]+\/[\w!#$%&'+.^`|~-]+)$/u.test(kind)));
 }
 /*}else{*//*}kinds*//*folder{*/// For a folder the browser leaves `accept` to the page and keeps an order of its own.
 function folderFiles(input) {
-  const kinds = fileKinds(input), path = file => file.webkitRelativePath;
+  const kinds = fileKinds(input).map(kind => kind.toLowerCase()), path = file => file.webkitRelativePath;
   return Array.from(input.files).filter(({name, type}) => !kinds.length || kinds.some(kind =>
     kind === '*/*' || (kind[0] === '.' ? name.toLowerCase().endsWith(kind) :
-      kind.endsWith('/*') ? type.startsWith(kind.slice(0, -1)) : type === kind)
+      kind.endsWith('/*') ? type.toLowerCase().startsWith(kind.slice(0, -1)) : type.toLowerCase() === kind)
   )).sort((a, b) => path(a) < path(b) ? -1 : +(path(a) > path(b)));
 }
 /*}else{*//*}folder*//*warn{*/// A picker that `showPicker` opens sends no click, so this reads the list as the picker closes.

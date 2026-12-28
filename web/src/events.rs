@@ -354,6 +354,7 @@ pub(crate) fn on_node(
     }
     if kind == EventKind::Error && exact_core_plan::takes_folder(plan, &node) {
         row.attachment = Attachment::Listener;
+        row.carried = Carried::Fixed(&["e.message"]);
     } else if kind == EventKind::Error
         && (exact_core_plan::file_input(plan, &node) || handles(plan, &node, EventKind::Drop))
     {

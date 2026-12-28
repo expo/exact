@@ -647,15 +647,16 @@ pub fn takes_folder(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     file_input(plan, node)
         && node_bindings(plan, node).any(|b| {
             b.is_prop(crate::vocab::PropId::Webkitdirectory)
-                && literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
+                && exact_plan::bytecode::can_be_true(&plan.code_at(b.expr))
         })
 }
 
 /// Whether a file input has an `accept` that the app computes.
 pub fn computed_accept(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_prop(crate::vocab::PropId::Accept) && literal_value(plan, &b).is_none())
+    plan.bindings.iter().any(|b| {
+        b.is_prop(crate::vocab::PropId::Accept)
+            && exact_plan::bytecode::computes_string(&plan.code_at(b.expr))
+    })
 }
 
 /// Whether a date picker limits selection to the listed days.

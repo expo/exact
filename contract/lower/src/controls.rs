@@ -580,12 +580,18 @@ fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
             a.span,
         );
     }
-    let Some(a) = attrs.iter().find(|a| a.name == "accept") else {
-        return Ok(());
-    };
-    // The host reads a computed list when the picker opens (LLP 1069.002 D1).
-    let Expr::Str(list, span) = &a.value else {
-        return Ok(());
+    Ok(())
+}
+
+type Functions<'a> = std::collections::BTreeMap<&'a str, (&'a contract_syntax::FnDecl, &'a Expr)>;
+
+/// Checks the list of a file input when the source gives all of it, and returns the list that the
+/// source only composes. A host reads any other list when the picker opens (LLP 1069.002 D1).
+pub(crate) fn accept(value: &Expr, fns: &Functions) -> Result<Option<Expr>, LowerError> {
+    let folded = crate::keyframes::computed_string(value, &|name| fns.get(name).copied())
+        .map(|list| Expr::Str(list, value.span()));
+    let Expr::Str(list, span) = folded.as_ref().unwrap_or(value) else {
+        return Ok(None);
     };
     let mut start = span.col + 1;
     for part in list.split(',') {
@@ -596,7 +602,7 @@ fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
                 "lower-picker-accept",
                 format!("Invalid file filter `{token}`. {PICKER_ADMISSION}"),
                 // Escapes change the byte offsets in the decoded string.
-                if span.end_col == span.col + list.len() as u32 + 2 {
+                if folded.is_none() && span.end_col == span.col + list.len() as u32 + 2 {
                     Span::at(span.line, col, col + token.len() as u32, span.source_id)
                 } else {
                     *span
@@ -605,7 +611,7 @@ fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
         }
         start += part.len() as u32 + 1;
     }
-    Ok(())
+    Ok(folded)
 }
 
 /// A range and a determinate `progress` are full width (LLP 1115.000 D10.2).
