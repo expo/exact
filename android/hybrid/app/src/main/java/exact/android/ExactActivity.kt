@@ -231,16 +231,22 @@ open class ExactActivity : CaptureActivity() {
         postBoot {
             val h = openRelease { plan, start ->
                 if (owner.isClosed()) return@postBoot false
-                val ownApp = if (EVENT_STREAMS && appHost == null) Native.appCreate(plan) else null
-                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan) ?: ownApp)
+                val sharedApp = when {
+                    EXACT_OPEN_URL -> urlApp(plan, appHost?.sharedAppHandle(plan))
+                    appHost != null -> appHost.sharedAppHandle(plan)
+                    OWNS_APP -> Native.appCreate(plan)
+                    else -> 0L
+                }
                 appHandle = sharedApp
                 if (EVENT_STREAMS) declareStreams(sharedApp, assets)
+                if (COLLECTION) bindCollection(sharedApp)
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
                 ExactIbexBoot.createSessionHandle(
                     this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,
                     plan, keptBytes, initialWindow, bootDark, measurer, waker,
                 )
             }
+            if (COLLECTION && h == 0L) return@postBoot false
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
                 if (owner.isClosed()) {
@@ -1441,7 +1447,7 @@ open class ExactActivity : CaptureActivity() {
 
     internal companion object {
         /** An activity whose application is no [ExactAppHost] makes an app of its own for these features. */
-        private const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS
+        private const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS || COLLECTION
         const val EXTRA_EXACT_URL = "exact_url"
         const val EXTRA_EXACT_ROOTED = "exact_rooted"
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"

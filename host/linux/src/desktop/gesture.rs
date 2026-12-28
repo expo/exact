@@ -166,13 +166,18 @@ impl Drag {
     }
 }
 
-pub(super) fn gesture_target(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
+/// The innermost widget of a window under an event.
+pub(super) fn hit(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
     // Pick where GTK routed the event. Converting to the scaled child's
     // coordinates first can round a point on its edge outside the child.
     let native = widget.native()?;
     let (dx, dy) = native.surface_transform();
     let (x, y) = event.position()?;
-    let hit = native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)?;
+    native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
+}
+
+pub(super) fn gesture_target(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
+    let hit = hit(widget, event)?;
     let mut child = hit.clone();
     while child != *widget {
         if child.is::<gtk4::Editable>()
@@ -195,7 +200,7 @@ pub(super) fn button_around(widget: &Widget) -> Option<Button> {
 
 /// Gives the contact to the gesture, which cancels the press of a button. GTK shows everything
 /// under a held pointer as pressed until the release, so that look ends here.
-fn claim(gesture: &GestureDrag, hit: &Widget) -> bool {
+pub(super) fn claim(gesture: &GestureDrag, hit: &Widget) -> bool {
     let claimed = gesture.set_state(EventSequenceState::Claimed);
     let mut shown = claimed.then(|| hit.clone());
     while let Some(widget) = shown {

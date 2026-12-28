@@ -152,6 +152,10 @@ fn step_json(step: &Step, s: &mut String) {
                 TapForm::Dblclick => s.push_str("\"dblclick\""),
                 TapForm::Contextmenu => s.push_str("\"contextmenu\""),
                 TapForm::History(delta) => s.push_str(&format!("\"history\",\"history\":{delta}")),
+                TapForm::Action(name) => {
+                    s.push_str("\"action\",\"name\":");
+                    q(name, s);
+                }
                 TapForm::Into(key) => {
                     s.push_str("\"into\",\"key\":");
                     q(key, s);

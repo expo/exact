@@ -1212,6 +1212,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "  resource release = exactDelivery() as shape Build\n  view:",
         )
         .replace("    column:", "    column:\n      text release.version");
+    let extend = |s: &str| s.replace("    column", "    column -exact-safe-area-extend=\"start\"");
     let capped = |source: &str| {
         source.replace(
             "    column",
@@ -1221,6 +1222,15 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
+        (App::new("edge-origin", &extend(ORIGIN)), &["-box-edges"]),
+        (
+            App::new("edge-language", &extend(&tagged)),
+            &["-box-edges", "-language"],
+        ),
+        (
+            App::new("edge-cards", &extend(&cards)),
+            &["-box-edges", "-list-selection"],
+        ),
         (app, &["-localized", "-clock"]),
         (App::new("page-origin", &page), &["-page"]),
         (App::new("secret-account", ORIGIN), &["-secrets"]),
@@ -1332,6 +1342,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 "-secrets",
                 "-localized",
                 "-language",
+                "-box-edges",
                 "-text-size",
                 "-conditional-pan",
                 "-slider-limits",
@@ -1349,6 +1360,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_bundle_version", selects.contains(&"-version")),
                 ("exact_no_system_spacing", !spacing),
                 ("exact_text_language", language),
+                ("exact_box_edges", selects.contains(&"-box-edges")),
                 ("exact_text_size_limit", selects.contains(&"-text-size")),
                 ("exact_layout_pan", selects.contains(&"-conditional-pan")),
                 ("exact_slider_limits", selects.contains(&"-slider-limits")),
