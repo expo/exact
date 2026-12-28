@@ -152,7 +152,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
-| `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
+| `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
@@ -177,7 +177,18 @@ call fails or the user declines.
 
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
-  Removing the view stops the live feed. On the web use HTTPS or localhost.
+  On Android, approve `android.permission.CAMERA` in `android.permissions`.
+  On the web use HTTPS or localhost. Removing the view stops the live feed.
+- To review a still in the view, give it an `id` and listen for `phase`.
+  With `id="finder"`, call `camera-preview.shutter(target="finder")` from a
+  button when the phase is `"live"`. The view releases the camera and reports
+  `"review"`. Keep overlays in Contract so the user can still move them.
+  Call `camera-preview.retake(target="finder")` to discard the picture and
+  reopen the lens. Use `front=true` to request the front camera. While
+  reviewing, a change of lens takes effect on retake.
+- The still stays in the view until retake or removal. Apple devices use
+  photo capture. Android and the web hold a frame of the preview. No path
+  or bytes leave the view, and there is no microphone or photo library request.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.

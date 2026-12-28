@@ -127,7 +127,7 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "settings",
-        Refused("notificationSettings()"),
+        Called("ReminderProvider.kt", &[], &[]),
     ),
     (
         "@exact/background",

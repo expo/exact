@@ -1112,6 +1112,51 @@ component Card:
     }
 }
 
+/// Only an app that can start without a bar and show one later links the one laid out ahead.
+#[test]
+fn a_bar_after_the_first_page_selects_the_first_bar() {
+    let home = r#"(e.name == "home" ? "none" : "auto")"#;
+    let header = "header:\n            h2 \"Notes\"";
+    let hidden = header.replace(':', " display=(e.name == \"home\" ? \"none\" : \"flex\"):");
+    let some = "if e.name == \"page\":\n            header:\n              h2 \"Notes\"";
+    let below = format!("if e.name == \"home\":\n            text \"Home\"\n          {header}");
+    // An author can give a text the test id of the page that Contract adds.
+    let titled = "column:\n            h1 \"None\" testId=\"not-found-title\"";
+    let own = format!("{header}\n          {titled}");
+    for (look, body, links) in [
+        (r#""none""#, "text e.name", false),
+        (r#""none""#, header, false),
+        (home, "text e.name", true),
+        (home, header, true),
+        (r#""auto""#, "text e.name", true),
+        (r#""auto""#, header, false),
+        (
+            r#""auto""#,
+            &header.replace(':', " display=\"flex\":"),
+            false,
+        ),
+        (r#""auto""#, &hidden, true),
+        (r#""auto""#, some, true),
+        (r#""auto""#, &below, true),
+        (home, &own, true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+  page "/page"
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` navigationBar={look}:
+          {body}
+"#
+        );
+        let (_, plan) = compile_ios_plan(&source);
+        assert_eq!(crate::selection::late_bar(&plan), links, "{look} {body}");
+    }
+}
+
 /// Only `clear` needs the call that takes the dimming off a page, so only it links ClearBar.swift.
 #[test]
 fn a_clear_bar_selects_its_scroll_edge_source() {

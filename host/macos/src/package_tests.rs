@@ -113,3 +113,27 @@ fn seeded_macos_helper_signing_checks_both_signatures_before_publication() {
         assert_eq!(count, fail);
     }
 }
+
+#[test]
+fn a_build_reports_the_directory_it_compiled_in() {
+    let product = MacosProduct {
+        bundle: "export/Hi.app".into(),
+        executable: "export/Hi.app/Contents/MacOS/Hi".into(),
+        identifier: "dev.example.hi".into(),
+        catalogue: String::new(),
+        piece: String::new(),
+        no_std: false,
+        signed: false,
+        hardened_runtime: false,
+        entitlements_path: None,
+        dsym_archive: None,
+        compiler_work: "app/.exact/build/macos/work".into(),
+        executable_bytes: 0,
+        bundle_bytes: 0,
+        plan_digest: String::new(),
+    };
+    let mut result = serde_json::json!({});
+    ReleaseOptions::default().record(&mut result, &product, None, "release");
+    assert_eq!(result["bundle"], "export/Hi.app");
+    assert_eq!(result["compiler_work"], "app/.exact/build/macos/work");
+}

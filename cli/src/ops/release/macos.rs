@@ -177,6 +177,7 @@ pub(super) fn build_macos(
         "privacy_manifest": null,
         "symbol_archive": null,
         "dsym_archive": null,
+        "compiler_work": null,
         "dmg": null,
         "dmg_bytes": null,
         "hardened_runtime": sign_identity.is_some(),

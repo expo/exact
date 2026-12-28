@@ -106,9 +106,9 @@ fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 
     })
 }
 
-/// AppKit also styles read-only previews. The editor's reader finds the atoms of a plain field.
+/// Both hosts draw tasks in read-only previews. Plain fields with atoms need only the reader.
 pub fn markdown_editor(plan: &Plan) -> bool {
-    markdown_fields(plan).next().is_some() || exact_core_plan::field_atoms(plan)
+    markdown_fields(plan).next().is_some()
 }
 
 /// Only a dataset on a field can select the grapheme boundary check.
@@ -126,28 +126,6 @@ pub fn block_moves(plan: &Plan) -> bool {
     block_handles(plan)
         || (plan.strings.iter()).any(|s| matches!(s, "moveBlockUp" | "moveBlockDown"))
             && exact_core_plan::any_command(plan, |name, _| name == "format")
-}
-
-pub(crate) fn markdown_menu(plan: &Plan) -> bool {
-    use exact_plan::{EventKind, Opcode as Op, Value};
-    // Pills are a part of the editor, also in a field that is read only.
-    return_if!(exact_core_plan::field_atoms(plan) => true);
-    markdown_fields(plan).any(|node| {
-        let prop = |id| crate::admit::last_prop(plan, &node, id);
-        let literal = |b| exact_core_plan::literal_value(plan, &b);
-        let blocked = |id| prop(id).and_then(literal) == Some(Value::Bool(true));
-        return_if!(blocked(PropId::Disabled) || blocked(PropId::Inert) => false);
-        if let Some(b) = prop(PropId::Editable) {
-            // Contract lowers readonly to editable = !readonly.
-            let readonly = [Op::Bool as u8, 1, Op::Not as u8, Op::Return as u8];
-            return literal(b) != Some(Value::Bool(false)) && plan.code_at(b.expr) != readonly;
-        }
-        handles(plan, &node, EventKind::Input)
-            || handles(plan, &node, EventKind::Change)
-            || handles(plan, &node, EventKind::Compositionend)
-            || prop(PropId::Value)
-                .is_none_or(|b| exact_plan::is_literal(plan, &plan.code_at(b.expr)))
-    })
 }
 
 /// A text area that grows with its content, or whose lines are not the control's own: one with

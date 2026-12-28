@@ -426,3 +426,73 @@ component Child
         assert_eq!([closes(0), closes(1)], [2, 1], "development {development}");
     }
 }
+
+/// A release shortens what `stop` does first, so its command moves. The page of a site with its
+/// own data and the pages that threads write still find the component that wrote the command.
+#[test]
+fn a_command_that_moves_in_a_release_keeps_the_dialog_of_its_author() {
+    let source = |routes: usize, data: bool| {
+        let paths: String = (1..routes)
+            .map(|n| format!("  r{n} \"/r{n}\" render=build\n"))
+            .collect();
+        let (posts, latest, count) = if data {
+            (
+                "type Post = { id: number }\nsource posts() -> Post[]:\n  url \"https://api.example/posts\"\n",
+                "  resource latest = posts() as shape Post[] else empty()\n",
+                "          text `${latest.length}`\n",
+            )
+        } else {
+            ("", "", "")
+        };
+        format!(
+            r#"{posts}routes nav:
+  home "/" render=build
+{paths}component App:
+  state pending: string? = none
+  state n = 0
+  derive size = "tiny"
+{latest}  action stop:
+    n = size == "tiny" ? 1 : 2
+    close("remove")
+  view:
+    main:
+      if top(nav).name == "home":
+        column:
+{count}          text `${{n}}`
+          dialog id="remove" bind=pending aria-label="Outer":
+            Child(stop=stop)
+      else:
+        text "Other"
+component Child:
+  props:
+    stop: action
+  state pending: string? = none
+  action own:
+    close("remove")
+  view:
+    dialog id="remove" bind=pending aria-label="Inner":
+      button "Stop" press=stop
+      button "Own" press=own
+"#
+        )
+    };
+    for (routes, data) in [(2, false), (2, true), (16, false)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source(routes, data));
+        request.development = false;
+        let manifest = request.app.join("app.json");
+        let mut app: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        app["web_mounted_references"] = true.into();
+        std::fs::write(manifest, app.to_string()).unwrap();
+        let mut census = crate::census::Census::default();
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.available_threads = Some(4);
+        let prepared = crate::prepare_recorded(&request, &mut census).unwrap();
+        let html = std::str::from_utf8(&prepared.files["index.html"]).unwrap();
+        let commands = html.split("[mountedDialog,['close',\"remove\",").skip(1);
+        let sites: std::collections::BTreeSet<_> =
+            commands.map(|rest| rest.split(']').next()).collect();
+        // One close is of the outer dialog and one of the inner.
+        assert_eq!(sites.len(), 2, "{routes} routes, data {data}: {sites:?}");
+    }
+}
