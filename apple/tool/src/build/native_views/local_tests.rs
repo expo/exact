@@ -474,7 +474,7 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
 type Row = {{ id: int, exactCheckedIntegers: boolean }}
 type Deadline = {{ due: number?, day: string }}
 type WordPage = {{ rows: Row[], payload: bytes }}
-type UndoResult = {{ changed: boolean, remaining: number }}
+type UndoArgs = {{ changed: boolean, remaining: number }}
 type exactCheckedIntegers = {{ encoder: int, fields: int, checked: int }}
 module:
   requires media.camera
@@ -495,7 +495,7 @@ module:
     prop class: string
     event import(value: string)
     command default(inout: string) once
-    command undo() -> UndoResult once
+    command undo(count: number) -> UndoArgs once
     command inspect(inout: bytes) -> bytes once
     command index() -> int once
     command selection() -> string? once

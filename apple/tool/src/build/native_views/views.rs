@@ -2,9 +2,7 @@
 //! decoding and dispatch so providers never have to parse a props dictionary.
 use super::calls::{encode, input};
 use exact_module_schema::{
-    codegen::{
-        pascal_slug, swift_command, swift_event, swift_label, swift_member, swift_type, swift_view,
-    },
+    codegen::{swift_command, swift_event, swift_label, swift_member, swift_type, swift_view},
     FieldDecl, ModuleSchema, TypeRef, ViewCommandDecl,
 };
 use std::fmt::Write;
@@ -176,13 +174,13 @@ fn decode(schema: &ModuleSchema, command: &ViewCommandDecl, out: &mut String) ->
     if command.args.is_empty() {
         return if command.answers() { "()" } else { "" }.into();
     }
-    let args = format!("{}Args", pascal_slug(name));
-    fields(&args, &command.args, out);
+    // Each case has its own scope. Module type names start with a letter.
+    fields("_Arguments", &command.args, out);
     let body = input(schema, &command.args);
     writeln!(
         out,
         r#"      let bytes = try JSONSerialization.data(withJSONObject: args)
-      let value = try JSONDecoder().decode({args}.self, from: {body})"#
+      let value = try JSONDecoder().decode(_Arguments.self, from: {body})"#
     )
     .unwrap();
     let values = command

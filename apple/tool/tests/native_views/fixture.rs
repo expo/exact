@@ -19,8 +19,9 @@ async function refusal(label: string): Promise<string> {
 }
 export async function lookup(): Promise<string> {
   const codes = [await refusal("busy"), await refusal("date"), await refusal("denied"),
+                 await refusal("PermissionDenied"), await refusal("Cancelled"),
                  await refusal("custom"), await refusal("unknown"), await refusal("unsafeInteger")].join(",");
-  if (codes !== "busy,invalidArgument,PermissionDenied,generic,generic,generic") return codes;
+  if (codes !== "busy,invalidArgument,PermissionDenied,PermissionDenied,Cancelled,generic,generic,generic") return codes;
   const ids = [
     "9007199254740992", "9007199254740993", "-9007199254740992",
     "-9223372036854775808", "9223372036854775807"
@@ -111,6 +112,8 @@ module:
     case "busy": throw ModuleCallError.busy(resource: "import")
     case "date": throw ModuleCallError.invalidArgument(field: "date", detail: "private SQL")
     case "denied": throw ModuleCallError.permissionDenied(detail: "private SQL")
+    case "PermissionDenied", "Cancelled":
+      throw ModuleCallError.custom(code: args.label, message: "private SQL")
     case "custom": throw ModuleCallError.custom(code: "busy", message: "private SQL")
     case "unsafeInteger": throw ModuleCallError.custom(code: "unsafeInteger", message: "private SQL")
     case "unknown": throw NSError(domain: "private SQL", code: 1)

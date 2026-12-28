@@ -426,7 +426,7 @@ impl WorkerCore {
             Err(verdict) => return verdict,
         };
         self.requests.in_flight = false;
-        #[cfg(exact_mac_modules)]
+        #[cfg(exact_mac_view_commands)]
         if let Some(frame) = &self.last_frame {
             self.acknowledge_view_commands(frame.commands_through);
         }
@@ -478,7 +478,7 @@ impl WorkerCore {
         if self.requests.in_flight {
             return;
         }
-        #[cfg(exact_mac_modules)]
+        #[cfg(exact_mac_view_commands)]
         self.acknowledge_view_commands(self.modules.issued);
         // Command-only turns can wake AppKit before the mailbox is drained.
         // Cover only inputs consumed by this projection, never newer queued edits.
@@ -778,7 +778,7 @@ pub(super) struct Projection {
 
 #[derive(Clone, Default)]
 pub(super) struct Frame {
-    #[cfg(exact_mac_modules)]
+    #[cfg(exact_mac_view_commands)]
     pub(super) commands_through: u64,
     #[cfg(all(exact_host_appkit, exact_native))]
     resized: bool,
@@ -941,7 +941,7 @@ impl WorkerCore {
             )
         };
         let mut names = Frame {
-            #[cfg(exact_mac_modules)]
+            #[cfg(exact_mac_view_commands)]
             commands_through: self.modules.issued,
             #[cfg(all(exact_host_appkit, exact_native))]
             resized: std::mem::take(&mut self.requests.resized),

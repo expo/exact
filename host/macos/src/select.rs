@@ -295,6 +295,7 @@ selection_flags! {
         app_download: true,
         app_secrets: false,
         app_modules: false from app_modules,
+        mac_view_commands: false,
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
@@ -1210,6 +1211,7 @@ pub(crate) fn select_with_modules(
                 })));
     s.archive_plan.mac_split_resize =
         s.worker_engine && (!s.route_dividers.is_empty() || s.archive_plan.pane_choice);
+    s.archive_plan.mac_view_commands = s.worker_engine && local::has_view_commands(plan);
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
     s.archive_plan.worker_haptics = s.worker_engine && s.haptic_commands;

@@ -7,6 +7,7 @@ use exact_apple_session::app_modules::{provider_reply, Cancel, Notice, Pending, 
 #[derive(Default)]
 pub(super) struct Publisher {
     activated: bool,
+    #[cfg(exact_mac_view_commands)]
     pub(super) issued: u64,
     pending: Pending<<CoreEngine as Engine>::Capability>,
     notices: Vec<Notice>,
@@ -34,6 +35,7 @@ pub(super) struct Projection {
     live: BTreeMap<u64, (CapabilityInfo, bool)>,
     /// Calls came since main last drained the mailbox.
     fresh: bool,
+    #[cfg(exact_mac_view_commands)]
     acknowledged: u64,
 }
 
@@ -81,22 +83,21 @@ impl WorkerCore {
         let engine = &mut self.loaded.engine;
         let turn = engine.next_turn_index();
         let activated = std::mem::take(&mut self.modules.activated);
-        for notice in pending.collect(engine, activated) {
-            // A local command has the qualified name package.view.method.
-            if let Notice::Start { id, target, .. } = &notice {
-                if target
-                    .split_once('.')
-                    .is_some_and(|(_, name)| name.contains('.'))
-                {
-                    self.modules.issued = *id;
-                }
-            }
-            self.modules.notices.push(notice);
+        let notices = pending.collect(engine, activated);
+        // A local command has the qualified name package.view.method.
+        #[cfg(exact_mac_view_commands)]
+        if let Some(id) = notices.iter().rev().find_map(|notice| match notice {
+            Notice::Start { id, target, .. } if target.split('.').nth(2).is_some() => Some(*id),
+            _ => None,
+        }) {
+            self.modules.issued = id;
         }
+        self.modules.notices.extend(notices);
         self.delivery_pending |= turn != engine.next_turn_index();
     }
 
     // Leave a later ticket pending until its own turn can publish.
+    #[cfg(exact_mac_view_commands)]
     pub(super) fn acknowledge_view_commands(&mut self, through: u64) {
         if through == 0 {
             return;
@@ -161,6 +162,7 @@ worker_ffi! {
 
     /// # Safety
     /// Main owns this live worker session.
+    #[cfg(exact_mac_view_commands)]
     unsafe fn exact_worker_app_modules_through(&session, accepted: bool) -> u64 {
         let meta = session.meta.0.lock().unwrap();
         let app = &meta.appkit;

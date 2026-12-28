@@ -116,10 +116,9 @@ extension SessionView {
         case ModuleCallError.invalidArgument: result = Data("invalidArgument".utf8)
         case ModuleCallError.permissionDenied: result = Data("PermissionDenied".utf8)
         case ModuleCallError.cancelled: result = Data("Cancelled".utf8)
-        // A custom code cannot impersonate a typed refusal or an adapter diagnostic.
+        // Photos and media also use custom PermissionDenied and Cancelled codes.
         case ModuleCallError.custom(let code, _)
-        where !code.utf8.contains(0)
-          && !["busy", "invalidArgument", "PermissionDenied", "Cancelled"].contains(code):
+        where !code.utf8.contains(0) && code != "busy" && code != "invalidArgument":
           result = Data(code.utf8)
         default: result = Data()
         }

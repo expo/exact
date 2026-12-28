@@ -11,10 +11,11 @@ final class NAMEImpl: LocalNAME_TapView {
   override func destroy() { events.message("retired") }
   override func update(_ props: Props) { precondition(props.class == "initial") }
   var strokes = 2
-  override func undo() throws -> UndoResult {
+  override func undo(count: Double) throws -> UndoArgs {
+    precondition(count == 1)
     let changed = strokes > 0
     if changed { strokes -= 1 }
-    return UndoResult(changed: changed, remaining: Double(strokes))
+    return UndoArgs(changed: changed, remaining: Double(strokes))
   }
   override func inspect(`inout`: [UInt8]) throws -> [UInt8] { `inout` }
   override func index() throws -> Int64 { .max }

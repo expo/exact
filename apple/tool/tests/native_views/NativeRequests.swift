@@ -161,6 +161,7 @@ func exact_app_modules_issuer(
     ) { _, _ in }
   }
   func send(_ ticket: UInt64, _ id: String, _ name: String = "undo", _ args: [String: Any] = [:]) {
+    let args = name == "undo" ? ["count": 1] : args
     host.commands.append((ticket, host.capture(tag: tag, id: id, command: name, args: args)))
   }
   func expect(_ ticket: UInt64, _ ok: Bool, _ text: String) throws {
@@ -220,6 +221,20 @@ func exact_app_modules_issuer(
   for ticket: UInt64 in 8...11 { try expect(ticket, false, "targetGone\0") }
   completeModuleCommands(view, true)
   try expect(12, true, one)
+
+  // AppKit retires all mounts if applying the delta throws.
+  send(13, "a")
+  send(14, "a")
+  completeModuleCommands(view, false, through: 13)
+  try expect(13, false, "targetGone\0")
+  precondition(view.replies.isEmpty)
+  a.teardown()
+  try show(a, "a", 1)
+  completeModuleCommands(view, true, through: 14)
+  try expect(14, false, "targetGone\0")
+  send(15, "a")
+  completeModuleCommands(view, true)
+  try expect(15, true, one)
   precondition(view.replies.isEmpty)
   a.teardown()
 }

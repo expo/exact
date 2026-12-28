@@ -18,6 +18,10 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         if selected.archive_plan.development {
             swift.push_str(NO_ISSUER);
         }
+    } else if modules {
+        header.push_str(HEADER);
+    }
+    if selected.archive_plan.mac_view_commands {
         header.push_str("uint64_t exact_worker_app_modules_through(void *, bool);\n");
         swift.push_str(
             r#"@MainActor func captureMacViewCommands(_ view: SessionView) {
@@ -30,9 +34,6 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 "#,
         );
     } else {
-        if modules {
-            header.push_str(HEADER);
-        }
         swift.push_str(
             r#"@inline(__always) func captureMacViewCommands(_ view: SessionView) {}
 @MainActor func completeMacModuleCommands(_ view: SessionView, _ accepted: Bool) {
