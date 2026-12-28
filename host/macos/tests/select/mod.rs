@@ -361,21 +361,8 @@ fn popup_titles_fit_the_available_row() {
   state notes = ""
   state day = "2026-01-02"
   state time = "12:30"
-  state step = 0
-  action enlarge:
-    step = 0
-    setRootFontSize(24)
-  action resize:
-    step = step + 1
   view:
     column width="100%" height="100%":
-      row align-items="center":
-        input aria-label="Title" testId="editor" width=120 -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular")
-        select aria-label="Status" testId="status" -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular"):
-          option "Open" value="open"
-        button "Save" press=resize testId="save" -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular")
-        button "Root" testId="root" press=enlarge
-        input aria-label="Fixed" testId="fixed" width=100 height=40 font-size=18 -exact-control-size="mini"
       list listStyle="inset-grouped" height=260:
         section:
           label:

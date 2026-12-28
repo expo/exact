@@ -50,14 +50,6 @@ impl CoreLayoutDriver {
                 *custom_caption = true;
             }
             if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
-                #[cfg(exact_host_appkit)]
-                {
-                    use exact_core::style_ir::StylePropId as P;
-                    *custom_caption |= meta.style.text.font()
-                        || [P::FONT_SIZE, P::FONT_FAMILY, P::WEIGHT, P::FONT_STYLE]
-                            .iter()
-                            .any(|&p| meta.style.written(p));
-                }
                 let text = meta.text.trim();
                 let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
                 if first_caption_font.is_none() && (listed || !text.is_empty()) {
@@ -71,7 +63,6 @@ impl CoreLayoutDriver {
                 }
             }
             if meta.kind == LayoutKind::Image && symbol.is_none() {
-                #[cfg(exact_button_metrics)]
                 if !label.is_empty() {
                     *custom_caption = true;
                 }

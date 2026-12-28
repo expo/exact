@@ -536,40 +536,8 @@ func macControlSize(_ raw: UInt32) -> NSControl.ControlSize {
   switch raw {
   case 1: return .mini
   case 2: return .small
-  case 5:
-    if #available(macOS 26, *) { return .extraLarge }
-    fallthrough
   case 4: return .large
   default: return .regular
-  }
-}
-
-struct MacControlSample {
-  let inset, height, font: CGFloat
-
-  func write(
-    _ x: UnsafeMutablePointer<Float>, _ y: UnsafeMutablePointer<Float>,
-    _ points: UnsafeMutablePointer<Float>
-  ) {
-    x.pointee = Float(inset)
-    y.pointee = Float(height)
-    points.pointee = Float(font)
-  }
-}
-
-// Only numbers cross to the worker. Subtract the rounded title advance to isolate the bezel.
-let macButtonSamples = MainActor.assumeIsolated {
-  (UInt32(1)...5).map { raw in
-    let cell = NSButtonCell(textCell: "Sample")
-    cell.isBordered = true
-    cell.bezelStyle = .push
-    cell.controlSize = macControlSize(raw)
-    let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: cell.controlSize))
-    cell.font = font
-    let label = (cell.title as NSString).size(withAttributes: [.font: font])
-    let fit = cell.cellSize
-    return MacControlSample(
-      inset: fit.width - ceil(label.width), height: fit.height, font: font.pointSize)
   }
 }
 

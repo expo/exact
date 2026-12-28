@@ -83,16 +83,6 @@ struct MacWritingSettings: Equatable {
   view.applySurfacePaint(paint, dark: dark)
 }
 
-let macFieldSamples = MainActor.assumeIsolated {
-  (UInt32(1)...5).map { raw in
-    let field = NSTextField()
-    field.controlSize = macControlSize(raw)
-    let points = NSFont.systemFontSize(for: field.controlSize)
-    field.font = .systemFont(ofSize: points)
-    return MacControlSample(inset: 0, height: field.fittingSize.height, font: points)
-  }
-}
-
 private let macAreaInset = NSSize(width: 6, height: 6)
 private let macLinePadding: CGFloat = 5
 
