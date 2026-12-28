@@ -335,6 +335,7 @@ impl Selected {
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::text_language(plan))
+            && !(per_app && exact_core_plan::text_size_limit(plan))
         {
             return Ok(());
         }
@@ -373,6 +374,7 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
+        self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);

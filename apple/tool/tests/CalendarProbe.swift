@@ -109,11 +109,12 @@ final class SessionView {
     events.append(value.isEmpty ? "\(kind)" : "\(kind) \(value)")
     return events.count <= acceptedEvents
   }
-  func runPosted(shown: Bool, activation: Bool) {
+  func runPosted(shown: Bool, activation: Bool, completion: ((Bool) -> Void)? = nil) {
     turns += 1
     precondition(
       shown && (events == ["filecancel"] || events == ["fileerror"] || events.count == 2))
     precondition(activation == (events.count == 2))
+    completion?(true)
   }
 }
 
@@ -610,6 +611,10 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
   }
   func run() async {
     await wait { self.picker.window != nil }
+    if CommandLine.arguments.contains("--multiple-only") {
+      await checkMultiple()
+      report("Calendar checks passed")
+    }
     if CommandLine.arguments.contains("--history-only") {
       await checkHistory()
       report("Calendar checks passed")
@@ -622,6 +627,83 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     }
     try! await checkFiles()
     report("Calendar checks passed")
+  }
+  func checkMultiple() async {
+    let days = SceneMultipleDates()
+    days.tag = 7
+    host.views[7] = days
+    days.frame = CGRect(x: 10, y: 100, width: 350, height: 360)
+    owner.view.addSubview(days)
+    func zone(_ name: String) {
+      setenv("TZ", name, 1)
+      NSTimeZone.resetSystemTimeZone()
+      precondition(TimeZone.current.identifier == name)
+      NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+    }
+    func selected() -> [String] {
+      let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+      let limits = PickerValue(.day, text: "", bounds: scene.limits)
+      return selection.selectedDates.compactMap(limits.selectedDay).sorted()
+    }
+    zone("America/Los_Angeles")
+    scene.day = "1582-10-15"
+    days.apply(host, 7)
+    precondition(selected() == [scene.day] && host.events.isEmpty)
+    scene.generation += 1
+    scene.limits = .init(flags: 64 | 24, min: 20520, max: 20545)
+    scene.day = "2026-03-08"
+    days.apply(host, 7)
+    days.setVisibleDateComponents(DateComponents(year: 2026, month: 4), animated: false)
+    scene.day = "2026-03-08,2026-04-02"
+    days.apply(host, 7)
+    precondition(
+      days.visibleDateComponents.month == 4 && selected() == ["2026-03-08", "2026-04-02"])
+    let before = days.selectionBehavior
+    setenv("EXACT_NEXT_DAY", "1", 1)
+    days.apply(host, 7)
+    if days.visibleDateComponents.month != 4 || days.selectionBehavior !== before {
+      report("Midnight reset the calendar")
+    }
+    zone("Pacific/Kiritimati")
+    await wait { days.timeZone == .current && days.calendar.timeZone == .current }
+    precondition(
+      days.availableDateRange == PickerValue(.day, text: "", bounds: scene.limits).availableDays)
+    if days.visibleDateComponents.month != 4 { report("A time zone change moved the calendar") }
+    precondition(selected() == ["2026-03-08", "2026-04-02"])
+    scene.day = ""
+    days.apply(host, 7)
+    precondition(days.visibleDateComponents.month == 4 && selected().isEmpty && host.events.isEmpty)
+    let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+    let april = DateComponents(year: 2026, month: 4, day: 2)
+    host.acceptedEvents = 0
+    selection.setSelectedDates([april], animated: false)
+    days.multiDateSelection(selection, didSelectDate: april)
+    precondition(host.events == ["controlinput 2026-04-02", "controlchange 2026-04-02"])
+    precondition(host.turns == 0)
+    if !selected().isEmpty { report("A refused day stayed selected") }
+    scene.blocked = true
+    days.apply(host, 7)
+    precondition(!days.isUserInteractionEnabled)
+    // Every revision writes the authored opacity again.
+    for _ in 0..<2 { days.alpha = 0.5 }
+    if abs(days.alpha - 0.225) > 0.001 { report("Inert calendar lost its dimming") }
+    days.alpha = 1
+    if !days.isAccessibilityElement { report("Inert calendar exposed its days") }
+    precondition(days.accessibilityTraits.contains(.notEnabled))
+    if #available(iOS 17.0, *) { precondition(days.automationElements?.isEmpty == true) }
+    scene.blocked = false
+    days.apply(host, 7)
+    precondition(days.alpha == 1 && days.isUserInteractionEnabled)
+    // No Gregorian day lies between these limits, which name the days skipped in October 1582.
+    let limits = scene.limits
+    scene.limits = .init(flags: 64 | 24, min: -141437, max: -141428)
+    days.apply(host, 7)
+    // The applier enables each node that is neither disabled nor inert.
+    days.isUserInteractionEnabled = true
+    if days.isUserInteractionEnabled || days.alpha == 1 { report("Empty range stayed active") }
+    scene.limits = limits
+    days.apply(host, 7)
+    precondition(days.alpha == 1 && days.isUserInteractionEnabled)
   }
   func checkHistory() async {
     host.events.removeAll()
@@ -809,6 +891,18 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     picker.sendActions(for: .primaryActionTriggered)
     precondition(owner.presentedViewController == nil && host.events.isEmpty)
     scene.limits = nil
+    for (year, month) in [(1582, 10), (1582, 11), (1583, 3)] {
+      scene.language = month == 11 ? "en-GB" : nil
+      let day = String(format: "%04d-%02d-15", year, month)
+      update(day)
+      let saved = await open()
+      let days = owner.presentedViewController!.view as! UICalendarView
+      precondition(
+        days.visibleDateComponents.year == year && days.visibleDateComponents.month == month)
+      precondition(days.calendar.firstWeekday == Calendar.current.firstWeekday)
+      precondition(saved.selectedDate?.day == 15 && host.events.isEmpty)
+      await cancel()
+    }
     update("1582-10-10")
     let cutover = await open()
     precondition(cutover.selectedDate == nil)

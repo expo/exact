@@ -38,6 +38,8 @@ mod date_input_tests;
 mod defer_send_tests;
 #[path = "test_driver_tests/dialog_close_tests.rs"]
 mod dialog_close_tests;
+#[path = "test_driver_tests/element_action_tests.rs"]
+mod element_action_tests;
 #[path = "test_driver_tests/emit_tests.rs"]
 mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]

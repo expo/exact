@@ -351,6 +351,8 @@ impl Features {
             sources.push(src.join("clock/OffsetWakeStub.kt"));
             sources.push(src.join("clock/InstalledVersionStub.kt"));
             sources.push(src.join("clock/PreferredLanguages.kt"));
+            // Admission refuses an app that reads the clock or writes a time.
+            sources.push(src.join("clock/ChosenHoursStub.kt"));
         }
         let hit_test = self.inline_controls || self.rounded_clips || self.keyframes;
         for (selected, directory, name) in [
@@ -799,7 +801,7 @@ fn compile_for(
             "Android resource linking requires a plain Contract app with text or images.".into(),
         );
     }
-    crate::native_views::stage_or_check(&plan, app, None, None)?;
+    crate::native_views::stage_or_check(&plan, app, None, None, false)?;
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
     Ok((plan, pack))

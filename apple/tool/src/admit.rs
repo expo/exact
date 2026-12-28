@@ -89,6 +89,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on Android on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
+        ("value.style.symbol_effect", r#"Use `-exact-symbol-effect="replace"` on a symbol image or omit the effect."#),
+        ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
@@ -842,6 +844,7 @@ pub fn check_ios_product(
     for (site, name) in styles {
         let action = touch_action_refusal(plan, site, name);
         let touch_binding = action.as_ref().map(|&(id, _)| id);
+        let style = name.replace('_', "-");
         let binding = touch_binding.or_else(|| style_binding(plan, site, name));
         refusals.push(IosAdmissionRefusal {
             nodes: binding.map(|_| NodesId(site)).into_iter().collect(),
@@ -849,7 +852,8 @@ pub fn check_ios_product(
             key: Some(format!("host.ios.node.{site}.style.{name}")),
             message: match action {
                 Some((_, message)) => message,
-                None => format!("UIKit cannot present {name} on plan node {site}"),
+                None if binding.is_some() => format!("UIKit cannot present `{style}` here"),
+                None => format!("UIKit cannot present `{style}` on plan node {site}"),
             },
             guidance: Some(match name {
                 _ if touch_binding.is_some() => TOUCH_ACTION_HINT.into(),
@@ -863,7 +867,8 @@ pub fn check_ios_product(
                     transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
                 }
                 "transform_origin" => SCALE_ORIGIN_HINT.into(),
-                _ => format!("remove {name} from this node"),
+                "overflow_wrap" => WRAP_HINT.into(),
+                _ => format!("remove `{style}` from this node"),
             }),
             ..Default::default()
         });

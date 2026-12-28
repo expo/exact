@@ -66,6 +66,16 @@ exact-markdown = { path = "../../markdown" }
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-svg-parse = { path = "../../svg-parse" }
 
+[target.'cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))'.dependencies]
+exact-collection-door = { path = "../../engine/api/collections" }
+exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-start = { path = "../../engine/origin-start" }
+exact-origin-state = { path = "../../engine/origin-state" }
+exact-partition-writer = { path = "../../engine/partition-writer" }
+exact-store-api = { path = "../../store/api" }
+exact-store-file-host = { path = "../../store/file-host" }
+getrandom = "0.4"
+
 [target.'cfg(any(exact_wall_clock, not(exact_core_product)))'.dependencies]
 exact-origin-state = { path = "../../engine/origin-state" }
 
@@ -107,6 +117,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_text_decoration)',
   'cfg(exact_hover_look)',
   'cfg(exact_text_language)',
+  'cfg(exact_text_size_limit)',
   'cfg(exact_scroll_clip)',
   'cfg(exact_text_box)',
   'cfg(exact_scene_admission)',
@@ -122,6 +133,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_secrets)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
+  'cfg(exact_collection)',
   'cfg(exact_root_settings)',
   'cfg(exact_widget_values)',
   'cfg(exact_orientationlock)',

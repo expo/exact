@@ -211,6 +211,11 @@ impl LayoutSeam {
             return None;
         }
         if parent != other.parent {
+            // A limit restyles what the box inherits, so its ancestors count too.
+            #[cfg(exact_text_limit)]
+            if other.style.get().text_limit() != 0 {
+                return None;
+            }
             let parent = self.rows.get(parent?)?;
             let previous = self.rows.get(other.parent?)?;
             if !parent.style.0.identical(&previous.style.0) {

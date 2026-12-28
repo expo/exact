@@ -377,7 +377,7 @@ fn seeded_a_file_that_is_not_the_apps_own_picture_reports_one_error() {
 }
 
 #[test]
-fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
+fn seeded_a_module_can_supply_a_picture_below_app_data() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter");
     let app = tempfile::tempdir().unwrap();
     for name in [
@@ -404,7 +404,7 @@ fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
     let calls = "  resource label = unit(count=1) as shape string else empty()\n";
     let own = shows("app:/data/a.png");
     assert_eq!(refused(uses, &format!("{calls}{own}")), "");
-    let named = "or from `app:/data/` in an app with native modules";
+    let named = "or from `app:/data/` in an app that calls TypeScript or a native module";
     assert!(refused("", &own).contains(named));
     // A photo that the program itself could show.
     let photo = include_bytes!("../../tests/files/red.heic");

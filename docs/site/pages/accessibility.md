@@ -379,9 +379,9 @@ component App:
     playing = !playing
   view:
     column:
-      text "Example sentence" aria-actions="listen"
+      text "Example sentence" aria-actions="listen" testId="sentence"
       button "Listen" id="listen" press=play
-      text (playing ? "Playing" : "Paused")
+      text (playing ? "Playing" : "Paused") testId="status"
 ```
 
 With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS and in the actions menu (VO-Command-Space) on macOS. With TalkBack it is under Actions in the TalkBack menu. It presses the button and leaves the screen reader on the sentence.
@@ -389,7 +389,14 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - The action has the button's name. It goes away while the button is disabled or not shown.
 - Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
+- A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, and `exact press web` in the browser.
 - Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
+
+```contract-test
+test "Listen from the sentence":
+  tap "sentence" action "Listen"
+  expect text "status" == "Playing"
+```
 
 ### Choose where VoiceOver's touch starts
 
@@ -589,6 +596,31 @@ On macOS, the cards of a list with `listStyle="inset-grouped"` or `"grouped"` ge
 **Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
 
 **Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS, also on a native button with a `buttonStyle`. Where two targets overlap, the later element in the page takes the tap. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. An `input` refuses it too. Put the `input` and its title in a [`label`](controls.md#accessible-names-and-roles), which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only. On iOS a switch also takes the taps just above and below it, in an area 44 points high. A button or another control beside the switch keeps its own taps, but a row that holds the switch gives way. On Android a switch or a checkbox takes the taps in the 48 dp square around its middle. Nothing warns about a small target or low contrast between text and its background.
+
+### Limit the text size of a compact row
+
+On iPhone and iPad, `-exact-max-text-size` lets a group grow with the reader’s text size up to a limit. In this player the time, speed button and caption stop at XXXL. The chapter title keeps growing.
+
+```contract
+component App:
+  state rate = "1x"
+  action faster:
+    rate = rate == "1x" ? "1.5x" : "1x"
+  view:
+    column padding=16 gap=16:
+      text "Chapter 4: The harbour" font="-exact-body" testId="title"
+      row gap=12 align-items="center" -exact-max-text-size="xxx-large" testId="player":
+        text "12:04" font="-exact-footnote"
+        button rate appearance="auto" -exact-control-size="small" press=faster aria-label=`Speed ${rate}`
+        text "The harbour" font="-exact-caption1"
+```
+
+- First try stacking the controls when `accessibilityTextSize` is true. Use a limit only when people can read the same words and use the same controls at full size elsewhere, as in the expanded player. Never limit body text or forms.
+- The value is `none`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large` or `accessibility-1` to `accessibility-5`. `large` is the size of a new iPhone, and `xxx-large` is the largest one outside the accessibility sizes. A state can supply the value. Setting it to `none` removes the local limit immediately.
+- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. A size in points stays fixed.
+- An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
+- `accessibilityTextSize` still reports the size that the reader chose.
+- `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.
 
 ## Windows and the terminal
 

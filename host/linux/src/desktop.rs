@@ -5,7 +5,7 @@ mod details;
 mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
-#[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
+#[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
@@ -25,6 +25,8 @@ pub mod canvas;
 mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
+#[cfg(feature = "commands")]
+mod contacts;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
 pub mod data;
 #[cfg(feature = "wayland-desktop")]
