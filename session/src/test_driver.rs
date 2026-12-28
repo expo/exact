@@ -784,7 +784,11 @@ fn run_lines(
                   settings: &mut BTreeMap<&String, &Step>,
                   reload: bool|
      -> Result<(), String> {
-        if viewport != DEFAULT_VIEWPORT || edges.is_some() || fold.active {
+        if viewport != DEFAULT_VIEWPORT
+            || edges.is_some()
+            || fold.active
+            || fold.orientation != TestOrientation::Portrait
+        {
             resize(client, viewport, edges, fold)?;
         }
         let local = |name: &str| name.starts_with("reserved-regions.");

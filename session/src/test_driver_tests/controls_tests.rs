@@ -1019,6 +1019,8 @@ component App:
   expect text "screen" == "landscape-secondary 270 844"
   rotate portraitUpsideDown
   expect text "screen" == "portrait-secondary 180 390"
+  reload
+  expect text "screen" == "portrait-secondary 180 390"
   resize 800x500
   expect text "screen" == "portrait-secondary 180 800"
   rotate portrait
