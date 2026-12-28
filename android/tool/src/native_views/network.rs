@@ -13,11 +13,12 @@ const RESOURCE: &str = "@xml/exact_network";
 pub(super) const FILE: &str = "res/xml/exact_network.xml";
 
 pub(super) fn check_offline(plan: &exact_plan::Plan, module: Option<&[u8]>) -> Result<()> {
-    use exact_core_plan::{binding_closed_values, vocab::PropId, BindingKey};
-
     let refuse = |feature: &str| Err(format!("Remove {feature} or omit --offline."));
     if !plan.fetches.is_empty() {
         return refuse("remote data fetches");
+    }
+    if module.is_none() && exact_core_plan::has_app_sources(plan) {
+        return Err("Supply app.ibc to check network grants or omit --offline.".into());
     }
     if let Some(bytes) = module {
         if !exact_js_ibex::fetch_grants(bytes)
@@ -36,31 +37,11 @@ pub(super) fn check_offline(plan: &exact_plan::Plan, module: Option<&[u8]>) -> R
     if plan.account_call().is_some() {
         return refuse("account calls");
     }
-    for binding in plan.bindings.iter() {
-        if [
-            PropId::ImageSource,
-            PropId::Src,
-            PropId::Poster,
-            PropId::MediaArtwork,
-        ]
-        .iter()
-        .any(|&id| binding.is_prop(id))
-        {
-            let local = |value: exact_plan::Value| {
-                let source = value.as_str()?.trim();
-                (!source.starts_with("//")
-                    && (!source.contains(':')
-                        || ["symbol:", "app:/", "data:", "file:", "content:"]
-                            .iter()
-                            .any(|prefix| source.starts_with(prefix))))
-                .then_some(())
-            };
-            if binding_closed_values(plan, &binding, local).is_none() {
-                return Err(
-                    "Use a bundled image, media file or frame with a known local source, or omit --offline.".into(),
-                );
-            }
-        }
+    if exact_core_plan::any_command(plan, |name, _| name == "navigate") {
+        return refuse("iframe navigate calls");
+    }
+    if contract::needs_network_source(plan) {
+        return Err("Use a bundled image, media file or frame with a known local source, or omit --offline.".into());
     }
     Ok(())
 }

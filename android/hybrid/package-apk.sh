@@ -193,14 +193,7 @@ if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
 if [ "$has_delivery" = 1 ]; then set -- "$@" --expect-delivery; fi
 if [ "$profile" = host-dev ]; then set -- "$@" --host-dev; fi
 if [ "$dev_host" = 1 ]; then set -- "$@" --all-features; fi
-if [ "$offline" = 1 ]; then
-    permissions=$("$build_tools/aapt2" dump permissions "$stage/signed.apk")
-    case "$permissions" in
-        *android.permission.INTERNET*|*android.permission.ACCESS_NETWORK_STATE*)
-            echo "The signed APK requests network access. Remove the request or omit --offline." >&2
-            exit 1 ;;
-    esac
-fi
+check_offline_apk
 host_tool exact-android-tool "$@"
 
 if [ -n "$export_kit" ]; then
