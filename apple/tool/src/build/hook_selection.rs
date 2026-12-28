@@ -204,6 +204,7 @@ impl SwiftHooks {
         contexts: bool,
     ) {
         self.menu_interactions |= menus && contexts;
+        self.button_menus |= menus;
         if chrome && menus {
             sources.group("swift", &["BarMenu", "BarSelection"]);
         }
