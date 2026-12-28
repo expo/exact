@@ -1123,14 +1123,14 @@ fn seeded_submission_selects_a_separate_presenter() {
         &file,
         source.replace(
             "url \"http://127.0.0.1:43189/api/items\"",
-            "url \"http://127.0.0.1:43189/api/items\"\n  method \"POST\"",
+            "url \"http://127.0.0.1:43189/api/items\"\n  method \"PATCH\"",
         ),
     )
     .unwrap();
     let resource = contract::compile_path(&file).unwrap();
     assert!(describe(&root, &resource, false)
         .unwrap_err()
-        .contains("read-only GraphQL"));
+        .contains("send it from an action"));
     for replacement in [
         "method \"DELETE\"",
         "method \"PATCH\"\n  header \"X-Custom\" \"one\"",

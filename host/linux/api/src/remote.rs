@@ -133,17 +133,13 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
             .ok_or("missing Linux source")?
             .name;
         if method != "GET" && plan.resources.iter().any(|r| r.source == source) {
-            let query = match body {
-                "graphql" => {
-                    exact_plan::launch_set::is_readonly_graphql_document(plan.str(read.document))
-                }
-                "json" => plan
-                    .fetch_parts(read.params)
-                    .any(|(name, _)| name == "query"),
-                _ => false,
-            };
-            if method != "POST" || !query {
-                return Err("a Linux resource needs GET or a read-only GraphQL POST".into());
+            let reads = body != "graphql"
+                || exact_plan::launch_set::is_readonly_graphql_document(plan.str(read.document));
+            if method != "POST" || !reads {
+                return Err(format!(
+                    "a Linux resource needs GET, or a POST that only reads. Change `{}`, or send it from an action",
+                    plan.str(source)
+                ));
             }
         }
         // The connection carries the message, so it has no address of its own.
@@ -175,6 +171,44 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resource_asks_with_a_post_unless_its_document_writes() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.preview","name":"Preview","dev":true}"#)
+                .unwrap();
+        let check = |lines: &str| {
+            let mut plan = contract::compile(&format!(
+                r#"source preview(excerpt: string) -> string:
+  url "https://example.test/preview"
+{lines}
+component App:
+  state draft = "a quoted excerpt"
+  resource shown = preview(draft)
+  view:
+    text shown
+"#
+            ))
+            .unwrap();
+            plan.app_id.clone_from(&app.id);
+            network(&app, &plan)
+        };
+        for lines in [
+            "  method \"POST\"\n  body json\n  readonly\n",
+            "  method \"POST\"\n  body json\n",
+            "  method \"POST\"\n",
+            "  graphql \"query Find($excerpt: String) { find(text: $excerpt) }\"\n",
+        ] {
+            assert_eq!(check(lines), Ok(()), "{lines}");
+        }
+        for lines in [
+            "  method \"PATCH\"\n  body json\n",
+            "  graphql \"mutation Add($excerpt: String) { add(text: $excerpt) }\"\n",
+        ] {
+            let refusal = check(lines).unwrap_err();
+            assert!(refusal.contains("`preview`"), "{lines}: {refusal}");
+        }
+    }
 
     #[test]
     fn client_identifier_admission_is_limited_to_numeric_loopback() {
