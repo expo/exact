@@ -875,7 +875,8 @@ impl<'a> NodeContext<'a> {
                 }
             };
             let link = tag == "a" && h.event == EventKind::Press;
-            if link && plan.router.is_some() {
+            let waits = link && crate::routes::slide::link_waits(plan, &h);
+            if link && !waits && plan.router.is_some() {
                 if plan.facts.route_options.client_shell {
                     body.insert_str(0, &format!("if({})e.preventDefault();", plain_link(plan)));
                 } else if census.development {
@@ -912,7 +913,7 @@ impl<'a> NodeContext<'a> {
                     .hoist_action(plan, &action_scope, &h, body)?;
                 body = crate::expr::event_arguments(plan, census, &action_scope, &h, &site, body);
                 let mut turn = crate::routes::slide::handler(plan, &h, mode_arg, &body, link);
-                if census.data_regions && link {
+                if census.data_regions && link && !waits {
                     turn = format!("/*split-blur{{*/if(/*}}split-blur*/{turn}/*split-blur{{*/==='Deferred'&&{})e.preventDefault();/*}}split-blur*/", plain_link(plan));
                 }
                 let transactional = census.development || transactional(plan);

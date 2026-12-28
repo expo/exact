@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 24 standard packages, named `@exact/<name>`. Their
+Exact includes 25 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -115,6 +115,7 @@ Check each package's entry for browser requirements.
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
@@ -127,7 +128,8 @@ view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
-stream from `@exact/device`, the `clipboardKinds` stream from
+stream from `@exact/device`, the `hingeChanges` stream from
+`@exact/sensors`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
@@ -1651,19 +1653,20 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | on Android: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | on Android and iOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
 | `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 
 On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
-press to record the front camera at 640 × 480 and the microphone together.
-The first video frame starts the file. On iOS 16, video follows the app
-window’s orientation at the start of the take and defaults to portrait
-when the orientation is unknown.
+press to record the camera and microphone together.
+The recording clock starts when the first picture and sound are both
+available. On iOS 16, video follows the app window’s orientation at the
+start of the take and defaults to portrait when the orientation is unknown.
 Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
-restore sound. Finish with `send stopped = stopVideoRecording()`, where
+restore sound. After capture ends, a mute request fails and the file
+remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
@@ -1675,17 +1678,14 @@ request for the camera or microphone gives `PermissionDenied` in
 Video asks for the camera first. If the iOS recorder fails to start after
 access is granted, the code is `error`.
 
-On iOS, stop before ten minutes and keep the app in the foreground. An
-interruption, a clock failure or reaching the limit discards the take. You can start
-again immediately. Muting or stopping a discarded take reports
-`NotRecording`. Only one recording can run at a time.
-
-On Android, [choose the camera, size and frame
-rate](#record-video-on-android).
+On iOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
+Keep the app in the foreground. An interruption stops capture. Call
+`stopVideoRecording()` to collect the part recorded so far. If the camera
+stops before the first picture, or the iOS capture clock fails, start again.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
-width: number?, height: number?, frameRate: number?, size: number? }`. A video
-recorded on Android fills the last four. They are `none` on iOS and for sound.
+width: number?, height: number?, frameRate: number?, size: number? }`. Both
+phones report the last four fields for video. They are `none` for sound.
 Each finished video has its own `app:/tmp/` file. So does each voice note
 on iOS, macOS and the web. Match `result.path` and pass the string in
 `some(path)` to a `local/` provider. Cancelling before the microphone opens
@@ -1807,8 +1807,11 @@ A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 
+The calls and the preview work on iOS too. Set the two iOS usage descriptions
+[above](#exactmedia) if the app also runs there.
+
 Explain both permissions in `app.json`. The app asks for the camera first
-and then for the microphone, on the first recording.
+and then for the microphone. Opening the preview needs only camera access.
 
 ```json
 {
@@ -1823,17 +1826,20 @@ and then for the microphone, on the first recording.
 ```
 
 ```contract
-use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
+use Viewfinder as camera-view, startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
 
 component App:
   mutation started as shape unit
   mutation clip as shape RecordingOutput
   action begin:
-    send started = startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+    send started = startVideoRecording(width=1280, height=720, frameRate=60, maxDuration=5000)
   action finish:
     send clip = stopVideoRecording()
   view:
     column:
+      box position="relative" width="100%" height=260:
+        camera-view facingMode="environment" width="100%" height=260
+        box position="absolute" inset="20% 10%" border="4px solid light-dark(white, silver)" border-radius=16
       button "Record" press=begin
       button "Stop" press=finish
       if failure(started)?.code == some("PermissionDenied"):
@@ -1844,6 +1850,17 @@ component App:
         case none:
           text "No clip yet"
 ```
+
+The `Viewfinder` active after both permission prompts chooses the camera,
+even if the call asks for another one. On Android, if the preview is opening
+or restarting, Record waits up to five seconds for a live picture. If none
+arrives, the call fails. A frame or countdown over the view stays out of
+the MP4. The file holds the full camera image, so the view's crop and
+front camera mirror apply only on screen. Closing the preview or changing its lens
+ends the take. Stopping the recording leaves the preview live.
+
+Without a preview the call chooses the camera. The other options apply
+with or without a preview.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -1873,24 +1890,8 @@ no recording to stop, `failure(clip)?.code` reports only `error`.
 Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
-`exact check ios` refuses these options, and `exact check android` refuses
-`setVideoRecordingMuted`. In an app for both, choose the call by platform:
-
-```contract
-use startVideoRecording from "@exact/media"
-
-type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  action begin:
-    if page.platform == "android":
-      startVideoRecording(facingMode="environment", frameRate=60)
-    else:
-      startVideoRecording()
-  view:
-    button "Record" press=begin
-```
+`exact check android` refuses `setVideoRecordingMuted`. That call is available
+on iOS only.
 
 #### Offer a recording control on iOS
 
@@ -2866,9 +2867,9 @@ A contextual palette can offer undo and redo. Leave `ignore` and
 
 ### `@exact/photos`
 
-Use `pickMedia` on the web or in a standalone iOS or Android app without
-collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
-receives only the files a person selects. All three targets refuse
+Use `pickMedia` on the web or in a standalone iOS, macOS or Android app
+without collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
+receives only the files a person selects. All four targets refuse
 `queryLibrary` even with the `photos.library` grant. The other native
 targets refuse both calls.
 
@@ -2877,7 +2878,7 @@ targets refuse both calls.
 | `pickMedia` | none | `PhotoAsset[]` | none |
 | `queryLibrary` | none | `PhotoAsset[]` | `photos.library` |
 
-`PhotoAsset` is `{ id: string, kind: string }`, where `kind` is `"image"`
+`PhotoAsset` is `{ id: string, kind: string, path: string? }`, where `kind` is `"image"`
 or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
 it from an action that a person starts. Closing the picker without choosing
 a file fails the call with `Cancelled`.
@@ -2890,12 +2891,113 @@ items of up to 50 MiB each. `image(...)` displays files up to 16 MiB.
 If Android has no system photo picker, a gallery can return a single
 MediaStore item. Without either, the call fails with `Unavailable`.
 
+On iOS and macOS, photos come back in selection order even when the
+first photo finishes downloading last. Each `path` names a copy under
+`app:/tmp/picked/` until the session ends or the app releases the file.
+On Android and the web, `path` is `none`. The web adapter supplies an
+`objectUrl` for the file.
+
+**Scan a photographed page on macOS or iOS.** Run `exact module install scanner`.
+In `app.json`, list both `"local/scanner"` and `"@exact/photos"` in `packages`
+and add `"fs.read app:/tmp"` to `grants`. Add these lines under `module:` in
+`modules/scanner/module.contract`.
+
+```contract
+  requires fs.read
+  async recognizePage(path: string) -> string[]
+```
+
+Append this operation to `modules/scanner/apple/Provider.swift` so it can
+use the same private decoder as `recognizeText`.
+
+```swift
+extension ScannerModule {
+  func recognizePage(context call: CallContext, args: LocalScanner_RecognizePageArgs) async throws
+    -> [String]
+  {
+    let bytes = try await context.readFile(args.path, for: call)
+    return try await Scan.text.read(Array(bytes))
+  }
+}
+```
+
+This button opens the picker in the requesting window. A list refresh
+leaves it open. Closing the window cancels the call. Choose a photo first
+to scan it without exporting it or granting access to the library.
+
+```contract
+use pickMedia, PhotoAsset from "@exact/photos"
+use recognizePage from "local/scanner"
+
+component App:
+  mutation pages as shape PhotoAsset[]
+  mutation lines as shape string[]
+  action choose:
+    send pages = pickMedia()
+  action scan(path: string):
+    send lines = recognizePage(path=path)
+  view:
+    column:
+      button "Choose a page" press=choose
+      match pages:
+        some(items):
+          for page in items.slice(0, 1) key=page.id:
+            if page.kind == "image":
+              match page.path:
+                some(file):
+                  button "Scan" press=scan(file)
+                none:
+                  text "No local copy"
+        none:
+          text "Choose a photo"
+      match lines:
+        some(words):
+          text words.slice(0, 500).join(" ")
+        none:
+          text "No text yet"
+```
+
+For early cleanup, see [how to release a picked file](AUTHORING.md#read-a-picked-file-in-place).
+
 On iOS, if the images are in Files, use
 `input type="file" accept="image/*" multiple change=picked aria-label="Choose images"`.
 The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without
 parameters.
+
+### `@exact/sensors`
+
+Add `"@exact/sensors"` to `packages` in `app.json` for a standalone iOS or
+Android app without collections. On iOS, omit Canvas drawers in `data/` and
+build with Xcode 27.1 or later.
+
+Mount the component that reads `hingeChanges()` while the page is visible.
+It gets the current reading and then the latest change each frame. The last
+reader to leave stops observation. For a component that stays mounted, use
+`when` on the resource to stop reading while the page is hidden. While the
+app is in the background, the page keeps its last reading.
+
+```contract
+use hingeChanges, HingeState from "@exact/sensors"
+
+component Page:
+  resource hinge = hingeChanges() as shape HingeState
+  derive degrees = match hinge.angle { case some(a) => a, case none => 0 }
+  view:
+    text "Page" translate=`${degrees}px 0px`
+```
+
+`angle` is in degrees. On iOS 27.1 and later, `status` is the system's
+`closed`, `partiallyOpen`, `fullyOpen` or `unknown`. On Android 11 and later,
+the sensor reports only the angle. Zero means `closed`, 180 or more means
+`fullyOpen` and an angle between them means `partiallyOpen`. When the hinge
+is unavailable, including on older systems, `status` is `"none"` and
+`angle` is absent.
+
+Use `exactViewport()` and the viewport segments for layout. In a hostless
+test, `fold 100` followed by `fold 120` turns the page without changing the
+split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 

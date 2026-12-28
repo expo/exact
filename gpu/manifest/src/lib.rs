@@ -239,5 +239,6 @@ pub use hash::{SHADER_TRANSLATOR, sha256, shader_text_key, vertex_layouts_digest
 mod tests;
 
 pub mod dxil;
+pub mod gles;
 pub mod platform;
 pub mod vulkan;

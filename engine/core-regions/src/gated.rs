@@ -394,7 +394,7 @@ impl<G: Gate> Walk<'_, G> {
         slots: ScopePath<'_>,
     ) -> Result<(), Trap> {
         let p = self.p;
-        if reads_later(&p.node(NodesId(id))) {
+        if reads_later(p, &p.node(NodesId(id))) {
             self.live.bind(path.clone(), id, context);
         }
         run.charge(p, path.len(), 0)?;

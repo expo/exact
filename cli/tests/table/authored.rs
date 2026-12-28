@@ -58,6 +58,47 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
 }
 
 #[test]
+fn a_host_without_folders_or_a_computed_accept_names_what_works() {
+    let check = |host: &str, attribute: &str| {
+        let source = format!(
+            r#"component App:
+  state kinds = ".zip"
+  state count = 0
+  action loaded(files: Picked[]):
+    count = files.length
+  view:
+    column:
+      input type="file" {attribute} change=loaded aria-label="Import"
+      text `${{count}}`
+"#
+        );
+        let files: Files = &[("app.contract", source.as_bytes())];
+        run(&format!("exact check {host}"), files).0
+    };
+    for host in ["ios", "macos"] {
+        let out = check(host, "webkitdirectory=false");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (attribute, message) in [
+        ("webkitdirectory=true", "cannot choose a folder"),
+        ("accept=kinds", "cannot read a computed `accept`"),
+    ] {
+        let out = check("linux", attribute);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        for host in ["ios", "macos", "android", "windows"] {
+            let out = check(host, attribute);
+            // Android and Windows have no file input to fall back to.
+            let message = format!("{message} in a file input. On iOS and macOS, ");
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(&message)),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn only_finder_drop_targets_admit_import_errors() {
     let check = |host: &str, attributes: &str| {
         let source = format!(
@@ -802,19 +843,29 @@ fn live_rust_queries_require_a_linked_provider() {
         );
     }
 
-    for command in [
-        "exact check android",
-        "exact check macos",
-        "exact check ios",
-        "exact build ios --sdk simulator --plan",
+    let mut drawing = files.clone();
+    let logic = drawing.last_mut().unwrap();
+    assert_eq!(logic.0, "logic/src/lib.rs");
+    logic.1 = b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);exact_logic_abi::export_draw!(sample_data::Queries);";
+    for (command, files) in [
+        ("exact check android", &files),
+        ("exact check android", &drawing),
+        ("exact check macos", &files),
+        ("exact check ios", &files),
+        ("exact check ios", &drawing),
+        ("exact build ios --sdk simulator --plan", &files),
     ] {
-        let (answer, dir) = run(command, &files);
+        let (answer, dir) = run(command, files);
         assert_eq!(answer.exit_code, 0, "{command}: {:?}", answer.findings);
         assert!(!dir.0.join("target").exists());
         if command.contains("build") {
             assert_eq!(answer.result["build_mode"], "local-xcode");
         }
     }
+    let (mac, _) = run("exact check macos", &drawing);
+    assert_ne!(mac.exit_code, 0);
+    let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot show its canvas");
+    assert!(mac.findings.iter().any(refused), "{:?}", mac.findings);
     let (store, _) = run(
         "exact build ios --release --profile app-store --plan",
         &files,
