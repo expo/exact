@@ -324,6 +324,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_html: true from exact_core_plan::share_html_required(plan),
