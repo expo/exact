@@ -1663,7 +1663,8 @@ The recording clock starts when the first picture and sound are both
 available. On iOS 16, video follows the app window’s orientation at the
 start of the take and defaults to portrait when the orientation is unknown.
 Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
-restore sound. Finish with `send stopped = stopVideoRecording()`, where
+restore sound. After capture ends, a mute request fails and the file
+remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
@@ -1848,11 +1849,12 @@ component App:
           text "No clip yet"
 ```
 
-Wait for a live picture before pressing Record. The active `Viewfinder`
-chooses the camera, even if the call asks for another one. Both outputs
-use that camera. A frame or countdown over the view stays out of the MP4.
-The file holds the full camera image, so the view's crop and front camera
-mirror apply only on screen. Closing the preview or changing its lens
+The `Viewfinder` active after both permission prompts chooses the camera,
+even if the call asks for another one. On Android, if the preview is opening
+or restarting, Record waits up to five seconds for a live picture. If none
+arrives, the call fails. A frame or countdown over the view stays out of
+the MP4. The file holds the full camera image, so the view's crop and
+front camera mirror apply only on screen. Closing the preview or changing its lens
 ends the take. Stopping the recording leaves the preview live.
 
 Without a preview the call chooses the camera. The other options apply
