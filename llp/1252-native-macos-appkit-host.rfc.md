@@ -221,7 +221,10 @@ Launch parts belong to the application delegate. Start them once on the main act
 after installing the SIGTERM handler and before building menus or reading the plan.
 This lets helpers run while the host prepares the window. If a part throws or the host
 cannot read the bundled plan, stop the started parts in reverse order and fail startup.
-Normal termination releases session views before launch parts.
+Run the Swift providers granted `app.launch` as the final launch part (LLP 1172.008.003).
+The delegate owns them until it transfers them to the first window.
+On termination or startup failure, destroy the providers before stopping earlier launch
+parts, even if the first view never opened a session.
 A window can close while a scene is being applied. Keep its session until the next main
 queue turn or drain it at termination before releasing the shared application handle.
 
@@ -2776,6 +2779,13 @@ and `minHeight` to the main window and every named window with
 [`NSWindow.contentMinSize`](https://developer.apple.com/documentation/appkit/nswindow/contentminsize)
 so the title bar leaves the layout its full minimum height. Clamp inherited
 and restored frames to the resulting frame minimum before starting the session.
+When a sidebar extends under the title bar, AppKit counts that area as
+content. For a page below the bar, add the difference between the frame
+height and the content layout height to the declared minimum. Recompute
+from the declaration whenever the toolbar changes. Keep the top edge
+fixed when the window must grow to fit the page. A window at the resize
+limit follows the new limit when the toolbar goes away. A page with
+`viewport-fit="cover"` uses the whole frame and needs no allowance.
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,
 menu commands, keys, pane titles, reopening and distinct names at one URL.
@@ -3282,6 +3292,13 @@ the window's shared network session. Create the cache directory on the
 first write. Register the completion handler before making a task
 available for cancellation. If the last waiter has already left, cancel
 the suspended task (LLP 1240.005 D1).
+
+On the disk queue, scan the encoded image cache after the first write,
+after each 16 MiB of writes or when estimated growth exceeds the space
+left at the last scan. Near the limit, count only growth for replacements
+against free space. Count all writes toward the next periodic scan so
+each window sees other windows’ writes. Above 128 MiB, remove the oldest
+entries first until at most 80% of the budget remains in use.
 
 The mail fixture uses a bundled 40 by 20 bitmap at its natural size in the
 header and cropped to a circle in each row. Use the session window’s
