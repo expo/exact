@@ -1567,7 +1567,7 @@ AppKit also autosaves a document that was never saved, media included, to a draf
 
 With a reader, **File → New** starts a fresh window on the same route with the module’s initial values. **Duplicate** opens the current edits and a separate copy of the media as an unsaved draft. Both commands expect the new window to call `openDocument` on mount. They leave recovered drafts for later.
 
-**Revert to Saved** calls `read(from:)` again. Read into a temporary value so that an error leaves the edits intact. The example sends the new text to the page through `restored`. Each revision has a different ID so that reverting twice to the same text updates the field both times.
+**Revert to Saved** asks before calling `read(from:)` with the package on disk. AppKit autosaves in place. After an autosave, Revert is disabled until the next edit and cannot restore an earlier manual save. Read into a temporary value so that an error leaves the edits intact. The example sends the new text to the page through `restored`. Each revision has a different ID so that reverting twice to the same text updates the field both times.
 
 For several package types, set `host.macos.document` to an array of those objects. Give each a distinct `type` and `extension`. Pass the matching writer and identifier together, for example `try self.context.openDocument(book, ofType: "org.example.book")`. The window uses that writer for every save. On mount, check `self.context.requestedDocumentType` to choose the same type as the window that requested New or Duplicate. Draft recovery takes the latest draft with that type’s extension.
 

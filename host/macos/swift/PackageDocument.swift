@@ -17,15 +17,16 @@ extension SessionView: ExactDocumentEditor {
     return commitActiveFieldDraft() && macLocalTurnsSettled(self) && macModulesSettled(self)
   }
 
-  func newDocumentWindow() -> NSWindow? {
+  func newDocumentWindow(prepare: (NSWindow) -> Void) -> NSWindow? {
     guard let app = NSApp.delegate as? ExactMacAppDelegate,
       let registry = app.windowRegistryStorage as? MacWindowRegistry,
-      let handle = app.appHandle
+      let handle = app.appHandle, let session
     else { return nil }
     return registry.openAuxiliaryWindow(
-      planData: app.planData, url: startURL, title: macAppName,
+      planData: app.planData, url: stringBytes { exact_session_url(session, $0) },
+      title: macAppName,
       size: window?.contentLayoutRect.size ?? ExactWindow.openingRect.size, reuse: false,
-      epoch: exact_app_auth_epoch(handle), placement: .separate)
+      epoch: exact_app_auth_epoch(handle), placement: .separate, prepare: prepare)
   }
 
   func documentOpened() { remountMacMenus(self) }

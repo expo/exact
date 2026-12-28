@@ -5,7 +5,7 @@ enum CheckLaunch: ExactLaunchPart {
   static func launch() throws -> () -> Void {
     let mode = environment["LESSON_CHECK"] ?? ""
     // The lesson opens once this file is gone.
-    if mode == "away" { try Data().write(to: held) }
+    if mode == "away" || mode == "commands" { try Data().write(to: held) }
     Task { @MainActor in
       await Check().run(mode)
     }
@@ -55,16 +55,19 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     center.post(name: NSApplication.willResignActiveNotification, object: NSApp)
     window.resignKey()
     require(commands() == [0, 0, 1], "\(commands())")
+    require(!file.items.contains { ["New", "Duplicate", "Revert to Saved…"].contains($0.title) })
     try! files.removeItem(at: held)
     await until("a document") { window.windowController?.document != nil }
     window.becomeKey()
     center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
     require(commands() == [1, 1, 1], "\(commands())")
-    exit(0)
   }
 
   func run(_ mode: String) async {
-    if mode == "away" { await away() }
+    if mode == "away" || mode == "commands" {
+      await away()
+      if mode == "away" { exit(0) }
+    }
     func window() -> ExactWindow? {
       NSApp.windows.lazy.compactMap { $0 as? ExactWindow }.first {
         $0.windowController?.document != nil
@@ -131,6 +134,11 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
 
     switch mode {
     case "commands":
+      let host = window.sessionView!
+      require(host.performAccessiblePress(host.testIds.first { $0.value == "lesson" }!.key))
+      await until("the lesson route") {
+        stringBytes { exact_session_url(host.session, $0) } == "/lesson"
+      }
       let url = home.appendingPathComponent("One.lesson")
       type("A")
       await write(url)
@@ -145,7 +153,11 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
         }
         await until(name) { next() != nil }
         let other = next()!
-        let view = other.windowControllers.first!.window!.contentView!
+        let child = other.windowControllers.first!.window as! ExactWindow
+        require(
+          child.sessionView!.startURL == "/lesson",
+          "opened \(child.sessionView!.startURL) instead of /lesson")
+        let view = child.contentView!
         await until("an independent editor") { find(view) != nil }
         return (other, find(view)!)
       }
@@ -154,6 +166,19 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       require(document.isDocumentEdited && copy.isDocumentEdited && copy.fileURL == nil)
       require(saved(url) == "A" && audio(url)[0] != audio(copy.autosavedContentsFileURL!)[0])
       let file = NSApp.mainMenu!.items.first { $0.submenu?.title == "File" }!.submenu!
+      // The lesson reader refuses a question mark. Only the first copy may be recovered.
+      type("?")
+      let duplicate = file.item(withTitle: "Duplicate")!
+      require(NSApp.sendAction(duplicate.action!, to: document, from: duplicate))
+      await until("the refused duplicate") {
+        NSApp.windows.contains {
+          ($0 as? ExactWindow)?.sessionView?.testIds.values.contains("refused") == true
+        }
+      }
+      let drafts = copy.autosavedContentsFileURL!.deletingLastPathComponent()
+      require(
+        try! files.contentsOfDirectory(atPath: drafts.path).filter { $0.hasSuffix(".lesson") }.count
+          == 1)
       let revert = file.item(withTitle: "Revert to Saved…")!
       require(document.validateMenuItem(revert))
       require(NSApp.sendAction(revert.action!, to: document, from: revert))
@@ -165,7 +190,6 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       require(third.string.isEmpty && !new.isDocumentEdited && new.fileURL == nil)
       require(
         new.autosavedContentsFileURL == nil && NSDocumentController.shared.documents.count == 3)
-      let host = window.sessionView!
       require(host.performAccessiblePress(host.testIds.first { $0.value == "open" }!.key))
       await until("a different writer") { editor.string == "Book" }
       let book = window.windowController!.document as! NSDocument

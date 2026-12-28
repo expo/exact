@@ -65,8 +65,8 @@ public protocol ExactDocumentEditor: NSView {
   func commitDocumentEdits() -> Bool
   /// Adopt the document's title and commands.
   func documentOpened()
-  /// Start a fresh session at the same editor.
-  func newDocumentWindow() -> NSWindow?
+  /// Prepare the window before the new session mounts its editor.
+  func newDocumentWindow(prepare: (NSWindow) -> Void) -> NSWindow?
 }
 
 extension ExactModuleContext {
@@ -88,12 +88,12 @@ extension ExactModuleContext {
     guard let editor = displayView as? any ExactDocumentEditor, let window = editor.window else {
       throw ModuleCallError.declaredRefusal(reason: "A document needs an open window")
     }
+    let controller = NSDocumentController.shared
+    let host = controller as? ExactDocumentController
+    let opening = host?.takeOpening(window)
     let old = window.windowController?.document as? ExactPackageDocument
     guard old?.replaceable != false else { throw ModuleCallError.busy(resource: "document") }
     let reader = writer as? any ExactDocumentReader
-    let controller = NSDocumentController.shared
-    let host = controller as? ExactDocumentController
-    let opening = host?.openings.object(forKey: window)
     let saved = opening == nil ? url : nil
     let format = try ExactPackageDocument.Kind(type, saved: saved)
     guard opening == nil || opening?.type == format.type else {
@@ -107,6 +107,15 @@ extension ExactModuleContext {
     }
     if opening != nil, reader == nil { throw CocoaError(.featureUnsupported) }
     if let package = saved ?? draft { try reader?.read(from: package) }
+    if let copy = opening?.copyURL, let host {
+      // Only an accepted copy belongs among drafts recovered at the next launch.
+      _ = host.drafts
+      try FileManager.default.createDirectory(at: host.folder, withIntermediateDirectories: true)
+      let adopted = host.folder.appendingPathComponent(copy.lastPathComponent)
+      try FileManager.default.moveItem(at: copy, to: adopted)
+      opening?.copyURL = nil
+      draft = adopted
+    }
     let kind = reader == nil ? ExactPackageDocument.self : ExactDraftDocument.self
     let document = try kind.init(editor, kind: format, reader: reader, saved: saved, draft: draft) {
       [weak writer] in
@@ -114,7 +123,6 @@ extension ExactModuleContext {
       let snapshot = try writer.snapshot()
       return { try await writer.write(snapshot, to: $0) }
     }
-    host?.openings.removeObject(forKey: window)
     document.addWindowController(window.windowController ?? NSWindowController(window: window))
     old?.close()
     controller.addDocument(document)
@@ -407,33 +415,30 @@ private final class ExactDraftDocument: ExactPackageDocument {
     }
   }
 
-  @objc func newPackage(_ sender: Any?) { openWindow(copy: nil) }
+  @objc func newPackage(_ sender: Any?) {
+    if let fileType { openWindow(ExactDocumentController.Opening(fileType, nil)) }
+  }
 
-  private func openWindow(copy: URL?) {
-    guard let host = NSDocumentController.shared as? ExactDocumentController, let fileType,
-      let window = editor?.newDocumentWindow()
+  private func openWindow(_ opening: ExactDocumentController.Opening) {
+    guard let host = NSDocumentController.shared as? ExactDocumentController,
+      editor?.newDocumentWindow(prepare: { host.prepare($0, opening) }) != nil
     else {
       presentError(CocoaError(.featureUnsupported))
       return
     }
-    host.openings.setObject(ExactDocumentController.Opening(fileType, copy), forKey: window)
   }
 
   @objc func duplicatePackage(_ sender: Any?) {
-    guard let host = NSDocumentController.shared as? ExactDocumentController, let fileType,
+    guard let fileType,
       let suffix = fileNameExtension(forType: fileType, saveOperation: .saveToOperation)
     else { return }
-    do {
-      // Scan recovered drafts before placing a copy in the same folder.
-      _ = host.drafts
-      try FileManager.default.createDirectory(at: host.folder, withIntermediateDirectories: true)
-      let copy = host.folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(
-        suffix)
-      // Save To takes the queued snapshot without moving the original or clearing its edits.
-      save(to: copy, ofType: fileType, for: .saveToOperation) { error in
-        if let error { self.presentError(error) } else { self.openWindow(copy: copy) }
-      }
-    } catch { presentError(error) }
+    let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension(suffix)
+    let opening = ExactDocumentController.Opening(fileType, copy)
+    // Save To takes the queued snapshot without moving the original or clearing its edits.
+    save(to: copy, ofType: fileType, for: .saveToOperation) { error in
+      if let error { self.presentError(error) } else { self.openWindow(opening) }
+    }
   }
 
   override func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -471,23 +476,43 @@ public final class ExactDocumentController: NSDocumentController {
 
   fileprivate final class Opening {
     let type: String
-    let copyURL: URL?
+    var copyURL: URL?
     init(_ type: String, _ url: URL?) {
       self.type = type
       copyURL = url
     }
+    deinit {
+      if let copyURL { try? FileManager.default.removeItem(at: copyURL) }
+    }
   }
   fileprivate let openings = NSMapTable<NSWindow, Opening>.weakToStrongObjects()
 
+  fileprivate func prepare(_ window: NSWindow, _ opening: Opening) {
+    openings.setObject(opening, forKey: window)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(abandon), name: NSWindow.willCloseNotification, object: window)
+  }
+
+  @objc private func abandon(_ note: Notification) {
+    if let window = note.object as? NSWindow { _ = takeOpening(window) }
+  }
+
+  fileprivate func takeOpening(_ window: NSWindow) -> Opening? {
+    guard let opening = openings.object(forKey: window) else { return nil }
+    NotificationCenter.default.removeObserver(
+      self, name: NSWindow.willCloseNotification, object: window)
+    openings.removeObject(forKey: window)
+    return opening
+  }
+
   public static func installPackageCommands(in file: NSMenu, title: (String) -> String) {
-    file.addItem(
-      withTitle: title("New"), action: #selector(ExactDraftDocument.newPackage), keyEquivalent: "n")
-    file.addItem(
-      withTitle: title("Duplicate"), action: #selector(ExactDraftDocument.duplicatePackage),
-      keyEquivalent: "")
-    file.addItem(
-      withTitle: title("Revert to Saved…"), action: #selector(ExactDraftDocument.revertPackage),
-      keyEquivalent: "")
+    func add(_ name: String, _ action: Selector, _ key: String = "") {
+      let item = file.addItem(withTitle: title(name), action: action, keyEquivalent: key)
+      item.representedObject = ExactDraftDocument.self
+    }
+    add("New", #selector(ExactDraftDocument.newPackage), "n")
+    add("Duplicate", #selector(ExactDraftDocument.duplicatePackage))
+    add("Revert to Saved…", #selector(ExactDraftDocument.revertPackage))
   }
 
   fileprivate let folder = FileManager.default
