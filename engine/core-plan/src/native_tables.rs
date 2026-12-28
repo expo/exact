@@ -1,8 +1,8 @@
 //! Optional native scene readers selected from property and style declarations.
 use crate::sites::{node_bindings, BindingKey};
-use exact_plan::{
-    BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, RoutesRow, StrId,
-};
+#[cfg(not(exact_core_no_std))]
+use exact_plan::RoutesRow;
+use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
 /// Inspect the whole plan, including inactive branches (LLP 1263.003).
