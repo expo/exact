@@ -30,6 +30,9 @@ pub(crate) fn load_admitted(
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
     let EntrySource { key, text } = source;
+    if let Some(target) = target {
+        cx.page_target = Some(target.to_owned());
+    }
     let mut loader = Loader::new(cx, source_root, path, path.to_path_buf(), text, key);
     loader.manifest_root = app;
     loader.sources.admission_root = crate::module_targets::relative_source_root(app, source_root)
@@ -344,7 +347,6 @@ impl Loader<'_, '_> {
         capture_watch: bool,
         check_watch: bool,
     ) -> Vec<PreflightDiagnostic> {
-        self.cx.page_target = target.map(str::to_owned);
         let (manifest, path, mut diagnostics, bytes) = document;
         let inspected = diagnostics.len();
         let mut issues = Issues::new(&path, &mut diagnostics);
@@ -454,6 +456,7 @@ impl Loader<'_, '_> {
                 target
             }
         };
+        self.cx.page_target = entry_target(key).map(str::to_owned);
         let calls = src.map_or_else(EntryCalls::default, |src| {
             self.load_for_admission(
                 key,
@@ -488,7 +491,10 @@ impl Loader<'_, '_> {
                     key: other_key,
                     text: src,
                 }) => {
-                    let previous = self.cx.page_target.take();
+                    let previous = std::mem::replace(
+                        &mut self.cx.page_target,
+                        entry_target(&other_key).map(str::to_owned),
+                    );
                     let mut decl_files = std::mem::take(&mut self.declaration_files);
                     let (
                         pkgs,
@@ -820,9 +826,6 @@ impl Loader<'_, '_> {
         manifest: &Manifest,
         target: Option<&str>,
     ) -> EntryCalls {
-        if let Some(host) = target {
-            self.cx.page_target = Some(host.to_owned());
-        }
         let clipboard = crate::preflight::lists_package(manifest, "@exact/clipboard");
         self.keep_going = true;
         if let Err(errors) = self.load_source(key, src, 0) {
