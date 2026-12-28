@@ -447,14 +447,6 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
         {
             self.draw_checks[0] += 1;
         }
-        let (pass, pipeline) = view.drawing();
-        if let (Some(attachment), Some(depth)) = (&pass.depth, &pipeline.depth) {
-            let texture = view.attachment(&attachment.view)?;
-            require(
-                texture.format == depth.format && texture.samples == pipeline.samples,
-                "pipeline depth attachment mismatch; fix: match depth format and samples",
-            )?;
-        }
         let id = self.pipeline.expect("shared draw check");
         let minimums = self.minimums.get(&id).or_else(|| {
             match self.existing.get(&(Kind::RenderPipeline as u32, id)) {

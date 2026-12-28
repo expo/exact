@@ -352,15 +352,15 @@ impl Renderer {
         } else {
             Writer::default()
         };
-        if self.writing() {
+        if images {
+            self.gpu.write_images(&self.slots, &mut w);
+        } else if self.writing() {
             let prepare = match self.post {
                 Some((_, hooks)) => hooks.prepare_upload,
                 None => self.plain.expect("add the renderer's post producer").upload,
             };
             prepare(self, &mut w);
-            if images {
-                self.gpu.write_images(&self.slots, &mut w);
-            } else if let Some(write) = self.gpu.layer_write {
+            if let Some(write) = self.gpu.layer_write {
                 write(self, &mut w);
             }
         }
@@ -383,7 +383,10 @@ impl Renderer {
     /// Immutable images over 2 MiB in total share a 2 MiB budget per upload.
     /// Smaller sets go with the first frame.
     pub fn uploading_images(&self) -> bool {
-        self.gpu.images.is_some()
+        self.gpu
+            .images
+            .as_ref()
+            .is_some_and(|at| at.slot < self.slots.len())
     }
 
     /// Whether an immutable upload, layer write or asset update is waiting.

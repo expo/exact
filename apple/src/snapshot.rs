@@ -938,20 +938,3 @@ pub unsafe extern "C" fn exact_snapshot_visit_shared_labels(
         visit(context, row.node, name.as_ptr(), name.len());
     }
 }
-
-/// # Safety
-/// The snapshot and count are live. The name is borrowed until the next apply.
-#[cfg(all(exact_native, exact_list_rotors))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_snapshot_list_rotor(
-    raw: *const c_void,
-    node: u32,
-    count: *mut usize,
-) -> *const u8 {
-    let name = (*raw.cast::<Held>())
-        .scene
-        .row::<exact_scene::ListRotor>(node)
-        .map_or("", |(_, name)| name.as_str());
-    *count = name.len();
-    name.as_ptr()
-}

@@ -47,7 +47,7 @@ impl<'a> Validator<'a> {
         if d.layers > 0 {
             require(
                 d.samples == SampleCount::One
-                    && d.format != Format::Depth32Float
+                    && !d.format.is_depth()
                     && !d.usage.contains(TextureUsage::RENDER_ATTACHMENT)
                     && !d.usage.contains(TextureUsage::TRANSIENT),
                 "array texture; fix: make an array a sampled single-sample colour texture",
@@ -131,10 +131,8 @@ impl<'a> Validator<'a> {
                             d.usage.contains(TextureUsage::TEXTURE_BINDING)
                                 && d.shape() == TextureShape::Array
                                 && d.samples == SampleCount::One
-                                && !matches!(
-                                    d.format,
-                                    Format::Depth32Float | Format::R32Uint | Format::R32Float
-                                ),
+                                && !d.format.is_depth()
+                                && !matches!(d.format, Format::R32Uint | Format::R32Float),
                             "texture heap requires sampled float array views",
                         )?;
                     }
@@ -162,6 +160,11 @@ impl<'a> Validator<'a> {
                     require(
                         d.usage.contains(TextureUsage::TEXTURE_BINDING),
                         "texture binding usage; fix: declare TEXTURE_BINDING",
+                    )?;
+                    require(
+                        d.format.is_depth() == (*kind == BindingKind::DepthTexture)
+                            && (!d.format.is_depth() || d.samples == SampleCount::One),
+                        "texture sample type; fix: bind single-sample depth views as DepthTexture",
                     )?;
                     if matches!(kind, BindingKind::TextureArray | BindingKind::Texture3d) {
                         require(
@@ -223,7 +226,7 @@ impl<'a> Validator<'a> {
         )?;
         require(
             d.targets.iter().all(|t| {
-                t.format != Format::Depth32Float
+                !t.format.is_depth()
                     && !t.format.is_atomic_image()
                     && !t.format.is_compressed()
                     && t.write_mask & !15 == 0
@@ -236,8 +239,8 @@ impl<'a> Validator<'a> {
                 "nonfinite depth bias; fix: supply a finite slope bias",
             )?;
             require(
-                depth.format == Format::Depth32Float && depth.stencil == StencilState::default(),
-                "invalid depth/stencil format; fix: use Depth32Float with stencil disabled",
+                depth.format.is_depth() && depth.stencil == StencilState::default(),
+                "invalid depth/stencil format; fix: use Depth16Unorm or Depth32Float with stencil disabled",
             )?;
         }
         let desc = Live::Pipeline(Arc::new(d.clone()));
@@ -282,7 +285,7 @@ impl<'a> Validator<'a> {
         require(
             d.usage.contains(TextureUsage::COPY_DST)
                 && d.samples == SampleCount::One
-                && d.format != Format::Depth32Float,
+                && !d.format.is_depth(),
             "texture write usage; fix: use a single sample color COPY_DST texture",
         )?;
         let m = d.size.mip(mip);
@@ -327,8 +330,7 @@ impl<'a> Validator<'a> {
                 "attachment mip count; fix: attach a single-mip view in a render pass",
             )?;
             require(
-                d.usage.contains(TextureUsage::RENDER_ATTACHMENT)
-                    && (d.format == Format::Depth32Float) == depth,
+                d.usage.contains(TextureUsage::RENDER_ATTACHMENT) && d.format.is_depth() == depth,
                 "attachment format or usage; fix: use the declared color/depth attachment format",
             )?;
             let shape = (d.size.mip(base_mip), d.samples);
@@ -450,7 +452,7 @@ impl<'a> Validator<'a> {
             x == 0 && y == 0 && r.width == size.width && r.height == size.height
         };
         require(
-            s.format != Format::Depth32Float || (whole(r.x, r.y, &s.size) && whole(x, y, &t.size)),
+            !s.format.is_depth() || (whole(r.x, r.y, &s.size) && whole(x, y, &t.size)),
             "depth copy region; fix: copy the whole of a depth texture",
         )?;
         let (bw, bh) = s.format.block_size();
@@ -467,10 +469,12 @@ impl<'a> Validator<'a> {
     pub(super) fn present(&self, target: &PresentTarget) -> Result<(), String> {
         let d = self.table.texture(target.texture())?;
         require(
-            !matches!(
-                d.format,
-                Format::Depth32Float | Format::R32Uint | Format::R32Float | Format::Rg16Float
-            ) && !d.format.is_compressed()
+            !d.format.is_depth()
+                && !matches!(
+                    d.format,
+                    Format::R32Uint | Format::R32Float | Format::Rg16Float
+                )
+                && !d.format.is_compressed()
                 && !d.format.is_atomic_image()
                 && d.samples == SampleCount::One
                 && d.layers == 0,

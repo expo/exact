@@ -2,6 +2,7 @@
 //! Larger sets share one cursor and a fixed amount of staging per submission.
 use super::*;
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
 pub(crate) const IMAGE_BYTES: usize = 2 << 20;
 
@@ -11,7 +12,7 @@ pub(crate) enum Pixels {
     Rows(Box<Generate>),
 }
 
-type MakeImage = fn(&mut Gpu, &mut Writer, &Image) -> (Handle<Texture>, Handle<TextureView>);
+type MakeImage = fn(&mut Gpu, &mut Writer, &Image) -> Handle<Texture>;
 type WriteImage = fn(&Image, &mut Writer, Handle<Texture>, &mut Cursor, usize) -> bool;
 
 pub(crate) struct Image {
@@ -25,7 +26,8 @@ pub(crate) struct Image {
 
 #[derive(Default)]
 pub(crate) struct Cursor {
-    slot: usize,
+    pub slot: usize,
+    textures: VecDeque<Handle<Texture>>,
     image: usize,
     mip: u32,
     row: u32,
@@ -119,12 +121,18 @@ impl Gpu {
     }
 
     pub(crate) fn write_images(&mut self, slots: &[Slot], w: &mut Writer) {
-        let at = self.images.as_deref_mut().unwrap();
-        while let Some(slot) = slots.get(at.slot) {
+        let mut at = self.images.take().unwrap();
+        'batch: while let Some(slot) = slots.get(at.slot) {
             while let Some(image) = slot.registered.textures.get(at.image) {
-                let texture = self.made[at.slot].textures[at.image].1;
-                if !(image.write)(image, w, texture, at, IMAGE_BYTES) {
-                    return;
+                if at.offset == 0 {
+                    if IMAGE_BYTES - w.bytes.len() < image.size[0] as usize * 4 {
+                        break 'batch;
+                    }
+                    at.textures.push_back((image.make)(self, w, image));
+                }
+                let texture = *at.textures.back().unwrap();
+                if !(image.write)(image, w, texture, &mut at, IMAGE_BYTES) {
+                    break 'batch;
                 }
                 at.image += 1;
                 at.mip = 0;
@@ -133,23 +141,38 @@ impl Gpu {
             at.slot += 1;
             at.image = 0;
         }
-        self.images = None;
+        self.images = Some(at);
     }
 
-    pub(crate) fn immutable<const MIPS: bool>(
+    pub(crate) fn make_image<const MIPS: bool>(
+        &mut self,
+        w: &mut Writer,
+        image: &Image,
+    ) -> Handle<Texture> {
+        let desc = TextureDesc {
+            size: extent(image.size),
+            format: Format::Rgba8Unorm,
+            usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        self.create_texture::<MIPS>(w, desc, image.levels)
+    }
+
+    /// The first draw consumes uploaded textures in registration order. A
+    /// view exposes every mip, so it must follow the last write on Metal.
+    pub(super) fn immutable(
         &mut self,
         w: &mut Writer,
         image: &Image,
     ) -> (Handle<Texture>, Handle<TextureView>) {
-        let (texture, view) = self.make_texture_sampled::<MIPS>(
-            w,
-            image.size,
-            Format::Rgba8Unorm,
-            TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
-            SampleCount::One,
-            image.levels,
-        );
-        if self.images.is_none() {
+        let texture = if let Some(at) = &mut self.images {
+            let texture = at.textures.pop_front().unwrap();
+            if at.textures.is_empty() {
+                self.images = None;
+            }
+            texture
+        } else {
             if !Image::fits(w.bytes.len(), image.len()) {
                 crate::refusal::mip_texture(
                     image.binding,
@@ -158,9 +181,11 @@ impl Gpu {
                     image.levels as usize,
                 );
             }
+            let texture = (image.make)(self, w, image);
             let limit = w.bytes.len() + image.len();
-            image.write::<MIPS>(w, texture, &mut Cursor::default(), limit);
-        }
-        (texture, view)
+            (image.write)(image, w, texture, &mut Cursor::default(), limit);
+            texture
+        };
+        (texture, self.full_view(w, texture))
     }
 }

@@ -117,34 +117,6 @@ pub(super) struct Sites<const SELECT: u32> {
     pub defects: Defects,
 }
 
-/// Defects a structural revision can be seeded with.
-#[cfg(test)]
-#[derive(Clone, Copy, Default)]
-pub(super) struct Defects {
-    /// It leaves the kept place of each row a splice moved.
-    pub unshifted: bool,
-    /// It keeps a removed row's entry in the published-row index.
-    pub stale_index: bool,
-    /// It splices each changed parent's children as one run.
-    pub one_splice: bool,
-    /// It numbers new siblings and all children of new nodes in reverse order.
-    pub misnumbered: bool,
-    /// It leaves the created nodes' side rows out of its revision and the kept tables.
-    pub drop_fresh_side: bool,
-    /// It keeps the snap rows of every other node, whatever changed.
-    pub stand: bool,
-}
-
-pub(super) fn side<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R) {
-    insert(sides, row, String::new())
-}
-pub(super) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R, text: String) {
-    R::of_mut(sides).insert(row.key(), (row, text));
-}
-
-/// The kind of a control whose plan sets no property word, as the kernel answers it.
-pub(super) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
-
 impl<const SELECT: u32> Sites<SELECT> {
     pub(super) fn stacking_inputs(
         &self,
@@ -1503,7 +1475,11 @@ pub(crate) mod helpers;
 #[path = "publication/hover.rs"]
 mod hover;
 use helpers::fault;
-pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
+#[cfg(test)]
+pub(super) use helpers::Defects;
+pub(super) use helpers::{
+    insert, is_split_placeholder, navigates, side, Keyed, Projection, Staged, UNNAMED_CONTROL,
+};
 #[cfg(not(any(
     exact_core_no_std,
     target_os = "android",

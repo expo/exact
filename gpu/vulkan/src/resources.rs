@@ -169,7 +169,7 @@ impl Texture {
         layers: u32,
     ) -> vk::ImageSubresourceRange {
         vk::ImageSubresourceRange::default()
-            .aspect_mask(if self.desc.format == Format::Depth32Float {
+            .aspect_mask(if self.desc.format.is_depth() {
                 vk::ImageAspectFlags::DEPTH
             } else {
                 vk::ImageAspectFlags::COLOR
@@ -211,11 +211,13 @@ impl Texture {
         if desc.format != Format::Rgba8Unorm
             || desc.samples != SampleCount::One
             || desc.layers != 0
-            || desc.usage != TextureUsage::RENDER_ATTACHMENT
+            || !desc.usage.contains(TextureUsage::RENDER_ATTACHMENT)
+            || desc.usage.0 & !(TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING).0
+                != 0
             || [desc.size.width, desc.size.height] != memory.size()
         {
-            let refused = "a texture unlike the layer memory it was given; fix: only an attachment, \
-                           one level and sample of Rgba8Unorm, of the memory's size";
+            let refused = "a texture unlike the layer memory it was given; fix: only an attachment that \
+                           shaders may read, one level and sample of Rgba8Unorm, of the memory's size";
             return Err(ffi::Error::Refused(refused.into()));
         }
         Self::made(desc, 1, false, |info| {

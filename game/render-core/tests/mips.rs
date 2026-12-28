@@ -396,7 +396,7 @@ fn plain_textures_do_not_displace_a_mip_chain_or_streamed_layers() {
         }
         let frame = renderer.upload();
         let mut writes = Vec::new();
-        for command in &frame.commands {
+        for (index, command) in frame.commands.iter().enumerate() {
             let (texture, bytes, mip) = match command {
                 Command::WriteTexture(t, _, b, _, 0) => (t, b, 0),
                 Command::WriteTextureMip(t, _, b, _, 0, level) => (t, b, *level),
@@ -409,6 +409,13 @@ fn plain_textures_do_not_displace_a_mip_chain_or_streamed_layers() {
                     c, Command::CreateTexture(t, desc)
                         if t == texture && desc.layers == 1 && desc.size.width * 4 == bytes.length
                 )));
+            } else {
+                assert!(
+                    frame.commands[index + 1..].iter().any(|c| matches!(
+                        c, Command::CreateTextureView(_, t) if t == texture
+                    )),
+                    "immutable mip {mip} must be uploaded before the view"
+                );
             }
             writes.push((data[0], mip, bytes.length, texture.index));
         }
@@ -481,6 +488,10 @@ fn immutable_uploads_bound_the_whole_set_and_restart_after_loss() {
         while renderer.writing() {
             let frame = renderer.upload();
             uploads += 1;
+            assert!(!frame
+                .commands
+                .iter()
+                .any(|c| matches!(c, Command::CreateTextureView(..))));
             assert!(uploads <= 4 && frame.bytes.len() <= LIMIT);
             for command in &frame.commands {
                 let (texture, rect, bytes, pitch, level) = match command {

@@ -186,7 +186,7 @@ impl Registrar<'_> {
             size,
             rgba,
             levels: 1,
-            make: Gpu::immutable::<false>,
+            make: Gpu::make_image::<false>,
             write: Image::write::<false>,
         });
     }
@@ -237,7 +237,7 @@ impl Registrar<'_> {
             size,
             rgba: Pixels::Bytes(rgba.into()),
             levels: count,
-            make: Gpu::immutable::<true>,
+            make: Gpu::make_image::<true>,
             write: Image::write::<true>,
         });
     }
