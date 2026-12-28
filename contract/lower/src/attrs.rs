@@ -1383,6 +1383,7 @@ impl Lowerer<'_> {
                         }
                         _ => None,
                     },
+                    _ if prop == PropId::Accept => crate::controls::accept(&a.value, &self.fns)?,
                     PropSyntax::GlassGroup => Some(values::glass_group(&a.value)?),
                     PropSyntax::IntersectMargin => {
                         Some(crate::intersect::margin(&a.value, a.span)?)
@@ -1454,6 +1455,19 @@ impl Lowerer<'_> {
                     expr::compile(self, &mut asm, &words, scope, &mut depth)?;
                 }
                 let code = self.b.code(asm);
+                if let Some(sites) = &mut self.sites {
+                    use exact_plan::bytecode::{can_be_true, computes_string};
+                    let body = self.b.plan().code_at(code);
+                    match prop {
+                        PropId::Webkitdirectory if can_be_true(&body) => {
+                            sites.folder_input.get_or_insert(a.span);
+                        }
+                        PropId::Accept if computes_string(&body) => {
+                            sites.computed_accept.get_or_insert(a.span);
+                        }
+                        _ => {}
+                    }
+                }
                 bindings.push(prop_row(prop, code, a.written));
             }
             tags::AttrTarget::Surface => {

@@ -225,6 +225,52 @@ component App:
 }
 
 #[test]
+fn a_watch_only_call_needs_no_phone_provider() {
+    let app = tempfile::TempDir::new().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir_all(app.path().join("modules/pulse/watchos")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.pulse","name":"Pulse"},
+        "grants":["device.health-read"],
+        "apple":{"permissions":{"NSHealthShareUsageDescription":"Show your heart rate."}},
+        "packages":["local/pulse"],"watch":{"source":"watch.contract","component":"Workout"}}"#,
+    );
+    write(
+        "modules/pulse/module.contract",
+        "module:\n  requires device.health-read\n  read sampleBpm() -> number\n",
+    );
+    write(
+        "modules/pulse/watchos/Pulse.swift",
+        "final class PulseModule: ExactModule {}",
+    );
+    let call = r#"use sampleBpm from "local/pulse"
+component Workout:
+  resource bpm = sampleBpm() as shape number
+  view:
+    text `${bpm}`
+"#;
+    write("watch.contract", call);
+    write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Camera\"\n",
+    );
+    let check = || {
+        crate::run(
+            &["check".into(), "ios".into(), "--strict".into()],
+            app.path(),
+        )
+    };
+    let watch = check();
+    assert!(watch.findings.is_empty(), "{watch:?}");
+    write("app.contract", call);
+    assert!(check()
+        .findings
+        .iter()
+        .any(|f| f.message.contains("modules/pulse/ios")));
+}
+
+#[test]
 fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
     let app = tempfile::TempDir::new().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();

@@ -3315,5 +3315,17 @@
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-max-zoom':0},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-exact-max-zoom=\"0\"></div></div>",
   "same": true
+ },
+ "webkitdirectory=true": {
+  "generated": "<div id=\"target\"><input webkitdirectory></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{webkitdirectory:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input webkitdirectory></div>",
+  "same": true
+ },
+ "webkitdirectory=false": {
+  "generated": "<div id=\"target\"><input></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><input></div>",
+  "same": true
  }
 }

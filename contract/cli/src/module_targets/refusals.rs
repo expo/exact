@@ -16,6 +16,8 @@ const SPOKEN_LISTS: Hosts = (
 );
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
+const WEB_AND_LINUX: Hosts = (&["web", "linux"], "a web or Linux");
+
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
 pub(crate) struct AppleOnly {
     hosts: Hosts,
@@ -31,6 +33,18 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::multiple_dates,
         site: |sites| sites.multiple_dates,
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
+    },
+    AppleOnly {
+        hosts: WEB_AND_LINUX,
+        used: exact_core_plan::folder_input,
+        site: |sites| sites.folder_input,
+        message: "cannot choose a folder in a file input. On iOS and macOS, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+    },
+    AppleOnly {
+        hosts: WEB_AND_LINUX,
+        used: exact_core_plan::computed_accept,
+        site: |sites| sites.computed_accept,
+        message: "cannot read a computed `accept` in a file input. On iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
         hosts: IOS,

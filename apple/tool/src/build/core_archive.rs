@@ -193,6 +193,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         ),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
+        (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
         (plan.uikit.activities, "exact_activities"),
@@ -347,6 +348,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_event_facts"),
+        (true, "exact_destructive_button"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
         (true, "exact_accessibility_actions"),
@@ -469,6 +471,7 @@ pub struct UIKitFeatures {
     pub(super) show_picker: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
+    pub(super) app_intents: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -594,6 +597,7 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
+    pub destructive_button: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub accessibility_actions: bool,
@@ -710,13 +714,14 @@ impl CoreArchivePlan {
         } else {
             Reach::Plan
         };
-        let (links, mask) = exact_core_link::emit_apple_with_sites(
+        let (links, mask) = exact_core_link::emit_apple_product(
             plan,
             self.images,
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
             reach,
+            self.uikit.app_intents,
             gaps,
         )?;
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
@@ -788,6 +793,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.select_control, "exact_select_control"),
+        (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.accessibility_actions, "exact_accessibility_actions"),

@@ -198,6 +198,7 @@ impl SwiftHooks {
                       @MainActor @inline(__always) func barRole(_ flags: UInt32) -> (item: UIBarButtonItem.SystemItem, word: String)? { nil }\n";
             self.chrome_prominence => [include_str!("../../../swift/ChromeProminence.swift")]
                 else "@MainActor @inline(__always) func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}\n";
+            self.button && self.destructive_button => [include_str!("../../../glass/ButtonRole.swift")];
             self.button && self.native_hints => ["func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {\n\
                  guard let r: ExactSceneButtonFace = s.row(id, .buttonface) else { return nil }\n\
                  return ButtonFaceOverride(style: r.style, controlSize: r.control_size, imagePlacement: r.image_placement, flags: r.flags, imagePadding: r.image_padding, insetTop: r.inset_top, insetRight: r.inset_right, insetBottom: r.inset_bottom, insetLeft: r.inset_left, cornerStyle: r.corner_style, cornerRadius: r.corner_radius, textAlign: r.text_align, lineBreak: r.line_break, tintLight: r.tint_light, tintDark: r.tint_dark)\n\

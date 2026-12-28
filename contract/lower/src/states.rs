@@ -1,7 +1,6 @@
-//! State parts (LLP 1121 D8, stage 8 A): a node's or its class's
-//! `:disabled`, `:destructive`, `:checked`, `:active`, `:hover` and `:focus-visible`
-//! blocks, carried as attributes named for the state and the row
-//! (`:disabled background-color`, `contract_syntax::state`).
+//! A state block on a node or its class gives each row an attribute named
+//! for the state and the row, such as `:disabled background-color`
+//! (`contract_syntax::state`, LLP 1121 D8).
 //!
 //! - A runner-known state folds into the rows an author can write:
 //!   per longhand, `disabled ? D : checked ? C : destructive ? R : B`,
@@ -16,9 +15,8 @@
 //!   CSS's, the scale held: over the node's own `scale` the press row is
 //!   their quotient (`press_row`). A node's own `:active` part written
 //!   before one of its own rows lowers at that place.
-//! - `:hover` and `:focus-visible` are recorded for the hosts to apply on
-//!   their own tracking: their rows by longhand ([`Folded::looks`]).
-//! - Hover and focus looks are literal; active targets may compute.
+//! - Hosts track `:hover`, `:focus-visible` and `:has(:active)` and apply
+//!   their literal rows ([`Folded::looks`]). A node's own `:active` can compute.
 //! - Paint rows only. List rows and native buttons admit active properties;
 //!   other native controls keep their platform states.
 
@@ -91,7 +89,8 @@ pub(crate) fn refused_target(target: StateTarget, state: &str, row: &str) -> Opt
                 )
         }
         StateTarget::NativeControl => false,
-        StateTarget::NativeButton | StateTarget::ListRow => state == "active",
+        StateTarget::NativeButton => state == "active",
+        StateTarget::ListRow => matches!(state, "active" | "has(:active)"),
     };
     let why = match target {
         StateTarget::NativeFocusOutline => {
@@ -169,6 +168,7 @@ fn admitted(name: &str, state: &str) -> bool {
     };
     match state {
         _ if folded_state(state) => RUNNER_ROWS.contains(&name),
+        "has(:active)" => name == "background-color",
         "active" => ACTIVE_ROWS.iter().any(|(r, _)| *r == name),
         _ => HOST_ROWS.contains(&name),
     }
@@ -187,6 +187,7 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
     if !admitted(&row.name, state) {
         let rows: Vec<&str> = match state {
             _ if folded_state(state) => RUNNER_ROWS.to_vec(),
+            "has(:active)" => vec!["background-color"],
             "active" => ACTIVE_ROWS.iter().map(|(r, _)| *r).collect(),
             _ => HOST_ROWS.to_vec(),
         };
@@ -394,7 +395,7 @@ pub(crate) fn metric_in(e: &Expr) -> bool {
 }
 
 /// Whether `e` is a choice with no value somewhere in it.
-fn unset_in(e: &Expr) -> bool {
+pub(crate) fn unset_in(e: &Expr) -> bool {
     match e {
         Expr::None(_) => true,
         Expr::Ternary(_, a, b, _) => unset_in(a) || unset_in(b),

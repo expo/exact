@@ -11123,6 +11123,10 @@ On `…` a native … does not say what pressed it. Omit `…` here or use an or
 This target does not read event_streams. Remove the declaration and read a separate source that answers once.
 ```
 
+### `focus-visible`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `focus-within-target`
 
 ```text
