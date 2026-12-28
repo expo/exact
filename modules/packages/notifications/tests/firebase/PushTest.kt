@@ -29,9 +29,12 @@ private class Watch(private val answer: Boolean? = null) {
 
     fun call(name: String, arguments: ByteArray = Answer().apply { list(emptyList<Unit>(), 1) {} }.finish()): Result<ByteArray> {
         val context = ExactModuleContext(androidContext = android)
-        context.permission = {
-            asked.add(it)
-            checkNotNull(answer).also { allowed -> android.notifications.enabled = allowed }
+        context.permissions = { names ->
+            val name = names.single()
+            asked.add(name)
+            val allowed = checkNotNull(answer)
+            android.notifications.enabled = allowed
+            mapOf(name to allowed)
         }
         var result: Result<ByteArray>? = null
         val invoke = suspend { calls.invoke(context, "local/@exact/notifications", name, arguments) { _, _, _, _ -> error("view") } }

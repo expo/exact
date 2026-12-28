@@ -53,7 +53,7 @@ impl Lowerer<'_> {
         else {
             unreachable!("prepare_element only receives elements")
         };
-        let Some(t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
+        let Some(mut t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
             return Err(unknown_tag(tag, *span));
         };
         if matches!(tag.as_str(), "fieldset" | "legend") && self.profile == Profile::Terminal {
@@ -125,6 +125,9 @@ impl Lowerer<'_> {
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
+            if tag == "strong" && attrs.iter().any(|a| a.name == grouped::HEADING) {
+                t.fixed_styles = &[];
+            }
             button_context = grouped::button_context(attrs);
             separated = grouped::row_separator(attrs);
             acting = grouped::actions::said(attrs);
@@ -296,6 +299,10 @@ impl Lowerer<'_> {
         if tag == "section" && sheet_len > 0 {
             let rows = expanded.as_mut().expect("section sheet");
             let (sheet, authored) = rows.split_at_mut(sheet_len);
+            // A fallback to a sheet metric clears the written bit on an optional margin.
+            if let Some(error) = crate::lint::inset_conflict(authored) {
+                return Err(error);
+            }
             grouped::section_margin(sheet, authored);
         }
         let expanded = expanded.as_deref().unwrap_or(attrs.as_slice());
@@ -523,14 +530,6 @@ impl Lowerer<'_> {
                     },
                     &self.declaration_arms,
                 )?);
-                if let Some(sites) = &mut self.sites {
-                    let sections = sections.as_deref().unwrap_or_default();
-                    for (word, span) in list.look.uses(expanded, sections) {
-                        if let Some(span) = span {
-                            sites.list_looks.entry(word).or_insert(span);
-                        }
-                    }
-                }
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),

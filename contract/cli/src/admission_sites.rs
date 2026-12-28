@@ -516,22 +516,6 @@ pub(crate) fn check_saved_host_support(
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
-    // Only the rows that Contract writes name a look: an app's own text can hold any words. A list
-    // that takes no row from its word leaves no trace.
-    let sheet: BTreeSet<_> = (plan.bindings.iter())
-        .filter(|b| b.kind == BindingKind::Style && !b.written)
-        .flat_map(|b| exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0).flatten())
-        .filter(|op| op.op == Opcode::Str)
-        .map(|op| plan.str(StrId(op.args[0] as u32)))
-        .collect();
-    for (word, metric) in [
-        ("compact", "-exact-grouped-compact-"),
-        ("strong", "-exact-grouped-heading-"),
-    ] {
-        if sheet.iter().any(|s| s.starts_with(metric)) {
-            errors.extend(list_look_error(target, word, Span::default()));
-        }
-    }
     if !crate::collection::drags_tiles(target) && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
     }
@@ -686,21 +670,6 @@ fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
     }.into())
 }
 
-/// A look of a grouped list that the platform has and Exact does not draw there.
-fn list_look_error(target: &str, word: &str, span: Span) -> Option<CompileError> {
-    let (look, remedy) = match (word, target) {
-        ("compact", "ios") => ("the `compact` spacing of a `listStyle`", "Remove `compact`. For less space now, set `margin-top` and `margin-bottom` on the sections."),
-        ("strong", "ios" | "macos") => ("the prominent heading of a section, a `strong` in its `header`,", "Write a `text` there. For a larger one now, set `font-size=\"-exact-title3\"` on the `header`."),
-        _ => return None,
-    };
-    let error = contract_lower::LowerError {
-        id: "lower-grouped-list",
-        message: format!("`{target}` does not draw {look} yet. {remedy}"),
-        span,
-    };
-    Some(error.into())
-}
-
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
@@ -821,9 +790,6 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
-        }
-        for (word, &span) in &sites.list_looks {
-            errors.extend(list_look_error(target, word, span));
         }
         for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));

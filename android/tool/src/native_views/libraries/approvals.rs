@@ -1,10 +1,10 @@
 use super::{Requests, ANDROID};
 use crate::native_views::car;
-use exact_module_schema::android::{Component, BLUETOOTH_SCAN};
+use exact_module_schema::android::{Component, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidBluetoothScanNeverForLocation, AndroidComponent,
     AndroidFeature, AndroidMetadata, AndroidPermission, AndroidQueryAction, AndroidQueryPackage,
-    AndroidQueryProvider,
+    AndroidQueryProvider, AndroidReadExternalStorageThrough32,
 };
 use roxmltree::{Attribute, Node};
 use std::collections::{BTreeMap, BTreeSet};
@@ -351,11 +351,16 @@ impl Approvals {
             let contribution = contribution.ok_or_else(unsupported)?;
             if matches!(
                 contribution,
-                AndroidPermission { .. } | AndroidBluetoothScanNeverForLocation
+                AndroidPermission { .. }
+                    | AndroidBluetoothScanNeverForLocation
+                    | AndroidReadExternalStorageThrough32
             ) {
                 requests.insert((name.into(), source.into()));
             }
-            if contribution == AndroidBluetoothScanNeverForLocation {
+            if matches!(
+                contribution,
+                AndroidBluetoothScanNeverForLocation | AndroidReadExternalStorageThrough32
+            ) {
                 self.selected.insert(contribution.clone());
             }
             if self.allowed.insert(key.clone(), contribution).is_some() {
@@ -395,6 +400,12 @@ impl Approvals {
                 if matches!(c.element.as_str(), "activity" | "activity-alias") {
                     self.check_routes(node, name)?;
                 }
+            }
+            // A storage limit narrows access even when a second declaration is bare.
+            if contribution == AndroidReadExternalStorageThrough32 {
+                requests.insert((name.into(), source.into()));
+                self.selected.insert(contribution);
+                return Ok(());
             }
             // The module needs the permission by name. Only the app can make the assertion.
             if contribution == AndroidBluetoothScanNeverForLocation {
@@ -573,9 +584,13 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         ("", "uses-permission") => match (
             name.as_str(),
             attrs.remove("usesPermissionFlags").as_deref(),
+            attrs.remove("maxSdkVersion").as_deref(),
         ) {
-            (_, None) => AndroidPermission { name },
-            (BLUETOOTH_SCAN, Some("neverForLocation")) => AndroidBluetoothScanNeverForLocation,
+            (_, None, None) => AndroidPermission { name },
+            (BLUETOOTH_SCAN, Some("neverForLocation"), None) => {
+                AndroidBluetoothScanNeverForLocation
+            }
+            (READ_EXTERNAL_STORAGE, None, Some("32")) => AndroidReadExternalStorageThrough32,
             _ => return None,
         },
         ("", "uses-feature") => AndroidFeature {

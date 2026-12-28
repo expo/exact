@@ -886,16 +886,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     return editor
   }
 "#;
-    const ACCESSIBILITY: &str = r#"
-  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-    if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
-    return super.isAccessibilitySelectorAllowed(selector)
-  }
-
-  override func setAccessibilityValue(_ value: Any?) {
-    setAccessibleText(value, using: super.setAccessibilityValue)
-  }
-"#;
+    let accessibility = crate::links_desktop::field_cell_accessibility(selected);
     swift_sources! { swift;
         selected.field => [
             optional(!selected.archive_plan.paste, "final "),
@@ -911,8 +902,8 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     smoothMacEditor(controlView, editor)
     return editor
   }
-"#, ACCESSIBILITY, GEOMETRY,
-            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", EDITOR, ACCESSIBILITY, GEOMETRY
+"#, &accessibility, GEOMETRY,
+            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", EDITOR, &accessibility, GEOMETRY
         ];
     }
     if selected.field {
