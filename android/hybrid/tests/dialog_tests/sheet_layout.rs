@@ -6,14 +6,14 @@ fn sheet_footer_follows_the_canvas_and_releases_its_height_on_close() {
     let bytes = compile_plan(
         r##"component App:
   view:
-column(height="100%", testId="page"):
-  button("Open", commandfor="sheet", command="show-modal", testId="open")
-  dialog(id="sheet", background-color="#203040", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
-    column(height="100%", width="100%"):
-      text("Fixed header", padding=16)
-      scroll(flex=1, min-height=0, overflow-y="auto", testId="list"):
-        column(height=1400)
-      button("Close footer", commandfor="sheet", command="close", height=60, testId="close")
+    column(height="100%", testId="page"):
+      button("Open", commandfor="sheet", command="show-modal", testId="open")
+      dialog(id="sheet", background-color="#203040", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
+        column(height="100%", width="100%"):
+          text("Fixed header", padding=16)
+          scroll(flex=1, min-height=0, overflow-y="auto", testId="list"):
+            column(height=1400)
+          button("Close footer", commandfor="sheet", command="close", height=60, testId="close")
 "##,
     );
     let mut session = Session::boot(
@@ -61,16 +61,16 @@ fn default_sheet_and_its_content_follow_the_window_width() {
         r#"
 component App:
   view:
-column(padding=20, gap=12):
-  button("Open a sheet", commandfor="sheet", command="show-modal", testId="open")
-  dialog(id="sheet"):
-    column(padding=20, gap=12, testId="body"):
-      text("A dialog")
-      button("Close", commandfor="sheet", command="close", testId="close")
-  dialog(id="fixed", width=240, testId="fixed"):
-    text("Fixed")
-  dialog(id="limited", max-width=420, testId="limited"):
-    text("Limited")
+    column(padding=20, gap=12):
+      button("Open a sheet", commandfor="sheet", command="show-modal", testId="open")
+      dialog(id="sheet"):
+        column(padding=20, gap=12, testId="body"):
+          text("A dialog")
+          button("Close", commandfor="sheet", command="close", testId="close")
+      dialog(id="fixed", width=240, testId="fixed"):
+        text("Fixed")
+      dialog(id="limited", max-width=420, testId="limited"):
+        text("Limited")
 "#,
     );
     let mut session = Session::boot(
