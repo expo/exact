@@ -29,7 +29,7 @@ impl Packages {
         }
         #[cfg(target_os = "macos")]
         if let Some(dir) = self.editor.as_deref() {
-            editor::export(dir, ctx, mode, &self.providers, search)?;
+            editor::export(dir, ctx, mode, self, search)?;
         }
         Ok(inputs)
     }
