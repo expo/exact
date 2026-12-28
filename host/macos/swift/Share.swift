@@ -6,19 +6,24 @@ import AppKit
   static let anchorsItems = true
 
   private var decoder = AppleShareDecoder()
+  let results = MacShareResults()
   private var subject = ""
   private(set) var picker: NSSharingServicePicker?
 
   func apply(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {
     let request = decoder.read(kind, arg)
     guard kind == 15 else { return }
-    guard let request, present(request, in: host) else {
+    let ticket = decoder.takeTicket()
+    guard let request, picker == nil, present(request, in: host, ticket: ticket) else {
+      results.refuse(host, ticket)
       AppleShareDecoder.refused()
       return
     }
   }
 
-  private func present(_ request: AppleShareDecoder.Request, in host: SessionView) -> Bool {
+  private func present(_ request: AppleShareDecoder.Request, in host: SessionView, ticket: UInt64?)
+    -> Bool
+  {
     guard let owner = macInputWindow(host), let content = owner.contentView else { return false }
     guard var items = request.initialItems() else { return false }
     func picture(_ id: UInt32) -> NSImage? {
@@ -55,7 +60,7 @@ import AppKit
         content, NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)
       )
     let next = NSSharingServicePicker(items: items)
-    next.delegate = self
+    next.delegate = results.observe(host, ticket, next) ?? self
     subject = request.title
     picker = next
     next.show(relativeTo: rect, of: view, preferredEdge: .minY)

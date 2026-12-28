@@ -27,7 +27,7 @@ pub use identity::{check_secret_owner, SECRET_OWNER};
 pub(crate) use identity::{hybrid_package, normalize_package};
 
 use crate::build::linked_symbols;
-use crate::game::{self, check_platform_needed};
+use crate::game::{self, check_needed, check_platform_needed};
 use crate::native_views::{self, library, protocol};
 use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
@@ -168,7 +168,7 @@ fn check_host_library(
     library: &[u8],
     tools: &dyn HybridTools,
 ) -> Result<()> {
-    check_platform_needed(name, &tools.needed(name, library)?)?;
+    check_needed(name, &tools.needed(name, library)?, &native::PLATFORM)?;
     let exports = tools.exported(name, library)?;
     let mut exports: Vec<_> = verify::export_names(&exports).collect();
     exports.sort_unstable();

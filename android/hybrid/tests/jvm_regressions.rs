@@ -303,6 +303,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/LineRoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ImageFadeTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PixelGridTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/MediaEdgesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FrameFitTest.java"));
@@ -474,6 +475,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.ImageFitTest"),
         "java ImageFitTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.ImageFadeTest"),
+        "java ImageFadeTest",
     );
     run_checked(
         jdk.command("java")
@@ -854,6 +862,7 @@ object PlainStubParityTest {
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
         "ImageBlurStubKt.class",
+        "ImageFadeStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
         "LaunchingApplicationStubKt.class",
@@ -975,6 +984,7 @@ object PlainStubParityTest {
                 "getRoundedCorner",
                 "BorderPatternStubKt",
                 "ImageBlurStubKt",
+                "ImageFadeStubKt",
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",

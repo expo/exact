@@ -440,3 +440,33 @@ fn containers_count_the_height_of_the_edges_of_an_empty_box_with_a_ratio() {
         }
     }
 }
+
+/// A column of a definite height makes the height of a row in it definite, also one that is
+/// `min-content`. The grid that the row stretches to it gets the width of the ratio in it.
+#[test]
+fn a_keyword_height_of_a_row_becomes_definite_in_a_column() {
+    let columns = GridStyle {
+        columns: vec![GridTrackSize::Fr(1.); 2],
+        rows: vec![],
+    };
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let mut sized = style(Display::Block);
+    sized.size = [px(10.), px(12.)];
+    let mut page = flex(FlexDirection::Column);
+    page.size[1] = px(90.);
+    let keywords = [SizeKeyword::MinContent, SizeKeyword::MaxContent].map(LengthValue::Keyword);
+    for height in [LengthValue::Auto, px(12.), keywords[0], keywords[1]] {
+        let mut row = flex(FlexDirection::Row);
+        row.size[1] = height;
+        let mut grid = style(Display::Grid);
+        grid.grid = columns.clone();
+        let grid = node(grid, vec![node(ratio.clone(), vec![])]);
+        let row = node(row, vec![node(sized.clone(), vec![]), grid]);
+        let column = node(flex(FlexDirection::Column), vec![row]);
+        let root = node(page.clone(), vec![column]);
+        for solve in LAYOUTS {
+            assert_eq!(boxes(&solve(&root))[4], [10., 0., 24., 12.]);
+        }
+    }
+}
