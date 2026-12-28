@@ -110,3 +110,44 @@ component Place:
         assert_eq!(app.text("place-seen"), "fr");
     }
 }
+
+#[test]
+fn a_keyed_action_reads_and_focuses_its_own_field() {
+    let plan = compile(
+        r#"component App:
+  state rows = ["de", "fr", "es"]
+  state seen = ""
+  action look:
+    seen = `${langOf("field")} ${frame("field").width} ${measure("field").height} ${langOf("outside")}`
+    focus("field")
+  action move:
+    rows = ["es", "de", "fr"]
+  view:
+    column:
+      for tag in rows key=tag:
+        column lang=tag:
+          input id="field" testId=`field-${tag}` aria-label=tag width=(tag == "fr" ? 120 : tag == "de" ? 100 : 140) height=(tag == "fr" ? 50 : tag == "de" ? 40 : 60)
+          button "Look" press=look testId=`look-${tag}`
+      button "Move" press=move testId="move"
+      text seen id="outside" lang="it" testId="seen"
+"#,
+    );
+    let mut app = App::open(&plan);
+    for (tag, expected) in [("fr", "fr 120 50 it"), ("de", "de 100 40 it")] {
+        if tag == "de" {
+            app.press("move");
+        }
+        let field = node_id(&mut app.engine, &format!("field-{tag}"));
+        let seen = app.press(&format!("look-{tag}"));
+        let h = app.scene.header;
+        let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+        let commands = app.engine.take_acknowledged_host_commands(shown);
+        assert_eq!(
+            (seen, commands),
+            (
+                expected.into(),
+                vec![exact_core_engine::HostCommand::Focus(field)]
+            )
+        );
+    }
+}
