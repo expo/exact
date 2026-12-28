@@ -58,6 +58,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-fonts", link::plan_uses_custom_fonts),
     ("--has-frame-tabs", link::reader::tabs),
     ("--has-frames", link::reader::selected),
+    ("--has-full-size-sheets", |plan| {
+        link::plan_uses_route_sheets(plan) && features::full_size_content(plan)
+    }),
     ("--has-gradients", link::plan_uses_gradient),
     ("--has-haptic-commands", features::haptic_commands_required),
     ("--has-head", link::plan_uses_head),

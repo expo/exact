@@ -813,6 +813,7 @@ object PlainStubParityTest {
         "FieldSchemeStubKt.class",
         "FocusPairsStubKt.class",
         "FocusStopsStubKt.class",
+        "FullSizeSheetsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",

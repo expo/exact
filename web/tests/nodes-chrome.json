@@ -732,6 +732,10 @@
   {
    "property": "deferredGestureEdges",
    "reason": "Remove `-exact-defer-system-gestures` outside iOS."
+  },
+  {
+   "property": "navigationFullSizeContent",
+   "reason": "the browser has no status bar over a sheet"
   }
  ],
  "View": {

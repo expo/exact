@@ -130,6 +130,9 @@ internal fun WindowInsets.sheetInsets() = if (Build.VERSION.SDK_INT >= 30) {
     systemWindowInsets
 }
 
+/** The upper corners of a full-size sheet are square at the top of the screen and round [topPx] pixels below it. */
+internal fun fullSizeCornerPx(radiusPx: Float, topPx: Int): Float = topPx.toFloat().coerceIn(0f, radiusPx)
+
 internal class SheetBarInsets(val extension: Int, val bottom: Int, val left: Int = 0, val right: Int = 0)
 
 internal class SheetBars(
@@ -142,6 +145,8 @@ internal class SheetBars(
     val attached: Boolean,
 )
 
+internal fun needsLightIcons(luminance: Float): Boolean = luminance < 0.18f
+
 internal fun sheetBars(
     insets: SheetBarInsets,
     cardExtension: Int,
@@ -150,17 +155,18 @@ internal fun sheetBars(
     darkMode: Boolean,
     attached: Boolean,
     previous: SheetBars? = null,
+    lightStatus: Boolean = darkMode,
 ): SheetBars {
     // A translucent or lifted card leaves the dimmed page behind the icons.
     val ground = if (cardExtension > 0) surfaceLuminance else null
-    val lightIcons = if (ground == null) darkMode else ground < 0.18f
+    val lightIcons = if (ground == null) darkMode else needsLightIcons(ground)
     val scrim = if (!lightIcons && (narrow || ground == null)) minOf(insets.extension, insets.bottom) else 0
     // The controller may ignore icon colors set before attachment.
     if (previous != null && previous.attached == attached && previous.groundLuminance == ground &&
-        previous.lightStatusIcons == darkMode && previous.scrimHeight == scrim &&
+        previous.lightStatusIcons == lightStatus && previous.scrimHeight == scrim &&
         previous.left == insets.left && previous.right == insets.right
     ) return previous
-    return SheetBars(ground, darkMode, lightIcons, scrim, insets.left, insets.right, attached)
+    return SheetBars(ground, lightStatus, lightIcons, scrim, insets.left, insets.right, attached)
 }
 
 @Suppress("DEPRECATION")
@@ -539,15 +545,18 @@ internal class SheetDetentState {
         return min((GRABBER_HEIGHT_DP * density).roundToInt(), room.coerceAtLeast(0))
     }
 
-    private fun heightPx(index: Int, contentHeightDp: Float, availHeightPx: Int, density: Float): Int =
-        resolveDetentHeightPx(detents[index], contentHeightDp, availHeightPx, density, implicitDefault) +
+    /** A stop that fills [availHeightPx] goes on for [reachPx], behind the status bar. */
+    private fun heightPx(index: Int, contentHeightDp: Float, availHeightPx: Int, density: Float, reachPx: Int = 0): Int {
+        val height = resolveDetentHeightPx(detents[index], contentHeightDp, availHeightPx, density, implicitDefault) +
             handleInsetPx(contentHeightDp, availHeightPx, density)
+        return if (height < availHeightPx) height else height + reachPx
+    }
 
-    fun resolveStopsPx(contentHeightDp: Float, availHeightPx: Int, density: Float): IntArray =
-        IntArray(detents.size) { heightPx(it, contentHeightDp, availHeightPx, density) }
+    fun resolveStopsPx(contentHeightDp: Float, availHeightPx: Int, density: Float, reachPx: Int = 0): IntArray =
+        IntArray(detents.size) { heightPx(it, contentHeightDp, availHeightPx, density, reachPx) }
 
-    fun currentHeightPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int =
-        heightPx(selectedIndex, contentHeightDp, availHeightPx, density)
+    fun currentHeightPx(contentHeightDp: Float, availHeightPx: Int, density: Float, reachPx: Int = 0): Int =
+        heightPx(selectedIndex, contentHeightDp, availHeightPx, density, reachPx)
 
     fun selectIndex(index: Int): Boolean {
         if (detents.isEmpty()) return false
@@ -649,7 +658,7 @@ internal class SheetCardLayout(
     val content = FieldScrollLayout(context)
     private var openingCanvas: ExactCanvasView? = null
     private var gradientPage: SceneNode? = null
-    private val density: Float = context.resources.displayMetrics.density
+    val density: Float = context.resources.displayMetrics.density
     private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val topDragBandPx: Float = 36f * density
     private val grabberPillDrawable = GradientDrawable().apply {
@@ -678,6 +687,11 @@ internal class SheetCardLayout(
         }
     }
 
+    private var handleInset: Int = 0
+    /** How much of the card is behind the status bar. The page and the handle stay below that. */
+    private var overlap: Int = 0
+    /** The colour of that part where the card has none of its own. */
+    private var overlapArgb: Int = Color.TRANSPARENT
     private var lastGrabberVisible: Boolean = false
     private var lastGrabberArgb: Int = Int.MIN_VALUE
     private var lastGrabberCanCycle: Boolean = false
@@ -716,6 +730,12 @@ internal class SheetCardLayout(
             gradients?.drawBeyond(canvas, page, density, content.top, height - content.top)
             canvas.restore()
         }
+        if (FULL_SIZE_SHEETS && overlap > 0 && overlapArgb != Color.TRANSPARENT) {
+            canvas.save()
+            canvas.clipRect(0, 0, width, overlap)
+            canvas.drawColor(overlapArgb)
+            canvas.restore()
+        }
         super.dispatchDraw(canvas)
     }
 
@@ -738,12 +758,25 @@ internal class SheetCardLayout(
         if (!hasFocus() || canvas.isFocused) canvas.focusSheetStart()
     }
 
+    private fun View.placeBelow(top: Int) {
+        val params = layoutParams as LayoutParams
+        if (params.topMargin == top) return
+        params.topMargin = top
+        layoutParams = params
+    }
+
+    /** Let [px] of the card lie behind the status bar, painted in [argb] where the card is transparent. */
+    fun raise(px: Int, argb: Int) {
+        if (argb != overlapArgb) invalidate()
+        overlapArgb = argb
+        overlap = px
+        content.placeBelow(handleInset + px)
+        grabberContainer.placeBelow(px)
+    }
+
     fun syncGrabber(visible: Boolean, pillArgb: Int, canCycle: Boolean, insetPx: Int = 0) {
-        val params = content.layoutParams as LayoutParams
-        if (params.topMargin != insetPx) {
-            params.topMargin = insetPx
-            content.layoutParams = params
-        }
+        handleInset = insetPx
+        content.placeBelow(insetPx + overlap)
         if (visible) {
             if (pillArgb != lastGrabberArgb) {
                 grabberPillDrawable.setColor(pillArgb)
@@ -900,7 +933,7 @@ internal class SheetCardLayout(
         }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (ev.y <= topDragBandPx) {
+                if (ev.y <= topDragBandPx + overlap) {
                     activePointerId = ev.getPointerId(0)
                     downX = ev.x
                     downRawY = ev.getRawY(0)

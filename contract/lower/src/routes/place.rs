@@ -172,6 +172,37 @@ impl NavPlace {
             && !has("navigationBack")
     }
 
+    /// Refuse `navigationFullSizeContent` where no page can open as a sheet. A computed
+    /// presentation, or one that the route line declares, can.
+    pub(crate) fn sheet_edge(
+        &self,
+        plan: &exact_plan::Plan,
+        attrs: &[Attr],
+    ) -> Result<(), LowerError> {
+        use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+        let last = |name: &str| attrs.iter().rev().find(|a| a.name == name);
+        let Some(edge) = last("navigationFullSizeContent") else {
+            return Ok(());
+        };
+        let sheet = match last("navigationPresentation").map(|a| &a.value) {
+            Some(Expr::Str(word, _)) if !word.is_empty() => word == "modal",
+            None | Some(Expr::Str(..)) => {
+                let modal =
+                    |r: &exact_plan::RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+                plan.routes.iter().any(modal)
+            }
+            Some(_) => true,
+        };
+        if self.is_route(attrs) && sheet {
+            return Ok(());
+        }
+        err(
+            "lower-attr-value",
+            "`navigationFullSizeContent` belongs on the page of a sheet: an element with a `navigationKey` in the navigation root, whose route is `modal` or which has `navigationPresentation=\"modal\"`. Move it there or remove it",
+            edge.span,
+        )
+    }
+
     /// The place of `tag`'s children, or the refusal of a route `tag` that
     /// no host would find here.
     pub(crate) fn enter(

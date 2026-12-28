@@ -718,6 +718,7 @@ impl Lowerer<'_> {
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
         let sheet_page = self.nav_place.sheet_page(expanded, *span);
         let expanded = sheet_page.as_deref().unwrap_or(expanded);
+        self.nav_place.sheet_edge(self.b.plan(), expanded)?;
         let nav_place = self
             .nav_place
             .enter(first, tag, expanded, children, *span)?;

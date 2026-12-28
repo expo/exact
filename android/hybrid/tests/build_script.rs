@@ -1205,6 +1205,11 @@ echo "$f"
             "dialogs/DialogBackdrop.kt",
         ),
         (
+            "FullSizeSheetsStub.kt",
+            "has_full_size_sheets",
+            "dialogs/FullSizeSheets.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",

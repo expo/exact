@@ -154,7 +154,7 @@ class DialogAutofocusTest {
             .setSoftInputVisibilityHandler { keyboard = it }
     }
 
-    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "", panelDark: Boolean? = null) {
+    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "", panelDark: Boolean? = null, fullSize: Boolean = false) {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(1)
         val scheme = when (panelDark) {
@@ -163,7 +163,8 @@ class DialogAutofocusTest {
             true -> 2
         }
         tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte())
-        tail.put(((scheme shl 2) or GRABBER_AUTO).toByte()).putInt(0)
+        val edge = if (fullSize) 16 else 0
+        tail.put((edge or (scheme shl 2) or GRABBER_AUTO).toByte()).putInt(0)
         tail.put(0) // no backdrop
         for (words in listOf("", detents, "")) tail.putInt(words.length).put(words.toByteArray())
         tail.putInt(if (action == null) 0 else 1)
@@ -531,6 +532,64 @@ class DialogAutofocusTest {
             assertEquals("the keyboard at $y", edge - y, moves.last())
             assertRests("the card at $y", edge - y)
         }
+    }
+
+    /** Where the card and its page start, the radius of the upper corners, and whether the status icons are light. */
+    private fun edge(): List<Any?> = dialogs.presented.getValue(10).run {
+        val card = sheetCard!!
+        sheetBackdrop!!.layout(0, 0, sheetBackdrop.width, sheetBackdrop.height)
+        val page = card.top + card.content.top
+        val radii = (card.background as GradientDrawable).cornerRadii!!
+        listOf(card.top, page, radii[0], radii[3], lastBars!!.lightStatusIcons, scene.sheets[sheetCanvas])
+    }
+
+    private fun lowerTo(top: Int) {
+        val card = dialogs.presented.getValue(10).sheetCard!!
+        card.animateToHeightPx(card.detentHeightPx() + card.top - top)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+    }
+
+    /** The status bar of this window is 24 pixels high. */
+    @Test @Config(shadows = [KeyboardWindow::class]) fun aFullSizeSheetStartsAtTheTopOfTheScreen() {
+        val insets = KeyboardWindow.show(0)
+        val white = 0xFFFFFFFF.toInt()
+        fun open(fullSize: Boolean, detents: String = "large", radius: Float = 0f) {
+            scene.nodes.getValue(10).run {
+                // As wide as the window. A narrower sheet leaves the status icons alone.
+                width = 0f
+                bgColor = white
+                radiusTL = radius
+                radiusTR = radius
+            }
+            show(1, open = 1, dark = true, detents = detents, fullSize = fullSize)
+            dialogs.presented.getValue(10).sheetBackdrop!!.dispatchApplyWindowInsets(insets)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        open(fullSize = false)
+        assertEquals(listOf(24, 24, 20f, 20f, true, null), edge())
+        val page = dialogs.presented.getValue(10).sheetCanvas!!.height
+        open(fullSize = true)
+        assertEquals("at the tallest stop", listOf(0, 24, 0f, 0f, false, false), edge())
+        assertEquals("the page keeps its height", page, dialogs.presented.getValue(10).sheetCanvas!!.height)
+        lowerTo(8)
+        assertEquals("on the way down", listOf(8, 24, 8f, 8f, false, false), edge())
+        lowerTo(16)
+        assertEquals("behind less than half of the status bar", listOf(16, 24, 16f, 16f, true, null), edge())
+        lowerTo(100)
+        assertEquals("lower", listOf(100, 100, 20f, 20f, true, null), edge())
+        open(fullSize = true, radius = 12f)
+        assertEquals("with a radius of its own", listOf(0, 24, 12f, 12f, false, false), edge())
+        // The keyboard shortens the page and leaves the top where it is.
+        dialogs.presented.getValue(10).sheetBackdrop!!.dispatchApplyWindowInsets(KeyboardWindow.show(200))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("over the keyboard", listOf(0, 24, 12f, 12f, false, false), edge())
+        assertEquals(page - 152, dialogs.presented.getValue(10).sheetCanvas!!.height)
+        show(1, open = 0)
+        val stops = listOf(false, true).map { full ->
+            open(full, detents = "medium large")
+            edge().also { show(1, open = 0) }
+        }
+        assertEquals("a lower stop", stops[0], stops[1])
     }
 
     @Test fun aFieldThatTakesNoTextIsPassedBy() {
