@@ -3676,6 +3676,34 @@ the widget out of the Tab order.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
+**Let a short card bounce after reveal**
+
+In a standalone iOS app, a hatch can change the mounted scroll view inside a horizontal pager. Add `"hatches":{"card":["ios"]}` and `"data":["phase"]` to `app.json`. Keep the hatch on the inner view as the answer changes.
+
+```contract
+scroll hatch="card" data-phase=(revealed ? "always" : "fit"):
+  text question
+  if revealed:
+    text answer
+```
+
+In `modules/apple/Card.swift`, leave keyboard dismissal and pull to refresh in charge of bounce on views that use them. UIKit still scrolls long content in either state and the pager handles horizontal swipes.
+
+```swift
+import UIKit
+
+@MainActor let exactModule: ExactModule.Type = Card.self
+
+final class Card: ExactModule, ExactHatchProvider {
+  func updateHatch(_ name: String, view: UIView, data: [String: String]) {
+    guard name == "card", let scroll = view as? UIScrollView,
+      scroll.keyboardDismissMode == .none, scroll.refreshControl == nil
+    else { return }
+    scroll.alwaysBounceVertical = data["phase"] == "always"
+  }
+}
+```
+
 ### Get the answer of a view command
 
 A command answers when its declaration names a type:
