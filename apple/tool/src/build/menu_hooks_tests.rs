@@ -353,7 +353,14 @@ fn only_links_in_rows_select_the_row_preview() {
 fn only_a_back_title_links_its_reader() {
     let source = include_str!("../../tests/navigation/bar_options.contract");
     let plain = source.replace(r#" navigationBackDisplay="text""#, "");
-    for (source, linked) in [(source, true), (plain.as_str(), false)] {
+    let automatic = source.replace(r#"="text""#, r#"="automatic""#);
+    let choice = source.replace(r#"="text""#, r#"=(draft == "" ? "automatic" : "text")"#);
+    for (source, linked) in [
+        (source, true),
+        (&plain, false),
+        (&choice, true),
+        (&automatic, false),
+    ] {
         let plan = contract::compile(source).unwrap();
         assert_eq!(crate::selection::navigation_chrome(&plan), linked);
         let mut hooks = swift_hooks::SwiftHooks::default();

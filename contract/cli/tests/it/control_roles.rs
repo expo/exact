@@ -1005,6 +1005,9 @@ component App:
         r#"navigationBack="back" navigationBackDisplay="text""#,
     );
     contract::compile(&root).unwrap();
+    for manual in [view, &root] {
+        contract::compile(&manual.replace(r#" navigationKey=`${top(nav).id}`"#, "")).unwrap();
+    }
     let (prefix, _) = view.split_once("        column").unwrap();
     let arms = format!(
         r#"{prefix}        if page.platform == "ios":
@@ -1031,6 +1034,12 @@ component App:
         ),
         (
             (view.replace(display, "")).replace("header:", &format!("header{display}:")),
+            "belongs on a route",
+        ),
+        (
+            format!(
+                "component App:\n  view:\n    main:\n      column navigationKey=\"1\"{display}\n"
+            ),
             "belongs on a route",
         ),
     ] {
