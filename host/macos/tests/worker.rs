@@ -1440,3 +1440,22 @@ mod pickers;
 mod presses;
 #[path = "worker/viewport.rs"]
 mod viewport;
+
+#[test]
+fn only_a_possible_meter_links_the_numeric_range_reader() {
+    let config = MacosAppConfig::defaults_for("Goal");
+    for (role, meter) in [
+        (r#""group""#, false),
+        (r#""meter""#, true),
+        (r#"(show ? "meter" : "group")"#, true),
+        (r#"(show ? "group" : "note")"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state show = true\n  view:\n    box role={role} aria-label=\"Goal\" aria-valuenow=6\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, _) = emit_links(&selected);
+        assert_eq!(header.contains("exact_snapshot_meter("), meter, "{role}");
+    }
+}

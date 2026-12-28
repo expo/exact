@@ -84,6 +84,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "text_line_ink",
         "inset_clip",
         "box_edges",
+        "mac_meter",
     ]
     .iter()
     .any(|f| row["feature"] == *f && named(f))
@@ -96,6 +97,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "audio");
     #[cfg(not(exact_inset_clip))]
     omit(&mut selected, &["tables"], "inset_clip");
+    omit(&mut selected, &["tables"], "mac_meter");
     #[cfg(not(exact_box_edges))]
     omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");

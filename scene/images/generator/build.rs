@@ -700,6 +700,9 @@ fn main() {
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
     }
+    if !optional::named("mac_meter") {
+        omit(&mut table, &["tables"], "mac_meter");
+    }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");
     }
