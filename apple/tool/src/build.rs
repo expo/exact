@@ -1293,6 +1293,9 @@ fn build_at(
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let keep_world = keeps && own.packages.selected();
+    let packages = keeps
+        .then(|| linked::packages(&mut own.packages, app_dir, &out))
+        .transpose()?;
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
@@ -1349,7 +1352,7 @@ fn build_at(
         },
         sources,
         action,
-        keeps,
+        packages,
     )?;
     if let (Some(stage), Some(_)) = (stage, &result) {
         let record = stage.path().join("product.json");

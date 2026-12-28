@@ -867,6 +867,10 @@ impl Packages {
             && self.legacy_root.is_none()
     }
 
+    pub(in crate::build) fn has_swift_packages(&self) -> bool {
+        self.graph.has_packages()
+    }
+
     /// Whether the link takes the packages' files from these folders alone. A Swift package, a
     /// Rust module or the `#include` of a shader can name files that neither folder has.
     pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {

@@ -19,15 +19,47 @@ struct Linked {
     map: String,
 }
 
+#[derive(Default)]
+pub(super) struct PackageInputs {
+    files: Digests,
+    _snapshot: Option<tempfile::TempDir>,
+}
+
+/// The app and checkout digests cover plain providers. For a Swift library, compile the
+/// same files and evaluated manifests that the module host compares.
+pub(super) fn packages(
+    packages: &mut native_views::local::Packages,
+    app: &Path,
+    out: &Path,
+) -> Result<std::result::Result<PackageInputs, String>> {
+    if !packages.has_swift_packages() {
+        if packages.reads_only(&[app, &root()]) {
+            return Ok(Ok(PackageInputs::default()));
+        }
+        return Ok(Err("an app with a Rust module, a Metal shader or Swift outside a module is linked for each build".into()));
+    }
+    // SwiftPM sees a stable path. Only use a fresh directory, so a deleted source
+    // cannot survive in the next build. The output lock covers its lifetime.
+    let work = tempfile::Builder::new()
+        .prefix("swift-snapshot")
+        .rand_bytes(0)
+        .tempdir_in(out)?;
+    let files = packages.simulator_inputs(app, work.path())?;
+    Ok(files.map(|files| PackageInputs {
+        files: files.into_iter().collect(),
+        _snapshot: Some(work),
+    }))
+}
+
 /// Link the app, or take the files of the last link from the published bundle when every input
 /// is the same. An input that cannot be read asks for a link that leaves no record.
 pub(super) fn compile_and_link(
     ctx: &SwiftLinkInputs<'_>,
     sources: Vec<PathBuf>,
     action: BuildAction<'_>,
-    keeps: bool,
+    packages: Option<std::result::Result<PackageInputs, String>>,
 ) -> Result<Option<Product>> {
-    return_if!(!keeps => swift_link::compile_and_link(ctx, sources, action));
+    let_or_return!(Some(packages) = packages => swift_link::compile_and_link(ctx, sources, action));
     let slot = Slot {
         record: ctx.out.join(RECORD),
         map: ctx.out.join("link.map"),
@@ -35,12 +67,19 @@ pub(super) fn compile_and_link(
         stage: ctx.bundle.to_owned(),
     };
     let staged = files(ctx.bundle)?;
-    let before = inputs(ctx, &sources);
+    let packages = match packages {
+        Ok(inputs) => inputs,
+        Err(why) => {
+            eprintln!("exact (iOS): linking the app: {why}");
+            return swift_link::compile_and_link(ctx, sources, action);
+        }
+    };
+    let before = inputs(ctx, &sources, &packages);
     let (product, read) = if let Some(reason) = slot.restore(&before)? {
         eprintln!("exact (iOS): linking the app: {reason}");
         let product = swift_link::compile_and_link(ctx, sources.clone(), action)?;
         // A file saved during the link can be in the executable and not in `before`.
-        (product, unchanged(before, inputs(ctx, &sources)))
+        (product, unchanged(before, inputs(ctx, &sources, &packages)))
     } else {
         eprintln!("exact (iOS): the app keeps its linked executable");
         native_views::sign_frameworks(ctx.bundle, "-", false)?;
@@ -137,7 +176,11 @@ fn drawing_inputs(worlds: bool, providers: bool, archive: Option<&Path>) -> Resu
     )]))
 }
 
-fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
+fn inputs(
+    ctx: &SwiftLinkInputs<'_>,
+    sources: &[PathBuf],
+    packages: &PackageInputs,
+) -> Result<Digests> {
     // A new field stops this pattern: hash it, or refuse an app that has it.
     let SwiftLinkInputs {
         share_code,
@@ -196,7 +239,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         delivery: delivery_json.is_some(),
         ordered: std::env::var_os(ORDER_FILE_ENV).is_some(),
     };
-    if let Some(part) = further.part(own, &manifest.json, &[app_dir, &root()]) {
+    if let Some(part) = further.part(own, &manifest.json) {
         return Err(format!("an app with {part} is linked for each build").into());
     }
     let mut inputs = drawing_inputs(
@@ -243,6 +286,13 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     }
     inputs.insert("what the app uses".into(), digest(&features));
     app_files(app_dir, &mut inputs)?;
+    for (name, digest) in &packages.files {
+        // A save between staging a provider and walking the app can give two
+        // versions of the same path. Neither qualifies a later build for reuse.
+        let previous = inputs.insert(name.clone(), digest.clone());
+        reject_if!(previous.as_ref().is_some_and(|old| old != digest) =>
+            "{name} changed while copying the package");
+    }
     named_files(app_dir, &manifest.json, &mut inputs)?;
     widget_inputs(app_dir, manifest, &mut inputs)?;
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
@@ -266,10 +316,8 @@ impl Further {
         &self,
         own: &core_product::Selected,
         manifest: &serde_json::Value,
-        folders: &[&Path],
     ) -> Option<&'static str> {
         let declared = |key| manifest.get(key).is_some();
-        let native = "a Swift package, a Rust module, a Metal shader or Swift outside a module";
         let parts = [
             ("a canvas", self.canvas),
             ("a Rust query crate", self.queries),
@@ -281,7 +329,6 @@ impl Further {
             (ORDER_FILE_ENV, self.ordered),
             // Only a core product has an archive of its own, built from the checkout.
             ("a collection or an account", self.served),
-            (native, !own.packages.reads_only(folders)),
         ];
         parts
             .into_iter()

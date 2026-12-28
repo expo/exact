@@ -254,7 +254,7 @@ fn an_edited_widget_is_an_input_and_the_app_beside_it_is_not() {
 #[test]
 fn an_app_whose_link_reads_further_is_linked_each_time() {
     let part = |further: Further, own: &core_product::Selected, manifest: serde_json::Value| {
-        further.part(own, &manifest, &[])
+        further.part(own, &manifest)
     };
     let (none, core) = (Further::default, core_product::Selected::default());
     let empty = || serde_json::json!({});

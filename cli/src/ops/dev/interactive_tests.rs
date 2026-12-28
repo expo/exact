@@ -1060,3 +1060,72 @@ fn a_web_refresh_keeps_the_missing_ios_override_under_observation() {
         assert!(rebuilt, "adding override = {add}");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links a standalone app with the Simulator SDK"]
+fn a_standalone_link_compares_swift_settings_across_label_edits() {
+    const INSIDE: &str = "EXACT_TEST_SWIFT_SETTINGS";
+    if std::env::var_os(INSIDE).is_none() {
+        let test = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--nocapture", "--exact"])
+            .arg(thread::current().name().unwrap())
+            .env(INSIDE, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8(test.stderr).unwrap();
+        assert!(test.status.success(), "{log}");
+        let builds = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("exact (iOS): "))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            builds,
+            [
+                "linking the app: no earlier link to keep",
+                "the app keeps its linked executable",
+                "linking the app: Swift package manifest changed",
+            ],
+            "{log}"
+        );
+        return;
+    }
+    let app = meter();
+    let dir = app.path();
+    let provider = dir.join("modules/meter/ios/Meter.swift");
+    let kit = provider.parent().unwrap().join("SDK/MeterKit");
+    fs::create_dir_all(kit.join("Sources/MeterKit")).unwrap();
+    let setting = |flag| {
+        fs::write(
+            kit.join("Package.swift"),
+            format!(
+                r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "MeterKit",
+  products: [.library(name: "MeterKit", targets: ["MeterKit"])],
+  targets: [.target(name: "MeterKit", swiftSettings: [.define("{flag}")])])
+"#
+            ),
+        )
+        .unwrap();
+    };
+    setting("FIRST");
+    fs::write(
+        kit.join("Sources/MeterKit/Reading.swift"),
+        "#if FIRST\npublic let reading = 1\n#else\npublic let reading = 2\n#endif\n",
+    )
+    .unwrap();
+    let swift = fs::read_to_string(&provider)
+        .unwrap()
+        .replace("\"ready\"", "String(reading)");
+    fs::write(provider, format!("import MeterKit\n{swift}")).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let link = || exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
+    link();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    fs::write(entry, source.replace("\"Read\"", "\"Read again\"")).unwrap();
+    link();
+    setting("SECOND");
+    link();
+}
