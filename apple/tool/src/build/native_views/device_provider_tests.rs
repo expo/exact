@@ -460,6 +460,10 @@ fn builds_the_search_for_nearby_services_for_both_apple_hosts() {
 mod audio;
 
 #[cfg(target_os = "macos")]
+#[path = "secret_tests.rs"]
+mod secrets;
+
+#[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
     compile_app(&app);

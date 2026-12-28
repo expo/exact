@@ -76,8 +76,7 @@ fn sort(plan: &Plan) -> Presses {
             if held && trip || routes(plan, codes.clone()) {
                 presses.routed.insert(site);
             }
-            let mut steps = active::walk(plan, codes).into_iter();
-            presses.focuses |= steps.any(|i| i.op == Opcode::Command);
+            presses.focuses |= plan.any_instruction(codes, |i| i.op == Opcode::Command);
             continue;
         };
         presses.waiting.insert(site, why);
@@ -93,7 +92,7 @@ fn intrudes(plan: &Plan) -> bool {
     let actions = events.map(|h| h.action);
     let actions = actions.chain(plan.module_events.iter().map(|e| e.action));
     let codes = actions.flat_map(|action| bodies(plan, action)).collect();
-    active::walk(plan, codes).iter().any(|i| match i.op {
+    plan.any_instruction(codes, |i| match i.op {
         Opcode::Send => !fetched(plan, StrId(i.args[1] as u32)),
         Opcode::Command => !matches!(
             plan.str(StrId(i.args[0] as u32)),
@@ -261,8 +260,7 @@ pub(crate) fn late_presses(plan: &Plan) -> [String; 3] {
     let sites = |event, late| {
         let sites = plan.nodes.iter().enumerate().filter(move |(_, node)| {
             let mut own = authored(plan, node).filter(|h| h.event == event).peekable();
-            own.peek().is_some()
-                && own.any(|h| active::walk(plan, codes(plan, h)).iter().any(needs)) == late
+            own.peek().is_some() && own.any(|h| plan.any_instruction(codes(plan, h), needs)) == late
         });
         places(&sites.map(|(site, _)| site).collect())
     };

@@ -180,6 +180,8 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     assert!(delivered.contains(
         "DeliveryHost.loadPlanAndAsset(attachedTo: view, planName: \"hello.plan\", assetName: \"app.ibc\")"
     ));
+    assert!(delivered.contains("exact_ibex_update_loads("));
+    assert!(!wired.contains("exact_ibex_update_loads("));
     assert!(delivered.contains("host.onDemoted"));
     assert!(delivered.contains("carrier.reload(plan: p, ibc: b)"));
 

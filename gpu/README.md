@@ -174,7 +174,7 @@ or `None`. Metal's automatic sparse heaps require dense backing for
 `STORAGE_BINDING`. Check the actual result before submitting page updates.
 
 `AtlasInit::Word` repeats the raw 32-bit pattern in each newly mapped color
-tile or the entire dense image. Depth requires `AtlasInit::Zero`. Unmapped
+tile or the entire dense image. Depth requires zero bits (`AtlasInit::Zero` or `Word(0)`). Unmapped
 texels read as zero and discard shader writes. CPU uploads and texture copies
 require all destination tiles mapped. Depth copies cover the whole image.
 Use depth load and store to preserve cached tiles across passes. A pass
@@ -189,6 +189,11 @@ u32, reduce with `textureAtomicMin` and bitcast back on load. Clear retained
 pages explicitly when reusing them. The atomic image uses a compute pass.
 Hardware depth tests still require a depth attachment.
 
+If full allocation or a synchronous clear would exceed the caller's budget,
+use `create_texture_atlas_with_policy(handle, atlas, budget, SparsePolicy::RequireSparse)`.
+It refuses dense fallback before allocating the dense texture. The original
+constructor allows dense fallback, which may wait for initialization.
+
 Use `AtlasUpdate::Delta` to change a subset of mappings. Both
 `update_atlas_tiles` and `set_atlas_tiles` wait for completion, even when an
 earlier enqueue already scheduled the requested set. For streaming, call
@@ -202,17 +207,31 @@ timeline semaphores. Rebuild residency after device loss.
 
 Vulkan requires sparse binding on the graphics queue, 2D sparse residency,
 strict nonresident reads and support for the image's format and usage.
-Images needing separate metadata bindings or a mip tail use dense storage.
+Images needing separate metadata bindings or a mip tail require dense storage.
+Vulkan charges sparse address space across images, buffers, temporary probes
+and allocations awaiting retirement. Without Vulkan 1.3 maintenance4 or
+`VK_KHR_maintenance4`, images use the format's conservative size bound
+and buffers require dense storage. The page-size query can return `None`
+when there is too little free address space for the probe.
 
 Vulkan storage buffers have an independent sparse residency feature.
 Query `sparse_buffer_page_size(&desc)` for the stride in bytes. Use
 `create_sparse_buffer(handle, desc, budget)` for zero initialization or
 `create_sparse_buffer_with_init(handle, desc, budget, init)` for a repeated
-word. Both return `None` for dense storage. Sparse storage uses the ordinary
+word. Both return `None` for dense storage. To refuse dense allocation use
+`create_sparse_buffer_with_policy(handle, desc, budget, init, SparsePolicy::RequireSparse)`.
+Sparse storage uses the ordinary
 buffer handle, limits and bindings. Map half-open page ranges with
 `BufferPageUpdate::Replace` or `Delta`. Call `enqueue_buffer_pages` to order
 the change before later work or `update_buffer_pages` to wait. Unmapped
-buffer reads return zero and writes disappear. Map pages before first use.
+buffer reads return zero and writes into holes disappear. Image uploads to
+holes are refused. A page removed and added in the same delta keeps its
+contents. Map pages before first use.
+
+For Vulkan qualification, set `EXACT_VULKAN_REQUIRE_SPARSE=1` on a device
+known to support sparse color images, R32Uint atomics and sparse buffers.
+The tests then fail on a dense fallback for those paths. Sparse depth is
+checked independently for each supported format.
 
 ## Checks and bounds
 

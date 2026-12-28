@@ -101,6 +101,21 @@ class MacAlertPresentation {
   init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
     (self.target, self.actions) = (target, actions)
   }
+  func syncButtons(in snapshot: Snapshot) {
+    guard let alert else { return }
+    for (index, button) in zip(actions.indices, alert.buttons) {
+      let action = actions[index]
+      let enabled =
+        snapshot.node(action.node).map {
+          $0.generation == action.generation && $0.flags & SceneFlag.disabled == 0
+            && !snapshot.inert(action.node)
+        } == true
+      if action.enabled != enabled {
+        actions[index].enabled = enabled
+        button.isEnabled = enabled
+      }
+    }
+  }
 }
 
 extension Snapshot {
@@ -332,6 +347,7 @@ final class MacDialogHost {
     stack.removeAll { !isOpenDialog($0.node) }
     host?.keyViewLoopDirty = true
     guard let host, !host.retired, let session = host.session else { return }
+    MainActor.assumeIsolated { refreshDialogToolbar(host) }
     // A revision that opens or closes a dialog compares its own live regions first.
     DispatchQueue.main.async { [weak host] in
       guard let host else { return }
@@ -933,3 +949,5 @@ private final class AlertEscape: NSView {
     return true
   }
 }
+
+@inline(__always) private func refreshDialogToolbar<T>(_: T) {}
