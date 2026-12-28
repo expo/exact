@@ -1311,6 +1311,8 @@ impl Session {
             crate::entries_delta::encode_entries_tail(&mut buf, &entry_rows);
             #[cfg(exact_native)]
             crate::entries_delta::encode_route_sources(&mut buf, &self.snapshot);
+            #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+            crate::page_motion::encode(&mut buf, &self.snapshot_page_motion);
         }
         push_records(&mut buf, AX_VALUE_TAIL_MAGIC, &valued_entries);
         #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]

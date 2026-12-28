@@ -124,13 +124,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     format!("({condition}?{yes}:{no})")
 }
 
-pub(crate) fn primitive_arity(op: Opcode) -> Option<usize> {
-    match op {
-        Opcode::Neg | Opcode::Not | Opcode::CountScalars => Some(1),
-        Opcode::Eq | Opcode::Ne => Some(2),
-        _ => js_binary_operator(op).map(|_| 2),
-    }
-}
+pub(crate) use exact_plan_analysis::arguments::primitive_arity;
 
 pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> String {
     if matches!(op, Opcode::Eq | Opcode::Ne) {

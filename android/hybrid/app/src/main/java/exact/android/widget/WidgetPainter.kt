@@ -115,9 +115,9 @@ internal class WidgetPainter(private val context: Context) {
         when {
             item.symbol -> painter.drawSymbol(canvas, node, w, h, ExactSymbolRenderer(), 0)
             picture != null -> painter.drawFittedBitmap(canvas, picture, node, w, h, node.isRound)
-            item.progress.isNotEmpty() -> canvas.drawProgress(node, w, h, density, painter.fillPaint, 0)
+            PROGRESS && item.progress.isNotEmpty() -> canvas.drawProgress(node, w, h, density, painter.fillPaint, 0)
         }
-        painter.strokePaint.patterns = item.patterns
+        if (BORDER_PATTERNS) painter.strokePaint.patterns = item.patterns
         painter.drawBorders(canvas, node, w, h, node.isRound)
         return bitmap
     }

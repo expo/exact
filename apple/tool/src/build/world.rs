@@ -958,7 +958,9 @@ pub fn link_swift_product(
     executable: &Path,
     worlds: bool,
 ) -> Result<()> {
-    return_if!(cfg!(target_os = "macos") || !worlds => run_swift(args, out).map(drop));
+    if cfg!(target_os = "macos") || !worlds {
+        return native_views::link_with_runtime(args, executable, |args| run_swift(args, out));
+    }
     set_world_exports(args);
     run_swift(args, out)?;
     let globals = xcrun(&["llvm-nm", "-gU", "-j"], &[executable])?;
