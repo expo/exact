@@ -628,7 +628,12 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
             (*name, bin, *failure)
         })
         .collect();
-    let Some(sim) = acquire_simulator() else {
+    let device = if word == "SIDEBAR" {
+        super::own_simulator::create(std::path::Path::new("xcrun"), "iPad Pro 13-inch (M5)")
+    } else {
+        acquire_simulator()
+    };
+    let Some(sim) = device else {
         return;
     };
     let res = run_on_sim(&sim, &bin);

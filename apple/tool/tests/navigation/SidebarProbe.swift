@@ -147,6 +147,40 @@ struct SidebarProbe {
       check(hidden() == ["Stats"], "an inert Stats in another bar hides \(hidden())")
     }
 
+    snap.names = [3: "Shared", 5: "Shared"]
+    for sidebar in [false, true] {
+      bar.sidebar.isHidden = !sidebar
+      for off: UInt32 in [3, 5, 5, 3] {
+        inert = off
+        tabs.swapAt(1, 2)
+        show(4)
+        session.syncTabBarHost()
+        window.layoutIfNeeded()
+        let host = TabBarHost.attached(to: session)!
+        _ = host.accessibleChrome()
+        var rest = host.shownChrome()
+        var checked = Set<UInt32>()
+        while let view = rest.popLast() {
+          rest += view.subviews
+          guard let label = view as? UILabel,
+            let tab = tabs.first(where: { $0.title == label.text }),
+            snap.names[tab.node] != nil,
+            let cell = sequence(first: view, next: \.superview).first(where: {
+              $0 is UICollectionViewCell
+            })
+          else { continue }
+          checked.insert(tab.node)
+          let hidden = tab.node == off
+          check(
+            cell.accessibilityElementsHidden == hidden && cell.isUserInteractionEnabled != hidden,
+            "shared name on \(tab.title), inert \(off), sidebar \(sidebar)")
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+          check(checked == [3, 5], "missing tabs with a shared name")
+        }
+      }
+    }
+    snap.names = [:]
     // A tab opens for the first time in the revision that moves it and adds a tab beside it.
     tabs = [(7, "Notes"), (5, "Stats"), (4, "Review"), (3, "Decks"), (6, "Extra")]
     inert = 6
