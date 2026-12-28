@@ -87,7 +87,8 @@ fn a_picked_file_has_a_folder_path_only_in_an_app_that_uses_one() {
 "#;
     let plain = contract::compile(source).unwrap();
     assert!(!exact_core_plan::relative_paths(&plain));
-    let folder = format!("{source}      input type=\"file\" webkitdirectory=true\n");
+    let folder =
+        format!("{source}      input type=\"file\" webkitdirectory=true aria-label=\"Folder\"\n");
     let folder = contract::compile(&folder).unwrap();
     assert!(exact_core_plan::relative_paths(&folder));
 

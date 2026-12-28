@@ -352,12 +352,7 @@ pub(crate) fn on_node(
     if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
         row.carried = Carried::Fixed(COPY_HTML_ARGS);
     }
-    let folder = || {
-        exact_core_plan::file_input(plan, &node)
-            && crate::plan::bindings(plan, &node)
-                .any(|b| crate::grouped::is_prop(&b, exact_kernel_style::PropId::Webkitdirectory))
-    };
-    if kind == EventKind::Error && folder() {
+    if kind == EventKind::Error && exact_core_plan::takes_folder(plan, &node) {
         row.attachment = Attachment::Listener;
     } else if kind == EventKind::Error
         && (exact_core_plan::file_input(plan, &node) || handles(plan, &node, EventKind::Drop))
