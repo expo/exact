@@ -12,8 +12,13 @@ final class ExactCallsModule: ExactModule {
   }
 
   func callEvents(context: CallContext) -> AsyncThrowingStream<CallEvent, Error> {
-    AsyncThrowingStream(unfolding: { [weak self] in
-      try await self?.receiver?.next()
+    guard let receiver, let reader = receiver.subscribe() else {
+      let reason = "Only one window can read callEvents."
+      NSLog("callEvents busy. %@", reason)
+      return AsyncThrowingStream(unfolding: { throw ModuleCallError.busy(resource: reason) })
+    }
+    return AsyncThrowingStream(unfolding: {
+      try await receiver.next(reader)
     })
   }
 
@@ -58,22 +63,44 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     waiting = nil
   }
 
-  func next() async throws -> CallEvent? {
+  final class Reader: Sendable {}
+  private weak var owner: Reader?
+
+  func subscribe() -> Reader? {
+    guard owner == nil else { return nil }
+    let reader = Reader()
+    owner = reader
+    return reader
+  }
+
+  func next(_ reader: Reader) async throws -> CallEvent? {
+    guard owner === reader else { throw CancellationError() }
+    defer { if Task.isCancelled { owner = nil } }
     while pending.isEmpty && live {
       guard waiting == nil else { throw ModuleCallError.busy(resource: "callEvents") }
       try Task.checkCancellation()
       await withTaskCancellationHandler {
         await withCheckedContinuation { waiting = $0 }
       } onCancel: {
-        Task { @MainActor in self.wake() }
+        Task { @MainActor in
+          if self.owner === reader { self.wake() }
+        }
       }
     }
     try Task.checkCancellation()
     return live ? pending.removeFirst() : nil
   }
 
+  // Reserve answer and end when admitting a call. An answered call needs only end.
+  private var available: Int {
+    32 - pending.count - 2 * calls.count + answered.count
+  }
+
   private func token(_ value: String) {
     guard live else { return }
+    if available == 0, let last = pending.lastIndex(where: { $0.kind == "token" }) {
+      pending.remove(at: last)
+    }
     pending.append(CallEvent(kind: "token", id: "", displayName: "", video: false, token: value))
     wake()
   }
@@ -95,7 +122,9 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     let update = CXCallUpdate()
     let fields = payload.dictionaryPayload["exact-call"] as? [String: Any]
     var uuid = UUID()
-    if live, let id = fields?["id"] as? String, let key = UUID(uuidString: id),
+    // Leave space for the first token even when calls arrive before registration.
+    let slots = pending.contains { $0.kind == "token" } ? 3 : 4
+    if live, available >= slots, let id = fields?["id"] as? String, let key = UUID(uuidString: id),
       calls[key] == nil, let name = fields?["displayName"] as? String,
       !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       let video = fields?["video"] as? NSNumber, CFGetTypeID(video) == CFBooleanGetTypeID()

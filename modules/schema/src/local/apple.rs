@@ -452,7 +452,10 @@ pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
             continue;
         };
         if name == PUSH && (line != PUSH || !approves(manifest, CALLS)) {
-            return Err(NO_PUSH.into());
+            return Err(format!(
+                "List {PUSH} and {CALLS} together in app.json grants without arguments. \
+                 Select an iOS transport that requires {CALLS} and media.microphone."
+            ));
         }
         if name == CALLS && line != CALLS {
             return Err(format!(

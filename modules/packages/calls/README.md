@@ -41,6 +41,16 @@ A report failure or provider reset can also end a call before answer.
 An invalid UUID, blank name, missing field, nonboolean video value or
 duplicate active call produces a separate failed report and no app event.
 
+Only one window can read `callEvents`. Another window or a second
+subscription gets `busy`. After cancellation, the first window can
+subscribe again and read the next queued event.
+
+The queue holds 32 events, including space reserved for each active
+call's remaining actions and one slot for a token. When full, a new token
+supersedes the last unread token. If there is no room for a new call
+and its actions, the host still reports it to CallKit and immediately
+ends it as failed. The app receives no events for that call.
+
 The queue lives in the launched process. The resource runs when the app
 session starts. It does not start media or run app logic on a locked phone
 by itself. Test on a signed iPhone with the app process stopped and the

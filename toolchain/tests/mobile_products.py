@@ -1100,6 +1100,24 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
         self.assertIn("archive-layout", plan()["checked"])
         incoming = grants + ["app.launch", "device.calls-push"]
         self.assertIn("archive-layout", plan(incoming, incoming)["checked"])
+        digest = release.digest((root / "input.json").read_bytes())
+        approved = release.approve(self.app, root, digest, "ios", "", "")
+        self.assertTrue(approved["push"])
+        aps = "aps-environment"
+        profile = dict(TeamIdentifier=["T"], UUID="U", ExpirationDate=release.datetime.datetime(2099, 1, 1),
+                       Entitlements={"application-identifier": "T.dev.exact.shop",
+                                     "com.apple.developer.team-identifier": "T"})
+        with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U"), clear=True):
+            for value in (None, "development"):
+                if value:
+                    profile["Entitlements"][aps] = value
+                with self.assertRaisesRegex(ValueError, aps):
+                    release.profile_grants(profile, approved)
+            profile["Entitlements"][aps] = "production"
+            self.assertEqual(release.profile_grants(profile, approved)[aps], "production")
+        for malformed in (None, "device.calls-push", dict.fromkeys(incoming)):
+            with self.subTest(grants=malformed), self.assertRaisesRegex(ValueError, "grants"):
+                plan(malformed, incoming)
         for approved, selected in [(grants, incoming), (incoming, grants)]:
             with self.assertRaisesRegex(ValueError, "device.calls-push"):
                 plan(approved, selected)

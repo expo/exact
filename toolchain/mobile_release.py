@@ -1122,16 +1122,17 @@ def approve(app, root, approval, platform, version, build):
             if domains:
                 meta["associated_domains"] = domains
         selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
+        grants = config.get("grants", [])
+        check(isinstance(grants, list), "Set grants in app.json to a list and rebuild.")
         if "passkeys" in selected:
             # The build adds this domain after the declared ones.
             domain = config.get("config", {}).get("@exact/passkeys", {}).get("passkeys.rpId")
-            check(domain and "passkeys" in config.get("grants", []),
+            check(domain and "passkeys" in grants,
                   "Approve passkeys in app.json grants and set passkeys.rpId, or remove the package and rebuild.")
             own = f"webcredentials:{domain}"
             domains = meta.get("associated_domains", [])
             meta["associated_domains"] = domains if own in domains else [*domains, own]
         if meta["product"] == "ios":
-            grants = config.get("grants", [])
             if "device.calls-push" in selected or "device.calls-push" in grants:
                 for name in ("device.calls-push", "app.launch", "device.calls"):
                     check(name in selected and name in grants,
@@ -1145,17 +1146,16 @@ def approve(app, root, approval, platform, version, build):
                                ("device.health-write", "healthkit"),
                                ("device.health-background", "healthkit_background")):
                 if name in selected:
-                    check(isinstance(grants, list) and name in grants,
+                    check(name in grants,
                           f"Approve {name} in app.json grants or remove the provider and rebuild.")
                     meta[flag] = True
             for name, field in (("device.cloudkit", "icloud_container"),
                                 ("device.icloud-documents", "icloud_documents")):
                 if name in selected:
-                    check(isinstance(grants, list), f"List {name} in app.json grants and rebuild.")
                     meta[field] = icloud_container(name, grants, meta["id"])
             if "device.calls" in selected or "device.calls" in grants:
-                check(isinstance(grants, list) and "device.calls" in selected
-                      and "device.calls" in grants and "media.microphone" in grants,
+                check("device.calls" in selected and "device.calls" in grants
+                      and "media.microphone" in grants,
                       "Require device.calls and media.microphone in one provider and approve both in app.json.")
                 check("NSMicrophoneUsageDescription" in config.get("apple", {}).get("permissions", {}),
                       "Explain calls in app.json apple.permissions.NSMicrophoneUsageDescription.")

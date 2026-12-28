@@ -842,5 +842,9 @@ fn ios_calls_push_requires_a_selected_transport_and_receiver() {
     }
     check_ios_background(&doc, &selected).unwrap();
     let missing = serde_json::json!({"grants":["device.calls-push"]});
-    assert!(check_ios_background(&missing, &selected).is_err());
+    let error = check_ios_background(&missing, &selected).unwrap_err();
+    assert!(
+        error.contains("app.json") && error.contains("device.calls "),
+        "{error}"
+    );
 }

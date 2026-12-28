@@ -50,17 +50,18 @@ component App:
       button "Call" press=connect
 "#;
     let entry = app.join("app.contract");
-    let classify_app = || {
+    let classify_sdk = |sdk| {
         classify(&ClassifyRequest {
             app_dir: app,
             overrides: Default::default(),
-            sdk: exact_apple_stamp::SdkTarget::Simulator,
+            sdk,
             host_target: Target::MacArm64,
             host_env: Default::default(),
             development_host: None,
             keeps_secrets: false,
         })
     };
+    let classify_app = || classify_sdk(exact_apple_stamp::SdkTarget::Simulator);
     fs::write(&entry, contract).unwrap();
     for calls in [false, true] {
         let extra = if calls {
@@ -77,7 +78,10 @@ component App:
         fs::write(app.join("app.json"), doc.to_string()).unwrap();
         let plan = contract::compile_path(&entry).unwrap();
         crate::admit_ios_plan(&plan, app, false).unwrap();
-        classify_app().unwrap();
+        assert!(!classify_app()
+            .unwrap()
+            .entitlements
+            .contains("aps-environment"));
         let pkg = ios(&plan, app).unwrap();
         let mut opts = PlistOptions::minimal("org.example.calls", "Calls");
         pkg.apply_plist(&mut opts);
@@ -180,13 +184,17 @@ component App:
     else {
         panic!()
     };
-    classify_app().unwrap();
     let pkg = ios(&plan, app).unwrap();
     assert!(pkg.launches() && !pkg.push_notifications());
     for (sdk, value) in [
         (exact_apple_stamp::SdkTarget::Device, "production"),
         (exact_apple_stamp::SdkTarget::Simulator, "development"),
     ] {
+        let planned = classify_sdk(sdk).unwrap().entitlements;
+        assert!(
+            planned.contains("aps-environment") && planned.contains(value),
+            "{planned}"
+        );
         let entitlements =
             pkg.ios_entitlements(&Default::default(), "org.example.calls", sdk, false, false);
         assert_eq!(entitlements.aps_environment.as_deref(), Some(value));
