@@ -378,7 +378,7 @@ fn appkit_scroll_geometry_reads_only_changed_ports() {
 }
 
 #[test]
-fn adjusted_scroll_reads_link_only_for_scroll_readers() {
+fn tiled_clip_reports_link_even_without_authored_scroll_readers() {
     let source = r#"
 type Insets = { top: number, right: number, bottom: number, left: number }
 type Adjustment = { adjustedContentInset: Insets }
@@ -403,16 +403,9 @@ component App
             assert!(!selected.scroll_policy);
             assert!(!selected.viewport);
             let (header, swift) = emit_links(&selected);
-            assert_eq!(swift.contains("final class MacScrollGeometry"), reads);
-            assert_eq!(swift.contains("class MacGeometryClip:"), reads);
-            assert_eq!(
-                swift.contains("typealias MacGeometryClip = NSClipView"),
-                !reads
-            );
-            assert_eq!(
-                header.contains("exact_worker_next_scroll_geometry"),
-                reads && worker
-            );
+            assert!(swift.contains("final class MacScrollGeometry"));
+            assert!(swift.contains("class MacGeometryClip:"));
+            assert_eq!(header.contains("exact_worker_next_scroll_geometry"), worker);
         }
     }
 }

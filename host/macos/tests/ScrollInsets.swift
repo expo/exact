@@ -663,6 +663,29 @@ MainActor.assumeIsolated {
   window.contentView = root
   window.setFrame(window.frameRect(forContentRect: frame), display: false)
   checkRoundedScrollClip(root)
+  for width: CGFloat in [420, 900] {
+    let port = SceneScrollView(nodeId: 99, frame: NSMakeRect(0, 0, width, 200))
+    root.addSubview(port)
+    port.forceLegacy()
+    port.updateExtent(CGSize(width: width, height: 800))
+    root.layoutSubtreeIfNeeded()
+    let clip = port.contentView
+    let gutter = width - clip.bounds.width
+    precondition(gutter > 0 && clip.scrollRange.width == gutter, "outer width seed")
+    for _ in 0..<2 {
+      let measured = port.tiledGutters
+      let available = width - CGFloat(measured.x) / 2
+      port.updateExtent(CGSize(width: available, height: 800))
+      root.layoutSubtreeIfNeeded()
+    }
+    precondition(port.bounds.width == width && clip.scrollRange.width == 0)
+    precondition(port.tiledGutters.y == 0 && port.flippedDoc.frame.width == clip.bounds.width)
+    port.updateExtent(CGSize(width: 1200, height: 800))
+    root.layoutSubtreeIfNeeded()
+    precondition(clip.scrollRange.width == 1200 - clip.bounds.width)
+    precondition(CGFloat(port.tiledGutters.y) / 2 == port.bounds.height - clip.bounds.height)
+    port.removeFromSuperview()
+  }
   let scroll = SceneScrollView(nodeId: 3, frame: root.bounds)
   let host = SessionView()
   scroll.host = host

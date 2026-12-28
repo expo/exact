@@ -1394,6 +1394,17 @@ pub(super) fn publish_overflow<const SELECT: u32>(
             side(sides, exact_scene::ScrollClip::new(node, x, y));
         }
     }
+    // The clip excludes tiled scrollers. The document still includes both borders.
+    #[cfg(target_os = "macos")]
+    let (width, height) = {
+        let [x, y] = core
+            .layout_driver()
+            .map_or([0; 2], |d| d.scroll_gutters(row.id));
+        (
+            (width - f32::from(x) * 0.5).max(0.),
+            (height - f32::from(y) * 0.5).max(0.),
+        )
+    };
     // A short document can be smaller than the owner. Filling the port
     // there would turn UIKit's adjusted insets into extra travel.
     let span = |owner, travel: f64| {

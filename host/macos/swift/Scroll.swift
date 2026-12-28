@@ -416,6 +416,16 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     set { super.scrollerStyle = .overlay }
   }
 
+  // NSScrollView tiles both axes together. Content insets affect travel separately.
+  var tiledGutters: SIMD2<UInt8> {
+    guard scrollerStyle == .legacy else { return .zero }
+    let clip = contentView.bounds.size
+    func halfPoints(_ delta: CGFloat) -> UInt8 {
+      UInt8(clamping: Int((delta * 2).rounded()))
+    }
+    return SIMD2(halfPoints(bounds.width - clip.width), halfPoints(bounds.height - clip.height))
+  }
+
   func setIndicators(hidden: Bool, thin: Bool) {
     if hasVerticalScroller == hidden { hasVerticalScroller = !hidden }
     if hasHorizontalScroller == hidden { hasHorizontalScroller = !hidden }

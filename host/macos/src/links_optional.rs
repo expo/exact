@@ -70,7 +70,7 @@ pub(crate) fn emit_optional_host_links(
     header: &mut String,
     swift: &mut String,
 ) {
-    let geometry = selected.scroll && selected.scroll_geometry;
+    let geometry = selected.scroll;
     let worker = geometry && selected.worker_engine;
     bindings! { header, swift, "exact_worker_";
         worker, "int32_t", "next_scroll_geometry",
@@ -85,7 +85,18 @@ pub(crate) fn emit_optional_host_links(
     swift_sources!(swift; geometry => [
         optional(!worker, "let nextMacScrollGeometry = exact_session_next_scroll_sample\n"),
         include_str!("../swift/ScrollGeometry.swift"),
-        include_str!("../swift/GeometryClip.swift")
+        include_str!("../swift/GeometryClip.swift"),
+        r#"extension Snapshot {
+  func appliedGutters(_ id: UInt32) -> SIMD2<UInt8> {
+    guard let node = node(id), let clip: ExactSceneClipRect = row(id, .cliprect) else { return .zero }
+    let paint: ExactScenePaint = row(id, .paint) ?? ExactScenePaint()
+    let width = node.width - clip.width - paint.left - paint.right
+    let height = node.height - clip.height - paint.top - paint.bottom
+    func halfPoints(_ value: Float) -> UInt8 { UInt8(clamping: Int((value * 2).rounded())) }
+    return SIMD2(halfPoints(width), halfPoints(height))
+  }
+}
+"#
     ] else r#"
 typealias MacGeometryClip = NSClipView
 struct MacScrollGeometry {

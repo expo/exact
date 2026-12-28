@@ -1020,6 +1020,29 @@ impl LayoutDriver for CoreLayoutDriver {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    fn scroll_gutters(&self, id: SlotId) -> [u8; 2] {
+        let Some(key) = self.nodes.find(&slot_key(id)).and_then(|meta| meta.key) else {
+            return [0; 2];
+        };
+        let g = self.job.tree().style(key).scrollbar_gutter;
+        [g.right, g.bottom].map(|v| (v.raw() / 32) as u8)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_scroll_gutters(&mut self, id: SlotId, gutters: [u8; 2]) -> Result<(), CoreFault> {
+        let key = self
+            .nodes
+            .find(&slot_key(id))
+            .and_then(|meta| meta.key)
+            .ok_or(CoreFault::StaleSlot)?;
+        let mut style = self.job.tree().style(key).clone();
+        [style.scrollbar_gutter.right, style.scrollbar_gutter.bottom] =
+            gutters.map(|v| LayoutUnit::from_raw(i32::from(v) * 32));
+        self.job.txn_set_shared_style(key, Rc::new(style));
+        Ok(())
+    }
+
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault> {
         self.set_and_retain_style(id, style).map(drop)
     }

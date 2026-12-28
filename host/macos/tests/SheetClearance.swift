@@ -1,6 +1,7 @@
 import AppKit
 
 class RecordingScrollView: NSScrollView {
+  func forceLegacy() { super.scrollerStyle = .legacy }
   var safeReads = 0
   var readsBeforeTiling = 0
   override var safeAreaInsets: NSEdgeInsets {
