@@ -40,6 +40,8 @@ pub(crate) struct Part {
     pub wrapper: Option<&'static str>,
     pub label: Option<(&'static str, usize)>,
     computed: bool,
+    pub optional_header: bool,
+    auto_top: bool,
 }
 
 // The sheet puts the rows in one column between an optional header and footer.
@@ -56,31 +58,45 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
         .filter(|b| is_prop(b, PropId::Id))
         .all(|b| crate::plan::literal_string(plan, b.expr).is_some_and(|s| !s.starts_with(HEADER)));
     let parent = |n: &NodesRow| crate::mode::parent(plan, n).map(|p| p.0 as usize);
+    let mut headings = BTreeMap::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        if direct(plan, site, PropId::SemanticTag) == Some("header") {
+            if let Some(section) = parent(&node) {
+                headings.insert(section, site);
+            }
+        }
+    }
     for (i, section) in plan.nodes.iter().enumerate() {
         let Some(list) = parent(&section).filter(|&p| props::has_prop(plan, p, PropId::ListStyle))
         else {
             continue;
         };
+        let heading = headings.get(&i).copied();
+        let optional = heading.is_some_and(|site| plan.node(NodesId(site as u32)).parent.is_none());
+        if optional {
+            parts.entry(i).or_default().auto_top =
+                crate::mode::style(plan, &section, StyleId::MarginTop)
+                    .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none());
+        }
         match direct(plan, list, PropId::AccessibilityRole) {
             Some("list") => parts.entry(list).or_default().role = Some("group"),
             None => parts.entry(list).or_default().computed = true,
             _ => continue,
         }
-        let mut label = None;
+        let label = heading.filter(|_| references).map(|site| {
+            if optional {
+                parts.entry(i).or_default().optional_header = true;
+            }
+            if !props::has_prop(plan, site, PropId::Id) {
+                parts.entry(site).or_default().label = Some(("id", site));
+            }
+            ("aria-labelledby", site)
+        });
         for &site in plan.children(Some(NodesId(i as u32)), section.arm).0 {
-            match direct(plan, site, PropId::SemanticTag) {
-                Some("header") if references => {
-                    label = Some(("aria-labelledby", site));
-                    if !props::has_prop(plan, site, PropId::Id) {
-                        parts.entry(site).or_default().label = Some(("id", site));
-                    }
-                }
-                None => {
-                    let card = parts.entry(site).or_default();
-                    card.role = Some("list");
-                    card.label = label;
-                }
-                _ => {}
+            if direct(plan, site, PropId::SemanticTag).is_none() {
+                let card = parts.entry(site).or_default();
+                card.role = Some("list");
+                card.label = label;
             }
         }
     }
@@ -195,14 +211,24 @@ impl Part {
         if let Some(role) = self.role {
             write!(attrs, r#" role="{role}""#).unwrap();
         }
+        if self.auto_top {
+            attrs.push_str(" data-auto-top");
+        }
         if let Some((attr, id)) = self.label {
+            let header = if id == site {
+                node
+            } else {
+                let Some(header) = parent(node)
+                    .child_nodes()
+                    .next()
+                    .filter(|h| h.props.str(PropId::SemanticTag) == Some("header"))
+                else {
+                    return self;
+                };
+                header
+            };
             let mut name = header_id(plan, id);
             if idref::repeated_site(plan, id) {
-                let header = if id == site {
-                    node
-                } else {
-                    parent(node).child_nodes().next().unwrap()
-                };
                 write!(name, "@{:?}", header.id).unwrap();
             }
             write!(attrs, r#" {attr}="{}""#, escape(&name)).unwrap();
@@ -214,7 +240,13 @@ impl Part {
         if let Some(role) = self.role {
             attrs.push(format!("role:'{role}'"));
         }
+        if self.auto_top {
+            attrs.push("'data-auto-top':''".into());
+        }
         if let Some((attr, id)) = self.label {
+            if attr == "aria-labelledby" && plan.node(NodesId(id as u32)).parent.is_none() {
+                return;
+            }
             let value = idref::instance_id(plan, site, id, &header_id(plan, id));
             attrs.push(format!("'{attr}':{value}"));
         }
@@ -256,6 +288,14 @@ impl Part {
             }}");
             let body = body.lines().map(str::trim).collect::<String>();
             format!("({body})({row})")
+        } else if self.optional_header {
+            // A cached card needs an explicit removal when its sibling leaves.
+            format!(
+                "(s=>{{const h=s.children.find(c=>c.tag==='header');\
+                s.children=s.children.map(c=>c.tag==='div'?\
+                {{...c,attrs:{{...c.attrs,'aria-labelledby':h?.attrs.id??null}}}}:c);\
+                return s}})({row})"
+            )
         } else if self.role == Some("list") && may_be_empty(plan, site) {
             let excluded = format!("({})(i.attrs)", live_exclusion(plan));
             let test = through_ranges(plan, "i.children.every(visit)", &excluded);
@@ -732,6 +772,11 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
     );
     if windowed {
         css.push_str("[data-section-pos]:not([data-section-pos='1'])>section{margin-top:var(--exact-section-top)!important}");
+        if parts(plan).values().any(|part| part.auto_top) {
+            css.push_str(
+                "[data-section-pos]>section[data-auto-top]:has(>header){--exact-section-top:0px}",
+            );
+        }
         // An empty box collapses the top margin of the next section with a bottom margin that
         // this one chooses. A hidden section has no such box.
         if gaps {

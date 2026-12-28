@@ -10,7 +10,7 @@ pub(crate) use cell::value_row;
 pub(crate) mod count;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_space, section_bottoms, sheet, CARD_INSET};
+pub(crate) use inset::{list_space, section_margins, sheet, CARD_INSET};
 use inset::{look, Look};
 mod lines;
 mod messages;
@@ -543,12 +543,15 @@ fn section(
     // A windowed host gives each section a slot, where an empty box's margin collapses with
     // nothing. The section takes the margin by the footer's own conditions.
     let boxes = spaces.as_ref().filter(|_| !list.windowed);
+    let heading = children[..head]
+        .first()
+        .and_then(|header| messages::conditional_label(header, None, declaration_arms));
     let conditional = last
         .first()
-        .and_then(|footer| messages::conditional_footer(footer, boxes, declaration_arms));
+        .and_then(|footer| messages::conditional_label(footer, boxes, declaration_arms));
     let moved = conditional.is_some() && boxes.is_some();
     let shown = if list.windowed && conditional.is_some() && spaces.is_some() {
-        let Some(shown) = messages::footer_shown(&last[0], declaration_arms) else {
+        let Some(shown) = messages::label_shown(&last[0], declaration_arms) else {
             return err(
                 "lower-grouped-list",
                 "a `virtualized` list reads from the section whether this `footer` has a text, and here a condition inside a component with a `state`, `resource` or `mutation` decides it: move that condition out of the component, or give the component a `text` for every case",
@@ -582,7 +585,12 @@ fn section(
         );
     }
     let always = if conditional.is_some() { &[] } else { last };
-    for label in children[..head].iter().chain(always) {
+    let fixed = if heading.is_some() {
+        &[]
+    } else {
+        &children[..head]
+    };
+    for label in fixed.iter().chain(always) {
         if let Node::Element {
             tag,
             children,
@@ -610,6 +618,36 @@ fn section(
             (false, true) => "section-top-first",
             (false, false) => list.gap("section-top"),
         };
+        let top = if heading.is_some()
+            && !class
+                .written(attrs)
+                .iter()
+                .any(|a| tags::rows(a).contains(&StyleId::MarginTop))
+        {
+            let Some(present) = messages::label_shown(&children[0], declaration_arms) else {
+                return err("lower-grouped-list", "move the condition that shows this `header` into the section so it can choose its top margin, or set `margin-top` on the `section`", children[0].span());
+            };
+            if shown.is_some() {
+                return err("lower-grouped-list", "when a `virtualized` section has both a conditional `header` and a conditional `footer`, set `margin-top` or `margin-bottom` on the `section` so adjacent slots can share the gap", span);
+            }
+            let bare = if first {
+                "section-top-first"
+            } else {
+                list.gap("section-top")
+            };
+            attr(
+                "margin-top",
+                Expr::Ternary(
+                    Box::new(present),
+                    Box::new(mv(top, span)),
+                    Box::new(mv(bare, span)),
+                    span,
+                ),
+                span,
+            )
+        } else {
+            m("margin-top", top, span)
+        };
         let bottom = if moved {
             n("margin-bottom", 0.0, span)
         } else if let Some(shown) = shown {
@@ -626,7 +664,7 @@ fn section(
             m("margin-bottom", list.gap("section-bottom"), span)
         };
         vec![
-            m("margin-top", top, span),
+            top,
             bottom,
             // Where a platform's form has a widest (the Mac's, centred),
             // the section is that wide at most; no row elsewhere.
@@ -847,7 +885,10 @@ fn section(
         .iter()
         .map(|r| over(r, &mut styled))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut out: Vec<Node> = children[..head].iter().map(|h| label(h, false)).collect();
+    let mut out = Vec::new();
+    if let Some(header) = heading.as_ref().or(children[..head].first()) {
+        out.push(over(header, &mut |node| Ok(label(node, false)))?);
+    }
     out.push(Node::Element {
         tag: "column".into(),
         positional: Vec::new(),

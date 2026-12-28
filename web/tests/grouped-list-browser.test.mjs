@@ -845,6 +845,45 @@ test('a permanent footer shares the gap between windowed sections', async () => 
   }
 });
 
+test('optional headings name only their own card and leave rows at full list positions', async () => {
+  const other = await tab();
+  const read = tab => tab.evaluate(`(()=>{
+    const list=document.querySelector('[data-testid=list]'), top=list.getBoundingClientRect().top-list.scrollTop;
+    return [...list.querySelectorAll('section')].map(section=>{
+      const card=section.querySelector('[role=list]'), header=section.querySelector('header');
+      const ref=card.getAttribute('aria-labelledby');
+      return [section.dataset.testid,card.firstElementChild.getBoundingClientRect().top-top,
+        header ? !!ref && document.getElementById(ref)===header : ref===null,header?.textContent??''];
+    });
+  })()`);
+  for (const development of modes) {
+    await navigate(cold, `heading-window-${development}`, true);
+    const baked = await read(cold);
+    expect(baked.some(([, , , title])=>title==='Week 0')).toBe(true);
+    expect(baked.every(([, , named])=>named)).toBe(true);
+    await navigate(other, `heading-whole-${development}`);
+    await page.send('Page.bringToFront');
+    await navigate(page, `heading-window-${development}`);
+    for (const selected of [0, 2, 12, 0]) {
+      for (const tab of [other, page]) {
+        await tab.evaluate(`document.querySelector('[data-testid=list]').scrollTop=${selected===12?400:32}`);
+        const button = `[data-testid=choose-${selected}]`;
+        await fixtureReady(tab, button, `!!document.querySelector('${button}')`);
+        await tab.evaluate(`document.querySelector('${button}').click()`);
+        await fixtureReady(tab, 'new heading', `document.querySelector('[data-testid=day-${selected}] header')?.textContent==='Week ${selected}'`);
+      }
+      const expected = new Map((await read(other)).map(([id,...place])=>[id,place]));
+      await fixtureReady(page, 'row positions', 'new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+      const mounted = await read(page);
+      expect(mounted.length).toBeLessThan(expected.size);
+      for (const [id,y,named,title] of mounted) {
+        expect(named, id).toBe(true);
+        expect([y,named,title], id).toEqual(expected.get(id));
+      }
+    }
+  }
+}, 60000);
+
 test('a windowed section with an optional footer stands where the whole list puts it', async () => {
   // Each mounted section and the height of the content, from the top of the content.
   const read = (tab, last) => tab.evaluate(`(()=>{

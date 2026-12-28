@@ -1562,8 +1562,9 @@ section:
     text "Amount"
 ```
 
-A section's `footer` can come and go while its rows stay. Put the `if`
-inside the `footer`, around its `text`:
+A section's `header` or `footer` can come and go while its rows stay.
+Put the `if` inside the label, around its `text`. This form keeps the
+field mounted while the validation hint changes.
 
 ```text
 section:
@@ -1574,16 +1575,18 @@ section:
       text "Enter a deck name"
 ```
 
-While the condition is false, the section has no footer and no space for
-one. The field in the row stays mounted. A `header` needs a `text` for every
-case, as in `text (busy ? "Saving" : "Details")`.
+When the condition is false, the section has no footer or space for
+one. To show a heading only while saving, start the section with
+`header:` and put `if busy:` around `text "Saving"` inside it. The
+space above the card changes with the heading, including on the first card.
 
-A `virtualized=true` list takes such a footer too, and each section keeps the
-platform's space with and without it. A condition inside a component that has
-a `state`, `resource` or `mutation` of its own cannot decide it there
-(`lower-grouped-list`). Move that condition to the `footer`, or set a fixed
-`margin-bottom` on the section. The footer and its text take no
-`margin-bottom` there. Use `padding-bottom` in the footer.
+A `virtualized=true` list uses the same spacing. Keep the condition
+where the section can read it. If the condition depends on a component's
+own `state`, `resource` or `mutation`, move it out of the component or
+give the section a fixed `margin-top` for a header or `margin-bottom`
+for a footer. If both labels can disappear, fix one of those margins
+so adjacent sections can share the gap. Use `padding-bottom` to add
+space inside a conditional footer.
 
 ### Show a count on a link
 

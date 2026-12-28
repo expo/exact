@@ -65,8 +65,8 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
-// A class choice can omit a list's own padding on one arm, and a windowed section's footer
-// chooses the margin below it. The product evaluates each arm through the parser instead of
+// A class choice can omit a list's own padding on one arm, and a section's labels
+// choose the margins above and below it. The product evaluates each arm through the parser instead of
 // the literal metric link.
 pub(super) fn product_literal(
     plan: &Plan,
@@ -101,6 +101,11 @@ pub(super) fn product_literal(
         // A list writes these spaces as literals too, which the session's column decides.
         Some(
             "-exact-grouped-compact-list-top"
+            | "-exact-grouped-section-top"
+            | "-exact-grouped-section-top-first"
+            | "-exact-grouped-section-top-header"
+            | "-exact-grouped-section-top-header-first"
+            | "-exact-grouped-compact-section-top"
             | "-exact-grouped-section-bottom"
             | "-exact-grouped-section-bottom-footer"
             | "-exact-grouped-compact-section-bottom",

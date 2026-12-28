@@ -25,7 +25,7 @@ pub(crate) struct Window {
     pub widget: Option<Widget>,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
-    /// Set where each section's footer chooses the margin below it.
+    /// Set where a section label chooses the margin next to it.
     pub section_gap: Option<SectionGap>,
     project_sections: bool,
     pub port: Option<f64>,
@@ -95,6 +95,9 @@ impl Window {
         }
         if let Some(gap) = self.section_gap {
             fields.push_str(&format!(",sectionGap:{},sectionBare:{}", gap.top, gap.bare));
+            if let Some(following) = gap.following {
+                fields.push_str(&format!(",sectionHeader:{following}"));
+            }
         }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
@@ -284,12 +287,15 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     };
     let sectioned = prop(node, PropId::ListStyle)
         .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")));
-    let chosen_bottom = sectioned.then(|| chosen_bottom(plan, &row)).flatten();
+    let chosen = |id| sectioned.then(|| chosen_margin(plan, &row, id)).flatten();
+    let chosen_top = chosen(MarginTop);
+    let chosen_bottom = chosen(MarginBottom);
     // A negative margin makes a slot shorter than its row, and a computed one can be negative.
     // Contract refuses both on this element, except in `margin-block`.
     let overlaps = |margin| {
         has_style(&row, margin)
             && !(margin == MarginBottom && chosen_bottom.is_some())
+            && !(margin == MarginTop && chosen_top.is_some())
             && !style(&row, margin).is_some_and(|value| match value.as_str() {
                 Some(text) => !text.contains('-'),
                 None => matches!(value, Value::Number(n) if n >= 0.),
@@ -445,10 +451,20 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     // includes the preceding section's full bottom margin in its measured height.
     let (section_spacing, section_gap) = if sectioned {
         // Contract checks the section margins. Its footer can still depend on layout or mode.
-        let top = fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?)?;
+        let top = chosen_top
+            .map(|(bare, _)| bare)
+            .or_else(|| fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?))?;
         if let Some((bare, bottom)) = chosen_bottom {
             // The stylesheet collapses the chosen margin with the next section's top.
-            (Some((0., top)), Some(SectionGap { top, bare, bottom }))
+            (
+                Some((0., top)),
+                Some(SectionGap {
+                    top,
+                    bare,
+                    margin: bottom,
+                    following: None,
+                }),
+            )
         } else {
             // The browser collapses a permanent footer's margin through its section
             // inside the slot. Only the part of the next top beyond both margins remains.
@@ -458,7 +474,21 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 .find_map(|(site, node)| footer_margin(plan, NodesId(site as u32), &node))
                 .unwrap_or(0.);
             let inset = top.min(bottom.max(footer));
-            (Some((top - inset, inset)), None)
+            let following = top - inset;
+            if let Some((bare, margin)) = chosen_top {
+                // The first position pays the opening inset only without a header.
+                (
+                    Some((following, 0.)),
+                    Some(SectionGap {
+                        top: 0.,
+                        bare,
+                        margin,
+                        following: Some(following),
+                    }),
+                )
+            } else {
+                (Some((following, inset)), None)
+            }
         }
     } else {
         (None, None)
@@ -575,27 +605,28 @@ fn footer_margin(plan: &Plan, site: NodesId, node: &NodesRow) -> Option<f64> {
     margin.map(f64::from)
 }
 
-/// The margins around a section whose footer chooses the one below it.
+/// A header chooses the top margin or a footer the bottom.
 #[derive(Clone, Copy)]
 pub(crate) struct SectionGap {
     pub top: f64,
-    /// The bottom margin without the footer.
+    /// The margin without the label.
     bare: f64,
-    bottom: exact_plan::Code,
+    margin: exact_plan::Code,
+    /// The top margin after the first position when the header is absent.
+    following: Option<f64>,
 }
 
 impl SectionGap {
-    /// Whether a section has its footer, as script inside its row's `scope`. The plan holds both
-    /// margins in pixels, and the one below a footer is the smaller.
-    pub fn footed(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
-        let bottom = crate::expr::lower(plan, self.bottom, scope)?;
-        Ok(format!("({bottom})<{}", self.bare))
+    /// The margin next to a label is the smaller of the two lengths in the plan.
+    pub fn labelled(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
+        let margin = crate::expr::lower(plan, self.margin, scope)?;
+        Ok(format!("({margin})<{}", self.bare))
     }
 }
 
-/// The bottom margin without a footer, where a section's footer chooses between two.
-fn chosen_bottom(plan: &Plan, row: &NodesRow) -> Option<(f64, exact_plan::Code)> {
-    let binding = crate::mode::style(plan, row, StyleId::MarginBottom)?;
+/// The larger margin belongs to the section without its label.
+fn chosen_margin(plan: &Plan, row: &NodesRow, id: StyleId) -> Option<(f64, exact_plan::Code)> {
+    let binding = crate::mode::style(plan, row, id)?;
     if scalar_literal(plan, binding.expr).is_some() {
         return None;
     }
@@ -966,6 +997,7 @@ window_flags! {
     widgets => window.widget.is_some(),
     sections => window.section_spacing.is_some(),
     pub section_gaps => window.section_gap.is_some(),
+    section_headers => window.section_gap.is_some_and(|gap|gap.following.is_some()),
     project_sections => window.project_sections,
     document => window.document,
     element => !window.document,
@@ -1210,6 +1242,7 @@ pub(crate) fn runtime(
         &[
             ("lazy-items", selection.lazy),
             ("widgets", selection.widgets),
+            ("section-headers", selection.section_headers),
             ("section-gaps", selection.section_gaps),
             ("sections", selection.sections),
             ("held-rows", held),

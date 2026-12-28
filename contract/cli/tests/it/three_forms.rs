@@ -71,9 +71,10 @@ fn a_footer_that_chooses_its_text_is_one_text() {
         &list("footer\n  if busy\n    if on\n      text \"On\"\n    else\n      text \"Off\""),
         &list("footer\n  if busy\n    text (on ? \"On\" : \"Off\")"),
     );
-    // A header that comes and goes stays refused, and so does a condition around more than a text.
+    // A condition can hide a label but cannot choose several texts.
+    contract::compile(&headed("header\n  if on\n    text \"On\"")).unwrap();
     for refused in [
-        headed("header\n  if on\n    text \"On\""),
+        headed("header\n  if on\n    text \"On\"\n    text \"Two\""),
         list("footer\n  if on\n    text \"On\"\n    text \"Two\""),
         list("footer\n  if on\n    text \"On\" color=\"red\"\n  elif busy\n    text \"Busy\""),
     ] {
@@ -109,6 +110,30 @@ fn a_windowed_section_chooses_its_margin_by_the_conditions_of_its_footer() {
             "        if on\n          if busy\n            text \"Both\"",
         ] {
             compile(footer, "").unwrap();
+        }
+        if style != "plain" {
+            let both = view(&format!(
+                r#"list listStyle="{style}" virtualized=true height=400
+  for s in [1, 2] key=s
+    section
+      header
+        if busy
+          text "Busy"
+      row
+        text "x"
+      footer
+        if on
+          text "Hint""#
+            ));
+            let error = contract::compile(&both).unwrap_err();
+            assert!(
+                error.message.contains("`margin-top` or `margin-bottom`"),
+                "{error}"
+            );
+            for margin in ["margin-top", "margin-bottom"] {
+                contract::compile(&both.replace("section\n", &format!("section {margin}=8\n")))
+                    .unwrap();
+            }
         }
         let footer = "        if on\n          Hint()";
         compile(footer, &format!("{hint}    text word\n")).unwrap();

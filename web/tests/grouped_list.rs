@@ -366,6 +366,9 @@ theme
 {component}"#
                 )
             };
+            let header = days("            header:\n              if selected == day:\n                text `Week ${day}`\n", "", "");
+            let (header, _) = header.split_once("            footer:").unwrap();
+            emit(format!("heading-{kind}-{development}"), header.to_owned());
             emit(format!("optional-{kind}-{development}"), days("", "", ""));
             emit(
                 format!("optional-headed-{kind}-{development}"),

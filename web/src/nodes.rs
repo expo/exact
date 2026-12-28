@@ -690,6 +690,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
     let mut presence = crate::routes::split::bound(plan);
     let mut muted = false;
     for (site, node) in plan.view_nodes() {
+        presence = presence || crate::grouped::part(plan, site).optional_header;
         for b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Prop {
                 muted |= b.id == PropId::Muted as u16;

@@ -65,7 +65,21 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   // last section has only the bottom margin that its footer chose. `lacks` holds the difference,
   // and what a section with a footer loses together with it.
   const space=bottom=>Math.max(state.sectionGap,bottom);
+  /*section-headers{*/
+  // Store the height at an ordinary position and the extra space at the opening separately.
+  function heading(key,slot,height){
+    const header=slot.firstElementChild.firstElementChild,inset=state.sectionBare-state.sectionHeader;
+    const lack=[0];
+    if(height&&header.localName==='header'){
+      const top=node=>node.getBoundingClientRect().top;
+      lack[1]=(top(header.nextElementSibling)-top(header))*height/slot.getBoundingClientRect().height-state.sectionHeader;
+    }else if(height)lack[0]=inset;
+    (heights.lacks??=new Map()).set(key,lack);
+    return slot.dataset.sectionPos==='1'?-lack[0]:0;
+  }
+  /*}else{*//*}section-headers*/
   function closing(key,slot,height){
+    /*section-headers{*/if(state.sectionHeader>=0)return heading(key,slot,height);/*}else{*//*}section-headers*/
     if(!(state.sectionGap>=0))return 0;
     const lack=[0];
     if(height){
@@ -83,13 +97,18 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     return slot.hasAttribute('data-section-end')?lack[0]:0;
   }
   const lacking=key=>heights.has(key)&&heights.lacks?.get(key)?.[0]||0;
-  const footed=({_w:w,_i:i,children},rows)=>w?rows.footed(w.src[i],w.site):children.some(child=>child.tag==='footer');
+  function edge(i){
+    /*section-headers{*/if(state.sectionHeader>=0)return i?lacking(rows[0]?.key):0;/*}else{*//*}section-headers*/
+    return i===rows.length?-lacking(rows.at(-1)?.key):0;
+  }
+  const label=/*section-headers{*/state.sectionHeader>=0?'header':/*}else{*//*}section-headers*/'footer';
+  const labelled=({_w:w,_i:i,children},rows)=>w?rows.labelled(w.src[i],w.site):children.some(child=>child.tag===label);
   let rerendered=false;
   /*}else{*//*}section-gaps*//*row-content{*/
   /*section-gaps{*/
-  // The footer goes together with the bottom margin that it chose.
-  const unfooted=({attrs,children,...row})=>({...row,attrs:{...attrs,style:attrs.style?.replace(/margin-bottom:[^;]*/,'')},
-    children:children?.filter(child=>child.tag!=='footer')});
+  // Each label goes together with the margin that it chose.
+  const unlabelled=({attrs,children,...row})=>({...row,attrs:{...attrs,style:attrs.style?.replace(/*section-headers{*/label==='header'?/margin-top:[^;]*/:/*}else{*//*}section-headers*//margin-bottom:[^;]*/,'')},
+    children:children?.filter(child=>child.tag!==label)});
   /*}else{*//*}section-gaps*/
   // A height holds only for the content it was measured with, so `heights.seen` keeps both.
   let recheck=new Set();
@@ -109,7 +128,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     const w=row._w,inputs=/*lazy{*/w?windowInputs(row):/*}else{*//*}lazy*/row;
     if(inputs&&known?.inputs&&(w?cacheEqual(inputs,known.inputs):inputs===known.inputs))return known;
     /*list.preview*/
-    return {inputs,signature:signature(row)/*section-gaps{*/,bare:signature(unfooted(row))/*}else{*//*}section-gaps*/};
+    return {inputs,signature:signature(row)/*section-gaps{*/,bare:signature(unlabelled(row))/*}else{*//*}section-gaps*/};
   }
   function verify(key,next,rendered){
     const i=state.keys.get(key),known=heights.seen.get(key);
@@ -153,8 +172,9 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     return y;
   }
-  state.offsetAt=i=>i*pitch+deviationAt(Math.min(i,rows.length))/*section-gaps{*/-(i===rows.length?lacking(rows.at(-1)?.key):0)/*}else{*//*}section-gaps*/;
+  state.offsetAt=i=>i*pitch+deviationAt(Math.min(i,rows.length))/*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
   state.rowAt=y=>{
+    /*section-headers{*/if(state.sectionHeader>=0)y-=edge(1);/*}else{*//*}section-headers*/
     let i=0;
     for(let step=2**Math.floor(Math.log2(rows.length||1));step>=1;step/=2){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
@@ -225,15 +245,15 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     /*window-kept{*/state.indexed=/*}else{*//*}window-kept*/rows=next;
     dirty.clear();/*section-gaps{*/
-    // A section out of view is not measured again when a render takes its footer away.
+    // A section out of view is not measured again when a render takes its label away.
     if(rerendered)for(const [key,[,shed]] of heights.lacks??[]){
       const i=state.keys.get(key),height=pending.get(key)??heights.get(key);
-      if(!shed||i===undefined||height===undefined||footed(next[i],next))continue;
+      if(shed==null||i===undefined||height===undefined||labelled(next[i],next))continue;
       // The rest is known only while the footer alone has changed.
       const known=heights.seen?.get(key);
       if(contentOf(next[i],known).bare!==known?.bare)continue;
       pending.set(key,height-shed);
-      heights.lacks.set(key,[space(state.sectionBare)-state.sectionBare]);
+      heights.lacks.set(key,[/*section-headers{*/state.sectionHeader>=0?state.sectionBare-state.sectionHeader:/*}else{*//*}section-headers*/space(state.sectionBare)-state.sectionBare]);
     }
     rerendered=false;/*}else{*//*}section-gaps*/
     /*row-content{*/if(rendered/*either-items{*/&&(state.patchItems/*section-gaps{*/||state.sectionGap>=0/*}else{*//*}section-gaps*/)/*}else{*//*}either-items*/)recheck=new Set((heights.seen??=new Map()).keys());
