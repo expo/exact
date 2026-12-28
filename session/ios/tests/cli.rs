@@ -787,3 +787,37 @@ fn seeded_ios_element_actions_use_the_names_uikit_offers() {
     press("a", "Move down", "1:RDa:editing");
     press("b", "Move up", "1:RDab:editing");
 }
+
+#[test]
+#[ignore = "reads custom actions in a dialog and a route sheet on an iOS simulator"]
+fn seeded_ios_element_actions_in_presented_content() {
+    let app = tempfile_app(
+        "sheet-actions",
+        include_str!("support/sheet-actions.contract"),
+    );
+    let run = |words: &[&str]| exact(&app.0, words).unwrap();
+    let pass = |words: &[&str]| {
+        let reply = run(words);
+        assert_eq!(reply["verdict"], "pass", "{reply}");
+    };
+    pass(&["open", "ios", "/"]);
+    pass(&["press", "ios", "page", "--action", "Add"]);
+    pass(&["press", "ios", "dialog-open"]);
+    let miss = run(&["press", "ios", "title", "--action", "Remove"]);
+    assert_eq!(
+        miss["findings"][0]["message"], r#""title" offers no action "Remove". It offers "Delete""#,
+        "{miss}"
+    );
+    pass(&["press", "ios", "title", "--action", "Delete"]);
+    pass(&["press", "ios", "close"]);
+    pass(&["press", "ios", "open"]);
+    let covered = run(&["press", "ios", "page", "--action", "Add"]);
+    assert_eq!(
+        covered["findings"][0]["message"], "press `page`: no screen reader reaches the element now",
+        "{covered}"
+    );
+    // The link has no view of its own. UIKit lists it on the presented page.
+    pass(&["press", "ios", "more", "--action", "Plus"]);
+    let count = run(&["show", "ios", "count"]);
+    assert_eq!(count["result"]["texts"], serde_json::json!(["Form 3"]));
+}

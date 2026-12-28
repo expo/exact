@@ -223,11 +223,10 @@ impl Listener {
             if names.iter().any(|offered| offered == name) {
                 return Err(format!("{test_id:?} offers several actions named {name:?}. Give their buttons different names"));
             }
-            // UIKit omits disabled buttons. Only consult the scene to explain an omission.
+            // UIKit can publish a dialog's actions even when the scene lookup skips it.
             if engine
-                .element_actions(node)?
-                .iter()
-                .any(|a| a.disabled && a.name == name)
+                .element_actions(node)
+                .is_ok_and(|actions| actions.iter().any(|a| a.disabled && a.name == name))
             {
                 return Err(format!("{test_id:?} does not offer {name:?} now, because the button of that action is disabled"));
             }

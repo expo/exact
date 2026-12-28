@@ -799,17 +799,11 @@ final class HostListener {
       }
       return nil
     }
-    // UIKit asks a presented sheet for its own elements.
-    var node: UInt32? = id
-    while let current = node, let scene = host.snapshot {
-      if let view = host.views[current] {
-        let page = sequence(first: view, next: { $0.superview }).first { $0 is SceneContent }
-        if let page, page.window != nil { return find(page.accessibilityElements) }
-        break
-      }
-      node = UInt32(exactly: scene.parent(current))
-    }
-    return find(host.accessibilityElements)
+    // A viewless element uses the same container as accessObject. A sheet's
+    // controller can own that container without a view in the scene table.
+    guard let view = host.views[id] ?? host.placement(id)?.0 else { return nil }
+    let page = sequence(first: view, next: \.superview).first { $0 is SceneContent } ?? host
+    return page.window == nil ? nil : find(page.accessibilityElements)
   }
   func rejectWrongKind(_ verb: String, _ target: String, _ reason: String) {
     rejectInput(verb, target, reason, missing: seed == "mislabels-input-kind")
