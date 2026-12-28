@@ -262,7 +262,8 @@ internal fun ExactCanvasView.oldPage(): Pair<Float, Float>? {
 internal fun ExactCanvasView.uncovered(id: Int): Float {
     if (!ExactPredictiveBack.ENABLED) return 1f
     val pb = predictiveBack?.takeIf { it.slidesOver && ExactPredictiveBack.isDescendantOrSelf(scene, id, it.incomingNodeId) }
-    return pb?.let { currentPredictiveBackFrame() }?.incomingAlpha ?: 1f
+    val frame = pb?.let { currentPredictiveBackFrame() } ?: return 1f
+    return if (PAGE_KEYFRAMES) frame.uncovers(scene, id, pb.incomingNodeId, density, ::gestureTransform) else frame.incomingAlpha
 }
 
 /** The box of a page in the canvas, in px. */

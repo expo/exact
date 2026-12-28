@@ -141,6 +141,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
@@ -290,7 +291,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
         P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
         P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
-        P::SharedElement => Behaviour("the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"),
+        P::SharedElement => Attribute("data-exact-shared", Printer::String, Target::Any),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
         P::MenuOrder => Inert("the browser keeps authored menu rows in document order"),

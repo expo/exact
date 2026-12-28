@@ -28,10 +28,13 @@ mod carried;
 mod clock_arm;
 mod covered;
 mod data;
+#[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+mod page_motion;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;
+pub use exact_core_plan::Picture;
 
 /// The source declared by the live owner of a one-shot HTTP capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -309,11 +309,15 @@ fn a_text_size_limit_takes_the_text_size_categories() {
 }
 
 #[test]
-fn text_wrap_balance_shorthand_and_longhand_reach_the_kernel() {
-    let source = "component App:\n  view:\n    column text-wrap=\"balance\":\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n";
+fn text_wrap_shorthand_and_longhand_reach_the_kernel() {
+    let source = "component App:\n  view:\n    column text-wrap=\"balance\":\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n      text \"Pretty\" text-wrap=\"pretty\" testId=\"pretty\"\n";
     let r = boot(source);
     let row = exact_kernel_style::StyleId::TextWrapStyle;
-    for (id, expected) in [("balanced", "balance"), ("auto", "auto")] {
+    for (id, expected) in [
+        ("balanced", "balance"),
+        ("auto", "auto"),
+        ("pretty", "pretty"),
+    ] {
         let node = r
             .kernel()
             .node_by_key(r.kernel().find_by_test_id(id)[0])

@@ -1,6 +1,6 @@
 use crate::{diagnostic::unsupported, plan::Plan};
 use exact_kernel_style::PropId;
-use exact_plan::{EventKind, HandlersRow, Opcode, RoutePresentation, Stdlib};
+use exact_plan::{EventKind, HandlersRow, NodesId, Opcode, Stdlib};
 
 pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
     if !plan.facts.route_options.slide {
@@ -10,11 +10,8 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
         || !plan.facts.route_options.client_shell
         || super::multiple_roots(plan)
         || super::split::selected(plan)
-        || super::split::has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.tab || r.presentation != RoutePresentation::Push)
+        || crate::page_motion::presents(plan)
+        || plan.routes.iter().any(|r| r.tab)
     {
         return Err(unsupported(
             "web_routes.transition needs one web client stack",
@@ -34,6 +31,37 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
         ));
     }
     Ok(())
+}
+
+/// Whether the slide also moves an element from page to page (LLP 1013.000 D8).
+pub(crate) fn shared(plan: &Plan) -> bool {
+    plan.facts.route_options.page_slide
+        && plan
+            .view_bindings()
+            .any(|b| crate::grouped::is_prop(&b, PropId::SharedElement))
+}
+
+/// Whether the script finds this page by its visit.
+pub(crate) fn names_page(plan: &Plan, site: usize) -> bool {
+    shared(plan) && crate::output::is_page(plan, &plan.node(NodesId(site as u32)))
+}
+
+/// Why the web would leave a `sharedElement` on this node where it is, and the fix.
+pub(crate) fn shared_refusal(plan: &Plan, site: NodesId) -> Option<[&'static str; 2]> {
+    if !plan.facts.route_options.page_slide {
+        return Some([
+            "The web moves a `sharedElement` only while pages slide",
+            "Set web_routes.client_shell to true and web_routes.transition to \"slide\" in app.json, or leave `sharedElement` out on the web",
+        ]);
+    }
+    // Every call of a component around it has to be on a page.
+    let mut index = Default::default();
+    let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut index);
+    let off_page = |id| id == site || !crate::output::is_page(plan, &plan.node(id));
+    mounts.can_mount_through(site, off_page).then_some([
+        "The web moves a `sharedElement` only between two pages of a stack",
+        "Put it inside a page with a `navigationKey`. To move an element on one page, keep it mounted with `-exact-layout-transition`",
+    ])
 }
 
 // The browser captures before starting this turn. Keep commands, event

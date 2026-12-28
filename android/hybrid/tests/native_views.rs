@@ -976,6 +976,9 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
+internal const val PAGE_KEYFRAMES = false
+internal typealias PageParts = Any
+internal fun SceneState.readPageMotion(buf: java.nio.ByteBuffer) = Unit
 internal const val ROUTE_ZOOM = false
 internal fun SceneState.readRouteSources(buf: java.nio.ByteBuffer) = Unit
 internal const val GESTURE_TRANSFORMS = true
@@ -1148,6 +1151,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/ShortcutsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScreenTurnStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/LineRoomStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))

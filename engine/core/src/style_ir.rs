@@ -376,9 +376,8 @@ impl StylePropId {
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=6)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
-            Self::TEXT_WRAP_STYLE | Self::WRITING_MODE | Self::FIELD_SIZING => {
-                matches!(v, Keyword(0..=1))
-            }
+            Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=2)),
+            Self::WRITING_MODE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
             Self::TEXT_BOX_EDGE => matches!(v, Keyword(0..=6)),
             Self::ASPECT_RATIO => match v {
@@ -587,12 +586,19 @@ pub struct StyleIr {
 }
 impl StyleIr {
     pub fn compile(rules: &[StyleRule]) -> Result<Self, CoreFault> {
+        if cfg!(exact_text_root) {
+            if !rules.is_empty() && rules != [StyleRule::initial_content_box()] {
+                return Err(CoreFault::InvalidPlan);
+            }
+            return Ok(Self {
+                rules: copy_slice(rules)?,
+                subscriptions: Vec::new(),
+            });
+        }
         for rule in rules {
             rule.validate()?;
         }
-        let mut sorted = Vec::new();
-        sorted.try_reserve_exact(rules.len())?;
-        sorted.extend_from_slice(rules);
+        let mut sorted = copy_slice(rules)?;
         // Stable declaration order, including ties in a single declaration block.
         sorted.small_sort_by_key(|r| (r.specificity, r.order));
         let mut subscriptions = Vec::new();

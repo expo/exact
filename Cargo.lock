@@ -1639,6 +1639,7 @@ dependencies = [
  "exact-pkg-passkeys",
  "exact-pkg-photos",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-schema",
  "exact-surface-build",
  "exact-toolchain-api",
@@ -1987,6 +1988,7 @@ dependencies = [
  "exact-stdlib",
  "exact-store-file-host",
  "exact-surface-build",
+ "exact-toolchain",
  "exact-toolchain-api",
  "exact-trust",
  "exact-vector",
@@ -2313,6 +2315,7 @@ dependencies = [
  "exact-core-eval",
  "exact-num",
  "exact-plan",
+ "spin",
 ]
 
 [[package]]

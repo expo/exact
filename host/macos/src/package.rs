@@ -160,6 +160,12 @@ pub(super) fn sign_bundle(
     let relay = contents.join(MCP_RELAY);
     reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || relay.is_symlink() =>
         "build a fresh app with a regular helper inside Contents/Helpers");
+    for relative in exact_apple_stamp::stamp::nested_code(&contents).map_err(|e| e.message)? {
+        run(
+            signer().arg(contents.join(relative)),
+            "sign nested macOS code",
+        )?;
+    }
     if relay.try_exists().map_err(|e| e.to_string())? {
         run(signer().arg(relay), "sign macOS MCP relay")?;
     }

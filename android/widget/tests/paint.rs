@@ -50,7 +50,7 @@ fn input() -> String {
             height,
             font: 16.,
         };
-        let fields = frame(&plan, None, size, now, Fixed).unwrap();
+        let fields = frame(&plan, None, None, size, now, Fixed).unwrap();
         lines.push(format!("{width} {height}"));
         lines.push(fields.join("|"));
         for dark in [false, true] {

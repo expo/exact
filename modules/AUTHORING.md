@@ -169,7 +169,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
-| [`group-storage`](#share-files-between-ios-apps) | iOS | `group:<id>/` | App Group |
+| [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 
@@ -1018,8 +1018,7 @@ across logins. Keep credentials in the account host.
 ### Share files between iOS apps
 
 In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
-and grant its root in `app.json`. The identifier includes the `group.`
-prefix.
+and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 ```json
 {
@@ -1028,9 +1027,15 @@ prefix.
 }
 ```
 
+On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
+authorizing the group for each App ID, including for Developer ID distribution.
+For Mac apps without a profile, use your Team ID in place of `group` in
+both strings, such as `ABC1234567.org.example.shared` and
+`group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
+See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps).
+
 Run `exact module install group-storage` in each app. The installer binds
-the module to one root. The app can sign for other groups too. Register
-the group for both App IDs and renew both profiles before signing.
+the module to one root. The app can sign for other groups too.
 
 From `app.ts`, read the last complete value when the app opens.
 
@@ -3382,7 +3387,7 @@ plutil -p "$work/entitlements.plist"
 
 Check the expanded values against the profile. See Apple’s
 [`codesign` guidance on nested code and DER entitlements](https://developer.apple.com/documentation/xcode/using-the-latest-code-signature-format).
-Sign the listed frameworks in order, each without a profile or entitlements.
+Sign the listed frameworks and Swift runtime libraries in order, each without a profile or entitlements.
 Sign the app last with the original profile embedded. Start with a trusted
 unsigned build. Apple does not support command-line re-signing of iOS apps.
 
@@ -4697,25 +4702,14 @@ component App:
         button "Start" press=start
 ```
 
-Edit the installed `modules/camera/apple/Provider.swift`. In
-`Capture.start`, replace `AVCaptureDevice.default(for: .video)` with
-`previewCamera()`. This selects the rear camera on iPhone and keeps
-the default camera on Mac.
-
-Add these definitions at file scope. The label reports availability to the
-operator. Only the content inside `CameraCaptureAccessory` goes outside.
+The preview uses the rear camera on iPhone by default. Add these
+definitions at file scope in `modules/camera/apple/Provider.swift`.
+The label reports availability to the operator. Only the content inside
+`CameraCaptureAccessory` goes outside.
 Keep the registration in place while unavailable so iOS can report when
 it becomes available again.
 
 ```swift
-private func previewCamera() -> AVCaptureDevice? {
-  #if os(iOS)
-    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-  #else
-    return AVCaptureDevice.default(for: .video)
-  #endif
-}
-
 #if os(iOS)
 import SwiftUI
 
@@ -4777,25 +4771,30 @@ camera view's nearest controller while the preview is in a window.
   #endif
 ```
 
-In `Feed`, add this method. Each mount keeps one model and hosting
-controller. Changing the sentence leaves the availability observer in
-place. The installed `destroy()` requests that capture stop on its queue.
+Add these lines at the start of the existing `Feed.update(_:)`, before
+`guard preview.select(props.front)`. Pressing **Next** changes the
+sentence even when the lens stays the same. The preview keeps its
+hosting controller and availability observer.
 
 ```swift
-  #if os(iOS)
-  override func update(_ props: Props) {
-    surface.model.sentence = props.sentence
-  }
-  #endif
+    #if os(iOS)
+      surface.model.sentence = props.sentence
+    #endif
 ```
 
 If a router keeps the camera screen mounted, set `active` to false
 when leaving it. In a recorder, mount the accessory on the existing
 camera view so both use one session.
 
-The simulator can check the inner screen and the unavailable state.
-Verify presentation on a fully open iPhone Duo with
-the app full screen on the inner display. Start the rear camera, press
+If the camera cannot start, the preview and its availability label stay
+hidden. To check the prompt in the simulator without a camera, temporarily
+set `state active = true` and set a breakpoint on the lens guard. It stops
+once when the preview mounts. Continue, press **Next** and check at the
+second stop that `surface.model.sentence` is the new sentence and
+`props.front` is still `false`.
+
+Restore `state active = false` and run the app full screen on the inner
+display of a fully open iPhone Duo. Start the rear camera, press
 **Next** and check that only the sentence changes outside. Check that
 the prompt disappears when availability ends, on **Stop** and on leaving
 the screen.

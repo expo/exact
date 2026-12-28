@@ -26,7 +26,7 @@
   "properties": {
     "quiet_push_when_shown": {
       "type": "boolean",
-      "description": "On iOS, keep a foreground push quiet when navigate matches the visible route's path and query.",
+      "description": "On iOS and Android, keep a foreground push quiet when navigate matches the visible route's path and query.",
       "x-ios-impact": "native-binary"
     },
     "toolchain": {
@@ -1911,7 +1911,7 @@
           "additionalProperties": false,
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2230,7 +2230,16 @@
               "x-ios-impact": "metadata-only"
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": {
+              "description": "App Groups for the signed Mac app. A group. identifier requires a provisioning profile. A team prefix must match the signer.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(group|[A-Z0-9]{10})(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use group.org.example.shared with a profile or prefix the group name with the signing team's ten-character ID."
+              }
+            },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2295,7 +2304,7 @@
           "description": "The Android host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2396,7 +2405,7 @@
           "description": "The linux host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2409,7 +2418,7 @@
           "description": "The windows host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2422,7 +2431,7 @@
           "description": "The tvos host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2435,7 +2444,7 @@
           "description": "The watchos host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2959,9 +2968,9 @@
       "not": {},
       "x-hint": "Remove mailClient from this host. Only host.ios.mailClient asks for the default mail app entitlement. On other hosts, handle mailto in protocol_handlers."
     },
-    "appGroupsOutsideIos": {
+    "appGroupsOutsideAppleApps": {
       "not": {},
-      "x-hint": "Remove appGroups from this host. Only host.ios.appGroups joins App Groups."
+      "x-hint": "Remove appGroups from this host. Use host.ios.appGroups or host.macos.appGroups."
     },
     "spokenAppName": {
       "type": "string",
