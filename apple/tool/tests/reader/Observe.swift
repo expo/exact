@@ -167,7 +167,8 @@ final class Observe: XCTestCase {
       return false
     }
     start.tap()
-    waits("the link did not scroll") { sees(fixed, "Chapter one") && place == 0 }
+    let first = fixed.staticTexts["Chapter one"]
+    waits("the link did not scroll") { place == 0 && abs(first.frame.minY - top) < 5 }
     XCTAssertEqual(element("loads").label, "7 loads")
 
     // The system searches the document, which stays at the second match when Find closes.
@@ -178,9 +179,9 @@ final class Observe: XCTestCase {
     let matches = [8, 33].map { "Line \($0), the harbour" }
     func match() -> Int? { matches.firstIndex { sees(fixed, $0) } }
     waits("Find did not show a match") { match() != nil }
-    let first = match()
+    let found = match()
     app.buttons["find.nextButton"].tap()
-    waits("Find did not go to the other match") { match().map { $0 != first } == true }
+    waits("Find did not go to the other match") { match().map { $0 != found } == true }
     let second = matches[match()!]
     picture("found")
     app.buttons["find.doneButton"].tap()

@@ -954,7 +954,8 @@ extension WKWebView {
         self.present(
           session: session, node: node, generation: generation, document: document,
           source: source, width: width, policy: policy, resized: resized, loaded: loaded,
-          lost: lost, receive: receive, makeGate: makeGate, prepared: prepared, csp: csp, rules: rules)
+          lost: lost, receive: receive, makeGate: makeGate, prepared: prepared, csp: csp,
+          rules: rules)
       }
       var firstLoad = loaded
       let gate = makeGate(policy) { [weak self] measured in

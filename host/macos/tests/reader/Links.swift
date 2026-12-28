@@ -71,7 +71,10 @@ struct ReaderLinks {
         if await done() { return }
         try? await Task.sleep(nanoseconds: 10_000_000)
       }
-      let place = await run("return `${location} ${scrollY} ${document.scrollingElement.scrollHeight} ${innerHeight}`") ?? "gone"
+      let place =
+        await run(
+          "return `${location} ${scrollY} ${document.scrollingElement.scrollHeight} ${innerHeight}`"
+        ) ?? "gone"
       fatalError("\(step): \(place), outside \(page.documentVisibleRect), heard \(heard)")
     }
     func scrolled() async -> Double { await run("return scrollY") as? Double ?? -1 }
