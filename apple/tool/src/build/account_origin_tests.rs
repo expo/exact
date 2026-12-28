@@ -252,28 +252,12 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             contract::format_compile_errors(&errors).into()
         });
         let origin = compiled.unwrap().1.unwrap();
-        let archive = delivery::AccountArchive {
-            update_script: false,
-            catalogue: "rust",
-            archive: origin.archive,
-            origin: &origin,
-            button_hints: false,
-            access_options: false,
-            list_rotors: false,
-            accessibility_actions: false,
-            access_focus: false,
-            access_disabled: false,
-            press_detail: false,
-            pointer_events: false,
-            pointer_samples: false,
-            context_events: false,
-            apple_backdrop: false,
-            popover_side: false,
-            popover_anchor: false,
-            background_layers: false,
-            live_options: false,
-            search_tokens: false,
-        };
+        let archive = origin_product::account_archive(
+            "rust",
+            origin.archive,
+            &origin,
+            &swift_hooks::SwiftHooks::default(),
+        );
         let target = catalogue::target(true);
         let (_, dev) =
             delivery::archive_command(target, "account-origin", Some(archive), true).unwrap();

@@ -1229,25 +1229,9 @@ pub(crate) fn attach_effect_hosts(
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
-    if reloadable {
-        hooks.vector_colours = crate::build::system_colours::all();
-    } else if !canvas {
-        hooks.vector_colours = crate::build::system_colours::vectors(plan);
-    }
-    hooks.vector_motion = enabled(exact_vector::uikit_moves);
-    hooks.vector_loops =
-        enabled(|plan| exact_vector::has_loops(plan, exact_vector::Catalogue::Uikit));
-    if !canvas && reloadable {
-        hooks.background_colours = crate::build::system_colours::all();
-    } else if !canvas {
-        hooks.background_colours = exact_core_link::system_backgrounds(plan);
-    }
-    let background = !hooks.background_colours.is_empty();
-    sources.swift(background, "accent/SystemBackground");
-    let accent = enabled(exact_core_link::plan_paints_accent);
-    sources.swift(accent, "accent/AccentPaint");
     let moves = enabled(exact_core_link::accent_follows_dial);
     sources.swift(moves, "accent/WindowAccent");
+    crate::build::system_colours::attach_colours(hooks, plan, canvas, reloadable, sources);
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
     hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
     hooks.transform = !canvas && (reloadable || hooks.uses_transform);

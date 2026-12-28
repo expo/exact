@@ -435,14 +435,14 @@ impl<M: Mode> GraphicsQueue<M> {
             if self.shaders.contains_key(&key) {
                 continue;
             }
-            let local_sizes = artifact
+            let compute_checks = artifact
                 .reflection
                 .entries
                 .iter()
                 .zip(&artifact.modules)
                 .map(|(entry, words)| {
                     if entry.stage == Stages::Compute {
-                        exact_gpu_manifest::vulkan::spirv_compute_local_size(words).map(Some)
+                        preflight::ComputeChecks::new(entry, words).map(Some)
                     } else {
                         Ok(None)
                     }
@@ -484,7 +484,7 @@ impl<M: Mode> GraphicsQueue<M> {
                     },
                     artifact,
                     modules,
-                    local_sizes,
+                    compute_checks,
                 }),
             );
         }
@@ -564,9 +564,7 @@ impl<M: Mode> GraphicsQueue<M> {
 
     /// Whether compute can use atomic operations on R32Uint storage textures.
     pub fn supports_image_atomic32(&self) -> bool {
-        self.formats
-            .optimal(vk::Format::R32_UINT)
-            .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC)
+        self.formats.supports_image_atomic32()
     }
 
     /// Query sparse geometry for the format and usages used at creation.
