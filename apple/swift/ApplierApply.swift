@@ -664,6 +664,7 @@ extension SessionView {
         #endif
         scroll.contentSize = size
       }
+      rememberPhotoZoom(self, frameSet)
       preGrowScrollExtents(
         revision.scroll_extents, frameSet: frameSet, scrolls: &scrolls, resize: resizeScroll)
     #endif
@@ -953,6 +954,7 @@ private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
   _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]
 ) {}
+private func rememberPhotoZoom(_: some UIView, _: Set<UInt32>) {}
 private func settleLinkedHosts(
   _: some UIView, _: Revision, _: Snapshot, _: @autoclosure () -> Set<UInt32>
 ) {}

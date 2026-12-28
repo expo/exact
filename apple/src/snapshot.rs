@@ -938,3 +938,14 @@ pub unsafe extern "C" fn exact_snapshot_visit_shared_labels(
         visit(context, row.node, name.as_ptr(), name.len());
     }
 }
+
+/// # Safety
+/// The snapshot is live. Zero means that this scroll has no zoom declaration.
+#[cfg(exact_scroll_zoom)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_scroll_zoom(raw: *const c_void, node: u32) -> f32 {
+    (*raw.cast::<Held>())
+        .scene
+        .row::<exact_scene::ScrollZoom>(node)
+        .map_or(0., |(row, _)| row.max)
+}

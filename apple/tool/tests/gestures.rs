@@ -10,6 +10,12 @@ use std::{fs, time::Instant};
 mod ui;
 
 #[test]
+#[ignore = "pinches and pages through photos on an owned simulator"]
+fn a_scroll_zooms_its_photo_before_turning_the_page() -> Result<()> {
+    drag_test("gestures/scroll-zoom", "scroll-zoom", "testScrollZoom")
+}
+
+#[test]
 #[ignore = "selects variable-height rows with real touches on an owned iOS simulator"]
 fn list_selection_tracks_keys_across_recycling() -> Result<()> {
     drag_test("list/cards", "x-select-ios", "testListSelection")

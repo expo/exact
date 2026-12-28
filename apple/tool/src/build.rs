@@ -820,6 +820,11 @@ fn build_at(
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
+        hooks.scroll_zoom = scroll && own.config.scroll_zoom;
+        if hooks.scroll_zoom {
+            scroll_zoom::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "scroll/ScrollZoom");
+        }
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");

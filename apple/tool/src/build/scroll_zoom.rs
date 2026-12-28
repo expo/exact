@@ -1,0 +1,32 @@
+//! Read the sparse table by type. Its number depends on the other tables in the archive.
+pub fn emit(companion: bool, header: &mut String, swift: &mut String) {
+    let prefix = if companion { "exact_images" } else { "exact" };
+    *header += &format!(
+        "typedef struct {{ uint32_t node; float max; }} ExactScrollZoom;\n\
+         const ExactScrollZoom *{prefix}_revision_scroll_zooms(const void *, size_t *);\n\
+         float {prefix}_snapshot_scroll_zoom(const void *, uint32_t);\n"
+    );
+    *swift += &format!(
+        r#"
+func zoomLimit(_ scene: Snapshot, _ id: UInt32) -> CGFloat {{
+  CGFloat({prefix}_snapshot_scroll_zoom(scene.raw, id))
+}}
+func zoomChild(_ scene: Snapshot, _ id: UInt32) -> Bool {{
+  guard let parent = UInt32(exactly: scene.parent(id)) else {{ return false }}
+  return zoomLimit(scene, parent) > 0
+}}
+func zoomChanges(_ revision: Revision, _ scene: Snapshot, _ changed: Set<UInt32>) -> Set<UInt32> {{
+  var count = 0
+  let rows = {prefix}_revision_scroll_zooms(revision.raw, &count)
+  var ids = Set(UnsafeBufferPointer(start: rows, count: count).map(\.node))
+  for id in changed {{
+    if zoomLimit(scene, id) > 0 {{ ids.insert(id) }}
+    if let parent = UInt32(exactly: scene.parent(id)), zoomLimit(scene, parent) > 0 {{
+      ids.insert(parent)
+    }}
+  }}
+  return ids
+}}
+"#
+    );
+}
