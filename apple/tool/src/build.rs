@@ -1248,10 +1248,8 @@ fn build_at(
         hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
         own.config.header_default = hooks.header_default;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
-        sources.swift(
-            menus && contexts && (reloadable || selection::row_menus(&plan)),
-            "swift/RowPreview",
-        );
+        let row_previews = menus && contexts && (reloadable || selection::row_menus(&plan));
+        sources.swift(row_previews, "swift/RowPreview");
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
         let sandbox = simulator || development;
