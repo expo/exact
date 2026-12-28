@@ -47,10 +47,10 @@ fun main() {
     view.onVisibilityAggregated(true)
     life.onActivityResumed(activity)
     check(reason() == "denied")
-    finder.setProps(mapOf("facing" to "user"))
+    finder.setProps(mapOf("facingMode" to "user"))
     check(requests == listOf("android.permission.CAMERA"))
     check(reason() == "denied")
-    finder.setProps(mapOf("facing" to "user"))
+    finder.setProps(mapOf("facingMode" to "user"))
     check(JSONObject.sent.isEmpty() && errorCode() == "PermissionDenied")
     finder.setProps(mapOf("active" to "false"))
     activity.granted.add(requests.single())
@@ -60,7 +60,7 @@ fun main() {
         preview.surfaceTextureListener!!.onSurfaceTextureAvailable(texture, preview.width, preview.height)
     }
     fun open(facing: String): TextureView {
-        finder.setProps(mapOf("facing" to facing))
+        finder.setProps(mapOf("facingMode" to facing))
         val preview = view.children.single() as TextureView
         start(preview)
         return preview

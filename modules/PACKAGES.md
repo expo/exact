@@ -111,7 +111,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
@@ -123,7 +123,7 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
-`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS and Android
+`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the web
@@ -1698,47 +1698,92 @@ deletes any remaining clips when it ends.
   `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
-On the web, `takePhoto` returns a `blob:` URL for the photo. It fails with
-`PermissionDenied` when the person or the browser refuses the camera, and with
-`CameraUnavailable` when there is none or it gives no picture.
+#### Take a photo on iOS, Android and the web
 
-#### Take a photo on iOS and Android
-
-Put one `Viewfinder` on screen. Grant `media.camera`, explain
-`NSCameraUsageDescription` under `apple.permissions` and
-`android.permission.CAMERA` under `permissions`. The view asks for access
-when it first becomes active. It uses the back camera (`"environment"`)
-unless you set `facing="user"` for a mirrored front camera.
-
-`takePhoto()` takes a frame of the live preview. Pass the returned string
-to the same view's `src` to review the picture with the same crop. The
-camera stops during review and when the app enters the background.
-Keep any overlay in the page. It stays separate from the image.
-
-The string identifies one picture in memory. You can set `active=false`
-and `src` together to review it. Stopping the preview without setting
-`src` discards the picture. Clearing `src` after review discards it too
-and restarts the preview if the view is active. Removing the view always
-discards the picture. No file goes to the photo library and the app needs
-no microphone access.
-
-The [camera example](packages/media/tests/still/app.contract) gives the
-view a tag with `use Viewfinder as camera-preview, takePhoto from "@exact/media"`.
-It keeps a crosshair over the same view during review.
+Use `Viewfinder` to put a frame or a countdown over the live picture.
+Give the view a tag with `as`. The [camera example](packages/media/tests/still/app.contract)
+shows the photo in the same view until the person takes another or discards it.
 
 ```contract
-camera-preview(active=running, facing=(front ? "user" : "environment"), src=photo, unavailable=refused, width="100%", height=320)
+use Viewfinder as camera-view, takePhoto from "@exact/media"
+
+component Scan:
+  state running = false
+  state photo = ""
+  state reason = ""
+  mutation shot as shape string then review
+  action start:
+    reason = ""
+    running = true
+  action snap:
+    send shot = takePhoto()
+  action review:
+    photo = shot ?? ""
+  action retake:
+    photo = ""
+  action refused(code: string):
+    running = false
+    reason = code
+  view:
+    column gap=12:
+      box position="relative" width="100%" height=320:
+        camera-view active=running src=photo facingMode="environment" unavailable=refused width="100%" height="100%" aria-label="Camera"
+        if running:
+          box position="absolute" inset="20% 10%" border="2px solid white" border-radius=16
+      if !running:
+        if reason == "denied":
+          text "Allow camera access in settings, then try again." role="alert"
+        elif reason != "":
+          text "No picture available. Try again." role="alert"
+        button "Start camera" press=start
+      elif photo == "":
+        button "Take photo" disabled=pending(shot) press=snap
+      else:
+        button "Retake" press=retake
 ```
 
-The argument to `refused` is `"denied"` for a refused
-permission, `"missing"` for a missing lens, `"busy"` for a second preview,
-`"failed"` if the camera fails, or `"expired"` for an invalid picture.
-A second preview starts automatically when the first stops or fails.
-To retry a missing or failed camera, turn `active` off and back on.
-Wait for a live picture before pressing the shutter. A refused permission
-gives the mutation `PermissionDenied` on both hosts. Use the view’s event
-for the reason a picture is unavailable. Android reports `CameraUnavailable`
-on the mutation, while iOS keeps the provider’s custom code private.
+List `@exact/media` in `packages` and grant `media.camera` in `app.json`.
+Explain `NSCameraUsageDescription` under `apple.permissions` on iOS and
+`android.permission.CAMERA` under `permissions` on Android. On the web,
+serve the page over HTTPS or on localhost. A page that opens with the view
+waits for a press or a photo before it asks for permission.
+
+The view runs while visible and active. Both `active` and the back camera
+are on by default. Set `facingMode="user"` for the front camera or
+`facingMode="environment"` for the back. The front camera appears as a
+mirror. The photo keeps the original direction. Content after the view
+can take presses above the picture and stays out of the photo.
+
+Wait for a live picture, then call `takePhoto()`. Pass the returned string
+to the same view's `src` to review the picture. The camera stops during
+review and in the background. Setting `active=false` and `src` together
+also works. Stopping the preview without selecting the picture, clearing
+`src` after review or removing the view discards the picture. Clear `src`
+while active to resume the preview. No file goes to the photo library and
+the app needs no microphone access.
+
+The `unavailable` event reports `"denied"` for a refused permission,
+`"missing"` for a missing camera, `"busy"` for a camera in use,
+`"failed"` if capture fails, or `"expired"` for an invalid picture.
+A second preview waits for the first to stop or fail. Turn `active` off and
+back on to retry. A refused permission gives the mutation `PermissionDenied`.
+For other failures, read the view's event. Android and the web report
+`CameraUnavailable` on the mutation. iOS keeps the provider’s custom code private.
+
+On the web, the result is a `blob:` URL. With no view mounted, `takePhoto()`
+opens a camera for one photo and releases it. A page that only does this
+loads no preview code. On iOS and Android the call needs a `Viewfinder`.
+
+Two framing properties work on the web only.
+
+| Property | What it does |
+|---|---|
+| `object-fit` | `"cover"` fills the view and crops the picture to fit. This is the default. `"contain"` shows the whole picture. |
+| `zoom` | Magnify the preview and the photo around the center, from 1 (the default) to 20. |
+
+The web camera stops when another route covers the view, it scrolls off
+screen, has no area, inherits `visibility: hidden`, or the page is hidden.
+A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 

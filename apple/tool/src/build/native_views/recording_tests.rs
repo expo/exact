@@ -307,11 +307,15 @@ fn still_camera_links_only_the_view_and_shutter() {
     };
     let pkg = ios(&plan, &app).unwrap();
     assert!(pkg.calls && pkg.views && !pkg.temporary_files);
+    let bindings = &pkg.providers[0].bindings;
+    assert!(bindings.contains("let facingMode:"));
+    assert!(!bindings.contains("object-fit") && !bindings.contains("let zoom:"));
     assert_eq!(pkg.providers.len(), 1);
     assert_eq!(pkg.providers[0].sources.len(), 1);
     assert!(pkg.purposes.contains_key("NSCameraUsageDescription"));
     assert!(!pkg.purposes.contains_key("NSMicrophoneUsageDescription"));
-    for target in ["web", "macos", "windows", "linux"] {
+    contract::check_plan_target(&plan, "web", Some(&map), &entry).unwrap();
+    for target in ["macos", "windows", "linux"] {
         let errors = contract::check_plan_target(&plan, target, Some(&map), &entry).unwrap_err();
         assert!(
             errors.iter().any(|e| e.message.contains("Viewfinder")),

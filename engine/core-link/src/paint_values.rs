@@ -167,6 +167,13 @@ pub fn plan_uses_box_shadow(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::BoxShadow]).next().is_some()
 }
 
+/// Android's optional canvas shadow reader handles both boxes and glyphs.
+pub fn plan_uses_canvas_shadow(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::BoxShadow, StyleId::TextShadow])
+        .next()
+        .is_some()
+}
+
 pub fn plan_uses_alpha_shadow(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::TextShadow]).next().is_some()
         || uses_filter(p, |filters| {
