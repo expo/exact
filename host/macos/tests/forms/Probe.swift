@@ -52,6 +52,11 @@ struct Probe {
         precondition(indicator.accessibilityValue() == nil)
       }
     }
+    for (input, expected) in [(-0.1, 0.0), (1.5, 1.0), (.infinity, 0.0), (.nan, 0.0)] {
+      bar.update(.init(label: "Import", known: true, fraction: input))
+      precondition(indicator.accessibilityValue()?.doubleValue == expected, "fraction \(input)")
+    }
+    bar.update(.init(label: "Import", known: false, fraction: 0))
     bar.destroy()
     precondition(!indicator.running)
     try checkDeck(window)
@@ -81,7 +86,8 @@ struct Probe {
       precondition(button.itemArray.map { $0.accessibilityTitle() } == titles)
       precondition(button.itemArray.filter { $0.state == .on } == [button.itemArray[index]])
       precondition(button.accessibilityLabel() == "Deck")
-      precondition(button.accessibilityValue() as? String == titles[index])
+      let element = NSAccessibility.unignoredDescendant(of: button) as? NSAccessibilityProtocol
+      precondition(element?.accessibilityValue() as? String == titles[index], "spoken title")
       precondition(deck.face.stringValue == "Travel" && !deck.face.isHiddenOrHasHiddenAncestor)
       precondition(!button.itemArray[2].isEnabled)
     }
@@ -101,6 +107,15 @@ struct Probe {
     pick(0)
     check(1)
     precondition(picked == ["fr", "ja"])
+    precondition(deck.keyView === button && button.canBecomeKeyView)
+    button.font = .systemFont(ofSize: 11)
+    button.isEnabled = false
+    button.userInterfaceLayoutDirection = .rightToLeft
+    button.needsLayout = true
+    button.layoutSubtreeIfNeeded()
+    let inset = button.cell!.drawingRect(forBounds: button.bounds)
+    precondition(deck.face.font == button.font && !deck.face.isEnabled)
+    precondition(deck.face.alignment == .right && deck.face.frame.minX == inset.minX)
     deck.destroy()
     precondition(button.action == nil && button.target == nil)
   }

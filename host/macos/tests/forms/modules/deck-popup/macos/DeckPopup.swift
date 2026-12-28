@@ -8,7 +8,20 @@ final class DeckPopupModule: ExactModule {
 }
 
 private final class DeckButton: NSPopUpButton {
-  override func accessibilityValue() -> Any? { selectedItem?.title }
+  let face: NSTextField = Face(labelWithString: "")
+  override var canBecomeKeyView: Bool { isEnabled }
+
+  override func layout() {
+    super.layout()
+    guard let cell else { return }
+    let inset = cell.drawingRect(forBounds: bounds)
+    face.font = font
+    face.isEnabled = isEnabled
+    face.alignment = userInterfaceLayoutDirection == .rightToLeft ? .right : .left
+    let height = face.intrinsicContentSize.height
+    face.frame = NSRect(
+      x: inset.minX, y: inset.midY - height / 2, width: inset.width, height: height)
+  }
 }
 
 private final class Face: NSTextField {
@@ -17,10 +30,11 @@ private final class Face: NSTextField {
 
 final class DeckPopup: LocalDeckPopup_DeckPopup {
   private let button = DeckButton(frame: .zero, pullsDown: false)
-  let face: NSTextField = Face(labelWithString: "")
+  var face: NSTextField { button.face }
   private var choices: [Choice] = []
   private var committed: Int?
   override var view: NSView { button }
+  override var keyView: NSView? { button }
 
   override init(events: ExactNativeEvents) {
     super.init(events: events)
@@ -30,13 +44,7 @@ final class DeckPopup: LocalDeckPopup_DeckPopup {
     button.action = #selector(pick)
     face.setAccessibilityElement(false)
     face.lineBreakMode = .byTruncatingTail
-    face.translatesAutoresizingMaskIntoConstraints = false
     button.addSubview(face)
-    NSLayoutConstraint.activate([
-      face.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 10),
-      face.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -26),
-      face.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-    ])
   }
 
   override func update(_ props: Props) {
@@ -55,6 +63,7 @@ final class DeckPopup: LocalDeckPopup_DeckPopup {
 
   private func restore() {
     button.selectItem(at: committed ?? -1)
+    button.cell?.setAccessibilityValue(button.selectedItem?.title)
   }
 
   @objc private func pick() {

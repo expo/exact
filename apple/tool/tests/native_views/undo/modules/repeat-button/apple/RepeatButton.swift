@@ -12,8 +12,17 @@ final class RepeatButton: LocalRepeatButton_RepeatButton {
   private lazy var host = makeHost(state)
   override var view: ExactNativeView { host }
 
+  #if os(macOS)
+    override var keyView: ExactNativeView? {
+      state.fire == nil ? nil : host
+    }
+  #endif
+
   override func update(_ props: Props) {
     state.title = props.title
+    #if os(macOS)
+      if !props.enabled { host.held = false }
+    #endif
     state.fire = props.enabled ? { [weak self] in try? self?.emitFired() } : nil
   }
 

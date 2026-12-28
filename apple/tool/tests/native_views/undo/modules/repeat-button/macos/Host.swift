@@ -1,25 +1,43 @@
 import AppKit
 import SwiftUI
 
-private struct FocusedUndo: View {
-  @ObservedObject var state: ActionState
-  @State private var held = false
-  @FocusState private var focused: Bool
+final class UndoHost: NSHostingView<UndoControl> {
+  var held = false
+  override var acceptsFirstResponder: Bool { rootView.state.fire != nil }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder }
+  override var focusRingMaskBounds: NSRect { bounds }
 
-  var body: some View {
-    UndoControl(state: state)
-      .focused($focused)
-      .onChange(of: focused) { if !focused { held = false } }
-      .onChange(of: state.fire == nil) { held = false }
-      .onKeyPress(.space, phases: [.down, .repeat, .up]) { press in
-        if press.phase == .down { held = state.fire != nil }
-        if press.phase == .up { held = false }
-        if held { state.fire?() }
-        return .handled
-      }
+  override func drawFocusRingMask() {
+    NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+  }
+
+  override func resignFirstResponder() -> Bool {
+    held = false
+    return super.resignFirstResponder()
+  }
+
+  private func plainSpace(_ event: NSEvent) -> Bool {
+    event.charactersIgnoringModifiers == " "
+      && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
+  }
+
+  override func keyDown(with event: NSEvent) {
+    guard plainSpace(event) else {
+      super.keyDown(with: event)
+      return
+    }
+    if !event.isARepeat { held = acceptsFirstResponder }
+    if held { rootView.state.fire?() }
+  }
+
+  override func keyUp(with event: NSEvent) {
+    if event.charactersIgnoringModifiers == " " { held = false }
+    if !plainSpace(event) { super.keyUp(with: event) }
   }
 }
 
-@MainActor func makeHost(_ state: ActionState) -> NSView {
-  NSHostingView(rootView: FocusedUndo(state: state))
+@MainActor func makeHost(_ state: ActionState) -> UndoHost {
+  let host = UndoHost(rootView: UndoControl(state: state))
+  host.focusRingType = .exterior
+  return host
 }

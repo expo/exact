@@ -17,6 +17,8 @@ pub fn probe(app: &Path, providers: &[&str], files: &[&str]) -> exact_apple_tool
         has_exact_modules: false,
     };
     local::macos(&plan, app)?.attach(&build, &mut vec![])?;
+    // Compile the provider sources with their generated bindings so the probe can
+    // inspect internal views. The window fixture links the registered deck and bar.
     let mut args = strings(&[
         "--sdk",
         "macosx",

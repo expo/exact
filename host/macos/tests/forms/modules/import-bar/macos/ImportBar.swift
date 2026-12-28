@@ -31,7 +31,7 @@ final class ImportBar: LocalImportBar_ImportBar {
     if props.known {
       indicator.stopAnimation(nil)
       indicator.isIndeterminate = false
-      indicator.doubleValue = props.fraction
+      indicator.doubleValue = props.fraction.isFinite ? min(1, max(0, props.fraction)) : 0
     } else {
       indicator.isIndeterminate = true
       indicator.startAnimation(nil)
