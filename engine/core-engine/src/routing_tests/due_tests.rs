@@ -20,6 +20,8 @@ component App
     trace = trace + "B"
   action cancel
     trace = trace + "C"
+  action over(inside: bool)
+    trace = trace + "H"
   action disable
     trace = trace + "T"
     blocked = true
@@ -38,7 +40,7 @@ component App
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}`
           if e.name == "home"
-            button "Act" press=act testId="act"
+            button "Act" press=act hover=over testId="act"
             button "Due" press=DUE testId="due"
             button "Off" press=act disabled=true testId="off"
             column inert=hidden
@@ -194,6 +196,7 @@ fn drawing(work: &str) -> (CoreDrawing, u64) {
     let mut core = Host::new(&contract::compile(&source).unwrap()).engine;
     core.install_field_submit();
     core.install_key_receiver();
+    core.install_hover_receiver();
     let draws = DrawSession::new(7).advance();
     let mut e = CoreDrawing::new(core, draws, &["chart"], 1.).unwrap();
     e.set_captured_mode(true, true);
@@ -291,6 +294,41 @@ fn an_input_from_an_old_canvas_reaches_no_control_at_the_equal_core_revision() {
                 seen.push_str(heard);
             }
             assert_eq!(trace(&e), seen, "{name} {revision}");
+        }
+    }
+}
+
+/// The pointer can leave a control in a canvas that the host then refuses, or that is no longer on
+/// screen. The leave still ends the hover, and nothing else from that canvas arrives.
+#[cfg(all(exact_canvas_draw, feature = "canvas-draw"))]
+#[test]
+fn an_end_from_a_refused_or_an_old_canvas_arrives() {
+    for refuses in [true, false] {
+        let (mut e, first) = drawing("act");
+        let act = find(&mut e, "act");
+        let generation = e.node_generation(act).unwrap();
+        let mut lost = first;
+        for turn in 0..3 {
+            assert_eq!(e.post(Event::Press { node: act }), Verdict::Queued);
+            assert_eq!(e.run(), Verdict::Accepted);
+            if refuses && turn == 2 {
+                let frame = e.take_canvas_revision().unwrap().unwrap();
+                lost = frame.scene.header.revision;
+                assert_eq!(e.refuse_canvas(&frame.acknowledgement), Verdict::Accepted);
+            } else {
+                present(&mut e);
+            }
+        }
+        for (kind, verdict, seen) in [
+            (HoverEnter, Verdict::Dropped, "!AAA"),
+            (HoverLeave, Verdict::Accepted, "!AAAH"),
+        ] {
+            let shown = e.shown_identity();
+            let event = native(kind)(Target::new(lost, act, generation));
+            let posted = e.post_shown(shown, lost, generation, event);
+            assert_eq!(posted, Verdict::Queued);
+            assert_eq!(e.run(), verdict, "{kind:?} refuses={refuses}");
+            assert_eq!(trace(&e), seen, "{kind:?} refuses={refuses}");
         }
     }
 }

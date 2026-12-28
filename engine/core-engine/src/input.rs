@@ -227,7 +227,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub(super) fn admits_release(&self, target: Target, value: &str) -> bool {
         let mounted = |scene: &Snapshot, t: &Target| Self::mounted_item(scene, t).is_some();
-        crate::carried::released_key(value).is_some() && self.displayed(target, mounted).is_some()
+        crate::carried::released_key(value).is_some()
+            && self
+                .unshown_end(target)
+                .or_else(|| self.displayed(target, mounted))
+                .is_some()
     }
 
     /// A navigation's target: as a shown input's, but a link need not take input.
@@ -283,6 +287,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let ends_press = matches!(kind, E::PointerUp | E::PointerCancel);
         #[cfg(not(any(exact_host_appkit, exact_pointer_events)))]
         let ends_press = false;
+        if submit::ends(kind, "") {
+            if let Some(id) = self.unshown_end(target) {
+                return Some(id);
+            }
+        }
         let id = self.displayed(target, |scene, t| {
             if Self::mounted_item(scene, t).is_none() {
                 return false;
@@ -303,7 +312,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if super::tab_bar::owns_image(scene, t.node, kind) {
                 return true;
             }
-            !self.receiver.refuses(target.revision) && (reached || self.reachable(scene, t, kind))
+            reached || self.reachable(scene, t, kind)
         })?;
         if let Some(handler) = finish {
             self.session.as_ref()?.handler(id, handler)?;
@@ -364,10 +373,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
-        #[cfg(exact_native)]
-        if self.receiver.refuses(target.revision) {
-            return false;
-        }
         let accepts = |scene: &Snapshot, t: &Target| {
             scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
         };

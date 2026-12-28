@@ -208,7 +208,7 @@ mod sites;
 #[cfg(not(exact_core_no_std))]
 mod submit;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
-pub use submit::ExternalHrefOutcome;
+pub use submit::{ends_held_state, ExternalHrefOutcome, GONE};
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
@@ -518,11 +518,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
+        // A companion judges the frames of its own scene.
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        let lives = accepts.is_some() || self.outlives_refusal(&mut queued.event);
         // The due work above can cover, disable or remove the input's target.
         #[cfg(not(exact_core_no_std))]
         let admitted = match queued.event {
             #[cfg(exact_native)]
-            _ if queued.delivery == NativeDelivery::RetiredClose => Err(Verdict::Dropped),
+            _ if !lives || queued.delivery == NativeDelivery::RetiredClose => Err(Verdict::Dropped),
             #[cfg(exact_native)]
             Event::Shown { input, .. }
                 if queued.delivery == NativeDelivery::Finish && self.finishes_use(&input) =>

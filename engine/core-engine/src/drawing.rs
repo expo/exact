@@ -8,6 +8,7 @@ pub use super::draw_records::CanvasBinding;
 use super::draw_records::{CanvasKey, DrawRecords};
 #[cfg(exact_app_calls)]
 use super::draw_resources::Resources;
+use super::submit::GONE;
 use super::*;
 use exact_core::SmallSort;
 
@@ -46,10 +47,6 @@ struct PublicationStamp {
     outer: u64,
     inner: u64,
 }
-
-/// The core revision of a canvas that the host no longer shows. It is ahead of every scene, so
-/// no input from such a canvas finds a target. The canvas number could be a valid core revision.
-const UNKNOWN: u64 = u64::MAX;
 
 #[derive(Clone, Copy)]
 struct Flight {
@@ -185,6 +182,8 @@ pub struct CoreDrawing<
     scene: Option<SceneHead>,
     issued: u64,
     shown: Option<PublicationStamp>,
+    /// The canvas shown before `shown`. Every build keeps it, because a press or an edit from that
+    /// canvas can wait in the queue on every host while the host displays the next one.
     previous: Option<PublicationStamp>,
     flight: Option<Flight>,
     whole: bool,
@@ -1040,11 +1039,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn run(&mut self) -> Verdict {
+        // The canvas counts its revisions apart from the core, so the number of a canvas that was
+        // refused or is no longer shown could be a valid core revision.
         let now = |outer: u64| {
             self.shown
                 .filter(|s| s.outer == outer)
                 .or_else(|| self.flight.map(|f| f.stamp).filter(|s| s.outer == outer))
-                .map_or(UNKNOWN, |s| s.inner)
+                .map_or(GONE, |s| s.inner)
         };
         // The host can display the next canvas between an input and its turn.
         let recent = |outer: u64| {
@@ -1066,7 +1067,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     if let Event::Native { target, .. } | Event::Submit { target } = input.as_mut()
                     {
                         let same = target.revision == outer;
-                        target.revision = if same { *revision } else { UNKNOWN };
+                        target.revision = if same { *revision } else { 0 };
                     }
                 }
                 #[cfg(any(exact_native, target_os = "ios"))]

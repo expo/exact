@@ -1,4 +1,6 @@
 //! CoreEngine-backed companion image/vector scene publisher for Apple image archives.
+#[cfg(exact_native)]
+use exact_apple_session::{ends_held_state, GONE};
 use exact_apple_session::{let_or_return, return_if};
 use exact_apple_session::{CoreEngine, ParkedInput};
 use exact_engine_api::*;
@@ -370,14 +372,22 @@ impl CoreImageScene {
     }
 
     /// The input as the engine judges it, with the engine's revision behind the image scene.
-    /// None if the host no longer shows the target's image scene.
+    /// None if the host no longer shows the target's image scene, unless the input ends something
+    /// that has begun. The engine then judges the end alone.
     pub(super) fn shown_input(
         &self,
         target: exact_core_scene::Target,
         event: Event,
         #[cfg(exact_native)] secure: bool,
     ) -> Option<(u64, ShownInput)> {
-        let revision = self.inner_revision(target.revision)?;
+        let revision = self.inner_revision(target.revision);
+        #[cfg(exact_native)]
+        let revision = revision.or_else(|| {
+            let issued = 1..=self.producer.snapshot().header.revision;
+            let ends = issued.contains(&target.revision) && ends_held_state(&event);
+            ends.then_some(GONE)
+        });
+        let revision = revision?;
         #[cfg(exact_native)]
         let mut event = event;
         #[cfg(exact_native)]
