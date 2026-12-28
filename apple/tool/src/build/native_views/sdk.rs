@@ -18,7 +18,6 @@ pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Graph {
     extension: bool,
-    pub(super) plugins: Vec<String>,
     packages: BTreeMap<String, PathBuf>,
     frameworks: BTreeMap<String, PathBuf>,
     bundles: BTreeMap<String, PathBuf>,
@@ -201,8 +200,8 @@ impl Graph {
         ctx: &Build<'_>,
         lock: &Path,
         links: &mut Vec<String>,
-    ) -> Result<Vec<String>, String> {
-        return_if!(self.packages.is_empty() => Ok(vec![]));
+    ) -> Result<(Vec<String>, Vec<String>), String> {
+        return_if!(self.packages.is_empty() => Ok(Default::default()));
         let root = ctx.out.join("AppSDK");
         let sources = root.join("Sources/ExactAppSDK");
         fs::create_dir_all(&sources).map_err(|e| e.to_string())?;
@@ -305,7 +304,7 @@ let package = Package(
         // Older SwiftPM engines still build Swift products but emit no import graph.
         if !swift_build {
             self.resources(&bin)?;
-            return Ok(search);
+            return Ok((search, vec![]));
         }
         let pif = root.join(".build/manifest.pif");
         let manifest = fs::read(&pif).map_err(|e| {
@@ -314,7 +313,7 @@ let package = Package(
                 pif.display()
             )
         })?;
-        imports(
+        let plugins = imports(
             self,
             &root.join(".build"),
             arch,
@@ -331,7 +330,7 @@ let package = Package(
                 pif.display()
             )
         })?;
-        Ok(search)
+        Ok((search, plugins))
     }
 }
 
@@ -436,7 +435,8 @@ fn imports(
     bin: &Path,
     search: &mut Vec<String>,
     links: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let mut plugins = vec![];
     let (platform, environment, destination) = match sdk {
         "macosx" => ("macos", None, "macos"),
         "iphoneos" => ("ios", None, "ios"),
@@ -488,7 +488,7 @@ fn imports(
                 .iter()
                 .find(|c| c.name == "Release")
             {
-                config.macro_plugin(bin, &mut graph.plugins)?;
+                config.macro_plugin(bin, &mut plugins)?;
             }
             continue;
         }
@@ -537,7 +537,7 @@ fn imports(
 
         graph.binary(path, build, arch, platform, environment)?;
     }
-    Ok(())
+    Ok(plugins)
 }
 
 fn append_once(args: &mut Vec<String>, group: &[&str]) {
@@ -644,7 +644,7 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     let bin = out.path().join("Products/Release-iphoneos");
     let mut graph = Graph::default();
     let (mut search, mut links) = (vec![], vec![]);
-    imports(
+    let plugins = imports(
         &mut graph,
         out.path(),
         "arm64",
@@ -656,7 +656,7 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     )
     .unwrap();
     assert_eq!(
-        graph.plugins,
+        plugins,
         [
             "-load-plugin-executable",
             &format!("{}#WordMacro", plugin.display())
@@ -669,8 +669,8 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     );
 
     let (mut search, mut links) = (vec![], vec![]);
-    imports(
-        &mut Graph::default(),
+    let plugins = imports(
+        &mut graph,
         Path::new("out"),
         "arm64",
         pif,
@@ -680,6 +680,7 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
         &mut links,
     )
     .unwrap();
+    assert!(plugins.is_empty());
     assert_eq!(
         search,
         ["-Xcc", "-I/package/C API", "-Xcc", "-I/host/include"]
@@ -884,7 +885,7 @@ targets:[.binaryTarget(name:"Tiles",path:"Tiles.xcframework"),
             "-o",
             exe.to_str().unwrap(),
         ]);
-        let search = graph.build(&ctx, &root.join("Package.resolved"), &mut args)?;
+        let (search, _) = graph.build(&ctx, &root.join("Package.resolved"), &mut args)?;
         args.extend(search);
         graph.link(&resources, triple, &mut args)?;
         assert!(resources.join("Maps_Maps.bundle").is_dir());

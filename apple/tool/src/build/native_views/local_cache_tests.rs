@@ -199,17 +199,7 @@ public func number() -> Int32 { packageVersion() }",
         let args: Vec<String> = serde_json::from_value(command["arguments"].clone()).unwrap();
         assert!(args.windows(2).any(|pair| pair == ["-target", triple]));
         assert!(args.windows(2).any(|pair| pair == ["-sdk", &sdk]));
-        let output = std::process::Command::new(&args[0])
-            .current_dir(command["directory"].as_str().unwrap())
-            .args(&args[1..])
-            .arg("-typecheck")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        typecheck_editor(command, &args);
         assert!(!links.iter().any(|s| s.contains(excluded)), "{links:?}");
         let exe = out.join("Read");
         let driver = strings(&["swiftc", "-sdk", &sdk, "-target", triple]);
@@ -402,10 +392,26 @@ fn editor_commands(out: &Path) -> Vec<serde_json::Value> {
         .unwrap()
 }
 
+#[cfg(target_os = "macos")]
+fn typecheck_editor(command: &serde_json::Value, args: &[String]) {
+    let output = std::process::Command::new(&args[0])
+        .current_dir(command["directory"].as_str().unwrap())
+        .args(&args[1..])
+        .arg("-typecheck")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "builds a SwiftPM host macro for Mac and iOS providers"]
 fn shared_provider_expands_a_package_macro() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(".").unwrap();
     let app = temp.path();
     let package = app.join("apple/SDK/Lexicon");
     let plugin = package.join("Sources/WordMacro/main.swift");
@@ -484,7 +490,15 @@ while let header = try input.read(upToCount: 8), header.count == 8 {
             packages.graph.select(&app.join(folder)).unwrap();
             packages
         };
-        let packages = make_packages();
+        let mut packages = make_packages();
+        let platform = if folder == "ios" {
+            Target::Ios
+        } else {
+            Target::Macos
+        };
+        packages
+            .prepare_editor(Path::new(app.file_name().unwrap()), platform)
+            .unwrap();
         fs::write(&plugin, implementation).unwrap();
         let key = || {
             let work = tempfile::tempdir().unwrap();
@@ -497,6 +511,42 @@ while let header = try input.read(upToCount: 8), header.count == 8 {
         let mut sources = vec![];
         let links = packages.attach(&ctx, &mut sources).unwrap();
         assert!(!links.iter().any(|a| a.contains("WordMacro")));
+        let entries = editor_commands(&app.join(".exact/build").join(folder).join("work"));
+        let command = &entries[0];
+        let args: Vec<String> = serde_json::from_value(command["arguments"].clone()).unwrap();
+        typecheck_editor(command, &args);
+        if folder == "ios" {
+            let widget = out.join("Widget");
+            let extension = widget.join("Words.appex");
+            fs::create_dir_all(&extension).unwrap();
+            let build = Build {
+                out: &widget,
+                resources: &extension,
+                ..ctx
+            };
+            let mut args = strings(&[
+                "swiftc",
+                "-application-extension",
+                "-sdk",
+                &sdk,
+                "-target",
+                triple,
+            ]);
+            packages
+                .attach_widget_product("Lexicon", &build, &mut args)
+                .unwrap();
+            let main = widget.join("main.swift");
+            fs::write(&main, "import Lexicon\nprecondition(#word() == 42)").unwrap();
+            let executable = extension.join("Words");
+            args.extend(strings(&[
+                main.to_str().unwrap(),
+                "-o",
+                executable.to_str().unwrap(),
+            ]));
+            crate::run_swift(&args, app).unwrap();
+            assert!(executable.is_file());
+            assert_eq!(fs::read_dir(extension).unwrap().count(), 1);
+        }
         let main = app.join("main.swift");
         fs::write(&main, "import LocalWords\nprecondition(query() == 42)").unwrap();
         sources.push(main);
