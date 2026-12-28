@@ -835,6 +835,9 @@ impl World {
         read: bool,
         inspect: &mut dyn FnMut(&Frame),
     ) -> Result<Shown, String> {
+        if !self.session.arrived() && !self.session.shelved() {
+            self.arrive()?;
+        }
         if self.is(Seed::TakeBeforeCheck) {
             self.session.made();
         }
@@ -889,6 +892,9 @@ impl World {
             return Ok(());
         }
         let shown = self.display.show_for(frame, false, Some(&self.session))?;
+        if let Some(frame) = self.display.spent() {
+            self.session.reuse(frame);
+        }
         self.observe(&shown, false)?;
         if let (Shown::Lost(generation), false) = (&shown, self.is(Seed::RebuildSkipped)) {
             self.session.rebuild(*generation)?;

@@ -218,11 +218,13 @@ impl Renderer {
     /// the order they are made.
     ///
     /// The host supplies a render attachment of the view's pixel size in
-    /// [`Renderer::target_format`].
+    /// [`Renderer::target_format`]. Before drawing, submit [`Self::upload`]
+    /// while [`Self::uploading_images`] is true, including after a rebuild.
     ///
     /// # Panics
     /// When the simulation presented or the view ran since the last sync, when
-    /// `phase` is outside `0..=1`, and when the view has no size or no camera.
+    /// `phase` is outside `0..=1`, the view has no size or no camera, or
+    /// immutable image uploads remain.
     pub fn frame(&mut self, sim: &Sim, view: &View, phase: f32, target: PresentTarget) -> Frame {
         if let Some((_, hooks)) = self.post {
             (hooks.frame)(self, sim, view, phase, target)
@@ -292,6 +294,10 @@ impl Renderer {
         passes: &[ScheduledPass],
         lit: bool,
     ) -> Frame {
+        assert!(
+            !self.uploading_images(),
+            "submit Renderer::upload while Renderer::uploading_images before drawing"
+        );
         let passes = if FIXED { &SCHEDULE } else { passes };
         if !(0.0..=1.0).contains(&phase) {
             crate::refusal::frame_phase(phase);
@@ -882,7 +888,7 @@ impl Renderer {
 
     /// A writer whose byte arena holds `reserve`, what the view's last frame
     /// wrote, so a steady frame never reallocates it.
-    fn writer(&mut self, reserve: usize) -> Writer {
+    pub(crate) fn writer(&mut self, reserve: usize) -> Writer {
         let reserve = match self.fault(RenderFault::ArenaUnreserved) {
             true => 0,
             false => reserve,
@@ -898,7 +904,7 @@ impl Renderer {
             // Views take turns with one arena. A burst's is released once every view's
             // last frame is under a quarter of it.
             let most = self.seats.iter().map(|(_, seat)| seat.arena).max();
-            let most = most.unwrap_or(0).max(SPARE_BYTES);
+            let most = most.unwrap_or(0).max(SPARE_BYTES).max(reserve);
             if bytes.capacity() < reserve || bytes.capacity() / 4 > most {
                 bytes = Vec::with_capacity(reserve);
             }

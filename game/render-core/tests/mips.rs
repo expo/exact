@@ -462,3 +462,60 @@ fn plain_textures_do_not_displace_a_mip_chain_or_streamed_layers() {
         assert!(!renderer.writing());
     }
 }
+
+#[test]
+fn immutable_uploads_bound_the_whole_set_and_restart_after_loss() {
+    const LIMIT: usize = 2 << 20;
+    let mut renderer = scenery(
+        [1024, 513],
+        vec![vec![19; LIMIT + 4096], vec![27; 512 * 256 * 4]],
+    );
+    for generation in 1..=3 {
+        if generation != 1 {
+            renderer.rebuild(generation);
+        }
+        let mut rows = [0; 2];
+        let mut uploads = 0;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut arena = None;
+        while renderer.writing() {
+            let frame = renderer.upload();
+            uploads += 1;
+            assert!(uploads <= 4 && frame.bytes.len() <= LIMIT);
+            for command in &frame.commands {
+                let (texture, rect, bytes, pitch, level) = match command {
+                    Command::WriteTexture(t, r, b, p, 0) => (t, r, b, p, 0),
+                    Command::WriteTextureMip(t, r, b, p, 0, 1) => (t, r, b, p, 1),
+                    _ => continue,
+                };
+                assert_eq!(texture.generation, generation);
+                assert_eq!(
+                    (rect.x, rect.y, rect.width, *pitch),
+                    (0, rows[level], 1024 >> level, 4096 >> level)
+                );
+                rows[level] += rect.height;
+                assert_eq!(bytes.length, rect.height * pitch);
+                let data = &frame.bytes[bytes.offset as usize..][..bytes.length as usize];
+                assert!(data.iter().all(|&b| b == [19, 27][level]));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                assert_eq!(frame.bytes.capacity(), LIMIT);
+                assert_eq!(
+                    *arena.get_or_insert(frame.bytes.as_ptr()),
+                    frame.bytes.as_ptr()
+                );
+                renderer.reuse(frame);
+            }
+            if generation == 1 && rows[0] > 0 {
+                break;
+            }
+        }
+        if generation == 1 {
+            assert!(rows[0] > 0 && rows[0] < 513);
+        } else {
+            assert_eq!(rows, [513, 256]);
+            assert!(renderer.upload().commands.is_empty());
+        }
+    }
+}

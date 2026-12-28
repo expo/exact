@@ -1,12 +1,13 @@
 //! Producer registration: what a capability declares once when added to a renderer.
 
 use super::{Array, GeometryId, Pipeline, PipelineId, Registered, Role};
-use crate::gpu::{Gpu, Image};
+use crate::gpu::{Gpu, Image, Pixels, IMAGE_BYTES};
 use crate::pixel::{install_pixel, PixelConfig, UniformWrite};
 use crate::records::Geometry;
 use exact_game_core::math::Pose;
 use exact_game_core::Look;
 use exact_gpu_device::{Format, VertexFormat};
+use std::borrow::Cow;
 
 /// What a producer declares, once.
 ///
@@ -138,16 +139,47 @@ impl Registrar<'_> {
         self.registered.payload = bytes;
     }
 
-    /// A texture the producer samples, at a binding of its group: `rgba` is its
-    /// pixels, four bytes each, row by row from the top.
-    #[inline]
-    pub fn texture(&mut self, binding: u32, size: [u32; 2], rgba: Vec<u8>) {
+    /// Immutable RGBA8 pixels in tightly packed rows from the top. Pass a
+    /// `Vec<u8>` or a static slice such as `include_bytes!("atlas.rgba")`.
+    /// The renderer keeps the source for recovery without copying it.
+    ///
+    /// # Panics
+    /// If either side is zero, the byte count differs from the extent, a row
+    /// exceeds 2 MiB or the image exceeds the 32-bit byte range.
+    pub fn texture(&mut self, binding: u32, size: [u32; 2], rgba: impl Into<Cow<'static, [u8]>>) {
+        self.image(binding, size, Pixels::Bytes(rgba.into()));
+    }
+
+    /// Like [`Self::texture`], generating each row directly into staging.
+    /// Fill the whole slice with RGBA8 pixels for the zero-based row from the
+    /// top. Device loss restarts at row zero, even after a partial upload.
+    /// The same row must produce identical bytes on every call.
+    pub fn texture_rows(
+        &mut self,
+        binding: u32,
+        size: [u32; 2],
+        generate: impl Fn(u32, &mut [u8]) + 'static,
+    ) {
+        self.image(binding, size, Pixels::Rows(Box::new(generate)));
+    }
+
+    fn image(&mut self, binding: u32, size: [u32; 2], rgba: Pixels) {
+        let [width, height] = size;
+        let length = width.checked_mul(4).and_then(|p| p.checked_mul(height));
+        if size.contains(&0)
+            || width > IMAGE_BYTES as u32 / 4
+            || length.is_none()
+            || matches!(&rgba, Pixels::Bytes(bytes) if Some(bytes.len()) != length.map(|n| n as usize))
+        {
+            crate::refusal::mip_texture(binding, width, height, 1);
+        }
         self.registered.textures.push(Image {
             binding,
             size,
             rgba,
             levels: 1,
             make: Gpu::immutable::<false>,
+            write: Image::write::<false>,
         });
     }
 
@@ -158,13 +190,18 @@ impl Registrar<'_> {
     ///
     /// # Panics
     /// If a side is zero, the chain is empty or extends past 1×1, a level has
-    /// the wrong byte length, or the chain exceeds the frame's 32-bit byte range.
+    /// the wrong byte length, a row exceeds 2 MiB or the chain exceeds the
+    /// frame's 32-bit byte range.
     #[inline(never)]
     pub fn mip_texture(&mut self, binding: u32, size: [u32; 2], levels: Vec<Vec<u8>>) {
         let refuse =
             || -> ! { crate::refusal::mip_texture(binding, size[0], size[1], levels.len()) };
         let max_levels = u32::BITS - size[0].max(size[1]).leading_zeros();
-        if size.contains(&0) || levels.is_empty() || levels.len() > max_levels as usize {
+        if size.contains(&0)
+            || size[0] > IMAGE_BYTES as u32 / 4
+            || levels.is_empty()
+            || levels.len() > max_levels as usize
+        {
             refuse();
         }
         let mut total = 0;
@@ -190,9 +227,10 @@ impl Registrar<'_> {
         self.registered.textures.push(Image {
             binding,
             size,
-            rgba,
+            rgba: Pixels::Bytes(rgba.into()),
             levels: count,
             make: Gpu::immutable::<true>,
+            write: Image::write::<true>,
         });
     }
 

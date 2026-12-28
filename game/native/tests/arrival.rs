@@ -140,3 +140,31 @@ fn a_timing_run_counts_turns_while_loading_the_start() -> Result<(), String> {
     assert_eq!(summary.skipped, [("start arriving", 3)].into());
     Ok(())
 }
+
+#[test]
+fn the_first_draw_samples_a_large_atlas_without_a_shelf() -> Result<(), String> {
+    let Some(display) = gpu_or_skip("immutable atlas", || {
+        exact_game_native::Gpu::offscreen([128; 2])
+    }) else {
+        return Ok(());
+    };
+    let mut options = drift(DriftArgs::default());
+    options.start = options.start.producers(|r| {
+        let atlas =
+            exact_game_2d::Atlas::new([1024; 2], [4, 2], [19, 71, 223, 255].repeat(1024 * 1024));
+        r.add(exact_game_2d::Sprites::new(atlas));
+        r.add(exact_game_drift::meshes());
+    });
+    let mut session = options.start.session(None)?;
+    session.attach(VIEW, [128.; 2], 1.)?;
+    assert!(!session.arrived());
+    let mut world = World::new(session, options.bindings, Box::new(display))?;
+    let shown = world.draw(1., true, &mut |frame| {
+        assert!(frame.bytes.len() < 2 << 20);
+    })?;
+    let Shown::Done(Some(pixels)) = shown else {
+        return Err("no first picture".into());
+    };
+    assert!(pixels.chunks_exact(4).any(|p| p == [19, 71, 223, 255]));
+    Ok(())
+}
