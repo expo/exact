@@ -49,6 +49,7 @@ FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
+FrameCountsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
 HitSlopStubKt.class

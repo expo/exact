@@ -2314,6 +2314,7 @@ dependencies = [
  "exact-core-eval",
  "exact-num",
  "exact-plan",
+ "spin",
 ]
 
 [[package]]

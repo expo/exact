@@ -260,6 +260,48 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
 }
 
 #[test]
+fn a_page_that_comes_back_draws_nothing_and_makes_no_picture() {
+    let (first, mut second) = (album(7), rows(100, &[]));
+    // Its rows are in a scroller of its own.
+    let list = second.groups.iter_mut().find(|group| group.node == 5);
+    list.unwrap().node = 6;
+    let mut window = Window::new(&first);
+    assert!(window.rest(-10) > 0);
+    window.tiles.show(&second).unwrap();
+    assert!(window.rest(0) > 0);
+    for (page, scrolled) in [(&first, -10), (&second, 0)] {
+        window.tiles.show(page).unwrap();
+        assert_eq!(window.plan(scrolled).0.len(), 0);
+        assert_eq!((&window.wanted[..], window.late), (&[][..], false));
+        assert_eq!(window.rest(scrolled), 0);
+    }
+    assert_eq!(window.pictures, 0);
+}
+
+#[test]
+fn a_place_that_keeps_changing_keeps_a_screen_of_what_it_showed() {
+    let mut page = rows(100, &[]);
+    let mut window = Window::new(&page);
+    window.rest(0);
+    let before = window.textures;
+    let mut change = |window: &mut Window, colour| {
+        let Item::Quad(quad) = &mut page.items[4] else {
+            panic!("{:?}", page.items[4])
+        };
+        quad.colour = [colour, 2, 3, 255];
+        window.tiles.show(&page).unwrap();
+        window.rest(0)
+    };
+    for colour in 0..20 {
+        assert_eq!(change(&mut window, colour), 1);
+    }
+    // Four tiles are as high as the screen.
+    assert_eq!(window.textures, before + 4);
+    assert_eq!(change(&mut window, 17), 0);
+    assert_eq!(change(&mut window, 3), 1);
+}
+
+#[test]
 fn what_does_not_scroll_is_a_layer_that_a_scroll_leaves() {
     let bar = Drawing {
         rectangle: (0., 0., 256., 50.),
@@ -380,15 +422,13 @@ fn a_picture_is_kept_until_the_tiles_near_the_screen_show_it() {
     assert_eq!(window.colours(0), [Some([255; 3]); 4]);
     let widths =
         |window: &Window| -> Vec<u32> { window.wanted.iter().map(|key| key.size[0]).collect() };
-    assert_eq!(widths(&window), [32, 33, 34, 35, 36, 37, 38, 39]);
+    assert_eq!(widths(&window), [32, 33, 34, 35, 36, 37]);
     window.rest(0);
-    assert_eq!(widths(&window), []);
-    // Of the eight given, those of the six tiles that are drawn are let go.
-    assert!(window.pictures <= 2);
+    assert_eq!((widths(&window), window.pictures), (vec![], 0));
 
+    // A scroll wants those of tiles that are not near enough to be drawn too.
     window.plan(-TILE);
-    assert_eq!(widths(&window), [40]);
-    // It is not near enough to be drawn, so there is nothing to do before it comes.
+    assert_eq!(widths(&window), [38, 39, 40]);
     window.done();
     window.plan(-TILE);
     assert!(!window.busy);

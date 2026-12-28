@@ -63,6 +63,7 @@ mod transform_drag;
 mod unheard_failure;
 pub(crate) mod visits;
 mod width;
+use required_header::Spot;
 pub(crate) use width::horizontal_flex;
 
 /// At most this many warnings from one compile, and then a line that counts the rest. A blank
@@ -113,6 +114,7 @@ pub(crate) fn with_text_styles(
 ) -> Vec<LowerError> {
     let root = &checked.expanded.root;
     let controlled = roles::controlled(&root.view);
+    let outlet = contract_syntax::inline::routes::declared_router(checked.file).is_some();
     let ios = crate::icons::concerns_ios(cx);
     if ios {
         routeless_header::check(checked, &mut out);
@@ -120,14 +122,22 @@ pub(crate) fn with_text_styles(
     // Track the navigation root (the outermost `navigationKey`) and its `navigationBack`.
     crate::menu_rows::notes(&root.view, &mut out);
     crate::symbols::tints(&root.view, checked.file, lowered, &mut out);
-    let mut stack: Vec<(&Node, bool, Option<&str>)> =
-        root.view.iter().rev().map(|n| (n, false, None)).collect();
+    let mut stack: Vec<_> = root
+        .view
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, node)| {
+            let spot = if index == 0 { Spot::Root } else { Spot::Deeper };
+            (node, false, None, spot)
+        })
+        .collect();
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
     let calls = calls::Calls::new(checked.file, &checked.expanded);
     let mut nested = roles::NestedButtons::new(&calls);
-    while let Some((node, in_root, back)) = stack.pop() {
+    while let Some((node, in_root, back, spot)) = stack.pop() {
         out.extend(nested.check(node));
         match node {
             Node::Element {
@@ -171,7 +181,13 @@ pub(crate) fn with_text_styles(
                     miswiring::navigation_keys(attrs, children, declared, fresh, &mut out);
                 }
                 miswiring::navigation_split(tag, attrs, keyed, keyed && !in_root, fresh, &mut out);
-                let route = in_root && keyed && !has(attrs, "navigationBack");
+                let has_back = has(attrs, "navigationBack");
+                let screen = keyed && !has_back;
+                let route = in_root && screen;
+                // Hiding the navigation bar leaves the bottom toolbar available (LLP 1123).
+                if ios && (spot == Spot::Screen || spot == Spot::Child && screen) {
+                    header_bar::toolbar_order(children, &checked.file.styles, &mut out);
+                }
                 // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
                 let no_bar = literal(attrs, "navigationBar") == Some("none");
                 if ios && route && !no_bar {
@@ -196,11 +212,22 @@ pub(crate) fn with_text_styles(
                     back
                 };
                 let next_in_root = in_root || keyed;
-                stack.extend(children.iter().rev().map(|n| (n, next_in_root, next_back)));
+                // An outlet supplies the root key. A manual stack can put only navigationBack on main.
+                let root = has_back || spot == Spot::Root && (keyed || outlet);
+                let next = spot.element(root, attrs);
+                stack.extend(
+                    children
+                        .iter()
+                        .rev()
+                        .map(|n| (n, next_in_root, next_back, next)),
+                );
             }
             other => {
+                let next = spot
+                    .block(other, spot == Spot::Root)
+                    .unwrap_or(Spot::Deeper);
                 for list in other.child_lists().rev() {
-                    stack.extend(list.iter().rev().map(|n| (n, in_root, back)));
+                    stack.extend(list.iter().rev().map(|n| (n, in_root, back, next)));
                 }
             }
         }

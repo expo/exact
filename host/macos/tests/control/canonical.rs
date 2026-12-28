@@ -77,3 +77,46 @@ fn the_canonical_renderer_draws_the_page_beneath_its_views() {
         assert_eq!(typed["ok"], true, "{typed}");
     }
 }
+
+#[test]
+#[ignore = "builds a release app and reads its window"]
+fn the_canonical_renderer_draws_what_an_engine_on_its_own_thread_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    std::fs::write(
+        file("app.json"),
+        r#"{"name": "Rows", "app": {"id": "com.example.rows", "name": "Rows"}, "renderer": "canonical"}"#,
+    )
+    .unwrap();
+    // The letters are of the platform's fonts, which the engine's thread finds.
+    let rows = r##"component Rows:
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      list virtualized=true testId="rows" width="100%" height=200:
+        for i in range(80) key=i:
+          row height=40:
+            text (on ? "🟥" : "🟩") font-size=40 line-height=1
+            text "█" font-size=40 line-height=1 font-family="monospace" color=(on ? "#0000ff" : "#00ff00")
+      button testId="flip" press=flip:
+        text "Flip"
+"##;
+    std::fs::write(file("app.contract"), rows).unwrap();
+    let options = crate::release_in(workspace_root().join("target/macos-drawn-rows"));
+    let app = exact_macos::build_app(dir.path(), &options).unwrap();
+    for (script, colours) in [
+        (None, [[0, 0, 255], [255, 0, 0]]),
+        (Some("press:flip"), [[0, 255, 0], [0, 255, 0]]),
+    ] {
+        let png = file("rows.png");
+        let picture = ["--exact-snapshot-png", png.to_str().unwrap()];
+        crate::run_with_probe_and_options(&app.executable, &file("probe.json"), script, &picture);
+        let picture = Picture::read(&png);
+        let full = |channel: u8| if channel > 127 { 255 } else { 0 };
+        // The second row's emoji and block, in blue, green and red.
+        let shown = [(20, 60), (62, 60)].map(|(x, y)| picture.pixel(x, y).map(full));
+        assert_eq!(shown, colours, "{script:?}");
+    }
+}

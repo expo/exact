@@ -188,6 +188,12 @@ pub(crate) fn bridges(
         ("LiveUpdateStubKt", false, &[]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
+        (
+            "FrameCountNative",
+            exact_core_plan::host_facts::reads_frames(plan),
+            &["open", "add", "close", "refresh"],
+        ),
+        ("FrameCountsStubKt", false, &[]),
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),
