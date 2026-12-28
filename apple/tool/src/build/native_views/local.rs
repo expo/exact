@@ -488,7 +488,10 @@ impl Packages {
         if let Some(domain) = &self.passkey_domain {
             entitlements.enable_passkeys(domain);
         }
-        if self.push_notifications() || self.push_start {
+        if self.push_notifications()
+            || self.push_start
+            || self.signing_grants.contains_key(local::calls::PUSH)
+        {
             entitlements.enable_push(development);
         }
         entitlements

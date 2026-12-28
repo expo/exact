@@ -1681,6 +1681,12 @@ component App:
 6:7 [syntax-state] a second `:active` in `button`: write its rows in one block
 ```
 
+### `syntax-state-storage`
+
+```text
+Choose one modifier. Use `persist` for shared state or `restore` for this window.
+```
+
 ### `syntax-statement-depth`
 
 ```text
@@ -9954,6 +9960,12 @@ component App:
 
 ```text
 3:5 warning [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+```
+
+### `lower-window-restore`
+
+```text
+`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`

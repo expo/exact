@@ -1161,6 +1161,7 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
     };
     for (source, expected) in [
         (size(" persist"), true),
+        (size(" restore"), false),
         (size(""), false),
         (language("setLocale(\"fr\")"), true),
         (language("n = 1"), false),
@@ -1173,7 +1174,12 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
             args.iter().any(|a| a.contains("exact_root_settings")),
             expected
         );
-        assert_eq!(archive.uses_no_std(), !expected);
+        let restore = plan.has_restoration_state();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_restoration_state")),
+            restore
+        );
+        assert_eq!(archive.uses_no_std(), !expected && !restore);
     }
 }
 
