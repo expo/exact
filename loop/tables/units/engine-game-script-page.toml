@@ -1,7 +1,5 @@
 check = "bun test --timeout 60000 game/script/tests/page-browser.test.mjs"
 
-builds = "Bundles each page in the test's own process, and compiles nothing."
-
 exclusive = ["browser"]
 
 gate = false
