@@ -515,3 +515,19 @@ fn search_and_summary_share_one_navigation_entry() -> Result<()> {
     }
     device.delete()
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn restoration_balances_each_returning_scene() -> Result<()> {
+    let out = Directory::create(std::env::temp_dir().join(invocation_name()))?;
+    let run = out.0.join("restore");
+    let status = std::process::Command::new("swiftc")
+        .arg(root().join("apple/restoration/RestorationInterval.swift"))
+        .arg(root().join("apple/tool/tests/navigation/Restore.swift"))
+        .arg("-o")
+        .arg(&run)
+        .status()?;
+    assert!(status.success());
+    assert!(std::process::Command::new(run).status()?.success());
+    Ok(())
+}

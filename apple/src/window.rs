@@ -975,6 +975,14 @@ macro_rules! window_entries {
         }
 
         /// # Safety
+        /// `raw` is a live exclusive session pointer.
+        #[cfg_attr($export, export_name = concat!($prefix, "restoration_ticket"))]
+        pub unsafe extern "C" fn exact_session_restoration_ticket(raw: *mut c_void) -> u64 {
+            let s = &mut *raw.cast::<$session>();
+            s.engine().ok().map_or(0, |loaded| loaded.engine.restoration_ticket())
+        }
+
+        /// # Safety
         /// `raw` is a live exclusive `Session` pointer; `len` is writable.
         #[cfg_attr($export, export_name = concat!($prefix, "export_nav"))]
         pub unsafe extern "C" fn exact_session_export_nav(raw: *mut c_void, len: *mut usize) -> *const u8 {

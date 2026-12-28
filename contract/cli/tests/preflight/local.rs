@@ -1049,7 +1049,7 @@ fn restoration_selects_one_local_visit_read() {
         panic!("expected one request")
     };
     assert!(!row.each.is_empty());
-    assert!(plan.str(row.name).ends_with("#restore"));
+    assert!(exact_core_plan::native_tables::restoration_resources(&plan).eq([0]));
     let mut session = exact_core_plan::boot_selected(
         plan.redecode().unwrap(),
         1,

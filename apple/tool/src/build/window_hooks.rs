@@ -366,6 +366,12 @@ impl super::SwiftHooks {
             sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
+            if self.restoration_lookup && !self.account_view {
+                sources.group(
+                    "restoration",
+                    &["RestorationInterval", "RestoringWindowHost"],
+                );
+            }
             sources.swift(self.route_split, "panes/SplitHost");
         }
         sources.swift(
@@ -456,7 +462,14 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
+    if activity {
+        let host = swift(
+            hooks.restoration_lookup,
+            "RestoringWindowHost",
+            "WindowHost",
+        );
+        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
+    }
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
         activity || scenes, "drainWindowIntents()" =>

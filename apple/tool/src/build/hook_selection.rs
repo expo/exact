@@ -21,6 +21,10 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.restoration_lookup = navigation
+            && exact_core_plan::native_tables::restoration_resources(plan)
+                .next()
+                .is_some();
         self.back_history = navigation
             && (reloadable || selection::native_property(plan, &[PropId::NavigationKey]));
         let material_container =

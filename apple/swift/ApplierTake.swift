@@ -123,6 +123,7 @@ extension SessionView {
       if error.isEmpty, sequence == publication.sequence { finishSelectPicks(self) }
       if sequence == publication.sequence { settleSheetReturn(self, error.isEmpty) }
       if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }
+      if sequence == publication.sequence { settleRestoration(self) }
       guard hatchSessionAlive(self, session) else { return }
       guard sequence == publication.sequence else { return }
       #if RESIDENT && CANVAS && IMAGES
@@ -619,6 +620,7 @@ private func sampleViewGeometry(_: some UIView) -> Bool { false }
 
 private func pendingSheetStops(_: some UIView, _: Revision) -> ((SessionView) -> Void)? { nil }
 
+@MainActor private func settleRestoration(_: some UIView) {}
 @MainActor private func settleSheetReturn(_: some UIView, _: Bool) {}
 
 private struct NoModalFields {

@@ -1209,3 +1209,24 @@ fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
         .unwrap()
         .success());
 }
+
+#[test]
+fn only_a_restorable_window_with_a_lookup_links_the_interval() {
+    for (account_view, restoration_lookup) in [(false, false), (true, true), (false, true)] {
+        let hooks = super::super::SwiftHooks {
+            window_host: true,
+            account_view,
+            restoration_lookup,
+            ..Default::default()
+        };
+        let selected = restoration_lookup && !account_view;
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        assert_eq!(code.contains("RestoringWindowHost()"), selected);
+        for name in ["RestorationInterval.swift", "RestoringWindowHost.swift"] {
+            assert_eq!(sources.iter().any(|path| path.ends_with(name)), selected);
+        }
+    }
+}
