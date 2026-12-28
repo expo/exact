@@ -1,5 +1,5 @@
-//! The native methods of `exact.android.DeliveryNative` and `DeliveryRefusals`. A refusal is thrown as an
-//! `IllegalStateException` with its reason.
+//! The native methods of `exact.android.DeliveryNative` and `DeliveryRefusals`. A refusal is thrown
+//! as an `IllegalStateException` with its reason.
 
 use crate::Updates;
 use exact_delivery::host::{prior_crash, prior_from_boot_id};

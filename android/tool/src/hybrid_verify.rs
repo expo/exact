@@ -209,7 +209,7 @@ impl ApkTools<'_, Option<&Path>> {
     }
 }
 
-/// A library beside [`HYBRID_LIB`] exports the native methods of one class, in order, and no more.
+/// A library beside [`HYBRID_LIB`] exports the native methods of `classes`, in order, and no more.
 fn check_host_library(
     name: &str,
     classes: &[(&str, &[&str])],

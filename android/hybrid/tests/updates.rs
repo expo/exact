@@ -248,12 +248,12 @@ echo "$@"
         (
             "0",
             "1",
-            "delivery Delivery* \nhost/delivery/refusals/RefusalsStub.kt\n",
+            "delivery Delivery* \nhost/delivery/*.kt host/delivery/refusals/RefusalsStub.kt\n",
         ),
         (
             "1",
             "1",
-            "delivery Delivery* refusals\nhost/delivery/refusals/Refusals.kt\n",
+            "delivery Delivery* refusals\nhost/delivery/*.kt host/delivery/refusals/Refusals.kt\n",
         ),
         ("1", "0", "\n"),
     ] {
