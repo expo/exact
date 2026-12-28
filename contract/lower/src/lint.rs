@@ -627,6 +627,28 @@ pub fn lint_with_views(
     lint_components(file, Some(views), |_| true)
 }
 
+/// Which of the file's components those at `todo` draw, themselves included.
+pub(crate) fn reached(file: &File, mut todo: Vec<usize>) -> Vec<bool> {
+    let mut reached = vec![false; file.components.len()];
+    for &start in &todo {
+        reached[start] = true;
+    }
+    while let Some(i) = todo.pop() {
+        for node in Node::walk(&file.components[i].view) {
+            let Node::Use { name, .. } = node else {
+                continue;
+            };
+            for (j, c) in file.components.iter().enumerate() {
+                if c.name == *name && !reached[j] {
+                    reached[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+    }
+    reached
+}
+
 /// A bad literal value (`color="notacolor"`) in a component of the root's
 /// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
 /// from the root, so without this it built clean and was refused only at the
@@ -643,36 +665,7 @@ pub fn lint_unused_with_views(
     let Some(root) = file.components.first() else {
         return Vec::new();
     };
-    let mut reached = vec![false; file.components.len()];
-    reached[0] = true;
-    let mut todo = vec![0];
-    while let Some(i) = todo.pop() {
-        fn uses<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
-            for n in nodes {
-                match n {
-                    Node::Use { name, children, .. } => {
-                        out.push(name);
-                        uses(children, out);
-                    }
-                    node => {
-                        for list in node.child_lists() {
-                            uses(list, out);
-                        }
-                    }
-                }
-            }
-        }
-        let mut names = Vec::new();
-        uses(&file.components[i].view, &mut names);
-        for name in names {
-            for (j, c) in file.components.iter().enumerate() {
-                if c.name == name && !reached[j] {
-                    reached[j] = true;
-                    todo.push(j);
-                }
-            }
-        }
-    }
+    let reached = reached(file, vec![0]);
     let own = root.span.source_id;
     let unused = |i: usize| !reached[i] && file.components[i].span.source_id == own;
     // The lint stands beside a type error; as the only verdict it may judge

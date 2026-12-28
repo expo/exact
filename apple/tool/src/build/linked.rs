@@ -175,7 +175,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         selected_inputs,
         app_worlds,
         world_archive,
-        canonical,
+        uniform,
         two_contacts,
         delivery_json,
         auth,
@@ -188,7 +188,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         piece,
     } = ctx;
     let further = Further {
-        canonical: canonical.is_some(),
+        uniform: uniform.is_some(),
         canvas: canvas_product.is_some(),
         queries: own.config.queries.is_some(),
         served: origin.is_some() || auth.is_some() || !own.is_core(),
@@ -252,7 +252,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
 /// Parts of an app whose link can read files that `inputs` does not name.
 #[derive(Default)]
 struct Further {
-    canonical: bool,
+    uniform: bool,
     canvas: bool,
     queries: bool,
     served: bool,
@@ -273,7 +273,7 @@ impl Further {
         let parts = [
             ("a canvas", self.canvas),
             ("a Rust query crate", self.queries),
-            ("the canonical renderer", self.canonical),
+            ("the uniform renderer", self.uniform),
             ("a watch app", own.watch.is_some()),
             ("a share target", self.share || declared("share_target")),
             ("a control", declared("controls")),

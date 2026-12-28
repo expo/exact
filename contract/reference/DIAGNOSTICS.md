@@ -1681,6 +1681,12 @@ component App:
 6:7 [syntax-state] a second `:active` in `button`: write its rows in one block
 ```
 
+### `syntax-state-storage`
+
+```text
+Choose one modifier. Use `persist` for shared state or `restore` for this window.
+```
+
 ### `syntax-statement-depth`
 
 ```text
@@ -5494,7 +5500,7 @@ component BadPending:
 ### `route-guard-resource-shape`
 
 ```text
-guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`
+guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`: guard on a state instead, and set it when the answer arrives
 ```
 
 ### `route-guard-static-render`
@@ -9857,6 +9863,23 @@ component A:
 `…` has no plan type
 ```
 
+### `lower-unshown-app`
+
+```contract
+component Masthead:
+  view:
+    text "The Village Post"
+component App:
+  view:
+    column:
+      Masthead()
+      text "Today's stories"
+```
+
+```text
+4:1 warning [lower-unshown-app] nothing shows `App`: the app opens the first component in the file, which is `Masthead`. Move `App` above `Masthead`
+```
+
 ### `lower-view-no-height`
 
 ```contract
@@ -9937,6 +9960,12 @@ component App:
 
 ```text
 3:5 warning [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+```
+
+### `lower-window-restore`
+
+```text
+`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`
@@ -10059,6 +10088,7 @@ Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "r
 Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
+Write `kind` as text: the `kind` of an entry of `widgets` in app.json.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -10090,8 +10120,12 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-declared`
 
 ```text
+Add an entry with the kind `…` and the family `systemSmall`, `systemMedium` or `systemLarge` to `widgets` in app.json, or pass the `kind` of one that is there.
 Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
 List the icon `…` in `alternate_icons` of app.json, or pass the name of a listed icon.
+The `configuration` of the widget `…` in app.json has no parameter `…`. Add it there, or pass the `name` of one that it has.
+The parameter `…` of the widget `…` in app.json has no value `…`. Add it there, or pass one that it has.
+The widget `…` has no choices. Remove `configuration` from the call, or add a `configuration` to the widget in app.json.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
@@ -10841,7 +10875,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
+Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
 ```
 
 ### `grant-missing`

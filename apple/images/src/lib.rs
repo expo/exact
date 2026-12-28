@@ -23,6 +23,10 @@ pub mod revision {
 mod observation {
     include!(concat!(env!("OUT_DIR"), "/observation.rs"));
 }
+#[cfg(exact_inset_clip)]
+mod inset_clip {
+    include!(concat!(env!("OUT_DIR"), "/inset_clip.rs"));
+}
 #[cfg(exact_box_edges)]
 mod box_edges {
     include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));

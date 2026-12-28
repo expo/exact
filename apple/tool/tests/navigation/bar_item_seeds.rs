@@ -96,6 +96,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "an opaque bar must not cover a large title",
         ),
         (
+            "projectWordmark(self, controller, chrome)",
+            "",
+            "missing inline wordmark",
+        ),
+        (
             "prepareLeadingTitle(c, arranged ? nil : row)",
             "",
             "missing leading heading",

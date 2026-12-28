@@ -1,8 +1,11 @@
 package exact.android
 
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import java.io.File
 import java.io.IOException
 import org.json.JSONArray
@@ -33,7 +36,7 @@ internal class WidgetSelection(val values: Map<String, String>, val gone: Boolea
 /** The choices of one widget, which has the number `id` on this device. */
 private fun choicesFile(context: Context, kind: String, id: Int) = widgetFile(context, "$kind.choices/$id")
 
-private fun File.textOrNull() = try {
+internal fun File.textOrNull() = try {
     if (exists()) readText() else null
 } catch (_: IOException) {
     null
@@ -41,8 +44,10 @@ private fun File.textOrNull() = try {
 
 /** What the person chose for a widget, by the names of the parameters. */
 internal fun savedChoices(context: Context, kind: String, id: Int): Map<String, String> =
-    choicesFile(context, kind, id).textOrNull().orEmpty().split('\u0000').chunked(2)
-        .filter { it.size == 2 }.associate { (name, value) -> name to value }
+    choices(choicesFile(context, kind, id).textOrNull().orEmpty())
+
+private fun choices(text: String) =
+    text.split('\u0000').chunked(2).filter { it.size == 2 }.associate { (name, value) -> name to value }
 
 internal fun saveChoices(context: Context, kind: String, id: Int, choices: Map<String, String>) =
     replaceFile(choicesFile(context, kind, id), WidgetSelection(choices, false).text)
@@ -85,8 +90,18 @@ internal fun WidgetConfiguration.selection(context: Context, id: Int): WidgetSel
     return WidgetSelection(kept, gone)
 }
 
-/** The choices go with their widget, and follow it when a restored device gives it another number. */
+/**
+ * The choices go with their widget, and follow it when a restored device gives it another number. A
+ * widget that the app offered has them from `PinWidget.kt` of `@exact/device`.
+ */
 internal fun followWidgets(context: Context, kind: String, intent: Intent) {
+    if (WIDGET_PINS && intent.action == "exact.android.WIDGET_ADDED") {
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+        // A launcher can leave the number out.
+        if (id != 0 && saveChoices(context, kind, id, choices(intent.getStringExtra("choices").orEmpty()))) {
+            context.sendBroadcast(Intent(CHOSEN).setPackage(context.packageName))
+        }
+    }
     when (intent.action) {
         AppWidgetManager.ACTION_APPWIDGET_DELETED ->
             choicesFile(context, kind, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)).delete()
@@ -98,6 +113,27 @@ internal fun followWidgets(context: Context, kind: String, intent: Intent) {
             files(AppWidgetManager.EXTRA_APPWIDGET_IDS).zip(texts) { file, text -> if (text != null) replaceFile(file, text) }
         }
     }
+}
+
+private const val CHOSEN = "exact.android.WIDGET_CHOSEN"
+
+/**
+ * Calls [read] when the choices of an offer are stored. The app can be in front before that, and has
+ * then read the new widget without them. The app unregisters what this gives.
+ */
+internal fun followOffers(context: Context, read: () -> Unit): BroadcastReceiver? {
+    if (!WIDGET_PINS || placedWidgets.isEmpty()) return null
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = read()
+    }
+    if (Build.VERSION.SDK_INT >= 33) {
+        context.registerReceiver(receiver, IntentFilter(CHOSEN), Context.RECEIVER_NOT_EXPORTED)
+    } else {
+        // Another app can only make this one read its widgets again.
+        @Suppress("UnspecifiedRegisterReceiverFlag")
+        context.registerReceiver(receiver, IntentFilter(CHOSEN))
+    }
+    return receiver
 }
 
 private fun IntArray?.orEmpty() = this ?: IntArray(0)

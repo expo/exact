@@ -397,6 +397,23 @@ fn compile_loaded_once(
     // Arms of different platforms can use different packages of one short name.
     let every_arm = cx.selected.is_some();
     crate::search_controls::check(&file, host)
+        .and_then(|()| {
+            if !matches!(host, None | Some("macos" | "ios")) {
+                if let Some(p) = file
+                    .components
+                    .iter()
+                    .flat_map(|c| &c.persist)
+                    .find(|p| p.restore)
+                {
+                    return Err(contract_lower::LowerError {
+                        id: "lower-window-restore",
+                        message: crate::module_targets::RESTORE_REMEDY.into(),
+                        span: p.span,
+                    });
+                }
+            }
+            Ok(())
+        })
         .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .and_then(|()| multiple_selects(&file, host))
@@ -500,11 +517,11 @@ fn compile_loaded_once(
         stream_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    if manifest.json["renderer"] == "canonical"
+    if manifest.json["renderer"] == "uniform"
         && !matches!(host, None | Some("android" | "ios" | "macos"))
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -640,6 +657,7 @@ fn compile_loaded_once(
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .and(reminders::check_manifest(&file, manifest))
+        .and(pins::check_manifest(&file, manifest))
         .and(app_icons::check_manifest(&file, manifest))
         .map_err(|all| {
             all.into_iter()
@@ -849,11 +867,16 @@ fn compile_loaded_once(
             ));
             let ships_ios = || manifest.json.pointer("/host/ios").is_some();
             if host.map_or_else(ships_ios, |host| host == "ios") {
-                let layouts = &exact_core_plan::presentation::PANE_LAYOUTS;
-                let panes = contract_analyze::check_arranged_panes(&file, layouts, |tag| {
-                    contract_lower::tags::tag(tag)
-                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View)
-                });
+                use exact_core_plan::presentation::{native_pane_layout, PANE_LAYOUTS};
+                let panes = contract_analyze::check_arranged_panes(
+                    &file,
+                    &PANE_LAYOUTS,
+                    native_pane_layout,
+                    |tag| {
+                        contract_lower::tags::tag(tag)
+                            .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View)
+                    },
+                );
                 own.extend(panes.into_iter().map(|e| CompileError {
                     pass: "warning",
                     ..e.into()

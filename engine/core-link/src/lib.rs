@@ -370,6 +370,9 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
+    if p.has_restoration_state() {
+        out.push_str(exact_plan::code_links::RESTORATION_STATE);
+    }
     if any || p.has_surface_colors() {
         out.push_str(exact_plan::code_links::SURFACE_COLORS);
     }

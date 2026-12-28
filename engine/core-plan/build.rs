@@ -147,6 +147,7 @@ macro_rules! admission {
             }
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let inset = host_tool || env::var_os("CARGO_CFG_EXACT_INSET_CLIP").is_some();
             let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
             let gradients = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_GRADIENTS").is_some();
             let field = if vectors {
@@ -203,7 +204,8 @@ macro_rules! admission {
                 && (decoration_ink || $key != "style.text_decoration_color")
                 && (image_nodes || $key != "node.Image")
                 && (vectors && !host_tool || $key != "style.transform")
-                && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"))
+                && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.svg_mask"))
+                && (clips || inset || $key != "style.clip_path")
                 && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
                 && (clips || gradients || $key != "node.SvgDefs") {
                 emit($key, stringify!($lower));
@@ -422,6 +424,7 @@ fn main() {
     if gradient_layers() {
         println!("cargo:rustc-cfg=gradient_layers");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
     println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
@@ -541,6 +544,9 @@ fn main() {
     }
     if !selected.dials {
         tables.retain(|t| t["name"] != "dials");
+    }
+    if !selected.restoration_state {
+        tables.retain(|t| t["name"] != "restoration_state");
     }
     if !selected.surface_colors {
         tables.retain(|t| t["name"] != "surface_colors");

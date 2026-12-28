@@ -21,8 +21,8 @@ pub const GLYPH_TAIL_MAGIC: u32 = exact_scene::exgl::GLYPH_TAIL_MAGIC;
 pub(crate) struct Tier2DeltaState {
     sent_faces: usize,
     /// Takes each revision too, with the faces of its text.
-    #[cfg(feature = "canonical")]
-    pub(crate) canonical: Option<crate::flight::canonical::Canonical>,
+    #[cfg(feature = "uniform")]
+    pub(crate) uniform: Option<crate::flight::uniform::Uniform>,
 }
 
 impl Tier2DeltaState {
@@ -113,12 +113,12 @@ pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(
         register_plan_stacks(&mut raw_shaper, p);
     }
     let shaper = Rc::new(RefCell::new(raw_shaper));
-    #[cfg(not(feature = "canonical"))]
+    #[cfg(not(feature = "uniform"))]
     let for_driver = shaper.clone();
-    #[cfg(feature = "canonical")]
+    #[cfg(feature = "uniform")]
     let for_driver = {
-        let inter = exact_canonical_text::BundledShaper::with_platform(shaper.clone());
-        Rc::new(RefCell::new(inter))
+        let bundled = exact_uniform_text::BundledShaper::with_platform(shaper.clone());
+        Rc::new(RefCell::new(bundled))
     };
     let ops: Box<dyn Tier2SessionOps> = Box::new(Tier2HostState {
         shaper,
@@ -169,7 +169,7 @@ pub unsafe fn install_jni(
 
 /// The names of the faces that the shaper has given out, each with its index, unless there are `known`
 /// of them.
-#[cfg(feature = "canonical")]
+#[cfg(feature = "uniform")]
 pub(crate) fn new_faces(engine: &CoreEngine, known: usize) -> Option<Vec<(u32, String)>> {
     let handle = engine.tier2_host_handle()?;
     let ops = handle.downcast_ref::<Box<dyn Tier2SessionOps>>()?;
