@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 /// Changes to a layout's publication that the probe must refuse.
 /// Each seed targets its own case when an earlier check would fail first.
-const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 21] = [
+const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 23] = [
     (
         "field_revision",
         "Viewport.swift",
@@ -139,6 +139,22 @@ const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 21] = [
         "(last.0, last.1) != (view.bounds.size, view.safeAreaInsets)",
         "the changed margins waited for the next turn",
         Some("rotating"),
+    ),
+    (
+        "late_push",
+        "ContentOwners.swift",
+        "return !nav.viewControllers.contains(leaving)",
+        "return true",
+        "a reused page waited for Back during a push",
+        Some("back"),
+    ),
+    (
+        "late_resized_page",
+        "ContentOwners.swift",
+        "last.0 == content.bounds.size,",
+        "",
+        "a resized page waited for its bar during Back",
+        Some("back"),
     ),
     (
         "early_returning_page",

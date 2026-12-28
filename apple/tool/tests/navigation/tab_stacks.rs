@@ -810,6 +810,12 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
             "the column ignores the list bottom",
         ),
         (
+            "column-outside",
+            ", !page.isDescendant(of: outer)",
+            "",
+            "the bar resized a view beside the page",
+        ),
+        (
             "column-ambiguous",
             "return hosts.count == 1 ? hosts[0] : nil",
             "return hosts.first",

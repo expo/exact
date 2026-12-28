@@ -76,7 +76,7 @@ final class PageTabController: UITabBarController {
     guard let page = selectedViewController?.viewIfLoaded else { return nil }
     var hosts: [UIView] = []
     var at: UIView = tabBar
-    while at !== view, let outer = at.superview {
+    while at !== view, let outer = at.superview, !page.isDescendant(of: outer) {
       for parent in outer.subviews
       where parent !== at && !parent.isHidden && !page.isDescendant(of: parent)
         && parent.bounds.size == view.bounds.size

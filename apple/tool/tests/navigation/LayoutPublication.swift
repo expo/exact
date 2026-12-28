@@ -127,6 +127,11 @@ extension FoldHostProbeMain {
 
   // Back lays out the page that it returns before the bar has the height it has on that page.
   static func backToOtherBar() {
+    checkBarTransition(pushing: true)
+    checkBarTransition(pushing: false)
+  }
+
+  private static func checkBarTransition(pushing: Bool) {
     probe_cover()
     let rect = CGRect(x: 0, y: 0, width: 390, height: 844)
     let host = SessionView(frame: rect)
@@ -146,11 +151,20 @@ extension FoldHostProbeMain {
     page.host = host
     nav.view.layoutIfNeeded()
     drainOwnerReports()
-    nav.pushViewController(UIViewController(), animated: false)
+    let detail = UIViewController()
+    if pushing {
+      nav.setViewControllers([detail], animated: false)
+    } else {
+      nav.pushViewController(detail, animated: false)
+    }
     nav.view.layoutIfNeeded()
     drainOwnerReports()
 
-    nav.popViewController(animated: true)
+    if pushing {
+      nav.pushViewController(controller, animated: true)
+    } else {
+      nav.popViewController(animated: true)
+    }
     check(
       nav.transitionCoordinator?.viewController(forKey: .to) === controller,
       "the page does not return in a transition")
@@ -163,6 +177,10 @@ extension FoldHostProbeMain {
     page.safeAreaInsetsDidChange()
     page.setNeedsLayout()
     page.layoutIfNeeded()
+    if pushing {
+      check(probe_owner_calls() == reports + 1, "a reused page waited for Back during a push")
+      return
+    }
     check(
       host.viewportUpdatePending && host.takes == takes && probe_owner_calls() == reports,
       "the returning page published the insets of another bar")
@@ -179,6 +197,12 @@ extension FoldHostProbeMain {
         && probe_owner().safe_area.right == Float(page.safeAreaInsets.right),
       "the returning page did not report its own insets once, got \(probe_owner_calls() - reports)"
     )
+    page.bounds.size.width -= 40
+    page.extraRight = 12
+    page.safeAreaInsetsDidChange()
+    page.setNeedsLayout()
+    page.layoutIfNeeded()
+    check(probe_owner_calls() == reports + 2, "a resized page waited for its bar during Back")
   }
 
   // UIKit animates the turned page, then lays it out again when the tab bar has changed edges.

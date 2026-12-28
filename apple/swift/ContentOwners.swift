@@ -170,9 +170,11 @@ extension SessionView {
     guard let last = report.lastLayout, last.0 == content.bounds.size,
       last.1 != content.safeAreaInsets,
       let page = content.next as? UIViewController, let nav = page.navigationController,
-      nav.topViewController === page
+      nav.topViewController === page, let transition = nav.transitionCoordinator,
+      transition.viewController(forKey: .to) === page,
+      let leaving = transition.viewController(forKey: .from)
     else { return false }
-    return nav.transitionCoordinator?.viewController(forKey: .to) === page
+    return !nav.viewControllers.contains(leaving)
   }
 
   func reportContentOwner(
