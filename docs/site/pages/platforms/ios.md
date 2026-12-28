@@ -172,7 +172,7 @@ component App:
 
 On macOS the rows are in the menu of the Dock, where a `disabled` button stays listed but cannot be chosen.
 
-For rows that appear before first launch, list destinations in `app.json`. Each opens its `url` through the root’s `navigate=` handler.
+For rows that appear before first launch, list destinations in `app.json`. Each opens its `url` through the root’s `navigate=` handler. If you open a shortcut while signed out of an account collection, signing in opens the start page. Choose the shortcut again to reach its destination.
 
 ```json
 {

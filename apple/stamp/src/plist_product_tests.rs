@@ -385,7 +385,9 @@ fn shortcuts_keep_explicit_items_and_add_each_destination_once() {
         "host":{"ios":{"infoPlist":{"UIApplicationShortcutItems":[explicit]}}},
         "shortcuts":[
             {"name":"Deck","url":"/deck"},
-            {"name":"Review & study","url":"/review"},
+            {"name":"Long title","short_name":"Review & study","url":"/review",
+             "description":"Today","apple":{"symbol":"book"}},
+            {"name":"Next","url":"/next","description":""},
             {"name":"Again","url":"/review"}
         ]
     });
@@ -395,8 +397,13 @@ fn shortcuts_keep_explicit_items_and_add_each_destination_once() {
     let items = opts.info_keys["UIApplicationShortcutItems"]
         .as_array()
         .unwrap();
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
     assert_eq!(items[0], explicit);
+    assert_eq!(items[1]["UIApplicationShortcutItemTitle"], "Review & study");
+    assert_eq!(items[1]["UIApplicationShortcutItemSubtitle"], "Today");
+    assert_eq!(items[1]["UIApplicationShortcutItemIconSymbolName"], "book");
+    assert_eq!(items[2]["UIApplicationShortcutItemTitle"], "Next");
+    assert!(items[2].get("UIApplicationShortcutItemSubtitle").is_none());
     assert_eq!(
         items[1]["UIApplicationShortcutItemUserInfo"]["url"],
         "/review"

@@ -111,7 +111,9 @@ pub fn ios_info_keys(manifest: &Value) -> Result<BTreeMap<String, Value>, String
         for (field, value) in [
             (
                 "UIApplicationShortcutItemSubtitle",
-                shortcut["description"].as_str(),
+                shortcut["description"]
+                    .as_str()
+                    .filter(|text| !text.is_empty()),
             ),
             (
                 "UIApplicationShortcutItemIconSymbolName",

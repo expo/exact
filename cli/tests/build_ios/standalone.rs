@@ -913,3 +913,61 @@ fn a_data_drawer_plans_a_local_link_without_running_cargo() {
     make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
     needs_drawer(plan(&["--host-pack", "pack"]));
 }
+
+fn shortcut_app(dir: &Path, mode: &str) -> serde_json::Value {
+    fs::write(
+        dir.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  review "/review"
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      text "Cards"
+"#,
+    )
+    .unwrap();
+    serde_json::json!({
+        "app":{"id":"org.example.cards","name":"Cards"},
+        "shortcuts":[{"name":"Review","url":"/review"}],
+        "host":{"ios":{"minimumOS":"18.0"}},
+        "frame_health":{"mode":mode}
+    })
+}
+
+#[test]
+fn ios_plans_include_manifest_shortcuts() {
+    let app = TempDir::new().unwrap();
+    for mode in ["off", "core"] {
+        let doc = shortcut_app(app.path(), mode);
+        fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+        let plan = mobile(app.path(), "build ios --plan --sdk simulator", false);
+        assert_eq!(
+            plan["result"]["info_plist"]["UIApplicationShortcutItems"][0]
+                ["UIApplicationShortcutItemTitle"],
+            "Review",
+            "{plan}"
+        );
+    }
+}
+
+#[test]
+fn ios_refuses_to_append_shortcuts_to_a_non_array() {
+    let app = TempDir::new().unwrap();
+    let mut manifest = shortcut_app(app.path(), "off");
+    manifest["host"]["ios"]["infoPlist"] = serde_json::json!({"UIApplicationShortcutItems":"bad"});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    for cmd in ["check ios", "build ios --plan"] {
+        let result = mobile(app.path(), cmd, false);
+        assert_ne!(result["exit_code"], 0, "{result}");
+        assert!(
+            result["findings"]
+                .to_string()
+                .contains("Use an array for host.ios.infoPlist.UIApplicationShortcutItems"),
+            "{result}"
+        );
+    }
+}
