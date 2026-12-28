@@ -234,7 +234,7 @@ internal class FilePicker(
     }
 }
 
-open class FileInputActivity : ShareActivity() {
+open class FileInputActivity : LaunchQueueActivity() {
     internal var filePicker: FilePicker? = null
 
     /** An activity that Android made again has no request, and ignores the answer to an earlier one. */
