@@ -16,9 +16,11 @@ struct Window {
     /// How many textures it holds.
     textures: usize,
     layers: Vec<Layer>,
+    parts: Vec<Place>,
     wanted: Vec<RasterKey>,
     late: bool,
     busy: bool,
+    urgent: bool,
 }
 
 impl Window {
@@ -33,9 +35,11 @@ impl Window {
             pictures: 0,
             textures: 0,
             layers: vec![],
+            parts: vec![],
             wanted: vec![],
             late: false,
             busy: false,
+            urgent: false,
         }
     }
 
@@ -97,7 +101,8 @@ impl Window {
         self.textures += sides.len();
         self.textures -= plan.free.len();
         (self.layers, self.wanted) = (plan.layers, plan.wanted);
-        (self.late, self.busy) = (plan.late, plan.busy);
+        (self.late, self.busy, self.parts) = (plan.late, plan.busy, plan.parts);
+        self.urgent = plan.urgent;
         (sides.iter().map(|(_, side)| *side).collect(), frame)
     }
 
@@ -216,6 +221,16 @@ fn a_scroll_moves_the_layer_and_draws_only_what_comes_near() {
 }
 
 #[test]
+fn a_host_that_waits_for_the_gpu_shows_a_page_after_two_plans() {
+    let mut window = Window::new(&rows(200, &[]));
+    window.plan(0);
+    assert!(window.urgent && window.late);
+    window.done();
+    window.plan(0);
+    assert!(!window.urgent && !window.late);
+}
+
+#[test]
 fn a_steady_scroll_draws_one_tile_at_a_time_before_it_shows() {
     let mut window = Window::new(&rows(200, &[]));
     window.rest(0);
@@ -223,7 +238,10 @@ fn a_steady_scroll_draws_one_tile_at_a_time_before_it_shows() {
     for refresh in 1..150 {
         // A tile is drawn while the next refresh is prepared.
         let (drawn, _) = window.plan(-refresh * 60);
-        assert!(drawn.len() <= 1 && !window.late, "refresh {refresh}");
+        assert!(
+            drawn.len() <= 1 && !window.late && !window.urgent,
+            "refresh {refresh}"
+        );
         most = most.max(window.layers[0].tiles.len());
         window.done();
     }
@@ -412,6 +430,62 @@ fn what_is_after_a_view_is_in_a_layer_over_it_that_lets_it_through() {
     assert_eq!(layers(&[]), [(0, true)]);
     assert_eq!(layers(std::slice::from_ref(&view)), [(0, true), (1, false)]);
     assert_eq!(layers(&[view.clone(), view]), [(0, true), (2, false)]);
+}
+
+#[test]
+fn a_view_in_a_list_moves_with_it_and_is_cut_by_it() {
+    let view = Drawing {
+        node: 9,
+        unread: Some(exact_painted::APART),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let list = clipper(5, (0., 100., 256., 200.), 900.);
+    let (pictures, vectors) = (Pictures::default(), Vectors::default());
+    let page = lower(&[view], &[list], &pictures, &vectors, Scheme::Light, 1.).unwrap();
+    let mut window = Window::new(&page);
+    window.plan(-30);
+    let place = Place {
+        node: 9,
+        offset: [0, -30],
+        clip: [0, 100, 256, 300],
+        round: None,
+    };
+    assert_eq!(window.parts, [place]);
+}
+
+#[test]
+fn a_window_over_another_place_of_a_page_draws_what_is_there() {
+    let far = Drawing {
+        rectangle: (3000.5, -20., 100., 40.),
+        ..boxed(filled())
+    };
+    let near = Drawing {
+        rectangle: (10., 10., 100., 40.),
+        ..boxed(filled())
+    };
+    let (pictures, vectors) = (Pictures::default(), Vectors::default());
+    let page = lower(&[near, far], &[], &pictures, &vectors, Scheme::Light, 1.).unwrap();
+    let mut window = Window::new(&page);
+    assert_eq!(window.tiles.extent(), [10, -20, 3101, 50]);
+    window.rest(0);
+    let edges = |window: &Window| -> Vec<_> {
+        window.layers[0]
+            .tiles
+            .iter()
+            .map(|tile| tile.edges)
+            .collect()
+    };
+    let before = edges(&window);
+    assert!(before.iter().all(|edges| edges[2] <= 1024));
+    window.tiles.look_at([2900, -20]);
+    window.rest(0);
+    assert_eq!(window.layers[0].clip, [2900, -20, 3156, 620]);
+    assert!(
+        edges(&window)
+            .iter()
+            .any(|edges| edges[1] == -20 && edges[2] == 3101)
+    );
 }
 
 #[test]
