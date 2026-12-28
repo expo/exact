@@ -1,28 +1,114 @@
 //! What a view shows as tiles: the page, a dialog or a box that moves. One GPU queue draws them all.
 use crate::view::log;
 use exact_gpu_device::*;
-use exact_gpu_vulkan::VulkanDevice;
+use exact_gpu_vulkan::{LayerMemory, VulkanDevice};
 use exact_painted::Read;
 use exact_uniform::{Layer, Place, Plan, RasterKey, Renderer, Scheme, Shape, Shows, Tiles};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    ffi::c_int,
+    mem,
+    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
+};
 
 /// The handles of a surface's renderer begin at a multiple of the second number after the first, and
 /// those of the tiles of every surface at the third. The host takes a tile's as a number above zero.
 const FIRST: u32 = 16;
 const RANGE: u32 = 1 << 20;
 const TILES: u32 = 1 << 30;
+/// How many frames are kept for their memory.
+const FRAMES: usize = 3;
+const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
 
-/// The GPU queue, and the tiles that it drew.
+unsafe extern "C" {
+    // It takes any numbers. The last is how much later than others this thread runs.
+    safe fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
+}
+
+/// What the thread that has the GPU is asked for: a frame of this number, and the size of each texture
+/// that it creates in memory that the host shows.
+struct Work {
+    number: u64,
+    frame: Frame,
+    new: Vec<(u32, [u32; 2])>,
+}
+
+/// What that thread tells.
+enum Told {
+    /// It gave the device this frame, whose memory can be used again.
+    Given(Frame),
+    /// The GPU has done the frame of this number, which drew into these.
+    Done(u64, Vec<(u32, LayerMemory)>),
+}
+
+/// The GPU queue, which is on a thread of its own, and the tiles that it drew. What makes, fills and
+/// frees memory takes milliseconds of a refresh, and only what is on the screen now is waited for.
 pub struct Gpu {
-    device: VulkanDevice,
-    submissions: Submissions,
+    work: Sender<Work>,
+    told: Receiver<Told>,
+    /// The numbers of the last frame given, and of the last that the GPU has done.
+    given: u64,
+    done: u64,
+    /// Frames that were given, for their memory.
+    frames: Vec<Frame>,
     shader: ShaderKey,
     surfaces: u32,
     next: u32,
-    /// The pixels of each texture that the host has not taken.
-    pub drawn: HashMap<u32, Vec<u8>>,
+    /// The memory of each texture that the host has not taken.
+    pub drawn: HashMap<u32, LayerMemory>,
     /// The textures that are gone since the host last asked what is shown.
     gone: Vec<i32>,
+}
+
+/// Gives the device each frame that is asked for, and tells when the GPU has done it, until the view
+/// that asks is gone.
+fn draw(device: &mut VulkanDevice, works: &Receiver<Work>, tell: &Sender<Told>) {
+    let mut submissions = Submissions::default();
+    // Frames that the GPU has not done, with what they draw into.
+    let mut flying = vec![];
+    loop {
+        let work = match flying.is_empty() {
+            true => works.recv().map_err(|_| TryRecvError::Disconnected),
+            false => works.try_recv(),
+        };
+        match work {
+            Ok(Work { number, frame, new }) => {
+                let mut drawn = vec![];
+                for (at, size) in new {
+                    match LayerMemory::new(size) {
+                        Ok(memory) => {
+                            device.draw_into(Handle::new(at, 1), &memory);
+                            drawn.push((at, memory));
+                        }
+                        Err(why) => log(&why),
+                    }
+                }
+                submissions.submit(device, &frame);
+                flying.push(Told::Done(number, drawn));
+                if frame.bytes.capacity() > 0 {
+                    let _ = tell.send(Told::Given(frame));
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                device.finish();
+                mem::take(&mut flying).into_iter().for_each(|done| {
+                    let _ = tell.send(done);
+                });
+            }
+            Err(TryRecvError::Disconnected) => return,
+        }
+        for reply in device.poll() {
+            if !matches!(
+                reply.body,
+                ReplyBody::Committed | ReplyBody::PassTime { .. } | ReplyBody::PipelineReady(_)
+            ) {
+                log(&format!(
+                    "The uniform renderer's GPU failed: {:?}",
+                    reply.body
+                ));
+            }
+        }
+    }
 }
 
 /// What a refresh shows a surface as.
@@ -47,6 +133,8 @@ pub struct Surface {
     pub extent: [i32; 4],
     /// The pictures that it waits for.
     pub asked: HashSet<RasterKey>,
+    /// The plans whose frames the GPU has not done, the oldest first, each with the frame's number.
+    flying: VecDeque<(u64, u64)>,
     layers: Vec<Layer>,
     /// The boxes in it that surfaces of their own show.
     pub parts: Vec<Place>,
@@ -54,19 +142,75 @@ pub struct Surface {
 
 impl Gpu {
     pub fn open() -> Result<Self, String> {
-        let manifest = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
-        let mut device = VulkanDevice::for_readback(Capabilities::default())?;
-        device.register_manifest(manifest)?;
-        let shader = exact_gpu_manifest::decode_vulkan_manifest(manifest)?.remove(0);
+        let shader = exact_gpu_manifest::decode_vulkan_manifest(MANIFEST)?.remove(0);
+        let ((work, works), (tell, told)) = (channel(), channel());
+        let (opened, opening) = channel();
+        let thread = std::thread::Builder::new().name("uniform GPU".into());
+        let started = thread.spawn(move || {
+            // The number of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait for
+            // this one.
+            setpriority(0, 0, -8);
+            let mut device = VulkanDevice::new(Capabilities::default())
+                .and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
+            let _ = opened.send(device.as_ref().err().cloned());
+            if let Ok(device) = &mut device {
+                draw(device, &works, &tell);
+            }
+        });
+        started.map_err(|why| why.to_string())?;
+        if let Some(why) = opening.recv().map_err(|why| why.to_string())? {
+            return Err(why);
+        }
         Ok(Self {
-            device,
-            submissions: Submissions::default(),
+            work,
+            told,
+            given: 0,
+            done: 0,
+            frames: vec![],
             shader: shader.reflection.key,
             surfaces: 0,
             next: TILES,
             drawn: HashMap::new(),
             gone: vec![],
         })
+    }
+
+    /// Gives the thread a frame, and gives its number.
+    fn give(&mut self, frame: Frame, new: Vec<(u32, [u32; 2])>) -> u64 {
+        self.given += 1;
+        let number = self.given;
+        // The thread runs as long as this holds the other ends of its channels.
+        let _ = self.work.send(Work { number, frame, new });
+        number
+    }
+
+    fn hear(&mut self, told: Told) {
+        match told {
+            Told::Given(frame) if self.frames.len() < FRAMES => self.frames.push(frame),
+            Told::Given(_) => {}
+            Told::Done(number, memory) => {
+                self.done = number;
+                self.drawn.extend(memory);
+            }
+        }
+    }
+
+    /// Takes what the thread has told, and gives the number of the last frame that the GPU has done.
+    fn done(&mut self) -> u64 {
+        while let Ok(told) = self.told.try_recv() {
+            self.hear(told);
+        }
+        self.done
+    }
+
+    /// Waits until the GPU has done all that was given.
+    fn finish(&mut self) {
+        while self.done < self.given {
+            match self.told.recv() {
+                Ok(told) => self.hear(told),
+                Err(_) => self.done = self.given,
+            }
+        }
     }
 
     pub fn surface(&mut self) -> Surface {
@@ -79,6 +223,7 @@ impl Gpu {
             lowered: None,
             extent: [0; 4],
             asked: HashSet::new(),
+            flying: VecDeque::new(),
             layers: vec![],
             parts: vec![],
         }
@@ -106,29 +251,7 @@ impl Gpu {
             commands: ends.collect(),
             bytes: vec![],
         };
-        self.submissions.submit(&mut self.device, &ends);
-    }
-
-    /// Waits for the pixels of as many textures.
-    fn wait(&mut self, mut left: usize) {
-        while left > 0 {
-            for reply in self.device.poll() {
-                match reply.body {
-                    ReplyBody::Readback { id, bytes, .. } => {
-                        left -= 1;
-                        self.drawn.insert(id as u32, bytes);
-                    }
-                    ReplyBody::Committed
-                    | ReplyBody::PassTime { .. }
-                    | ReplyBody::PipelineReady(_) => {}
-                    other => {
-                        log(&format!("The uniform renderer's GPU failed: {other:?}"));
-                        return;
-                    }
-                }
-            }
-            std::thread::yield_now();
-        }
+        self.give(ends, vec![]);
     }
 
     /// How many textures are gone since the last call, and those. A texture that is not among them can
@@ -150,25 +273,33 @@ impl Surface {
         ground: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
     ) -> (Vec<RasterKey>, bool) {
-        let first = self.draw_once(gpu, size, ground, &scrolled);
-        let (plan, drew) = match first {
+        let mut plan = self.draw_once(gpu, size, ground, &scrolled);
+        if plan.urgent {
             // What the first plan drew shows from the second on. Boxes that move are in their new
             // places in this refresh, so what is around them is too.
-            (Plan { urgent: true, .. }, _) => self.draw_once(gpu, size, ground, &scrolled),
-            first => first,
-        };
+            gpu.finish();
+            plan = self.draw_once(gpu, size, ground, &scrolled);
+        }
         (self.layers, self.parts) = (plan.layers, plan.parts);
-        (plan.wanted, drew || plan.busy || plan.late)
+        let more = !self.flying.is_empty() || plan.busy || plan.late;
+        (plan.wanted, more)
     }
 
-    /// Plans once, and waits until the GPU has drawn that. Whether it had anything to draw.
+    /// Plans once, and gives the GPU what that has to draw.
     fn draw_once(
         &mut self,
         gpu: &mut Gpu,
         size: Size,
         ground: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
-    ) -> (Plan, bool) {
+    ) -> Plan {
+        let done = gpu.done();
+        while let Some((plan, _)) = self.flying.pop_front_if(|(_, by)| *by <= done) {
+            self.tiles.done(plan);
+        }
+        if let Some(frame) = gpu.frames.pop() {
+            self.tiles.reuse(frame);
+        }
         let mut new = vec![];
         let next = &mut gpu.next;
         let mut plan = self
@@ -178,14 +309,13 @@ impl Surface {
                 *next += 1;
                 Handle::new(*next - 1, 1)
             });
-        let drew = plan.frame.is_some();
         if let Some((number, mut frame)) = plan.frame.take() {
-            let made = new.iter().flat_map(|&(at, [width, height])| {
+            let made = new.clone().into_iter().flat_map(|(at, [width, height])| {
                 let texture = Handle::new(at, 1);
                 let desc = TextureDesc {
                     size: Size { width, height },
                     format: Format::Rgba8Unorm,
-                    usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                    usage: TextureUsage::RENDER_ATTACHMENT,
                     samples: SampleCount::One,
                     layers: 0,
                 };
@@ -195,18 +325,10 @@ impl Surface {
                 ]
             });
             frame.commands.splice(0..0, made);
-            frame
-                .commands
-                .extend(new.iter().map(|&(at, _)| Command::ReadTexture {
-                    texture: Handle::new(at, 1),
-                    into: at.into(),
-                }));
-            gpu.submissions.submit(&mut gpu.device, &frame);
-            gpu.wait(new.len());
-            self.tiles.done(number);
+            self.flying.push_back((number, gpu.give(frame, new)));
         }
         gpu.free(&plan.free);
-        (plan, drew)
+        plan
     }
 
     /// Shows nothing at this refresh, because it is far from the screen.
