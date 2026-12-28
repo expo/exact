@@ -175,14 +175,22 @@ final class AccessibilityChecks {
       let nav = page.navigationController, nav.topViewController === page,
       nav.transitionCoordinator == nil, control.window === window
     else { return poll() }
-    func gesture(_ magic: Bool, from bannerButton: UIView? = nil) {
+    func gesture(_ magic: Bool, from start: UIView? = nil) {
       var posts = 0
-      host.pressSink = { _ in posts += 1 }
+      host.pressSink = { target in
+        posts += 1
+        if !scene.acceptsTarget(target.node, generation: target.generation)
+          || scene.acceptsTarget(target.node, generation: target.generation &+ 1)
+        {
+          self.failures.append("wrong generation at step \(self.step)")
+        }
+      }
       let focus = UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject?
       let handled: Bool
-      if let bannerButton {
-        handled = sequence(first: bannerButton as UIResponder, next: \.next)
-          .contains { ($0 as? UIView)?.accessibilityPerformMagicTap() == true }
+      if let start {
+        handled = sequence(first: start as UIResponder, next: \.next).contains {
+          magic ? $0.accessibilityPerformMagicTap() : $0.accessibilityPerformEscape()
+        }
       } else {
         handled =
           magic ? page.view.accessibilityPerformMagicTap() : page.view.accessibilityPerformEscape()
@@ -245,23 +253,45 @@ final class AccessibilityChecks {
       host.acknowledgement = CFRunLoopObserverCreateWithHandler(nil, 0, false, 0) { _, _ in }
       gesture(false)
       host.acknowledgement = nil
-      gesture(true)
-      gesture(false)
+      gesture(true, from: nav.navigationBar)
+      gesture(false, from: nav.navigationBar)
     case 9:
       guard shows("Press count 2"), cancel == nil else { return poll() }
       gesture(false)
-      if !nav.view.accessibilityPerformEscape() && !nav.navigationBar.accessibilityPerformEscape() {
+      if !nav.navigationBar.accessibilityPerformEscape() {
         failures.append("navigation refused Escape")
       }
+      if nav.transitionCoordinator == nil || control.window == nil {
+        failures.append("missing animated pop")
+      }
+      gesture(true)
     case 10:
       gesture(true)
-      tap("present")
+      tap("player")
     case 11:
+      guard let modal = root.presentedViewController as? UINavigationController,
+        modal.transitionCoordinator == nil, !modal.isBeingPresented,
+        let body = modal.topViewController?.viewIfLoaded
+      else { return poll() }
+      func toolbarButton(_ view: UIView) -> UIView? {
+        if view.isHidden || view.isDescendant(of: body) { return nil }
+        if view.accessibilityIdentifier == "playerInfo" && !view.bounds.isEmpty { return view }
+        for child in view.subviews {
+          if let item = toolbarButton(child) { return item }
+        }
+        return nil
+      }
+      guard let info = toolbarButton(modal.view) else { return poll() }
+      gesture(true, from: info)
+    case 12:
+      guard root.presentedViewController == nil else { return poll() }
+      tap("present")
+    case 13:
       guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
         sheet.transitionCoordinator == nil, button("show")?.window === window
       else { return poll() }
       tap("show")
-    case 12:
+    case 14:
       guard let listen = button("listen"), listen.window === window else { return poll() }
       gesture(true, from: listen)
     default:

@@ -46,7 +46,15 @@ extension UIWindow {
       guard !next.isBeingDismissed, !next.isBeingPresented else { return nil }
       front = next
     }
+    guard !front.changingPresentation else { return nil }
     return front.viewIfLoaded
+  }
+}
+
+extension UIViewController {
+  fileprivate var changingPresentation: Bool {
+    transitionCoordinator != nil
+      || children.contains { $0.viewIfLoaded?.window != nil && $0.changingPresentation }
   }
 }
 

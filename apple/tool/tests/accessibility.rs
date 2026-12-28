@@ -485,7 +485,7 @@ fn system_actions_follow_the_presentation() -> Result<()> {
             {"magic": false}, {"magic": false}, {"magic": true}, {"magic": false},
             {"magic": false}, {"magic": false}, {"escape": false}, {"escape": false},
             {"magic": true}, {"escape": true}, {"escape": false}, {"magic": false},
-            {"magic": true}
+            {"magic": false}, {"magic": true}, {"magic": true}
         ])
     );
     Ok(())

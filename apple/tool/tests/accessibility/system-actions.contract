@@ -1,6 +1,7 @@
 routes nav:
   home "/" Home:
     card "/card" Card
+    player "/player" modal Player
 
 component App:
   state taps = 0
@@ -17,11 +18,14 @@ component App:
           text `Heard ${taps}`
 
 component Home(visitId: string):
+  action presentPlayer:
+    nav = push(nav, "/player")
   action open:
     nav = push(nav, path("card"))
   view:
     column padding=32:
       button "Open" press=open testId="open"
+      button "Player" press=presentPlayer testId="player"
 
 component Card(visitId: string):
   state playing = false
@@ -56,3 +60,15 @@ component Card(visitId: string):
         button "Remove" commandfor="confirm" command="close" press=cancelSelection destructive=true
       row role="toolbar" toolbarPlacement="bottom":
         button "Other" press=togglePlayback disabled=(!competing) testId="other" -exact-accessibility-action="magic-tap"
+
+component Player(visitId: string):
+  action stop:
+    nav = back(nav)
+  view:
+    column padding=32:
+      header:
+        h1 "Player"
+        button "Stop" press=stop -exact-accessibility-action="magic-tap"
+      text "Now playing"
+      row role="toolbar" toolbarPlacement="bottom":
+        button "Info" press=stop testId="playerInfo"

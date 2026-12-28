@@ -26,9 +26,10 @@ extension ExactMacAppDelegate {
     check(!offers("row"), "inactive window")
     window.becomeKey()
     var count = 0
-    for name in ["row", "label", "scroll", "draft", "read"] {
-      check(offers(name), name)
-      let element = NSAccessibility.unignoredDescendant(of: view(name)!) as? NSAccessibilityProtocol
+    func exercise(_ name: String, _ source: NSView?) {
+      guard let source else { return failures.append("missing " + name) }
+      check(source.isAccessibilitySelectorAllowed(cancel), name)
+      let element = NSAccessibility.unignoredDescendant(of: source) as? NSAccessibilityProtocol
       if element?.isAccessibilitySelectorAllowed(cancel) == true,
         element?.accessibilityPerformCancel() == true
       {
@@ -40,6 +41,16 @@ extension ExactMacAppDelegate {
         failures.append("exposed \(name) \(String(describing: element))")
       }
     }
+    for name in [
+      "row", "label", "scroll", "draft", "read", "date", "time", "both", "empty", "file",
+    ] {
+      exercise(name, view(name))
+    }
+    exercise("search", (window.toolbar?.items.last as? NSSearchToolbarItem)?.searchField)
+    let workspace = host.workspaceStorage as! MacWorkspace
+    workspace.toggleTable()
+    exercise("table", workspace.keyView(id("scroll")!))
+    workspace.toggleTable()
     let button = view("cancel")!
     button.alphaValue = 0
     check(!offers("row"), "transparent button")
@@ -71,6 +82,13 @@ extension ExactMacAppDelegate {
     window.becomeKey()
     press("move")
     until("toolbar") { window.toolbar?.items.contains { $0.label == "Exit" } == true }
+    let item = window.toolbar!.items.first { $0.label == "Exit" }!
+    window.toolbar!.isVisible = false
+    check(!offers("label"), "hidden toolbar")
+    window.toolbar!.isVisible = true
+    item.isEnabled = false
+    check(!offers("label"), "disabled toolbar item")
+    item.isEnabled = true
     let focus = window.firstResponder
     check(offers("row") && offers("label"), "toolbar")
     if view("label")?.accessibilityPerformCancel() == true {
