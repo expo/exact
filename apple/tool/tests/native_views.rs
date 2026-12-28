@@ -319,7 +319,8 @@ final class MaskModule: ExactModule {
   }
 }
 
-final class MaskedInstance: ExactNativeInstance {
+final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
+  func claims(_ touch: UITouch) -> Bool { touch.type == .pencil }
   private let surface = UIView()
   private var mask: UIView.AutoresizingMask = .flexibleHeight
   private(set) var titleLengths: [Int] = []
@@ -371,6 +372,7 @@ struct ContainerMaskMain {
     let mount = NativeMount()
     // 1. Mount applies containerAutoresizingMask and resizes container + child with superview.
     try! mount.configure(owner: owner, parent: container, node: 1, generation: 1, payload: "masked\0{}", accepted: true) { _, _ in }
+    check(mount.instance is ExactTouchOwner, "mounted policy missing")
     check(container.autoresizingMask == .flexibleHeight, "mount must apply containerAutoresizingMask")
     superview.bounds = CGRect(x: 0, y: 0, width: 200, height: 180)
     superview.layoutIfNeeded()
@@ -411,6 +413,7 @@ struct ContainerMaskMain {
     // 7. Explicit teardown resets containerAutoresizingMask.
     try! mount.configure(owner: owner, parent: container, node: 1, generation: 9, payload: "masked\0{}", accepted: true) { _, _ in }
     mount.teardown()
+    check(mount.instance == nil, "teardown must drop the touch owner")
     check(container.autoresizingMask == [], "teardown must reset containerAutoresizingMask")
 
     // 8. Default empty mask preserves an externally installed autoresizingMask (e.g. tab accessory).
