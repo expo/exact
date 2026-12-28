@@ -13,10 +13,13 @@ private func textRequest(_ languages: [String]? = nil) throws -> VNRecognizeText
     request.automaticallyDetectsLanguage = true
   } else {
     let supported = try request.supportedRecognitionLanguages()
-    let matches = languages.compactMap { tag in
+    var matches: [String] = []
+    for tag in languages {
       let key = tag.lowercased()
-      return supported.first { $0.lowercased() == key }
+      let match =
+        supported.first { $0.lowercased() == key }
         ?? supported.first { $0.lowercased().hasPrefix(key + "-") }
+      if let match, !matches.contains(match) { matches.append(match) }
     }
     guard !matches.isEmpty else {
       throw ModuleCallError.invalidArgument(

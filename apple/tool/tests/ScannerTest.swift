@@ -35,6 +35,8 @@ struct ScannerTest {
     precondition(request.recognitionLanguages == ["ja-JP", "en-US"])
     let short = try textRequest(["JA", "xx", "en"])
     precondition(short.recognitionLanguages == ["ja-JP", "en-US"])
+    let repeated = try textRequest(["ja", "en-US", "ja-JP", "en"])
+    precondition(repeated.recognitionLanguages == ["ja-JP", "en-US"])
     let automatic = try textRequest([])
     precondition(automatic.automaticallyDetectsLanguage)
     for bytes in [image, [0]] {

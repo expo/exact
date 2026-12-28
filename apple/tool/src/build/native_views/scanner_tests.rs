@@ -86,14 +86,35 @@ fn scanner_lines_follow_the_upright_photo() {
         let provider = app.join("modules/scanner/apple/Provider.swift");
         let source = fs::read_to_string(&provider).unwrap();
         fs::write(
-            provider,
-            source + include_str!("../../../tests/ScannerTest.swift"),
+            &provider,
+            source.clone() + include_str!("../../../tests/ScannerTest.swift"),
         )
         .unwrap();
         assert!(build_view(app, &packages_for(app, "macos"), None)
             .status()
             .unwrap()
             .success());
+
+        let packages = fs::read_to_string(root().join("modules/PACKAGES.md")).unwrap();
+        let (_, recipe) = packages
+            .split_once("**Scan a photographed page on macOS or iOS.**")
+            .unwrap();
+        let block = |lang: &str, nth: usize| {
+            let from = recipe.split(&format!("```{lang}\n")).nth(nth).unwrap();
+            from.split_once("```").unwrap().0
+        };
+        let module = app.join("modules/scanner/module.contract");
+        let operations = fs::read_to_string(&module).unwrap() + block("contract", 1);
+        fs::write(module, operations).unwrap();
+        fs::write(provider, source + block("swift", 1)).unwrap();
+        fs::write(&entry, block("contract", 2)).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/scanner","@exact/photos"],"grants":["fs.read app:/tmp"]}"#,
+        ).unwrap();
+        for host in ["ios", "macos"] {
+            compile(host, &packages_for(app, host));
+        }
     }
 }
 
@@ -148,6 +169,8 @@ fn scanner_picks_only_the_first_live_line() {
     for mode in [
         "unsupported",
         "denied",
+        "declined",
+        "authorized",
         "unavailable",
         "picked",
         "refused",
@@ -155,6 +178,7 @@ fn scanner_picks_only_the_first_live_line() {
         "cancel",
         "startError",
         "lost",
+        "gone",
     ] {
         let result = std::process::Command::new(program.get_program())
             .arg(mode)

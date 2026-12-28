@@ -11,7 +11,11 @@ enum Access { case video, camera, authorized, denied, notDetermined }
 enum AVCaptureDevice {
   static func authorizationStatus(for type: Access) -> Access {
     precondition(DataScannerViewController.isSupported)
-    return .notDetermined
+    switch CommandLine.arguments.last {
+    case "authorized": return .authorized
+    case "denied": return .denied
+    default: return .notDetermined
+    }
   }
 }
 
@@ -37,7 +41,7 @@ final class DataScannerViewController {
   enum Kind { case text(languages: [String]) }
   nonisolated static let isSupported = CommandLine.arguments.last != "unsupported"
   static let isAvailable: Bool = {
-    precondition(CommandLine.arguments.last != "denied")
+    precondition(!["denied", "declined"].contains(CommandLine.arguments.last!))
     return CommandLine.arguments.last != "unavailable"
   }()
   weak var delegate: LineScan?
@@ -45,11 +49,10 @@ final class DataScannerViewController {
   weak var presentingViewController: ExactModule?
   var started = false
   var stopped = 0
-  var dismissed = false
   var dismissal: (() -> Void)?
 
   init(recognizedDataTypes: [Kind], recognizesMultipleItems: Bool, isHighlightingEnabled: Bool) {
-    precondition(!["unsupported", "denied", "unavailable"].contains(CommandLine.arguments.last!))
+    precondition(Self.isAvailable)
     guard case .text(["ja-JP"]) = recognizedDataTypes.first else { fatalError() }
     precondition(recognizesMultipleItems && isHighlightingEnabled)
   }
@@ -61,8 +64,12 @@ final class DataScannerViewController {
   }
   func stopScanning() { stopped += 1 }
   func dismiss(animated: Bool, completion: (() -> Void)? = nil) {
-    dismissed = true
-    dismissal = completion
+    precondition(presentingViewController != nil && dismissal == nil)
+    dismissal = completion ?? {}
+  }
+  func close() {
+    presentingViewController = nil
+    dismissal?()
   }
 }
 
@@ -75,18 +82,20 @@ final class ExactSDKReply<Value> {
 @MainActor
 class ExactModule {
   var context: ExactModule { self }
-  var shown: DataScannerViewController!
+  var shown: DataScannerViewController?
   var ready: (() -> Void)?
   let mode = CommandLine.arguments.last!
   var previous: (LineScan, DataScannerViewController, ExactSDKReply<ScannedLine>)?
 
   func request(_ permission: Access, for call: CallContext) async throws -> Bool {
-    mode != "denied"
+    precondition(!["authorized", "denied"].contains(mode), "The person already decided")
+    return mode != "declined"
   }
 
   func present(
     _ scanner: DataScannerViewController, animated: Bool, completion: @escaping () -> Void
   ) {
+    precondition(shown?.presentingViewController == nil, "The last scanner is still on the screen")
     if mode == "refused" { return }
     scanner.presentingViewController = self
     shown = scanner
@@ -94,7 +103,8 @@ class ExactModule {
   }
 
   func present(
-    _ call: CallContext, start: (ExactModule, ExactSDKReply<ScannedLine>) throws -> () -> Void
+    _ call: CallContext, waitForDismissal: () async -> Void = {},
+    start: (ExactModule, ExactSDKReply<ScannedLine>) throws -> () -> Void
   ) async throws -> ScannedLine {
     let reply = ExactSDKReply<ScannedLine>()
     let cancel = try start(self, reply)
@@ -103,37 +113,47 @@ class ExactModule {
     let scanner = shown!
     let owner = scanner.delegate!
     let sheet = scanner.presentationController!
-    if mode == "early" { cancel() }
+    let early = mode == "early" && previous == nil
+    if early { cancel() }
     ready!()
     ready = nil
-    precondition(scanner.started == (mode != "early"))
-    if mode == "cancel" { cancel() }
-    if mode == "cancel" || mode == "early" {
+    precondition(scanner.started != early)
+    if early || mode == "cancel" && previous == nil {
+      cancel()
       owner.dataScanner(scanner, didTapOn: .text(.init(transcript: "late")))
-      precondition(scanner.stopped == 1 && scanner.dismissed)
-      scanner.dismissal?()
-      precondition(reply.answers.isEmpty)
+      precondition(scanner.stopped == 1 && reply.answers.isEmpty)
+      previous = (owner, scanner, reply)
+      Task { scanner.close() }
+      await waitForDismissal()
       throw CancellationError()
+    }
+    if mode == "gone" {
+      scanner.presentingViewController = nil
+      owner.dataScanner(scanner, didTapOn: .text(.init(transcript: "本文")))
+      precondition(reply.answers == [ScannedLine(outcome: "picked", text: "本文")])
+      return reply.answers[0]
     }
     if mode == "lost" {
       owner.dataScanner(scanner, becameUnavailableWithError: .unsupported)
     }
     if mode == "lost" || mode == "startError" {
       precondition(scanner.stopped == 1 && reply.answers.isEmpty)
-      scanner.dismissal!()
+      scanner.close()
       precondition(reply.answers == [ScannedLine(outcome: "unavailable", text: "")])
     } else if let (old, closed, first) = previous {
+      let answers = first.answers
       let late = RecognizedItem.text(.init(transcript: "late"))
       old.dataScanner(closed, didTapOn: late)
       owner.dataScanner(closed, didTapOn: late)
-      precondition(closed.stopped == 1 && first.answers.count == 1 && reply.answers.isEmpty)
+      precondition(closed.stopped == 1 && first.answers == answers && reply.answers.isEmpty)
       owner.dataScanner(scanner, didTapOn: .text(.init(transcript: "本文")))
       owner.dataScanner(scanner, didTapOn: .text(.init(transcript: "second")))
       precondition(reply.answers.isEmpty && scanner.stopped == 1)
-      scanner.dismissal!()
+      scanner.close()
       precondition(reply.answers == [ScannedLine(outcome: "picked", text: "本文")])
     } else {
       previous = (owner, scanner, reply)
+      scanner.close()
       sheet.delegate!.presentationControllerDidDismiss(sheet)
       precondition(reply.answers == [ScannedLine(outcome: "cancelled", text: "")])
     }
@@ -147,18 +167,26 @@ struct Check {
     let module = ScannerModule()
     let mode = module.mode
     let args = LocalScanner_ScanLineArgs(languages: ["ja-JP"])
-    if mode == "picked" {
-      let first = try await module.scanLine(context: CallContext(), args: args)
-      precondition(first.outcome == "cancelled")
+    let twice = ["picked", "authorized", "early", "cancel"].contains(mode)
+    if twice {
+      do {
+        let first = try await module.scanLine(context: CallContext(), args: args)
+        precondition(first.outcome == "cancelled" && mode != "early" && mode != "cancel")
+      } catch is CancellationError {
+        precondition(mode == "early" || mode == "cancel")
+      }
     }
     do {
       let line = try await module.scanLine(context: CallContext(), args: args)
-      let outcome = ["unsupported", "startError", "lost"].contains(mode) ? "unavailable" : mode
+      let outcome =
+        switch mode {
+        case "denied", "declined": "denied"
+        case "unsupported", "unavailable", "startError", "lost": "unavailable"
+        default: "picked"
+        }
       precondition(line.outcome == outcome)
     } catch ModuleCallError.busy(resource: "presentation") {
       precondition(mode == "refused")
-    } catch is CancellationError {
-      precondition(mode == "early" || mode == "cancel")
     }
   }
 }

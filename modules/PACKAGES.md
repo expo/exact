@@ -3054,8 +3054,8 @@ and add `"fs.read app:/tmp"` to `grants`. Add these lines under `module:` in
   async recognizePage(path: string) -> string[]
 ```
 
-Append this operation to `modules/scanner/apple/Provider.swift` so it can
-use the same private decoder as `recognizeText`.
+Append this operation to `modules/scanner/apple/Provider.swift`. It reads the
+file and passes its bytes to `recognizeText`.
 
 ```swift
 extension ScannerModule {
@@ -3063,7 +3063,7 @@ extension ScannerModule {
     -> [String]
   {
     let bytes = try await context.readFile(args.path, for: call)
-    return try await Scan.text.read(Array(bytes))
+    return try await recognizeText(context: call, args: .init(image: Array(bytes)))
   }
 }
 ```

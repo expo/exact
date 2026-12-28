@@ -1130,6 +1130,7 @@ from `"local/scanner"` in `app.ts` and call
 Pass BCP 47 tags in priority order. The provider matches Vision’s tags
 without regard to case. If there’s no exact match for a short tag like
 `ja`, it uses the first supported tag starting with `ja-`, such as `ja-JP`.
+Tags that match the same language count once, in the first one's place.
 It skips unsupported tags. If none remain, the call fails with
 `invalidArgument` before decoding the image. Pass `[]` for automatic
 language detection.
@@ -1229,7 +1230,8 @@ before asking for camera access. The closure returned to `context.present`
 keeps the delegate alive for one scan and dismisses it if the call ends
 early. The first tap clears the delegate’s scanner before stopping
 recognition, so a second tap cannot change the result. Send the text
-when dismissal finishes.
+when dismissal finishes. `waitForDismissal` holds a cancelled call until
+the scanner has left the screen, so the reader can scan again at once.
 
 ```swift
 import AVFoundation
@@ -1253,7 +1255,9 @@ final class ScannerModule: ExactModule {
     guard allowed else { return ScannedLine(outcome: "denied", text: "") }
     guard DataScannerViewController.isAvailable else { return unavailable }
 
-    return try await context.present(call) { presenter, reply in
+    var scan: LineScan?
+    return try await context.present(call, waitForDismissal: { await scan?.dismissed() }) {
+      presenter, reply in
       let scanner = DataScannerViewController(
         recognizedDataTypes: [.text(languages: args.languages)],
         recognizesMultipleItems: true, isHighlightingEnabled: true)
@@ -1261,16 +1265,14 @@ final class ScannerModule: ExactModule {
       scanner.modalPresentationStyle = .pageSheet
       scanner.delegate = owner
       presenter.present(scanner, animated: true) {
-        guard owner.scanner === scanner else {
-          scanner.dismiss(animated: false)
-          return
-        }
+        guard owner.scanner === scanner else { return }
         do { try scanner.startScanning() } catch { owner.finish(scanner, unavailable) }
       }
       guard scanner.presentingViewController != nil else {
         throw ModuleCallError.busy(resource: "presentation")
       }
       scanner.presentationController?.delegate = owner
+      scan = owner
       return { owner.finish(scanner, nil) }
     }
   }
@@ -1282,6 +1284,8 @@ final class LineScan: NSObject, DataScannerViewControllerDelegate,
 {
   private(set) var scanner: DataScannerViewController?
   private let reply: ExactSDKReply<ScannedLine>
+  private var ended = false
+  private var waiter: CheckedContinuation<Void, Never>?
 
   init(_ scanner: DataScannerViewController, _ reply: ExactSDKReply<ScannedLine>) {
     self.scanner = scanner
@@ -1304,16 +1308,26 @@ final class LineScan: NSObject, DataScannerViewControllerDelegate,
     guard let scanner, sheet.presentedViewController === scanner else { return }
     self.scanner = nil
     scanner.stopScanning()
-    reply.send(ScannedLine(outcome: "cancelled", text: ""))
+    end(ScannedLine(outcome: "cancelled", text: ""))
   }
 
   func finish(_ sender: DataScannerViewController, _ result: ScannedLine?) {
     guard scanner === sender else { return }
     scanner = nil
     sender.stopScanning()
-    sender.dismiss(animated: result != nil) { [reply] in
-      if let result { reply.send(result) }
-    }
+    guard sender.presentingViewController != nil else { return end(result) }
+    sender.dismiss(animated: result != nil) { self.end(result) }
+  }
+
+  func dismissed() async {
+    if !ended { await withCheckedContinuation { waiter = $0 } }
+  }
+
+  private func end(_ result: ScannedLine?) {
+    ended = true
+    if let result { reply.send(result) }
+    waiter?.resume()
+    waiter = nil
   }
 }
 ```
