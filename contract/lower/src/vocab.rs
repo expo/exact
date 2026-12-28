@@ -17,6 +17,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
     match prop {
         PropId::DeferredGestureEdges => Some(r#""none" or a space-separated list of distinct physical edges (top, left, bottom, right)"#),
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
+        PropId::Screenbrightness => Some("a number from 0 (the dimmest) to 1 (the brightest)"),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
         PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on iOS, macOS and the web"),
@@ -34,6 +35,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
         "-exact-defer-system-gestures" => Some(
             "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
+        ),
+        "navigationFullSizeContent" => Some(
+            "Android only. Write `navigationFullSizeContent=\"true\"` beside `navigationKey` on the page of a sheet whose route line has `modal` and `detents`. At a stop as tall as the window, such as `large`, the sheet starts at the top of the screen, and the page starts below the status bar. iOS, macOS and the web accept it without effect.",
         ),
         "-exact-type-select" => Some(
             "On a macOS workspace table's selection button, `-exact-type-select=w.reading` supplies the string AppKit matches when typing. The cell text and accessible name stay unchanged. An empty or omitted reading uses column text.",
@@ -124,6 +128,12 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
         ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
+        ),
+        "screencapture" => Some(
+            r#""none" keeps the window out of screenshots, recordings, casts and the list of recent apps while the element is mounted and displayed on a visible route. `display: none` on the element or an ancestor, a closed `dialog` and a page above it withdraw the request; a sheet over its route does not. To ask only in some state, put the element in an `if`; an empty `column` is enough. Only Android has it so far. The web, iOS, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
+        ),
+        "screenbrightness" => Some(
+            r#"The brightness of the screen while the element is mounted and displayed on a visible route, for a barcode, a ticket or a reading lamp. 0 is the dimmest and 1 the brightest. The brightest displayed request wins. The person's own setting stays as it is, and the screen returns to it when the last such element leaves or the person leaves the app. To ask only in some state, put the element in an `if`; an empty `column` is enough. Only Android has it so far. The web, iOS, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
         ),
         "orientationlock" => Some(
             r#"A request can narrow the manifest's `orientation`. Contract accepts "portrait", "landscape", their "-primary" and "-secondary" forms, "natural", "any", "current" and "none". A literal outside the manifest's allowed orientations or a lock written inside a dialog or popover fails the bake. Standalone UIKit apps and Android turn the window while a displayed element on a visible route holds a request. A web page asks the browser while it is in full screen, and the browser can decline. AppKit, Linux and Windows refuse this property at target admission (LLP 1172.008.001)."#,

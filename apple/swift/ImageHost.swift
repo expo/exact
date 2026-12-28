@@ -10,7 +10,6 @@ extension SessionView {
 
     func flushCanvasImageSizes() {
       guard !pendingImageSizes.isEmpty else { return }
-      reportListsHook(self, above: pendingImageSizes.keys)
       reportImageSizes()
     }
   #else
@@ -49,7 +48,6 @@ extension SessionView {
     imageSizePosted = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
-      reportListsHook(self, above: pendingImageSizes.keys)
       reportImageSizes()
     }
   }
@@ -282,6 +280,7 @@ extension SessionView {
     }
   #endif
   private func reportImageSizes(onRefusal: (String) -> Void = { _ in }) {
+    if !pendingImageSizes.isEmpty { reportListsHook(self, above: pendingImageSizes.keys) }
     imageSizePosted = false
     buttonFaceSizePending = false
     #if CANVAS

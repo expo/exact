@@ -42,7 +42,7 @@ component Signup:
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. See [Controls on each host](controls.md).
-- Every host refuses `input type="radio"`. Use a `select` for one choice among several.
+- On Windows, selecting a new `input type="radio"` passes its `value` as a string to `input` and `change`. The default value is `"on"`. Selecting an already checked radio sends neither event.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - On macOS and iOS, an empty date or time input shows a symbol. Its picker opens on a suggestion and sends nothing until someone chooses a value.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
@@ -904,6 +904,10 @@ component Chapters:
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
+On iOS, a right safe area can put the vertical scroll indicator over the last column of data. To draw it at the window edge, set `viewport-fit="cover"` on the root. Put `padding-right="env(safe-area-inset-right)"` and `overflow-x="hidden"` on the `scroll` itself. The padding narrows the rows while the scroll view, its document and its touch area span the window.
+
+With `screen` from [`exactViewport()`](styles.md), set `-exact-scroll-indicator-adjustment=(screen.safeAreaRight > 0 ? "none" : "auto")` on that scroller. This restores automatic adjustment when the right inset disappears. While adjustment is off, supply any clearance you need for both tracks with `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`.
+
 ### Center a short answer and keep the first line in reach
 
 Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
@@ -1603,11 +1607,14 @@ choose its top margin. Keep that condition outside a component with its own
 When an authored margin evaluates to `none`, the section chooses its usual
 spacing for the current header.
 
-Give a `header` a `text` for every case, as in `text (busy ? "Saving" : "Details")`,
-in a `virtualized=true` list styled `grouped` or `inset-grouped`, or in a
-`compact` list that starts with a loop or condition. These lists set the
-opening gap outside the section. A `plain` list can show a conditional
-header even when virtualized.
+In a `virtualized=true` grouped or inset-grouped list, the first section
+chooses its opening gap from the current header. If both the header and
+footer can disappear, set a fixed `margin-top` or `margin-bottom` on the
+section so adjacent sections can share the gap.
+
+In a `compact` list without virtualization that starts with a loop or
+condition, the list sets its own opening gap. Give the header text in
+every case, as in `text (busy ? "Saving" : "Details")`.
 
 A `virtualized=true` list takes a conditional footer too, and each section keeps
 the platform's space with and without it. A condition inside a component that has
