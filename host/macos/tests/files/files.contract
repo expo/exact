@@ -35,6 +35,13 @@ component App:
       input type="file" aria-label="Unheard" testId="unheard"
       input type="file" id="docs" display="none" accept=".txt" multiple input=preview change=picked cancel=cancelled aria-label="Documents" testId="docs"
       button "Import" press=choose testId="import"
+      button "More" popovertarget="more" testId="more"
+      column id="more" popover="auto" role="menu" aria-label="More":
+        button "Import from the menu" press=choose popovertarget="more" popovertargetaction="hide" testId="menu-import"
+        button "Import beside the menu" press=choose testId="menu-stays"
+      button "Row" press=single contextPopover="row" testId="row"
+      column id="row" popover="auto" role="menu" aria-label="Row":
+        button "Import into the row" press=choose testId="row-import"
       button "Single" press=single testId="single"
       button "Several" press=several testId="several"
       button "Toggle" press=toggle testId="toggle"

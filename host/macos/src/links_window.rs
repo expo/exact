@@ -59,7 +59,7 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
 struct MacPickerFocus {
   @inline(__always) func restore(_ host: SessionView?) {}
 }
-@inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ owner: UInt32, _ generation: UInt32) {}
+@inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ button: () -> (UInt32, UInt32)?) {}
 "#);
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
         else "@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");

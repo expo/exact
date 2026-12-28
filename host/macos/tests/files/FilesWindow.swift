@@ -210,6 +210,34 @@ extension ExactMacAppDelegate {
     logs("[été 50%.txt text/plain 3]")
     settle("focus after import") { host.activeFocusedMacNodeId() == opener }
 
+    // The page behind an open popover menu stays in use, so its input can take the sheet.
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
+    for item in ["menu-import", "menu-stays"] {
+      _ = window.makeFirstResponder(host)
+      press("more")
+      settle("no menu for \(item)") { dialogs.nativePopovers.popovers.first?.isShown == true }
+      check(macInputWindow(host) !== window)
+      press(item)
+      settle("no sheet from \(item)") { hidden.panel?.sheetParent === window }
+      answer(hidden.panel!, [])
+      logs("[cancel]")
+      settle("the menu of \(item) stayed") { appOpenDialogsCount(host) == 0 }
+      settle("focus after \(item)") { host.activeFocusedMacNodeId() == find("more") }
+    }
+
+    // The item of a context menu is gone when the sheet closes, so its owner takes the focus.
+    _ = window.makeFirstResponder(host)
+    let menus = host.menuHostStorage as! MacMenuHost
+    check(host.triggerContextMenu(for: find("row")!, at: .zero))
+    settle("no context menu") { menus.activeContextMenu != nil }
+    menus.activeContextMenu!.performActionForItem(at: 0)
+    settle("no sheet from the context menu") { hidden.panel?.sheetParent === window }
+    answer(hidden.panel!, [])
+    logs("[cancel]")
+    settle("focus after the context menu") { host.activeFocusedMacNodeId() == find("row") }
+
     // The copies last as long as the window, and an unfinished one goes with it.
     press("toggle")
     settle("the input stayed away") { find("attach") != nil }

@@ -133,13 +133,44 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
     assert!(swift.contains("class PickerMenu"));
     let wrong = command.replace(r#"type="file""#, r#"type="date""#);
     let extra = r#"input id="other" type="file" aria-label="Other""#;
-    for source in [wrong.clone(), format!("{wrong}      {extra}\n")] {
+    // A computed id admits a literal that nothing else declares.
+    let computed = r#"input id=(pages ? "docs" : "other") type="file" aria-label="Other""#;
+    let with_state =
+        |source: &str| source.replacen("  action", "  state pages = true\n  action", 1);
+    let varying = with_state(&command.replace(
+        r#"input id="docs" type="file""#,
+        r#"input id=(pages ? "docs" : "other") type="file""#,
+    ));
+    admit_plan(&contract::compile(&varying).unwrap(), dir.path(), false).unwrap();
+    for source in [
+        wrong.clone(),
+        format!("{wrong}      {extra}\n"),
+        with_state(&format!("{wrong}      {computed}\n")),
+    ] {
         let plan = contract::compile(&source).unwrap();
         let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
         assert!(errors
             .iter()
             .any(|r| r.key.as_deref() == Some("command.showPicker")));
     }
+
+    // A file input in an arm that this build never shows is no target.
+    let hidden = command.replace("      input id", "      if pages:\n        input id");
+    let plan = contract::compile(&with_state(&format!("{hidden}      {extra}\n"))).unwrap();
+    admit_plan(&plan, dir.path(), false).unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let ty = builder.primitive(exact_plan::TypeKind::Bool);
+    let body = builder.constant(&exact_plan::Value::Bool(false));
+    let guard = builder.derive("#app-data-guard-false", ty, body);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.load_derive(guard);
+    let code = builder.code(asm);
+    let mut fixed = builder.finish().unwrap();
+    fixed.regions[0].subject = code;
+    let errors = admit_plan(&fixed, dir.path(), false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|r| r.key.as_deref() == Some("command.showPicker")));
 
     let dropped = app(&format!(
         "view dropAccept=\"x-exact/file\" drop=received:\n        {picker}"

@@ -165,23 +165,30 @@ pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), Maco
     ))
 }
 
-// A computed id can resolve only at presentation. Reject a literal when no file
-// input can have that id, even if another picker in the app is a file input.
+// A computed id can resolve only at presentation. It admits a literal that names no other
+// element, because the file input could have that id.
 fn file_picker_targets(plan: &Plan) -> bool {
+    use exact_apple_tool::admit::{inactive_site, last_prop};
     use exact_core_plan::BindingKey;
-    use exact_plan::{Opcode, StrId};
-    let mut ids = BTreeSet::new();
-    for id in exact_core_plan::file_inputs(plan) {
-        if let Some(binding) =
-            exact_apple_tool::admit::last_prop(plan, &plan.node(id), exact_schema::PropId::Id)
-        {
-            let Some(value) = binding.direct_text(plan) else {
-                return true;
-            };
-            ids.insert(value);
+    use exact_plan::{NodesId, Opcode, StrId};
+    let files: BTreeSet<_> = exact_core_plan::file_inputs(plan).map(|id| id.0).collect();
+    let (mut ids, mut others, mut computed) = (BTreeSet::new(), BTreeSet::new(), false);
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = NodesId(i as u32);
+        let Some(binding) = last_prop(plan, &node, exact_schema::PropId::Id) else {
+            continue;
+        };
+        if inactive_site(plan, id) {
+            continue;
+        }
+        match (files.contains(&id.0), binding.direct_text(plan)) {
+            (true, Some(name)) => _ = ids.insert(name),
+            (true, None) => computed = true,
+            (false, Some(name)) => _ = others.insert(name),
+            (false, None) => {}
         }
     }
-    if ids.is_empty() {
+    if ids.is_empty() && !computed {
         return false;
     }
     let mut supported = true;
@@ -199,7 +206,9 @@ fn file_picker_targets(plan: &Plan) -> bool {
             if ins.op == Opcode::Command
                 && !joins.contains(&ins.pc)
                 && plan.str(StrId(ins.args[0] as u32)) == "showPicker"
-                && literal.is_some_and(|name: &str| !ids.contains(name))
+                && literal.is_some_and(|name: &str| {
+                    !ids.contains(name) && (!computed || others.contains(name))
+                })
             {
                 supported = false;
             }

@@ -16,7 +16,11 @@ struct MacPickerCommand {
         opener = nil
       }
       guard !host.retired, let target, let opener, let input = host.views[target] as? MacFilePicker,
-        input.window === macInputWindow(host)
+        let window = input.window,
+        // A popover leaves the window behind it in use. A sheet or an alert covers it.
+        window === host.window
+          ? host.routeSheets.front == nil && macModalDialog(host) == nil
+          : macHearsKeys(host, window)
       else { return true }
       var focus = MacPickerFocus(id: opener, generation: arg)
       if let menu = objc_getAssociatedObject(host, PickerMenu.key) as? PickerMenu,
@@ -44,8 +48,8 @@ struct MacPickerFocus: Equatable {
   }
 }
 
-// A context menu item disappears before the panel opens.
-@MainActor private final class PickerMenu {
+// The item of a menu can disappear before the panel closes.
+private final class PickerMenu {
   static let key = unsafeBitCast(PickerMenu.self, to: UnsafeRawPointer.self)
   let item: MacPickerFocus
   let button: MacPickerFocus
@@ -56,12 +60,14 @@ struct MacPickerFocus: Equatable {
   }
 }
 
-@MainActor func rememberPickerMenu(
-  _ host: SessionView?, _ item: UInt32, _ owner: UInt32, _ generation: UInt32
+func rememberPickerMenu(
+  _ host: SessionView?, _ item: UInt32, _ button: () -> (UInt32, UInt32)?
 ) {
-  guard let host, let node = host.snapshot?.node(item) else { return }
+  guard let host, let node = host.snapshot?.node(item), let (id, generation) = button() else {
+    return
+  }
   let menu = PickerMenu(
     item: MacPickerFocus(id: item, generation: node.generation),
-    button: MacPickerFocus(id: owner, generation: generation))
+    button: MacPickerFocus(id: id, generation: generation))
   objc_setAssociatedObject(host, PickerMenu.key, menu, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }

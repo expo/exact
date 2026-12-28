@@ -1275,8 +1275,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             return false;
                         }
                         let kind = item.node.kind;
+                        // AppKit has a panel for files alone.
                         kind == Kind::File as u32
                             || !file_only
+                                && !cfg!(exact_host_appkit)
                                 && [
                                     Kind::Date,
                                     Kind::Time,
