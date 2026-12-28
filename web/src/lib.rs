@@ -1228,7 +1228,9 @@ fn prepare_inner(
     }
     // A refused projection has no finished files to read.
     let route_loading = if publishes && census.refusals.is_empty() {
-        let split = census.split_regions || tx_split || census.data_regions;
+        // The continuation takes an app that needs the data split only when that split refuses it.
+        let continued = census.split_regions && !regions::guards_need_data_split(&plan);
+        let split = continued || tx_split || census.data_regions;
         let app_rules = [
             (
                 account && !client_shell,

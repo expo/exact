@@ -189,6 +189,55 @@ fn a_required_route_leaves_the_pages_of_an_app_with_guards() {
     }
 }
 
+/// An app with guards keeps them, so its refusal names the rules of the data split alone. A split
+/// that ran leaves nothing to name.
+#[test]
+fn a_refused_app_with_guards_names_what_blocks_the_data_split() {
+    const COMMAND: &str = "A press runs a command the browser allows only during the press";
+    let source = |render: &str, guarded: &str, extra: &str| {
+        format!(
+            "routes nav:\n  home \"/\" render={render}\n  admin \"/admin\" render={render}\n\
+             \x20 private \"/private\"{guarded}\n    when signed else redirect home\n\
+             component App:\n  state signed = false\n  state mail = \"\"\n  state high = 40\n\
+             \x20 action sign:\n    signed = !signed\n  action edit(v: string):\n    mail = v\n\
+             \x20 action jump:\n    focus(\"mail\")\n  action snap(height: number, velocity: number):\n    high = height + velocity\n\
+             \x20 action follow(url: string):\n    nav = go(nav, url)\n\
+             \x20 view:\n    column navigationKey=\"main\" navigate=follow:\n\
+             \x20     button \"Sign\" press=sign\n{extra}\
+             \x20     if top(nav).name == \"home\":\n        text \"HOME-VIEW\"\n\
+             \x20     if top(nav).name == \"admin\":\n        text \"ADMIN-VIEW\"\n\
+             \x20     if top(nav).name == \"private\":\n        text \"PRIVATE-VIEW\"\n"
+        )
+    };
+    let focus =
+        "      input id=\"mail\" aria-label=\"Mail\" value=mail input=edit\n      button \"Focus\" press=jump\n";
+    let drag = "      column id=\"sheet\" height=high:\n\
+                \x20       column heightDragFor=\"sheet\" heightrelease=snap height=40\n";
+    for (render, guarded) in [("request", " render=request"), ("build", "")] {
+        for (extra, rules) in [
+            (focus.to_owned(), vec![COMMAND]),
+            (format!("{focus}{drag}"), vec![COMMAND, super::HEIGHT_DRAG]),
+        ] {
+            let source = source(render, guarded, &extra);
+            let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+            let why = format!("carries its view. {}.", rules.join(". "));
+            assert!(
+                refusal(&result).ends_with(&why),
+                "{render}: {}",
+                refusal(&result)
+            );
+        }
+        let slot = "      remote-surface testId=\"slot\":\n        text \"Slot\"\n";
+        let source = source(render, guarded, slot);
+        let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        assert_eq!(result.exit_code, 0, "{render}: {:?}", result.findings);
+        assert_eq!(result.result["regions"]["data"], json!(true), "{render}");
+        let loading = &result.result["route_loading"];
+        assert_eq!(loading["not_separate"]["home"]["kind"], "carried");
+        assert_eq!(loading["blocked_by"], Value::Null, "{render}");
+    }
+}
+
 /// Waiving the weight must not also move a large page's own script behind a fetch.
 #[test]
 fn a_waived_weight_keeps_a_large_page_inline() {

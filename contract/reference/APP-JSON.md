@@ -1214,7 +1214,7 @@ The release build fails with `web.route-not-separate` if another page still carr
 
 In a small app, the build may split only because you listed a route. If that route's code then fails to load, the browser opens the route as a new page and unsaved state is lost.
 
-In a small app with route guards, listing a route moves each page's script into files, so the first press on a page can wait for them. If a listed route's code then fails to load, the page stays as it is and the next press tries again.
+In a small app with route guards, listing a route moves each page's script into files, so the first press on a page can wait for them. If a press cannot load a listed route's code, the page stays as it is and the next press tries again.
 
 ### Paths another site serves
 
