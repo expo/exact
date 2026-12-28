@@ -717,7 +717,7 @@ component Choice(label: string, chosen: action(string)):
 ### State and derived values
 
 ```text
-state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" ] NL ;
+state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" | "restore" ] NL ;
 derive = "derive" NAME "=" expr NL ;
 query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
          [ "order" "by" expr [ "asc" | "desc" ] ] [ "limit" expr ] NL ;
@@ -728,6 +728,12 @@ query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
 `persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
+
+`restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
+
+`restore` accepts a number, string, bool, string enum or ID, or one option or list of those. It refuses a record, a list of lists and an optional list (`type-persist-type`).
+
+`exact check windows` refuses `restore` (`lower-window-restore`), and so do a tvOS build and the Contract of a watch app. Use an ordinary state there.
 
 ### Resources and mutations
 
@@ -1253,7 +1259,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 | Member | Place |
 | --- | --- |
-| `persist`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
+| `persist`, `restore`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
@@ -1582,7 +1588,8 @@ Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 das
 Where an `svg` takes an `if` or a `for` depends on the host. The web has none of the limits below.
 
 - **`if` on iOS, macOS, Android, Linux and Windows:** an `svg` takes one `if` that follows state, with its `elif` and `else`. Put it directly in the `svg`, with only plain shapes and groups in it and beside it. Put the `svg` in a container such as a `column`.
-- **A second `if` beside the first, or one in a `g` or a `for`:** on those hosts, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
+- **Inside a `g` or a keyed `for` on iOS and macOS**, an `if` can show and hide shapes for each item. On iOS, a loop or branch can also define a static `clipPath`, `mask` or gradient. A reference uses the nearest enclosing branch or loop that defines the id, then the enclosing `svg`.
+- **For a second `if` directly in the `svg`, or a nested condition on Android, Linux and Windows**, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
 - **`for` on iOS, macOS, Android, Linux and Windows:** it works directly in the `svg` or in a `g`. On iOS, `exact check` refuses it in a `clipPath`, `mask` or gradient.
 
 Items that share one style can also be one shape, which is less for a host to draw. This drawing follows a list and a state without a `for` or an `if`:
@@ -1785,15 +1792,31 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android, Windows |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
-| `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
+| `select` | A Markdown editor | `selection: MarkdownSelection` | | Web, Linux |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
-| `selectionchange` | A `text`. On macOS and Android it also needs `user-select="text"` | | `Selection` | Web, macOS, Android |
+| `selectionchange` | A `text`. On macOS, Android and Linux it also needs `user-select="text"` | | `Selection` | Web, macOS, Android, Linux |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 
 `select` on a text field always passes its record, so its action must take it.
+
+In a Markdown editor, `select` tells a toolbar which formats are active. It runs when the editor gets the focus and whenever the formats at the caret or across the selection change. The web also runs it for other moves of the selection. On Linux a `readonly` editor shows a preview and does not run it. `formats` holds the formats that the whole selection has, separated by spaces: `bold`, `italic`, `code`, `strike`, `link`, `heading1` to `heading6`, `bullet`, `ordered`, `task`, `quote` and `codeblock`. `mixed` is `true` when parts of the selection differ. `link` is the address of the link. `unavailable` names the `format` commands that cannot run there, as in a code block.
+
+```contract
+component App:
+  state body = "Some **bold** text."
+  state formats = ""
+  action remember(s: MarkdownSelection):
+    formats = s.formats
+  action bold:
+    format("draft", "bold")
+  view:
+    column:
+      button "Bold" press=bold retainFocus=true aria-pressed=(` ${formats} `.includes(" bold "))
+      textarea id="draft" aria-label="Draft" bind=body markup="markdown" select=remember
+```
 
 An input method, such as a Japanese keyboard, writes provisional text and confirms it later. `compositionstart` runs once as this begins, with the field as it was. Windows reports the start only and refuses `compositionstart` on password fields. On the web, iOS, macOS and Android, `compositionend` follows every start, also when the person cancels, the field loses the focus or the app disables it. So a flag that hides suggestions in the meantime is always cleared:
 
@@ -1953,7 +1976,7 @@ These events end a drag that resizes or moves an element:
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
-| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
+| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
 | `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer, `surfaces` or `worlds`, Android. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
 | `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer, `surfaces` or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
@@ -1963,13 +1986,13 @@ These events end a drag that resizes or moves an element:
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `dragstart` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
-| `dragend` | A `link` with `draggable` and `dataTransfer` | | `DragEvent`, with only `types` and [`dropEffect`](interactions.md#drag-and-drop) filled in | iOS, macOS, Android, Linux. Only Linux sends the record. |
+| `dragend` | A `link` with `draggable` and `dataTransfer` | | `DragEvent`, with only `types` and [`dropEffect`](interactions.md#drag-and-drop) filled in | iOS, macOS, Android, Linux. iOS, macOS and Linux send the record. |
 | `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
 | `drop` | A drop target | | `DragEvent` | On iOS, omitting `dropAccept` takes any typed item from this session. For files use `dropAccept="x-exact/file"`. macOS and Android require `dropAccept`. Linux needs a drag source in the same app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
 | `reorderdrop` | A vertical virtualized `list` (omit `display="flex"` and `flex-direction="row"`) | `item: string`, `before: string?` | `ReorderEvent` | All five |
 | `reorderdrop` | A vertical virtualized `list` whose `bind` selects [several rows](interactions.md#drag-and-drop) | `keys: string[]`, `before: string?` | `ReorderEvent` | iOS, macOS |
 | `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
-| `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles) | `item: string`, `before: string?` | `ReorderEvent` | Web, Android |
+| `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles) | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS, Android |
 | `delete` | A `list` row, or a [card](interactions.md#let-people-swipe-a-card-to-delete-it) in a box that runs down the page (swipe to delete) | | `ListActionEvent` | iOS, macOS, Android. Android refuses the record. A card takes none. |
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
@@ -2029,6 +2052,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
+| `beforeunload` | One `column`, `row` or `box` that is [always at the root](windows.md#finish-work-before-a-window-closes) | | | Linux |
 
 ### Media
 
@@ -2397,7 +2421,7 @@ The fields of each record, in order, with each field's Contract type.
 | `KeyboardGeometryEvent` | `height: number` |
 | `DragEvent` | `offsetX: number`, `offsetY: number`, `files: Picked[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]`, `dropEffect: string` (`"none"`, `"copy"` or `"move"`) |
 | `DragDataItem` | `index: number`, `type: string`, `data: string` |
-| `ReorderEvent` | `from: string`, `to: string` |
+| `ReorderEvent` | `from: string`, `to: string`, `dropEffect: string` (`"move"`, or `"copy"` on macOS when a person holds Option as they drop a [grip with `effectAllowed="copyMove"`](interactions.md#drag-and-drop)) |
 | `ListActionEvent` | `keys: string[]` |
 | `ClipboardEvent` | `text: string`, `files: Picked[]`, `html: string?` |
 | `ToggleEvent` | `oldState: string`, `newState: string` |
@@ -2482,7 +2506,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
-| `removeAllRanges()` | Clears the selection. | macOS |
+| `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. | Web, macOS, Linux |
 
 When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
 
@@ -2608,7 +2632,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut` and `paste`. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut` and `paste`, and Linux on `beforeunload`. |
 | `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS and Android on `keydown`, `keyup` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
 
 ### Scrolling
@@ -2658,7 +2682,8 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
-| `openURL(url, id)` | The same, with an ID for the reply. | None yet |
+| `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS |
+| `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if iOS accepted the handoff or `"failed"` otherwise. | Standalone iOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `showFile(path, title=)` | Shows a file of the app in another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |

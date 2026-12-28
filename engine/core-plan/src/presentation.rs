@@ -961,15 +961,6 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 .iter()
                 .any(|id| plan.handler(id).event == event)
         };
-        // UIKit reports where a revision leaves such a row. An authored group already has bit 256,
-        // where this bit is part of its policy.
-        if crate::SWIPE_TOGGLES
-            && host == AdmissionHost::UIKit
-            && hears(EventKind::Toggle)
-            && node_bindings(plan, &node).any(|b| generated_delete(plan, &b))
-        {
-            row.grouped_edges |= 512;
-        }
         if hears(EventKind::Pan) {
             row.touch |= 4;
             if hears(EventKind::Panrelease) {
@@ -1099,14 +1090,13 @@ pub fn field_graphemes(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
-    plan.nodes.iter().enumerate().any(|(i, node)| {
-        crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
-            && node_bindings(plan, &node).any(|b| {
-                b.is_prop(PropId::Markup)
-                    && crate::native_tables::literal_string(plan, b.expr) != Some("none")
-            })
-            && dataset_key::<false>(plan, &node, MARKDOWN_LINKS, Some("true"))
-                != Some(DatasetKey::Absent)
+    crate::paragraph_readers::<{ u32::MAX }>(plan, host).any(|id| {
+        let node = plan.node(id);
+        node_bindings(plan, &node).any(|b| {
+            b.is_prop(PropId::Markup)
+                && crate::native_tables::literal_string(plan, b.expr) != Some("none")
+        }) && dataset_key::<false>(plan, &node, MARKDOWN_LINKS, Some("true"))
+            != Some(DatasetKey::Absent)
     })
 }
 

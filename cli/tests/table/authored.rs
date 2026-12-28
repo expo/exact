@@ -506,22 +506,26 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
     let fixed = format!("{view}    column:\n      svg{inside}\n");
     let accepted = check(&fixed);
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
-    // The condition in another drawing must not blame the already-parented one.
+    // A second drawing with a condition, inside a group, keeps the first one admitted.
     let group = "      svg width=20 height=20:\n        g:\n          if on:\n            circle cx=5 cy=5 r=4\n";
-    let alone = check(&format!("{view}    column:\n{group}"));
-    assert_eq!(
-        finding_sites(&alone, "host.ios.vector"),
-        [("app.contract", 8)]
-    );
     let nested = check(&format!("{fixed}{group}"));
-    assert_ne!(nested.exit_code, 0);
-    assert!(
-        nested
-            .findings
-            .iter()
-            .all(|f| !f.message.contains("Wrap the root")),
-        "{nested:?}"
-    );
+    assert_eq!(nested.exit_code, 0, "{nested:?}");
+}
+
+#[test]
+fn preview_offers_a_web_link_for_a_companion_query() {
+    let source = br#"component App:
+  action check:
+    canOpenURL("reader:1", "link")
+  view:
+    button "Check" id="link" press=check
+"#;
+    let (check, _) = run("exact check --strict", &[("app.contract", source)]);
+    let key = "command.canOpenURL";
+    assert_eq!(finding_sites(&check, key), [("app.contract", 3)]);
+    assert!(finding(&check, key)
+        .and_then(|d| d.expected.as_deref())
+        .is_some_and(|hint| hint.contains("web link")));
 }
 
 #[test]

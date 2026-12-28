@@ -23,7 +23,7 @@ use widgets::{android_activities, android_widgets, widgets, widgets_elsewhere};
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
-    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
+    "Remove `navigationDetent` from this element, or declare the heights on its modal route as `detents=\"medium large\"`. The route's page can then choose among them with `navigationDetent`. Elsewhere Android applies it only to `dialog` sheets.";
 
 fn profile(request: &Request) -> Option<&str> {
     request
@@ -982,8 +982,11 @@ fn check_report(
                         }
                     }
                 }
-                Ok(omitted) if from_source => {
-                    for key in omitted {
+                Ok(advice) if from_source => {
+                    findings.extend(advice.short.into_iter().map(|(field, message)| {
+                        Diagnostic::new(ids::CHECK_WARNING, message).actual(field)
+                    }));
+                    for key in advice.unused {
                         if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
                             continue;
                         }
@@ -1010,6 +1013,7 @@ fn check_report(
                     (true, _, "command.openURL.reply") => Some(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
+                    (true, _, "command.canOpenURL") => ios::format_refusal_guidance(k).1,
                     (true, _, _) => None,
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)

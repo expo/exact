@@ -388,6 +388,15 @@ impl FieldEdit {
         self.send(text);
     }
 
+    /// What a Markdown editor calls with the formats at its selection.
+    #[cfg(feature = "commands")]
+    pub(super) fn tell_formats(&self) -> markdown::Tell {
+        let (target, input) = (self.target, self.input.clone());
+        Box::new(move |selection| {
+            let _ = input.send(Action::Formats(target, Box::new(selection)));
+        })
+    }
+
     fn send(&self, text: String) {
         let n = self.serial.get() + 1;
         self.serial.set(n);

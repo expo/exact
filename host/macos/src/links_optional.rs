@@ -312,6 +312,13 @@ let macKeyFlags = SceneFlag.fieldKey
     crate::links_desktop::emit_spoken_details(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
     crate::links_desktop::emit_spinbuttons(selected, swift);
+    if selected.archive_plan.mac_meter {
+        header.push_str(
+            "bool exact_snapshot_meter(const void *, uint32_t, float *, float *, float *);\n",
+        );
+        header.push_str("bool exact_revision_meter(const void *, size_t, uint32_t *);\n");
+        swift.push_str(include_str!("../swift/Meter.swift"));
+    }
     crate::links_desktop::emit_button_spinner(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
@@ -543,6 +550,11 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 @inline(__always) func prepareAppFieldPress(_ host: SessionView, action: UInt32? = nil, _ valid: () -> Bool) -> Bool { true }
 "#]);
     let drag = selected.drag_links && selected.hrefs && selected.native_hints;
+    swift_sources!(swift; selected.private_drags => [
+        include_str!("../swift/PrivateDrag.swift")
+    ] else r#"@inline(__always) func macDragTypes(_ types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] { types }
+@inline(__always) func markPrivateDrag(_ item: NSPasteboardItem) -> Bool { false }
+"#);
     swift_sources!(swift; drag || selected.local_drops => [
         include_str!("../../../apple/motion/LocalTransfer.swift")
     ]);
@@ -575,17 +587,22 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
         include_str!("../swift/DropLinks.swift")
     ] else r#"@inline(__always) func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 extension SessionView { @inline(__always) func exitLocalDrag(_ sender: NSDraggingInfo?) {} }
-extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> Bool? { nil } }
+extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation? { nil } }
 "#);
     swift.push_str(
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
     );
     swift_sources! { swift;
+        selected.module_launch => [r#"  if host.isPrimaryWindow, let app = NSApp.delegate {
+    AppModuleHost.move(from: app, to: host)
+    AppModuleHost.attached(to: host)?.forEachModule { $0.context.displayView = host }
+  }
+"#];
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
         selected.has_menu_host() && selected.pad_buttons => ["  hearPads(mh)\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
         selected.field => ["  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n"];
-        selected.local_drops => ["  host.registerForDraggedTypes([.string, .html, .fileURL])\n"];
+        selected.local_drops => ["  host.registerForDraggedTypes(macDragTypes([.string, .html, .fileURL]))\n"];
     }
     swift.push_str("}\n");
 
@@ -598,6 +615,18 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
 }
 
 fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    if selected.scroll && selected.archive_plan.scroll_zoom {
+        exact_apple_tool::build::scroll_zoom::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/ScrollZoom.swift"));
+        if selected.native_hints {
+            *swift += exact_apple_tool::build::scroll_zoom::DOUBLE_TAP;
+        }
+        if selected.archive_plan.images {
+            *swift += "@MainActor func zoomSource(_ child: NSView) -> String? { (child as? SceneImageView)?.photoSource }\n";
+            *swift += "@MainActor func zoomSize(_ child: NSView) -> CGSize { (child as? SceneImageView)?.photoSize ?? child.bounds.size }\n";
+        }
+        swift.push_str(include_str!("../swift/ScrollZoomApply.swift"));
+    }
     let paint_margin = selected.scroll && selected.archive_plan.scroll_clip;
     if paint_margin {
         exact_apple_tool::build::scroll_clip::emit(false, header, swift);

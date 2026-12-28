@@ -221,7 +221,10 @@ Launch parts belong to the application delegate. Start them once on the main act
 after installing the SIGTERM handler and before building menus or reading the plan.
 This lets helpers run while the host prepares the window. If a part throws or the host
 cannot read the bundled plan, stop the started parts in reverse order and fail startup.
-Normal termination releases session views before launch parts.
+Run the Swift providers granted `app.launch` as the final launch part (LLP 1172.008.003).
+The delegate owns them until it transfers them to the first window.
+On termination or startup failure, destroy the providers before stopping earlier launch
+parts, even if the first view never opened a session.
 A window can close while a scene is being applied. Keep its session until the next main
 queue turn or drain it at termination before releasing the shared application handle.
 
@@ -1212,10 +1215,11 @@ that each factor follows the box's own axis. An exit cannot open an axis that
 shows a factor of zero.
 
 The in-process presentation layer composes the additive matrices in a
-different order from the window server. An exit can start away from the
-displayed centre when a rotation track is running, paused or held on the
-entry. If the entry scales each axis, sample its tracks instead and place the
-exit at the pose in the window.
+different order from the window server. When an entry turns or scales each
+axis separately, sample its tracks at the layer’s current time to place the
+exit. Subtract the centring shift of a uniform scale from the displayed
+position because the sampled matrix already includes it. The collection
+window checks both scales at the same angle, 50 ms into a 400 ms entry.
 
 A change of the static scale resolves rotation and scale tracks again at
 their current time. When only the scale magnitude changes, an opacity
@@ -1314,6 +1318,8 @@ leaves at the other. Include the motion of each enclosing box up to the
 clip. A row just outside the clip can need its own slide to cancel the
 motion of its parent and stay in place. If the way stays outside, settle
 the box at its destination so scrolling it into view reveals the final layout.
+When keyed rows trade places, include the displacement of the list’s
+wrapper in the row’s local transition (LLP 1172.012 E4).
 Capture the retained views that placement moves, including a card whose
 layout-only parent moved. Compute percentage translation against the
 starting size during box playback. The box clock already accounts for
@@ -1507,7 +1513,7 @@ frame, tooltip and reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that no drag took the press. A pair of down and up listeners leaves the press intact even after five points of movement. A listener with both handlers and a move handler takes the drag beyond four points. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 
-Use only mouse samples to choose the gesture and measure pan travel and velocity. A pan starts at the sample that crosses its threshold. For a winning swipe, count the horizontal travel beyond the threshold even if the first event crosses the whole card.
+Use only mouse samples to choose the gesture and measure pan travel and velocity. A pan starts at the sample that crosses its threshold. For a winning swipe, count the horizontal travel beyond the threshold even if the first event crosses the whole card. A change to the knee or press cancellation takes effect on the next mouse down. Preserve the displayed position and the return destination when replacing the recognizer.
 
 A layout `pan` selects this same path even when it is the only handler. At the first drag beyond four points, reserve horizontal movement for `pan-x` and vertical movement for `pan-y`. Start a pan only when the other axis dominates, or on either axis for automatic policy and `none`. Keep that decision until release or until the condition on `pan` turns it off (LLP 1215.003 D1). A new pan needs a new mouse down.
 
@@ -2776,6 +2782,13 @@ and `minHeight` to the main window and every named window with
 [`NSWindow.contentMinSize`](https://developer.apple.com/documentation/appkit/nswindow/contentminsize)
 so the title bar leaves the layout its full minimum height. Clamp inherited
 and restored frames to the resulting frame minimum before starting the session.
+When a sidebar extends under the title bar, AppKit counts that area as
+content. For a page below the bar, add the difference between the frame
+height and the content layout height to the declared minimum. Recompute
+from the declaration whenever the toolbar changes. Keep the top edge
+fixed when the window must grow to fit the page. A window at the resize
+limit follows the new limit when the toolbar goes away. A page with
+`viewport-fit="cover"` uses the whole frame and needs no allowance.
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,
 menu commands, keys, pane titles, reopening and distinct names at one URL.
@@ -3282,6 +3295,13 @@ the window's shared network session. Create the cache directory on the
 first write. Register the completion handler before making a task
 available for cancellation. If the last waiter has already left, cancel
 the suspended task (LLP 1240.005 D1).
+
+On the disk queue, scan the encoded image cache after the first write,
+after each 16 MiB of writes or when estimated growth exceeds the space
+left at the last scan. Near the limit, count only growth for replacements
+against free space. Count all writes toward the next periodic scan so
+each window sees other windows’ writes. Above 128 MiB, remove the oldest
+entries first until at most 80% of the budget remains in use.
 
 The mail fixture uses a bundled 40 by 20 bitmap at its natural size in the
 header and cropped to a circle in each row. Use the session window’s

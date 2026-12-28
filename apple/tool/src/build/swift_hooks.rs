@@ -407,15 +407,18 @@ pub(super) struct SwiftHooks {
     pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub paragraph_selection: bool,
     pub smart_typing: bool,
     pub writing_suggestions: bool,
     /// Buttons join the menu of selected text.
     pub selection_actions: bool,
+    pub keyboard_actions: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
@@ -452,6 +455,8 @@ pub(super) struct SwiftHooks {
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
     pub drag_links: bool,
+    pub link_moves: bool,
+    pub drag_results: bool,
     pub drag_files: bool,
     pub local_drops: bool,
     pub file_drops: bool,
@@ -474,6 +479,7 @@ pub(super) struct SwiftHooks {
     pub app_modules: bool,
     pub background_calls: bool,
     pub menu_interactions: bool,
+    pub button_menus: bool,
     pub select_control: bool,
     pub sized_select: bool,
     pub live_options: bool,
@@ -507,6 +513,7 @@ pub(super) struct SwiftHooks {
     pub transform: bool,
     pub uses_transform: bool,
     pub scroll_edge: bool,
+    pub scroll_zoom: bool,
     pub refresh: bool,
     pub motion: bool,
     pub shared_press: bool,
@@ -613,6 +620,8 @@ pub(super) struct SwiftHooks {
     pub auth: Option<String>,
     /// Declared `BGTaskScheduler` tasks registered before any scene opens (`background.rs`).
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
+    /// Each activity with buttons, and the app source that a press runs.
+    pub activity_presses: Vec<(String, String)>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
@@ -621,6 +630,7 @@ pub(super) struct SwiftHooks {
     pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub restoration_lookup: bool,
     pub back_history: bool,
     pub account_view: bool,
     pub account_windows: bool,
@@ -783,6 +793,16 @@ impl SwiftHooks {
             out.push_str(include_str!("../../../scroll/ChainScroll.swift"));
             scroll = "ChainScroll";
         }
+        if self.scroll_zoom {
+            let _ = writeln!(out, "typealias ZoomScrollBase = {scroll}");
+            scroll = "ZoomScroll";
+            if self.native_hints {
+                *out += super::scroll_zoom::DOUBLE_TAP;
+            }
+            if self.images {
+                *out += "@MainActor func zoomSource(_ view: UIView) -> String? { (view as? SceneImageView)?.symbolSource }\n";
+            }
+        }
         if self.scroll && self.viewport {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
@@ -832,7 +852,7 @@ impl SwiftHooks {
                     "beginSnapDrag(self, scroll)",
                 );
                 *out += "}\n";
-            } else if self.scroll_timelines {
+            } else if self.scroll_timelines || self.scroll_zoom {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
@@ -959,6 +979,10 @@ struct HistoryPop {
                 self.pointer_events,
                 "    if hasPointer(view) { return false }\n",
             );
+            out.when(
+                self.selected_labels,
+                "    if showsSelection(view) { return false }\n",
+            );
             out.when(controls, "    if view is InlineLabel { return false }\n");
             let interactive = swift(menu_interactions, "!hasMenuInteraction(view)", "true");
             writeln!(out, "    if view is UILabel {{ return {interactive} }}").unwrap();
@@ -1025,7 +1049,11 @@ struct HistoryPop {
         }
         let transforms = super::motion::presents_transforms(self);
         let plain = "  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n";
-        out.push_str(swift(transforms, TRANSFORM_FRAME_VIEW_HOOK, plain));
+        out.push_str(swift(
+            transforms || self.scroll_zoom,
+            TRANSFORM_FRAME_VIEW_HOOK,
+            plain,
+        ));
         out.push_str(&frame_layer_hook(
             self.viewport || self.growing_textarea,
             transforms,
@@ -1053,9 +1081,10 @@ struct HistoryPop {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts || self.icon_rows, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
+            self.shortcuts || self.icon_rows || self.keyboard_actions, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
                 &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
                     swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                  swift(self.keyboard_actions, "\n    refreshKeyboardActions()\n ", ""),
                   swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";

@@ -80,7 +80,20 @@ pub fn run_providers(
     let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
+    let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
+    show_providers(app, plan, entry, dev, release, packages, factories)
+}
+
+#[cfg(feature = "providers")]
+pub(super) fn show_providers(
+    mut app: api::App,
+    plan: exact_plan::Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    release: &[u8],
+    packages: Vec<crate::providers::Package>,
+    factories: &[views::Bindings],
+) -> Result<(), String> {
     app.images.open_saved(&plan, data_dir(&app).ok());
     entry.check(&plan)?;
     if dev && !app.dev {
@@ -109,7 +122,17 @@ pub fn run_providers(
     if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
         return Err("Linux clipboard writer and application disagree".into());
     }
-    let editors = editor::Inbox::connect(&mut calls, factories, &views)?;
+    let module_commands = api::module_commands(&app, &plan);
+    if module_commands && !cfg!(feature = "commands") {
+        return Err("Linux module presenter lacks the required window commands".into());
+    }
+    #[cfg_attr(not(feature = "clipboard-image"), allow(unused_mut))]
+    let mut editors = editor::Inbox::connect(&mut calls, factories, &views)?;
+    #[cfg(feature = "clipboard-image")]
+    if let Some(reads) = editors.as_mut().and_then(|inbox| inbox.reads.as_mut()) {
+        let photos = app.images.photos.clone();
+        reads.pictures = clipboard_read::image::Pictures::new(photos, data_dir(&app).ok());
+    }
     #[cfg(all(feature = "notifications", feature = "tray"))]
     let badges = Some(calls.badges());
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
@@ -137,8 +160,8 @@ pub fn run_providers(
         (receiver, entry)
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
-    let commands =
-        api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
+    let commands = module_commands
+        || api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
     #[cfg(feature = "script")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
         if let Some(module) = &data.module {
@@ -189,12 +212,15 @@ pub fn run_providers(
         badges,
         #[cfg(feature = "commands")]
         commands: commands.then(|| commands::Policy::read(&plan)),
+        #[cfg(feature = "commands")]
+        slider: exact_core_plan::needs_slider(&plan),
         #[cfg(feature = "tray")]
         tray: tray::Spec::read(&app.id, &plan),
         #[cfg(feature = "surfaces")]
         surfaces: surface::App::new(&app),
         views,
         editors,
+        before_unload: Rc::new(Cell::new(api::before_unload(&plan))),
         entry,
         dev,
         hint_delays: app.hint_delays,

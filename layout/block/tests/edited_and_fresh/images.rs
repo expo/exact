@@ -3,7 +3,7 @@ use super::wrapping_columns::Uneven;
 use super::*;
 
 /// The source of an image that has not loaded.
-const UNLOADED: i32 = 1000;
+pub const UNLOADED: i32 = 1000;
 
 /// The source of an image of tens of these sizes.
 pub const fn loaded(width: i32, height: i32) -> i32 {
@@ -27,6 +27,11 @@ const fn dense(width: i32, height: i32) -> i32 {
     3 * UNEVEN + loaded(width, height)
 }
 
+/// The source of a drawing that has this ratio and no size.
+pub const fn drawing(width: i32, height: i32) -> i32 {
+    4 * UNEVEN + loaded(width, height)
+}
+
 /// [`Words`], [`Uneven`], [`after_resizes::Offered`] or [`after_resizes::Plain`] ones, or an image from [`UNLOADED`] on.
 pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if let Some(uneven) = Uneven::of(n) {
@@ -46,13 +51,17 @@ pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     let size = [(n - UNLOADED) / 100, n % 100].map(|v| 10 * v);
     let units = |v| LayoutUnit::from_raw(64 * v / if kind == 3 { 3 } else { 1 });
     let mut image = LeafMetrics::fixed(size.map(units));
-    image.has_natural_size = n != UNLOADED;
+    image.has_natural_size = kind < 4 && n != UNLOADED;
     let ratio = || match (kind, size.map(f64::from)) {
-        (0 | 3, [w, h]) => w / h,
+        (0 | 3 | 4, [w, h]) => w / h,
         (1, [w, h]) => w / h * (1. + 1e-7),
         (_, [w, h]) => w / (h + 0.01),
     };
     image.ratio = (n != UNLOADED).then(ratio);
+    if kind == 4 {
+        image.size = [LayoutUnit::ZERO; 2];
+        image.contributions = image.size.map(MinMaxSizes::fixed);
+    }
     Some(Rc::new(image))
 }
 
@@ -119,6 +128,17 @@ fn a_box_follows_an_image_that_loads_and_is_replaced_by_one_of_another_ratio() {
             }
         }
     }
+}
+
+/// The column asks the row for its height and then for its layout, and the row asks the image other
+/// questions in each. The records of the settled page hold both, so the page follows the image.
+#[test]
+fn an_image_loads_in_a_row_that_its_column_asks_twice() {
+    let mut s = sized(LengthValue::Percent(0.5), LengthValue::Auto);
+    let ratio_from_host = true;
+    s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
+    let row = node(flex(FlexDirection::Row), vec![Node(s, UNLOADED, vec![])]);
+    assert_fresh(node(column(), vec![row]), &[Edit::Text(2, loaded(6, 3))]);
 }
 
 /// The automatic minimum of an image with both sizes is the width its height gives it, up to its
@@ -1218,6 +1238,39 @@ fn a_row_does_not_prove_its_height_where_an_image_takes_its_width_from_it() {
     }
 }
 
+/// A grid stretches an image only where a style says `stretch`. The height of the row then gives the
+/// image a width, so a definite height can change the columns.
+#[test]
+fn a_grid_that_stretches_an_image_has_no_natural_height() {
+    const STRETCH: GridAlignment = GridAlignment::Standard(AlignSelf::Stretch);
+    let cases: [(fn(&mut BoxStyle, &mut BoxStyle), bool); 6] = [
+        (|_, _| {}, true),
+        (|_, image| image.align_self = AlignSelf::Center, true),
+        (|_, image| image.align_self = AlignSelf::Stretch, false),
+        (|grid, _| grid.align_items = AlignItems::Stretch, false),
+        (|_, image| image.grid_item.align_self = STRETCH, false),
+        (|grid, _| grid.grid_container.align_items = STRETCH, false),
+    ];
+    for width in [LengthValue::Auto, LengthValue::Percent(1.)] {
+        for (n, (change, natural)) in cases.into_iter().enumerate() {
+            let mut image = sized(width, LengthValue::Auto);
+            image.leaf_sizing = LeafSizing::Replaced {
+                ratio_from_host: true,
+            };
+            let mut s = style(Display::Grid);
+            change(&mut s, &mut image);
+            let mut tree = SimpleTree::default();
+            let grid = tree.insert(None, s.clone());
+            let image = tree.insert(Some(grid), image);
+            tree.set_measured_leaf(image, tree.epoch(image), source(loaded(6, 3)))
+                .unwrap();
+            let arena = FragmentArena::default();
+            let is_natural = natural_height_item(&tree, &arena, grid, &s);
+            assert_eq!(is_natural, natural, "case {n}, {width:?}");
+        }
+    }
+}
+
 /// A column of texts, with `beside` among them, on a page that gives the column its width.
 fn article(beside: Node, texts: usize) -> Node {
     let mut inside = vec![text(style(Display::Block), 9), beside];
@@ -1364,5 +1417,38 @@ fn an_image_in_a_column_is_as_large_after_an_edit_as_in_a_fresh_layout() {
                 }
             }
         }
+    }
+}
+
+/// An image that makes its cell higher costs what a text does there, and one as high as the image
+/// before costs the same beside any number of cells.
+#[test]
+fn an_image_of_given_width_in_a_cell_is_replaced_at_the_cost_of_a_text() {
+    let charges = |inside: &Node, count, edits: [i32; 2]| {
+        let centred = BoxStyle {
+            justify_content: JustifyContent::Center,
+            ..style(Display::Grid)
+        };
+        let cells = (0..count).map(|_| node(centred.clone(), vec![inside.clone()]));
+        let tree = block(vec![node(grid(Display::Grid, 1), cells.collect())]);
+        let edits = edits.map(|n| Edit::Text(3, n));
+        assert_kept(&tree, &edits);
+        assert_fresh(tree, &edits)[0][1..].to_vec()
+    };
+    let mut image = sized(LengthValue::Percent(1.), LengthValue::Auto);
+    image.max_size[0] = px(30.);
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let image = Node(image, loaded(6, 3), vec![]);
+    let words = text(style(Display::Block), 3);
+    for count in [4, 40] {
+        let images = charges(&image, count, [loaded(8, 4), loaded(3, 6)]);
+        let words = charges(&words, count, [4, 12]);
+        let near = |(image, words): (&u32, &u32)| 10 * image <= 11 * words;
+        assert!(
+            images.iter().zip(&words).all(near),
+            "{count}: {images:?} {words:?}"
+        );
     }
 }

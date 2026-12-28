@@ -29,10 +29,21 @@ pub(super) fn selection_actions(
             && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
     };
     for component in &file.components {
-        let root = component.view.as_slice();
-        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+        let mut lists = vec![(component.view.as_slice(), false)];
+        while let Some((siblings, article)) = lists.pop() {
             let mut editor = None;
+            let mut paragraph = None;
             for node in siblings {
+                let inherits = match node {
+                    Node::Element { tag, attrs, .. }
+                        if attrs.iter().any(|a| a.name == "user-select") =>
+                    {
+                        tag == "article" && word(attrs, "user-select") == Some("text")
+                    }
+                    Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "press") => false,
+                    _ => article,
+                };
+                lists.extend(node.child_lists().map(|children| (children, inherits)));
                 let Node::Element {
                     tag,
                     positional,
@@ -41,27 +52,90 @@ pub(super) fn selection_actions(
                 } = node
                 else {
                     editor = None;
+                    paragraph = None;
                     continue;
                 };
+                let has = |name| attrs.iter().any(|a| a.name == name);
+                let command = word(attrs, "command");
+                let scan = command == Some("capture-text-from-camera")
+                    || (editor.is_some()
+                        && word(attrs, "commandfor") == editor
+                        && command.is_none()
+                        && has("command"));
+                let keyboard = word(attrs, "toolbarPlacement") == Some("keyboard");
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
-                let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
+                let (attr, value) = if scan {
+                    ("command", "capture-text-from-camera")
+                } else if keyboard {
+                    ("toolbarPlacement", "keyboard")
+                } else if let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu))
+                {
+                    ("-exact-menu", menu)
+                } else {
+                    paragraph = (tag == "text" && (has("user-select") || has("selectionchange")))
+                        .then_some(attrs);
                     editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
                 };
-                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                let target = if scan { "commandfor" } else { "aria-controls" };
+                let fix = if scan && !matches!(host, None | Some("ios")) {
+                    "requires iOS. Omit the button and let the person type or paste here."
+                } else if scan && command.is_none() {
+                    "must be literal on a button whose commandfor names a text field."
+                } else if scan
+                    && (tag != "button"
+                        || has("press")
+                        || has("aria-controls")
+                        || has("popovertarget")
+                        || has("-exact-menu")
+                        || has("toolbarPlacement"))
+                {
+                    "needs a button with commandfor. Leave off aria-controls and put any other action or placement on a separate button."
+                } else if keyboard && !matches!(host, None | Some("ios")) {
+                    "requires iOS. Omit the placement and use a page button on this host."
+                } else if keyboard
+                    && (tag != "button"
+                        || !has("press")
+                        || has("-exact-menu")
+                        || has("command")
+                        || has("commandfor")
+                        || has("popovertarget"))
+                {
+                    "needs a button with press=. Use a separate button for a menu, command or popover."
+                } else if let Some(text) = paragraph.filter(|_| !scan && !keyboard) {
+                    let selectable = if text.iter().any(|a| a.name == "user-select") {
+                        word(text, "user-select") == Some("text")
+                    } else {
+                        article
+                    };
+                    if !matches!(host, None | Some("ios")) {
+                        "on a paragraph requires iOS. Remove the placement and keep the visible button."
+                    } else if !selectable || !text.iter().any(|a| a.name == "selectionchange") {
+                        "needs a `text` with `selectionchange` directly before it. Set `user-select=\"text\"` on the text or its article."
+                    } else if attrs.iter().any(|a| a.name == "aria-controls")
+                        && (word(text, "id").is_none()
+                            || word(text, "id") != word(attrs, "aria-controls"))
+                    {
+                        "acts on the preceding paragraph. Remove aria-controls or name that paragraph."
+                    } else {
+                        continue;
+                    }
+                } else if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
-                } else if editor.is_none() || word(attrs, "aria-controls") != editor {
-                    "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
+                } else if editor.is_none_or(str::is_empty) || word(attrs, target) != editor {
+                    &format!(
+                        "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's {target} to it."
+                    )
                 } else {
                     continue;
                 };
                 return Err(contract_lower::LowerError {
                     id: "lower-menu-placement",
-                    message: format!(r#"`-exact-menu="{menu}"` {fix}"#),
+                    message: format!(r#"`{attr}="{value}"` {fix}"#),
                     span: attrs
                         .iter()
                         .rev()
-                        .find(|a| a.name == "-exact-menu")
+                        .find(|a| a.name == attr)
                         .map_or(node.span(), |a| a.span),
                 });
             }

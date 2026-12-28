@@ -390,6 +390,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_results = commands.share_results;
+        own.config.uikit.url_results = commands.url_results;
         own.config.share_html = commands.share_html;
         own.config.share_preview = commands.share_preview;
         own.config.show_picker = commands.show_picker;
@@ -477,7 +478,7 @@ fn build_at(
                 || search
                 || own.config.composition
                 || hooks.paste
-                || hooks.field_selection
+                || own.config.selection_events
                 || hooks.growing_textarea
                 || canvas_field_events
                 || hooks.native_views
@@ -487,6 +488,7 @@ fn build_at(
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.share_results
+                || own.config.uikit.url_results
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
@@ -633,7 +635,8 @@ fn build_at(
                     dialogs.is_some()
                         || own.config.reveal_results
                         || own.config.text_ranges
-                        || own.config.share_results,
+                        || own.config.share_results
+                        || own.config.uikit.url_results,
                 ),
             )
             .or(elapsed_only.then_some(CapturedInputs {
@@ -820,6 +823,11 @@ fn build_at(
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
+        hooks.scroll_zoom = scroll && own.config.scroll_zoom;
+        if hooks.scroll_zoom {
+            scroll_zoom::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "scroll/ScrollZoom");
+        }
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
@@ -846,6 +854,7 @@ fn build_at(
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
+                    restoration_lookup: hooks.restoration_lookup,
                     back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
@@ -1122,6 +1131,10 @@ fn build_at(
             app_bytecode.as_deref(),
             own.packages.launches(),
         )?;
+        if app_http && !hooks.background_tasks.is_empty() {
+            header += http_links::WAKE_HTTP_HEADER;
+            sources.swift(true, "background/WakeHTTP");
+        }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(
             &own.config,

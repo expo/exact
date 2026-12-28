@@ -1,5 +1,5 @@
-//! Images of a given width in the cells of a grid. The boxes are those of Chromium and Firefox.
-use super::implicit_column::assert_cold_with_flex;
+//! Images of a given width in the cells of a grid, and images that have not loaded. The boxes are those of Chromium and Firefox.
+use super::implicit_column::{assert_cold_with_blocks, assert_cold_with_flex};
 use super::unread_ratios::host_image;
 use super::*;
 
@@ -199,4 +199,127 @@ fn a_column_is_as_wide_as_the_ratio_of_a_style_makes_an_image() {
             [30., 0., 10., 50.],
         ],
     );
+}
+
+/// In a box of 100px in width before one of 10 by 50. Neither size of an image that has not loaded
+/// gives the other, and one that the style does not give is zero. The boxes are the same in all of
+/// its containers but for what stretches there.
+#[test]
+fn an_image_that_has_not_loaded_has_the_sizes_of_its_style() {
+    const ALL: LengthValue = LengthValue::Percent(1.);
+    let [column, mut cells] = [Display::Flex, Display::Grid].map(style);
+    let column = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        ..column
+    };
+    cells.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Length(px(10.))];
+    let mut beside = style(Display::Block);
+    (beside.size, beside.flex_shrink) = ([px(10.), px(50.)], 0.);
+    // The size of the image in a block, a column and a row, and in a grid as wide as its content,
+    // whose first column comes before it.
+    type Sizes = [[f32; 2]; 3];
+    let cases: [(fn(&mut BoxStyle), Sizes, [f32; 3]); 10] = [
+        (|_| {}, [[0., 0.], [100., 0.], [0., 50.]], [0., 0., 0.]),
+        (
+            |s| s.size[0] = ALL,
+            [[100., 0.], [100., 0.], [90., 50.]],
+            [0., 0., 0.],
+        ),
+        (
+            |s| s.size = [ALL, px(30.)],
+            [[100., 30.], [100., 30.], [90., 30.]],
+            [0., 0., 30.],
+        ),
+        (
+            |s| s.size[0] = px(80.),
+            [[80., 0.], [80., 0.], [80., 50.]],
+            [80., 80., 0.],
+        ),
+        (
+            |s| s.size[1] = px(30.),
+            [[0., 30.], [100., 30.], [0., 30.]],
+            [0., 0., 30.],
+        ),
+        (
+            |s| s.min_size[0] = px(50.),
+            [[50., 0.], [100., 0.], [50., 50.]],
+            [50., 50., 0.],
+        ),
+        (
+            |s| s.min_size[1] = px(45.),
+            [[0., 45.], [100., 45.], [0., 50.]],
+            [0., 0., 45.],
+        ),
+        (
+            |s| (s.size[0], s.max_size[0]) = (ALL, px(30.)),
+            [[30., 0.], [30., 0.], [30., 50.]],
+            [0., 0., 0.],
+        ),
+        (
+            |s| (s.size[0], s.padding) = (ALL, [px(3.); 4]),
+            [[106., 6.], [106., 6.], [90., 50.]],
+            [6., 12., 6.],
+        ),
+        (
+            |s| (s.size[0], s.max_size[0]) = (px(80.), LengthValue::Percent(0.5)),
+            [[50., 0.], [50., 0.], [50., 50.]],
+            [80., 40., 0.],
+        ),
+    ];
+    for (change, [in_block, in_column, in_row], [first, w, h]) in cases {
+        let mut image = style(Display::Block);
+        change(&mut image);
+        // The general solver lays out what holds an image of automatic width, a flex container
+        // around one of a least height, and a row that shrinks one.
+        let given = !image.size[0].is_auto();
+        let is_free = given && image.min_size[1].is_auto();
+        let children = || {
+            let mut image = host_image(image.clone());
+            image.1 = Source::Unloaded;
+            vec![image, node(beside.clone(), vec![])]
+        };
+        let mut around = style(Display::Flex);
+        around.size[0] = px(100.);
+        let page = |inner| node(around.clone(), vec![node(inner, children())]);
+        for (inner, [w, h], is_cold) in [
+            (style(Display::Block), in_block, given),
+            (column.clone(), in_column, is_free),
+        ] {
+            let inner = BoxStyle {
+                size: [px(100.), LengthValue::Auto],
+                ..inner
+            };
+            let boxes = [
+                [0., 0., 100., h + 50.],
+                [0., 0., 100., h + 50.],
+                [0., 0., w, h],
+                [0., h, 10., 50.],
+            ];
+            assert_boxes(page(inner.clone()), &boxes);
+            if is_cold {
+                assert_cold_with_blocks(&page(inner));
+            }
+        }
+        let [row_w, row_h] = in_row;
+        let row = || node(around.clone(), children());
+        let boxes = [
+            [0., 0., 100., 50.],
+            [0., 0., row_w, row_h],
+            [row_w, 0., 10., 50.],
+        ];
+        assert_boxes(row(), &boxes);
+        if is_free && row_w != 90. {
+            assert_cold_with_flex(&row());
+        }
+        let boxes = [
+            [0., 0., 100., 50.],
+            [0., 0., first + 10., 50.],
+            [0., 0., w, h],
+            [first, 0., 10., 50.],
+        ];
+        assert_boxes(page(cells.clone()), &boxes);
+        if given {
+            assert_cold_with_flex(&page(cells.clone()));
+        }
+    }
 }

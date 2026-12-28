@@ -13,7 +13,8 @@
 //! the final link. It refuses `format`, since it does not bind the Markdown editor.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
-//! [Bindings::required_flags].
+//! [Bindings::required_flags]. For a plan with drawings, embed [Bindings::vectors] as
+//! `vectors.bin` and select the vector catalogue in the session archive and scene headers.
 //!
 //! ```
 //! # fn example(plan: &exact_plan::Plan) -> exact_apple_tool::Result<()> {
@@ -54,6 +55,8 @@ pub struct Host {
 pub struct Bindings {
     /// Append these declarations to your bridging header.
     pub header: String,
+    /// The baked UIKit drawings for the bundle, absent when the plan has none.
+    pub vectors: Option<Vec<u8>>,
     /// Compile this file alongside your session view and registry.
     pub swift: String,
     /// Include these C declarations where the gesture bridge sees them.
@@ -366,12 +369,14 @@ impl Host {
         hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
         hooks.vertical_input = exact_core_link::plan_uses_vertical_input(plan);
+        hooks.list_rotors = exact_core_plan::list_rotors(plan);
         hooks.keyboard_context = selection::keyboard_context(plan);
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
+        hooks.scroll_zoom = exact_core_plan::max_zoom(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
@@ -389,10 +394,18 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
+        let mut sources = Vec::new();
+        super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
+        let mut selected = Selected::default();
+        let vectors = selected
+            .vector_data(plan, false, false)
+            .map_err(Failure::check)?;
+        hooks.vectors = vectors.is_some();
         let mut bindings = Bindings {
+            vectors,
             header: String::new(),
             swift: String::from("import UIKit\n"),
-            required_sources: Vec::new(),
+            required_sources: sources,
             required_flags: swift_defines(swift_link::host_defines(hooks, &flags))
                 .chain(swift_defines([
                     (hooks.field && flags.field_change, "FIELD_CHANGE"),
@@ -402,16 +415,23 @@ impl Host {
                 ]))
                 .collect(),
             required_cfgs: [
+                (
+                    exact_core_plan::lists::uses_tile_reorder(plan),
+                    "exact_tile_reorder",
+                ),
                 (commands.share_results, "exact_share_results"),
+                (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (scroll_clip, "exact_scroll_clip"),
+                (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (hooks.vertical_input, "exact_vertical_input"),
+                (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -424,6 +444,7 @@ impl Host {
             gesture_header: link_or(hooks.gestures, GESTURE_BRIDGE_C_HEADER, ""),
         };
         for (selected, flag) in [
+            (hooks.vectors, SWIFT_VECTORS),
             (hooks.images, SWIFT_IMAGES),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
@@ -436,6 +457,29 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        if hooks.vectors {
+            selected.select_vector_features(plan);
+            let uikit = &selected.config.uikit;
+            files.swift(true, "vectors/Host");
+            files.group("vectors/swift", &["VectorRecord", "VectorView"]);
+            files.swift(uikit.vector_gradients, "vectors/swift/VectorGradients");
+            files.swift(hooks.vector_loops, "vectors/swift/VectorLoops");
+            if hooks.vector_motion {
+                files.group("vectors/swift", &["VectorMotion", "VectorDashes"]);
+                files.swift(true, "vectors/Timing");
+                files.swift(true, "transform/TransitionTiming");
+            }
+            let colours = !hooks.vector_colours.is_empty();
+            if colours {
+                *swift += &super::system_colours::swift(&hooks.vector_colours);
+            }
+            bindings.required_flags.extend(swift_defines([
+                (uikit.vector_clips, "VECTOR_CLIPS"),
+                (uikit.vector_gradients, "VECTOR_GRADIENTS"),
+                (hooks.vector_motion, "VECTOR_DASHES"),
+                (colours, "VECTOR_SYSTEM_COLOURS"),
+            ]));
+        }
         files.swift(self.title_sizing, "embedding/TitleSurface");
         files.swift(self.title_sizing, "embedding/TitleFit");
         files.swift(self.title_sizing, "swift/FittingWidth");
@@ -462,10 +506,16 @@ impl Host {
         }
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
+        files.swift(hooks.list_rotors, "accessibility/ListRotors");
         let scroll_policy = hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards;
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        if hooks.scroll_zoom {
+            super::scroll_zoom::emit(false, header, swift);
+            files.swift(true, "scroll/ScrollZoom");
+            *swift += &super::moments::moments([include_str!("../../../scroll/ScrollZoom.swift")]);
+        }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");
@@ -515,7 +565,8 @@ impl Host {
         let answers = commands.reveal_results
             || commands.selection_results
             || commands.text_ranges
-            || commands.share_results;
+            || commands.share_results
+            || commands.url_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

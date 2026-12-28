@@ -461,6 +461,7 @@ const STANDARD: &[&str] = &[
     "fitted frames",
     "links to the browser",
     "search tabs",
+    "a client header to loopback",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -1160,6 +1161,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
+                _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "showPicker" => "Windows does not admit `command.showPicker`. Remove the call from the Windows entry.".into(),
                 false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
@@ -1282,12 +1284,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if exact_linux_api::socket_message(&app.streams, plan, &request) {
             continue;
         }
+        let headers = exact_linux_api::request_headers(plan, &request);
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => {
-                request.headers.is_empty()
-                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
-            }
-            ("POST" | "PATCH", "" | "json") => request.headers.is_empty(),
+            ("GET", "") => headers || exact_linux_api::sends_headers(&app.streams, plan, &request),
+            ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };
         if !sent
@@ -1299,7 +1299,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 continue;
             }
             report.refuse(
-                format!("Windows cannot send `{method} {url}` yet. It sends GET, and POST or PATCH with a JSON body, over HTTPS or numeric loopback HTTP."),
+                format!("Windows cannot send `{method} {url}` yet. It sends GET, and POST or PATCH with a JSON body, over HTTPS or numeric loopback HTTP. {}", exact_linux_api::HEADERS_REPAIR),
                 None,
             );
         }

@@ -464,25 +464,8 @@ impl Program {
         #[cfg(feature = "surfaces")]
         let links = links.with_surface_errors(!plan.surfaces.is_empty());
         #[cfg(feature = "before-unload")]
-        let guarded = {
-            let event = exact_plan::EventKind::Beforeunload;
-            let mut listeners = exact_core_plan::native_tables::listeners(&plan, event);
-            if let Some((_, node)) = listeners.next() {
-                if node.parent.is_some()
-                    || node.arm.is_some()
-                    || node.node_type != NodeType::View as u8
-                    || listeners.next().is_some()
-                    || plan.handlers.iter().filter(|h| h.event == event).count() != 1
-                {
-                    return Err(
-                        "Windows needs one beforeunload listener on a permanent root view".into(),
-                    );
-                }
-                true
-            } else {
-                false
-            }
-        };
+        let guarded = exact_core_plan::native_tables::root_before_unload(&plan)
+            .map_err(|e| format!("Windows {e}"))?;
         #[cfg(all(not(feature = "before-unload"), feature = "range-text"))]
         let guarded = false;
         #[cfg(feature = "range-text")]

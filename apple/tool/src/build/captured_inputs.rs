@@ -16,6 +16,7 @@ pub struct LinkSelection {
     pub companion: bool,
     pub accessible: bool,
     pub navigation: bool,
+    pub restoration_lookup: bool,
     pub back_history: bool,
     pub live_routes: bool,
     pub dialog_owner: bool,
@@ -40,6 +41,7 @@ impl CapturedInputs {
         use exact_plan::EventKind::*;
         let shown = host_shown
             || exact_core_plan::snap_changes(plan)
+            || exact_core_plan::presentation::has_swipe_toggles(plan)
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
@@ -51,7 +53,7 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
-                Accessibilityfocuschange | ExactDetentChange => true,
+                Accessibilityfocuschange | ExactDetentChange | Selectionchange => true,
                 Intersect | Resize | Truncationchange | Scrolldragstart | Scrolldragend | Load
                 | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),
@@ -133,6 +135,7 @@ impl CapturedInputs {
             (navigation, session, "target_id", "const uint8_t *", length_out),
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
+            (navigation && links.restoration_lookup, session, "restoration_ticket", "uint64_t", "void *"),
             (navigation, session, "export_nav", "const uint8_t *", length_out),
             (navigation, session, "restore_nav", "bool", bytes_in),
             (links.core_in_app, session, create, "void *", &create_args),
@@ -304,6 +307,7 @@ pub(super) fn add_event_sources(
         || exact_core_plan::scroll_drags(plan)
         || crate::selection::listens(plan, exact_plan::EventKind::ExactDetentChange)
         || exact_core_plan::snap_changes(plan)
+        || exact_core_plan::presentation::has_swipe_toggles(plan)
         || crate::selection::accessibility_focus(plan);
     sources.swift(native, "swift/NativeInput");
     native

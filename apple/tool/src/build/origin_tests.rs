@@ -1342,30 +1342,18 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
+            link_moves: bound,
+            drag_results: bound,
             access_focus: bound,
             access_disabled: bound,
             images: bound,
             ..Default::default()
         };
         let account = delivery::AccountArchive {
-            catalogue: &catalogue,
-            archive: selected.archive,
-            origin: &selected,
-            press_detail: false,
             pointer_events: true,
             pointer_samples: true,
             context_events: true,
-            apple_backdrop: false,
-            popover_side: false,
-            popover_anchor: false,
-            background_layers: false,
-            button_hints: false,
-            access_options: false,
-            accessibility_actions: false,
-            access_focus: hooks.access_focus,
-            access_disabled: hooks.access_disabled,
-            live_options: false,
-            search_tokens: false,
+            ..origin_product::account_archive(&catalogue, selected.archive, &selected, &hooks)
         };
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
@@ -1430,6 +1418,8 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_list_selection", selects.contains(&"-list-selection")),
                 ("exact_geometry_observers", geometry),
                 ("exact_root_settings", selects.contains(&"-settings")),
+                ("exact_link_drags", bound),
+                ("exact_drag_results", bound),
                 ("exact_access_focus", bound),
                 ("exact_access_disabled", bound),
                 ("exact_native", bound),

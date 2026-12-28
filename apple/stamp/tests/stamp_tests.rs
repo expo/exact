@@ -169,6 +169,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             clipboard_writer: false,
             clipboard_pictures: false,
             show_picker: false,
+            url_results: false,
             scroll_phase_and_flash: false,
             gesture_bridge: false,
             svg_vectors: false,
@@ -1163,6 +1164,8 @@ fn collect_bundled_fonts_enforces_component_symlink_confinement() {
         stretch_min: 100,
         stretch_max: 100,
         italic: false,
+        optical_min: 0,
+        optical_max: 0,
     });
     let found3 = exact_apple_stamp::plist::collect_bundled_fonts(app_dir3.path(), &plan_face);
     assert!(

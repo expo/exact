@@ -358,7 +358,7 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = withLanguages(revision.presented, revision)
+      let presented = withMeters(withLanguages(revision.presented, revision), revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -460,7 +460,8 @@ extension SessionView {
       let tier: SceneTier =
         projected || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
-        : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 ? .view : snapshot.tier(node)
+        : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
+          ? .view : snapshot.tier(node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
         !(node.kind == SceneKind.box.rawValue && snapshot.firstChild(id) != nil
@@ -566,6 +567,7 @@ extension SessionView {
         CGPoint(x: CGFloat(node.x) + abs.x, y: CGFloat(node.y) + abs.y), grid
       )
     }
+    rememberPhotoZoom(self, placementIds)
     var placedCount = 0
     for id in placementIds {
       guard let view = views[id], let node = snapshot.node(id) else { continue }
@@ -659,6 +661,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     landLabels?()
+    applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
@@ -757,6 +760,7 @@ extension SessionView {
     retireMacNativeView(view)
     retireMacAudio(view)
     retireMacVideo(view)
+    retirePhotoZoom(view)
     if detach {
       detachView(view, recycle: recycle)
       return nil
@@ -1216,6 +1220,7 @@ extension SessionView {
       let label =
         caption.flatMap { (snapshot.row(id, .label) as ExactSceneLabel?) == nil ? $0.title : nil }
         ?? snapshot.name(id)
+      syncMacMeter(box, snapshot, role)
       box.syncAccessibility(
         role: role, subrole: subrole, label: label, identifier: identifier ?? "",
         enabled: !disabled && !inert, hidden: axHidden)
@@ -1385,6 +1390,8 @@ struct MacUpdateFonts {
 @inline(__always) private func applyMacAccessSet<T>(_: T, _: Snapshot, _: UInt32) {}
 
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
+private func syncMacMeter<T>(_: T, _: Snapshot, _: NSAccessibility.Role) {}
+private func withMeters<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 
 @inline(__always) private func macButtonDrawsDisabled<T>(_: T, _: UInt32) -> Bool { false }
@@ -1401,3 +1408,9 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
   {}
 }
 @inline(__always) func skipsTransitions(_: some NSView) -> Bool { false }
+
+private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
+private func retirePhotoZoom(_: some NSView) {}
+private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
+private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
+{}

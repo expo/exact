@@ -201,7 +201,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#);
     }
-    crate::launch::emit(&selected.launch, &mut swift);
+    crate::launch::emit(&selected.launch, selected.module_launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();
     if selected.menu_titles && selected.menu_languages {
         let choice = settings && selected.menu_language_choice;
@@ -581,6 +581,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
+                restoration_lookup: false,
                 back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
@@ -844,6 +845,8 @@ struct ScrollPositionWrites {
         }
     ] else r#"struct MacSwipe {
   struct Presentation {}
+  @inline(__always) func offsetWritten(_ scroll: NSView) {}
+  @inline(__always) static func pageMoved(_ page: NSView) {}
   @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
   @inline(__always) func close(_ scroll: NSView) {}
   @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}

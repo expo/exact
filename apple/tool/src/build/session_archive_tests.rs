@@ -28,6 +28,25 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
 }
 
 #[test]
+fn only_a_list_with_a_rotor_links_the_reader() {
+    let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
+    let plain = source.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, selected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.list_rotors, selected);
+        let files = crate::selection::element_access(&plan, false);
+        assert_eq!(files.contains(&"accessibility/ListRotors"), selected);
+        if selected {
+            assert!(crate::selection::native_hints(&plan));
+        }
+    }
+}
+
+#[test]
 fn only_a_designated_button_links_the_system_action_responder() {
     for (attr, selected) in [
         ("", false),
@@ -192,6 +211,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
             file_drops: mask & 8 != 0,
+            link_moves: false,
+            drag_results: false,
             gestures: mask & 1 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
@@ -211,6 +232,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shortcuts: false,
             button_hints: false,
             access_options: false,
+            list_rotors: false,
             accessibility_actions: false,
             access_focus: false,
             access_disabled: false,
@@ -223,6 +245,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
+            scroll_zoom: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
@@ -433,6 +456,8 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
+            assert_eq!(flags.contains("exact_link_drags"), !kind.draws());
+            assert_eq!(flags.contains("exact_drag_results"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
@@ -740,6 +765,9 @@ fn a_named_menu_links_its_anchor_but_a_side_alone_needs_no_code() {
     assert!(!crate::selection::popover_side(&row));
     assert!(crate::selection::popover_anchor(&named));
     assert!(crate::selection::popover_side(&named));
+    // The engine refuses a plan with a side that its links lack.
+    let links = exact_core_link::emit_uikit(&named, false, false, true, false).unwrap();
+    assert!(links.contains("PaintOp::popover_side"));
     let menu = contract::compile(&source.replace(r#"position-anchor="--actions""#, "")).unwrap();
     assert!(!crate::selection::popover_side(&menu));
     assert!(!crate::selection::popover_anchor(&menu));

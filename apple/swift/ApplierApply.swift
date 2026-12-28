@@ -3,6 +3,7 @@ import UIKit
 extension SessionView {
   typealias HiddenProjection = (UInt32, ((UInt32) -> Bool)?) -> Void
 
+  @inline(__always) private func cameraCommandAvailable<T>(_: T, _: UIView) -> Bool { true }
   func applyInputGates(
     _ gates: Set<UInt32>, _ snapshot: Snapshot, _ effectiveInert: (UInt32) -> Bool,
     _ inputInert: (UInt32) -> Bool, _ projectHidden: HiddenProjection? = nil
@@ -16,7 +17,7 @@ extension SessionView {
       if gateSearchTokens(self, id, view) { continue }
       applyScrollIndicators(view, n)
       worked("gates", id)
-      let available = n.flags & SceneFlag.disabled == 0
+      let available = n.flags & SceneFlag.disabled == 0 && cameraCommandAvailable(id, view)
       let enabled = available && !inputInert(id)
       applyPointer(self, snapshot, view, id, enabled)
       #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
@@ -61,6 +62,7 @@ extension SessionView {
     }
   }
 
+  @inline(__always) private func includeScanButtons<T>(_ gates: inout T, _: Snapshot) {}
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -309,6 +311,8 @@ extension SessionView {
           resizedReaders[extent.node] == nil ? readingPosition(extent) : nil
         }
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
+    #else
+      let scrolls = Set<UInt32>()
     #endif
     let trackReadouts = chromeReadoutsEnabled(self)
     #if NAV_CHROME
@@ -364,6 +368,7 @@ extension SessionView {
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
     captureListPlacementsHook(self, revision)
+    let rowMoves = captureRowMoves(self, revision, whole: whole)
     let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
@@ -656,7 +661,7 @@ extension SessionView {
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
-        guard scroll.contentSize != size else { return }
+        guard scroll.contentSize != size, !zoomOwnsExtent(scroll) else { return }
         #if VIEWPORT && SCROLL
           if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
             positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil)
@@ -664,6 +669,7 @@ extension SessionView {
         #endif
         scroll.contentSize = size
       }
+      rememberPhotoZoom(self, frameSet)
       preGrowScrollExtents(
         revision.scroll_extents, frameSet: frameSet, scrolls: &scrolls, resize: resizeScroll)
     #endif
@@ -772,7 +778,7 @@ extension SessionView {
     #else
       let (inertNodes, effectiveInert, inputInert) = ([UInt32](), snapshot.inert, snapshot.inert)
     #endif
-    if whole { gates = Set(snapshot.all) }
+    if whole { gates = Set(snapshot.all) } else { includeScanButtons(&gates, snapshot) }
     #if NAVIGATION
       if !navigation.isEmpty {
         let navContainer =
@@ -915,7 +921,8 @@ extension SessionView {
     syncReorderScene()
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
-    settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    settleLinkedHosts(self, revision, snapshot, touched.union(gates), frameSet.union(scrolls))
+    slideRows(self, rowMoves)
     refreshNativeFrames(self, whole, displayChanges, movedSubtrees)
     #if SCROLL || NOTES
       joining(joins) { rests.restore(self, snapshot) }
@@ -953,8 +960,11 @@ private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
   _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]
 ) {}
+private func zoomOwnsExtent(_: some UIScrollView) -> Bool { false }
+private func rememberPhotoZoom(_: some UIView, _: Set<UInt32>) {}
 private func settleLinkedHosts(
-  _: some UIView, _: Revision, _: Snapshot, _: @autoclosure () -> Set<UInt32>
+  _: some UIView, _: Revision, _: Snapshot, _: @autoclosure () -> Set<UInt32>,
+  _: @autoclosure () -> Set<UInt32>
 ) {}
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always) private func holdLeavingField<T>(_: T, _: Bool, _: [UInt32], _: [UInt32]) {}
@@ -987,6 +997,10 @@ private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
+@inline(__always) private func captureRowMoves<T: UIView, R>(_: T, _: R, whole _: Bool)
+  -> [Never]
+{ [] }
+@inline(__always) private func slideRows<T: UIView, M>(_: T, _: M) {}
 private func captureListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 @inline(__always) func reapplyMotionTransformsHook<T: UIView>(_: T, _: SceneRevision) {}

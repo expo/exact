@@ -372,8 +372,8 @@ impl BoxGeometry {
 
     /// Whether the grid is laid out the same once its content height `inner` is given. At its
     /// maximum the rows would share that height, unless they `fill` it by themselves, and lanes
-    /// align in it at their minimum too. A height that a column gives without a definite one of
-    /// its own is both limits.
+    /// align in it at their minimum too, or where their content outgrows the height by their
+    /// ratio. A height that a column gives without a definite one of its own is both limits.
     pub(super) fn height_proof(
         &self,
         inner: LayoutUnit,
@@ -386,7 +386,9 @@ impl BoxGeometry {
             HeightProof::Definite
         } else if measured
             && (fill || inner < max)
-            && !(lanes && LayoutUnit::ZERO < min && inner == min)
+            && !(lanes
+                && (LayoutUnit::ZERO < min && inner == min
+                    || self.basis[1].is_some_and(|ratio| ratio != inner)))
         {
             HeightProof::Measured
         } else {
@@ -1098,13 +1100,21 @@ impl GridFrame {
             }
             (offset + i64::from(parent.start[axis].raw()), size)
         });
-        ItemGeometry::new(
+        let mut geometry = ItemGeometry::new(
             (parent, ctx.tree.style(ctx.node)),
             (child, ctx.tree.has_measured_leaf(item.node)),
             areas,
             sizing_axis == Some(1),
             ctx.tree.calc_table(),
-        )
+        )?;
+        // Only a flex container asks its items for widths in a height that it is given. One that wraps
+        // in a column breaks its lines anew in that height, whenever it is known.
+        geometry.space.late_block = sizing_axis.is_none()
+            && child.display.child_solver() == Solver::Flex
+            && !wraps_columns(child)
+            && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
+            && self.height_known(ctx, item) == HeightKnown::Late;
+        Ok(geometry)
     }
 
     /// CSS Grid 2 §11.5 excludes a synthesized baseline if the border box depends on a track
@@ -1386,8 +1396,8 @@ pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool
 
 /// Whether a descendant can make the item's width depend on its height, as one with a ratio
 /// or a column that wraps does. In a block, only a child that asks for that height reads it, and
-/// vertical text, whose lines are as long, only where `known_row`: the row has a fixed maximum.
-pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, known_row: bool) -> bool {
+/// vertical text, whose lines are as long, only where `can_be_low`: the item can be lower than it.
+pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, can_be_low: bool) -> bool {
     let reads = |node| ctx.tree.hints(node).intrinsic_depends_on_block != 0;
     let style = ctx.tree.style(item.node);
     let calc = ctx.tree.calc_table();
@@ -1400,7 +1410,7 @@ pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, known_row: 
                     || if inner.writing.mode.is_vertical() == style.writing.mode.is_vertical() {
                         block_reads_percentage(inner, calc) || inner.uses_stretch(1)
                     } else {
-                        known_row
+                        can_be_low
                     })
         })
 }

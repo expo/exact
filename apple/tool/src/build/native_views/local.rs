@@ -123,6 +123,10 @@ pub fn has_calls(plan: &Plan) -> bool {
     calls(plan).next().is_some()
 }
 
+pub fn has_view_commands(plan: &Plan) -> bool {
+    calls(plan).any(|row| plan.str(row.declared).contains('.'))
+}
+
 pub fn has_views(plan: &Plan) -> bool {
     views(plan).next().is_some()
 }
@@ -457,6 +461,34 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    /// The app.json field and a warning for each HealthKit purpose that may end the app.
+    /// A short purpose has done so during authorization. The length is a heuristic.
+    pub(crate) fn short_purposes(&self) -> Vec<(String, String)> {
+        [
+            "NSHealthShareUsageDescription",
+            "NSHealthUpdateUsageDescription",
+        ]
+        .into_iter()
+        .filter(|key| {
+            self.purposes
+                .get(*key)
+                .is_some_and(|purpose| purpose.trim().chars().count() < 20)
+        })
+        .map(|key| {
+            let field = format!("apple.permissions.{key}");
+            let message = format!("app.json {field} is very short. HealthKit may end the app when it asks for access. Write a full sentence explaining how the app uses the data.");
+            (field, message)
+        })
+        .collect()
+    }
+
+    /// For a build, which reports no findings. `exact check ios` reports the same warnings.
+    pub(crate) fn warn_short_purposes(&self) {
+        for (_, message) in self.short_purposes() {
+            eprintln!("warning: {message}");
+        }
+    }
+
     pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
         if let Some(name) = crate::build::widgets::own::product(manifest) {
             self.graph.widget(name)?;
@@ -746,7 +778,7 @@ impl Packages {
     }
 
     /// Whether a provider runs at launch.
-    pub(in crate::build) fn launches(&self) -> bool {
+    pub fn launches(&self) -> bool {
         !self.launch.is_empty()
     }
 
@@ -1159,7 +1191,7 @@ impl Packages {
         if self.calls {
             sources.push(host.join("NativeCalls.swift"));
         }
-        if self.installed_abi || self.launches() {
+        if sdk != "macosx" && (self.installed_abi || self.launches()) {
             sources.push(host.join("ModuleLaunch.swift"));
         }
         if self.views {

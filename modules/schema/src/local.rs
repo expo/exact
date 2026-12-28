@@ -393,7 +393,8 @@ pub fn interface(app: &Path, package_id: &str) -> Result<ModuleSchema, String> {
 
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
-    let (unit, _) = Workspace::read(app, package_id)?;
+    let (mut unit, _) = Workspace::read(app, package_id)?;
+    install::document_declaration(&mut unit.schema);
     let mut doc: Value = serde_json::from_str(&export::export_declaration_json(&unit.schema)?)
         .map_err(|e| e.to_string())?;
     doc["shapeOrigins"] = serde_json::json!(unit.origins);
@@ -905,11 +906,14 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
             matches!(target, "ios" | "macos" | "linux")
         }
+        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
+            matches!(target, "android" | "linux")
+        }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, _, _) => target == "android",
-        (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
+        (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
@@ -1000,13 +1004,16 @@ pub fn browser_provider(
 }
 
 /// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
-/// native sanitizer.
+/// native sanitizer. `writeImage` ends in `writePng`.
 pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
     plan.modules.iter().any(|m| {
         let id = plan.str(m.package);
         id.starts_with("local/")
             && provider_interface(id) == clipboard::PACKAGE_ID
-            && plan.str(m.declared) == call
+            && match plan.str(m.declared) {
+                clipboard::WRITE_IMAGE => call == clipboard::WRITE_PNG,
+                declared => declared == call,
+            }
     })
 }
 
@@ -1049,6 +1056,7 @@ pub fn clipboard_provider(
         (LINK, WRITE_URL),
         (KINDS, CHANGES),
         (DETECT, HAS_WEB_URL),
+        (IMAGE, WRITE_IMAGE),
     ];
     let rows = || plan.modules.iter().filter(|m| plan.str(m.package) == id);
     let called = |slice| -> Vec<&str> {
@@ -1071,6 +1079,7 @@ pub fn clipboard_provider(
             (LINK, &link),
             (KINDS, &kinds),
             (DETECT, &detect),
+            (IMAGE, &called(IMAGE)),
         ],
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;

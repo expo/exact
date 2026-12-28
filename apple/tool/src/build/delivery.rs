@@ -119,18 +119,13 @@ pub fn linked_bodies(
     plan: &exact_plan::Plan,
     images: bool,
 ) -> std::result::Result<Vec<Vec<u8>>, String> {
-    let usage = if plan.tools.is_empty() {
-        exact_core_link::admit_ios(plan, images)?
-    } else {
-        // UIKit has already linked these actions as App Intent entry points.
-        exact_core_link::admit_ios_product(
-            plan,
-            images,
-            exact_core_link::IosArchive::Standalone,
-            true,
-            &mut Default::default(),
-        )?
-    }
+    let usage = exact_core_link::admit_ios_product(
+        plan,
+        images,
+        exact_core_link::IosArchive::Standalone,
+        !plan.tools.is_empty(),
+        &mut Default::default(),
+    )?
     .used;
     let mut bodies = std::collections::BTreeSet::new();
     each_expression(plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
@@ -334,7 +329,7 @@ fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
         ),
     ];
     let parts = parts.into_iter().filter(|(_, used)| *used);
-    let colours = exact_vector::uikit_system_colors(plan).into_iter();
+    let colours = crate::build::system_colours::vectors(plan).into_iter();
     let colours = colours.filter_map(|role| Some(format!("color:{}", role_of(role - 1)?.name)));
     let names = parts.map(|(name, _)| name.to_owned()).chain(colours);
     names.map(|name| format!("{}-{name}", exact_delivery::IOS_VECTORS))
@@ -662,9 +657,12 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
     pub access_options: bool,
+    pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,
+    pub link_moves: bool,
+    pub drag_results: bool,
     pub press_detail: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
@@ -702,11 +700,14 @@ pub(super) fn archive_command(
     let package = format!("exact-apple-{unit}");
     let suffix: String = selected([
         (development, "-development"),
+        (account.is_some_and(|a| a.link_moves), "-link-moves"),
+        (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (
             account.is_some_and(|a| a.access_disabled),
             "-access-disabled",
@@ -765,6 +766,10 @@ pub(super) fn archive_command(
             "-scroll-clip",
         ),
         (
+            account.is_some_and(|a| a.archive.scroll_zoom),
+            "-scroll-zoom",
+        ),
+        (
             account.is_some_and(|a| a.archive.text_language),
             "-language",
         ),
@@ -817,9 +822,12 @@ pub(super) fn archive_command(
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.access_options, "exact_access_options"),
+            (account.list_rotors, "exact_list_rotors"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.access_disabled, "exact_access_disabled"),
+            (account.link_moves, "exact_link_drags"),
+            (account.drag_results, "exact_drag_results"),
             (account.press_detail, "exact_press_detail"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
@@ -839,6 +847,7 @@ pub(super) fn archive_command(
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
+            (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
             (

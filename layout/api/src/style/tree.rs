@@ -1,7 +1,133 @@
 //! `LayoutTree` implementation for `SimpleTree`.
 use super::*;
+use crate::leaf::{reads_baseline, Role, Unread};
+
+/// Finds the vertical texts in a root and the boxes around them, which can read the height of the
+/// page. None in a hidden box is among them.
+pub(crate) struct PageWalk {
+    found: Vec<NodeKey>,
+    /// The box it is at, and the first of its children that is left.
+    at: usize,
+    child: usize,
+}
+
+impl PageWalk {
+    /// The next of them, or `None` at the end and when `room` is used up. A child it looks at
+    /// takes one of `room`, and so does a box.
+    pub(crate) fn next(&mut self, tree: &SimpleTree, room: &mut usize) -> Option<NodeKey> {
+        let node = *self.found.get(self.at)?;
+        let left = &tree.children(node)[self.child..];
+        let some = left.len().min(*room);
+        let holds_one = |n: &NodeKey| tree.deps(*n).viewport != 0;
+        (self.found).extend(left[..some].iter().copied().filter(holds_one));
+        self.child += some;
+        *room -= some;
+        *room = room.checked_sub(1)?;
+        self.at += 1;
+        self.child = 0;
+        Some(node)
+    }
+}
 
 impl SimpleTree {
+    #[inline]
+    fn noted(&self, node: &TreeNode) -> Option<Unread> {
+        let unread = node.unread.get() ^ self.readers_gen << 4;
+        (unread < 16).then_some(Unread(unread as u8))
+    }
+
+    #[inline]
+    fn note(&self, node: &TreeNode, unread: Unread) {
+        let unread = self.readers_gen << 4 | u64::from(unread.0);
+        node.unread.set(unread);
+    }
+
+    /// Notes for a measured box, which holds no boxes, whether it is unread itself.
+    #[inline(never)]
+    fn note_unread(&self, k: NodeKey) -> Unread {
+        let node = self.node(k);
+        let role = Role::of(&node.style);
+        let around = match node.parent {
+            None => Unread::ALL,
+            Some(above) if reads_baseline(&self.node(above).style, &node.style) => Unread::NOTHING,
+            Some(above) => self.unread_in(above),
+        };
+        let Some(source) = self.leaf_source(k).flatten() else {
+            return Unread::NOTHING;
+        };
+        let can_overflow = source.text_can_overflow();
+        let unread = Unread::of_measured(around.covers(role, can_overflow), can_overflow);
+        self.note(node, unread);
+        unread
+    }
+
+    /// Makes `k`, whose source is new, as old as this turn, and ends an outdated note.
+    #[inline]
+    pub(crate) fn touch_new_source(&mut self, k: NodeKey) {
+        let turn = self.turn;
+        let node = self.node_mut(k);
+        node.epoch = turn;
+        if node.unread.get() != Unread::NEVER_NOTED {
+            self.end_outdated_note(k);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_noted(&self, k: NodeKey) -> bool {
+        self.node(k).unread.get() != Unread::NEVER_NOTED
+    }
+
+    /// Ends the note of `k` if that is about a source that differs from the one it has now in
+    /// whether its lines can reach past the box.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn end_outdated_note(&self, k: NodeKey) {
+        let source = self.leaf_source(k).flatten();
+        let note = &self.node(k).unread;
+        let noted = Unread(note.get() as u8).can_overflow();
+        if source.is_none_or(|source| source.text_can_overflow() != noted) {
+            note.set(Unread::NEVER_NOTED);
+        }
+    }
+
+    /// What no box reads of those in `k`.
+    #[inline]
+    fn unread_in(&self, k: NodeKey) -> Unread {
+        const NEAR: usize = 16;
+        let mut node = self.node(k);
+        if let Some(unread) = self.noted(node) {
+            return unread;
+        }
+        // The boxes from `k` up to the first that has a note, and how many they are.
+        let (mut near, mut far, mut len) = ([node; NEAR], Vec::new(), 0);
+        let mut unread = loop {
+            match near.get_mut(len) {
+                Some(place) => *place = node,
+                None => far.push(node),
+            }
+            len += 1;
+            let Some(above) = node.parent else {
+                break Unread::ALL;
+            };
+            let parent = self.node(above);
+            if reads_baseline(&parent.style, &node.style) {
+                break Unread::NOTHING;
+            }
+            if let Some(unread) = self.noted(parent) {
+                break unread;
+            }
+            node = parent;
+        };
+        let near = &near[..len.min(NEAR)];
+        for part in [&far, near] {
+            for node in part.iter().rev() {
+                unread = unread.inside(&node.style);
+                self.note(node, unread);
+            }
+        }
+        unread
+    }
+
     /// Whether a layout of `root` needs the height of its page, or a later one can.
     pub(crate) fn has_pages(&self, root: NodeKey) -> bool {
         self.deps(root).viewport != 0 || !self.pages.is_empty()
@@ -24,19 +150,26 @@ impl SimpleTree {
         self.pages.insert(root, height)
     }
 
-    /// The vertical texts in `root` and the boxes around them, which can read the height of the
-    /// page. None in a hidden box is among them.
+    /// The height that the page of `root` has, once it is given one.
+    pub(crate) fn page(&self, root: NodeKey) -> Option<Option<LayoutUnit>> {
+        self.pages.get(&root).copied()
+    }
+
+    pub(crate) fn page_walk(&self, root: NodeKey) -> PageWalk {
+        let holds_one = self.deps(root).viewport != 0;
+        PageWalk {
+            found: Some(root).into_iter().filter(|_| holds_one).collect(),
+            at: 0,
+            child: 0,
+        }
+    }
+
+    /// All that [`PageWalk`] finds in `root`.
     #[cold]
     pub(crate) fn page_readers(&self, root: NodeKey) -> Vec<NodeKey> {
-        let holds_one = |n: &NodeKey| self.deps(*n).viewport != 0;
-        let mut found: Vec<_> = Some(root).into_iter().filter(holds_one).collect();
-        let mut next = 0;
-        while let Some(&n) = found.get(next) {
-            let children = self.children(n).iter().copied();
-            found.extend(children.filter(holds_one));
-            next += 1;
-        }
-        found
+        let (mut walk, mut room) = (self.page_walk(root), usize::MAX);
+        while walk.next(self, &mut room).is_some() {}
+        walk.found
     }
 
     #[cold]
@@ -161,6 +294,12 @@ impl LayoutTree for SimpleTree {
     #[inline]
     fn natural_gen(&self) -> Option<u64> {
         Some(self.natural_gen)
+    }
+    fn is_unread(&self, k: NodeKey) -> bool {
+        let unread = self.noted(self.node(k));
+        unread
+            .unwrap_or_else(|| self.note_unread(k))
+            .is_measured_unread()
     }
     #[inline]
     fn deps(&self, k: NodeKey) -> &SubtreeDeps {

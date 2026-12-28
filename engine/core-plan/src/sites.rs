@@ -481,7 +481,8 @@ impl Site {
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
             #[cfg(exact_native)]
-            selection_change: node.node_type == NodeType::TextInput as u8
+            selection_change: (node.node_type == NodeType::TextInput as u8
+                || Site::SELECTION && node.node_type == NodeType::Text as u8)
                 && handles(p, &node, EventKind::Selectionchange),
             #[cfg(exact_native)]
             composition_start: cfg!(any(not(exact_core_product), exact_composition))
@@ -1112,6 +1113,17 @@ pub fn scroll_drags(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
+/// The `markup` of a field that shows Markdown, now or once a bound mode turns it on.
+pub fn markdown_field(p: &Plan, node: &NodesRow) -> Option<exact_plan::BindingsId> {
+    if node.node_type != NodeType::TextInput as u8 {
+        return None;
+    }
+    node.bindings.iter().find(|&id| {
+        let b = p.binding(id);
+        b.is_prop(PropId::Markup) && b.direct_text(p) != Some("none")
+    })
 }
 
 /// Whether an element hears its selection change.

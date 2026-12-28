@@ -56,6 +56,8 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
+    /// An activity has buttons, which run an app source as a background task does.
+    pub(super) activity_presses: bool,
     /// One of them has kind `module`.
     pub(super) module_tasks: bool,
     /// The watch app that this build embeds.
@@ -242,12 +244,7 @@ impl Selected {
             || native_views::local::has_views(plan)
     }
 
-    pub(super) fn select_app_providers(
-        &mut self,
-        plan: &exact_plan::Plan,
-        manifest: &serde_json::Value,
-        standalone: bool,
-    ) -> std::result::Result<(), String> {
+    pub(super) fn select_vector_features(&mut self, plan: &exact_plan::Plan) {
         use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
         for node in plan.nodes.iter() {
             match exact_schema::NodeType::from_wire(node.node_type) {
@@ -258,14 +255,27 @@ impl Selected {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn select_app_providers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        standalone: bool,
+    ) -> std::result::Result<(), String> {
+        self.select_vector_features(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
+        self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
+        self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);
+        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.url_results =>
+            "canOpenURL and openURL(url, id) require a UIKit archive with URL results. Build with core.".into());
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
@@ -281,11 +291,12 @@ impl Selected {
             .into_iter()
             .any(|call| sanitizes_clipboard(plan, call));
         let tasks = manifest["background_tasks"].as_array();
-        self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
+        self.background_tasks =
+            self.activity_presses || tasks.is_some_and(|entries| !entries.is_empty());
         self.module_tasks =
             tasks.is_some_and(|entries| entries.iter().any(|task| task["kind"] == "module"));
         reject_if!(self.background_tasks && !per_app =>
-            "background_tasks require a per-app standalone UIKit product with ExactBackgroundAdapter linked".into());
+            "background_tasks and the press of live_activities require a per-app standalone UIKit product with ExactBackgroundAdapter linked".into());
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_wakelock(plan) {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
@@ -333,14 +344,16 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !(per_app && self.config.show_picker)
+            && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
             && !(standalone && (self.config.list_selection || self.config.list_pins))
             && !screen
+            && !self.background_tasks
             && !self.config.sounds
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
+            && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
@@ -384,6 +397,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.scroll_zoom =
+            resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
@@ -643,6 +658,7 @@ impl Selected {
         self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.uikit.tile_reorder = exact_core_plan::lists::uses_tile_reorder(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {

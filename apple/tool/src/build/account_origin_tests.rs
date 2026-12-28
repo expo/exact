@@ -252,26 +252,12 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             contract::format_compile_errors(&errors).into()
         });
         let origin = compiled.unwrap().1.unwrap();
-        let archive = delivery::AccountArchive {
-            catalogue: "rust",
-            archive: origin.archive,
-            origin: &origin,
-            button_hints: false,
-            access_options: false,
-            accessibility_actions: false,
-            access_focus: false,
-            access_disabled: false,
-            press_detail: false,
-            pointer_events: false,
-            pointer_samples: false,
-            context_events: false,
-            apple_backdrop: false,
-            popover_side: false,
-            popover_anchor: false,
-            background_layers: false,
-            live_options: false,
-            search_tokens: false,
-        };
+        let archive = origin_product::account_archive(
+            "rust",
+            origin.archive,
+            &origin,
+            &swift_hooks::SwiftHooks::default(),
+        );
         let target = catalogue::target(true);
         let (_, dev) =
             delivery::archive_command(target, "account-origin", Some(archive), true).unwrap();
@@ -440,7 +426,7 @@ fn account_sources_require_the_selected_account_archive() {
     origin.check_view(false, true).unwrap();
     assert!(origin.check_view(false, false).is_err());
 
-    // A URL opener that waits for a reply is unavailable on every UIKit product.
+    // The account archive cannot return a URL result.
     let text = fs::read_to_string(&source)
         .unwrap()
         .replace("column:", "column id=\"status\":")

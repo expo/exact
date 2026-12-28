@@ -584,6 +584,7 @@ for option in \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
     "$has_full_size_sheets:--cfg exact_full_size_sheets" \
+    "$has_sheet_stops:--cfg exact_sheet_stops" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
@@ -800,6 +801,10 @@ do
         jni_exports="$jni_exports ${option#*:}"
     fi
 done
+# A file name can have at most 255 bytes, and a development host has nearly every option.
+if [ ${#jni_map_file} -gt $((${#storage} + 200)) ]; then
+    jni_map_file="$storage/jni-$(printf '%s' "$jni_exports" | cksum | tr ' ' -).map"
+fi
 printf '{\n  global: %s\n  local: *;\n};\n' "$jni_exports" > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     jni_map_tmp=$(mktemp "$storage/.jni-map.XXXXXX")
@@ -891,6 +896,7 @@ else
     has_pan=1 has_focus_stops=1
     has_route_sheets=1
     has_full_size_sheets=1
+    has_sheet_stops=1
     viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle

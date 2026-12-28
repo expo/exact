@@ -377,6 +377,8 @@ pub(super) struct Context {
     rate_2x2: bool,
     pub visibility: crate::VisibilityReduction,
     pub sampled_indexing: bool,
+    pub sparse_images: bool,
+    sparse_space: resources::AddressSpace,
     pub sparse_depth: Option<exact_gpu_device::Size>,
     pub extended_storage: bool,
     pub properties: vk::PhysicalDeviceProperties,
@@ -573,7 +575,7 @@ impl Context {
             #[cfg(feature = "runtime-creation")]
             provider,
         )?;
-        let extensions = Extensions::load(a.profile, &instance.raw, &raw);
+        let extensions = Extensions::load(&a, &instance.raw, &raw);
         let wsi = platform.map(|_| swapchain::Wsi::new(&instance, &raw, &a));
         let mut device = Self {
             counted: requested
@@ -593,6 +595,10 @@ impl Context {
             visibility: a.visibility,
             sampled_indexing: a.sampled_indexing,
             sparse_depth: a.sparse_depth,
+            sparse_images: a.sparse_images,
+            sparse_space: resources::AddressSpace::new(
+                a.properties.limits.sparse_address_space_size,
+            ),
             extended_storage: a.extended_storage,
             properties: a.properties,
             max_buffer_size: a.max_buffer_size,

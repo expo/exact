@@ -519,6 +519,17 @@ extension SceneLinkTextView {
 "#);
     swift_sources!(swift; selected.text_selection && selected.native_hints => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        if selected.selectable_articles {
+            concat!(
+                include_str!("../../../apple/selection/Article.swift"),
+                include_str!("../swift/ReadingArticle.swift")
+            )
+        } else {
+            r#"struct MacReadingOrder {
+  @inline(__always) init(host: SessionView? = nil, id: UInt32 = 0) {}
+}
+"#
+        },
         if selected.paragraph_links {
             include_str!("../../../apple/selection/ParagraphLinks.swift")
         } else {
@@ -606,6 +617,23 @@ struct MacPress {
         @MainActor "forgetMacPress(_ control: SceneControlView)" =>
             "control.enclosingSessionView()?.press.forget(control)";
     }
+    if selected.fades {
+        swift_sources!(swift; selected.drag_timelines => [
+            include_str!("../../../apple/motion/TimelineNames.swift"),
+            include_str!("../swift/DragTimelines.swift")
+        ] else r#"
+struct MacDragTimelines {
+  func remove(_: UInt32) {}
+  func update(_: UInt32, _: MotionTimeline?, _: [MotionAnimSpec]) -> Bool { false }
+  func drives(_: UInt32) -> Bool { false }
+  func sync(_: SessionView, _: Snapshot) {}
+}
+"#);
+    }
+    swift_sources!(swift; selected.swipes && !selected.drag_timelines => [
+        "@inline(__always) func refreshMacSwipes(_: SessionView) {}\n",
+        "@inline(__always) func followMacSwipe(_: SessionView, _: UInt32, _: CGFloat) {}\n"
+    ]);
     swift_sources!(swift; selected.fades => [
         include_str!("../../../apple/motion/KeyframeTracks.swift"),
         include_str!("../swift/Fades.swift")

@@ -549,6 +549,11 @@ impl Lowerer<'_> {
         // HTML's names: an `optgroup`'s heading, and an `option`'s state that CSS calls `:checked`.
         // A field's `placeholder` is a text, and an image's is a picture.
         let own = match (tag, a.name.as_str()) {
+            // Field actions use the same sparse row as a selection menu (LLP 1253.001 D1).
+            ("button", "commandfor") if crate::menus::scan_text(siblings) => return Ok(()),
+            ("button", _) if crate::menus::editor_placement(a)? => {
+                Some(exact_kernel_style::PropId::MenuPlacement)
+            }
             ("optgroup", "label") => Some(exact_kernel_style::PropId::AccessibilityLabel),
             ("option", "selected") => Some(exact_kernel_style::PropId::Checked),
             ("image", "placeholder") => Some(exact_kernel_style::PropId::ImagePlaceholder),
@@ -1104,6 +1109,11 @@ impl Lowerer<'_> {
                             AccessibilityAction::Escape => &mut sites.escape_action,
                         }
                         .get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::ListRotor {
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_rotors.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::AccessibilityInputLabels {
