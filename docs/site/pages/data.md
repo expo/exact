@@ -5,7 +5,7 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 | Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
-| Records | `collection` and `write` | Refused | Only per signed-in account | Saved | Saved | Saved | Refused |
+| Records | `collection` and `write` | Refused | Saved in standalone apps | Saved | Saved | Saved | Refused |
 
 "Refused" means that `exact check <host>` stops at the declaration.
 
@@ -283,7 +283,11 @@ The list shows the first records in the collection's order: as many as fill the 
   - A button can open or close a `dialog` with `commandfor` and `command`. The `dialog` accepts `cancel` and `close`.
   - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. Elements accept [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](interactions.md#track-one-hold), and a file input accepts `cancel` and `error`.
   - An app that calls `scheduleLocal` or `cancelLocal` cannot use links, dialog commands, `cancel` or `close` on a `dialog`, or `hover`. It also cannot use `openWindow`, text selection commands, Markdown editing on a `textarea`, menu bar items, `label`, `title`, `aria-keyshortcuts`, `select`, or a range, file, checkbox, switch, date, time or color input. [Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) have more limits.
-- **iOS** requires an account partition for origin collections. Keep the same id, fields and order. Add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
+- **iOS** keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
+  - A local collection runs in one window without `routes`, HTTP requests or sources in `app.ts`. The app cannot use images, SVG, dialogs, alerts or `exactPage()`.
+  - To edit a note, bind the field with `value` and one `input` handler that takes a string. Save with a button’s `press` handler. The local host refuses `submit`, `paste`, composition events, `InputEvent` and a field with both `input` and `change`.
+  - Tap the field to focus it. The local host lacks `autofocus`, the `focus` and `blur` commands, switches and `aria-keyshortcuts`. For a toggle, use a `button` with `aria-pressed`.
+  - Run `exact check ios` to find other unsupported handlers, commands and manifest settings. Examples include keyboard and hover handlers, `scrollMetrics`, `resize`, `intersect`, `truncationchange`, `copyText`, `share`, `openURL`, `showPicker`, `scrollIntoView` with `then=` and `share_target`.
 - **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
 - **Android** requires an `app.id` in `app.json`. A collection can share the app with `app.ts`, installed modules and HTTP sources. Include `app.collection` alongside `app.plan` in each signed update. The records belong to the installation. Android refuses account partitions and account calls in apps with a collection. One window at a time holds the records. A second window shows why the store refused it and closes.
 - **Windows** refuses a collection.
@@ -292,6 +296,7 @@ The list shows the first records in the collection's order: as many as fill the 
 
 Exact keeps a collection in its own store, a folder of files in the app's data folder. Exact does not offer SQLite to apps.
 
+- iOS keeps local records in `Library/Application Support/Origin` in the app's data container.
 - macOS: the `<bundle id>/Origin` folder in the app's Application Support folder.
 - Linux: `$XDG_DATA_HOME/exact/apps/<app id>/Origin`, or `$HOME/.local/share/exact/apps/<app id>/Origin` when `XDG_DATA_HOME` is not set.
 - Android: the `exact/<app id>` folder in the app's internal storage (`Context.getFilesDir`). Android's Auto Backup includes it, for an app with up to 25 MB of data. Uninstalling the app or clearing its storage deletes the records.

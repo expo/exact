@@ -5,6 +5,13 @@ use exact_plan_analysis::device::{
     ICLOUD_ENVIRONMENT, ICLOUD_GRANTS, UBIQUITY_CONTAINERS,
 };
 
+/// The desktop window provider mounts routes without an openWindow action.
+pub fn mounts_routes(plan: &exact_plan::Plan) -> bool {
+    plan.views
+        .iter()
+        .any(|view| plan.str(view.package) == "local/desktop-window")
+}
+
 const HEALTH_BACKGROUND: &str = "device.health-background";
 const PRIVATE_CLOUD: &str = "device.private-cloud-compute";
 
