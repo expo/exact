@@ -8,7 +8,7 @@ pub const PROBES: &[Probe] = &[
         swift: "media-video.swift",
         support: &["VideoDevices.swift"],
         rust_core: None,
-        checks: 80,
+        checks: 84,
     },
     Probe {
         name: "media-limit",

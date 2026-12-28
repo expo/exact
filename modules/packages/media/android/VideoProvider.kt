@@ -16,7 +16,7 @@ import kotlin.coroutines.suspendCoroutine
 
 /** Owns the movies of a session. A recording starts on the main thread, and the camera thread does the rest. */
 internal class VideoProvider(
-    private val borrow: ((ExactModuleContext, () -> Unit) -> PreviewLease?)? = null,
+    private val borrow: (suspend (ExactModuleContext, () -> Unit) -> PreviewLease?)? = null,
 ) : AutoCloseable {
     companion object {
         const val NOT_RECORDING = "NotRecording: start a video recording first"

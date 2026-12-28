@@ -14,10 +14,14 @@ final class AVCaptureDevice {
     var minFrameDuration: CMTime { CMTime(value: 1, timescale: Int32(maxFrameRate)) }
     var maxFrameDuration: CMTime { CMTime(value: 1, timescale: 15) }
   }
-  struct Format {
+  final class Format {
     let dimensions: CMVideoDimensions
     let videoSupportedFrameRateRanges: [Rate]
-    var formatDescription: Self { self }
+    init(dimensions: CMVideoDimensions, videoSupportedFrameRateRanges: [Rate]) {
+      self.dimensions = dimensions
+      self.videoSupportedFrameRateRanges = videoSupportedFrameRateRanges
+    }
+    var formatDescription: Format { self }
     var unsupportedCaptureOutputClasses: [AnyClass] { [] }
   }
   let formats = [
@@ -31,7 +35,9 @@ final class AVCaptureDevice {
   let position: Position
   weak var session: AVCaptureSession?
   var activeFormat: Format? {
-    didSet { session?.sessionPreset = .inputPriority }
+    didSet {
+      if activeFormat !== oldValue { session?.sessionPreset = .inputPriority }
+    }
   }
   var activeVideoMinFrameDuration = CMTime.invalid
   var activeVideoMaxFrameDuration = CMTime.invalid
@@ -89,7 +95,11 @@ final class AVCaptureSession: NSObject, @unchecked Sendable {
   var automaticallyConfiguresApplicationAudioSession = true
   var isRunning = false
   func beginConfiguration() {}
-  func commitConfiguration() {}
+  func commitConfiguration() {
+    guard sessionPreset == .high, let input = inputs.first as? AVCaptureDeviceInput else { return }
+    input.device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+    input.device.activeVideoMaxFrameDuration = input.device.activeVideoMinFrameDuration
+  }
   func canSetSessionPreset(_ preset: AVFoundation.AVCaptureSession.Preset) -> Bool { true }
   func canAddInput(_ input: AVCaptureDeviceInput) -> Bool { true }
   func canAddOutput(_ output: AVCaptureOutput) -> Bool { true }

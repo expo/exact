@@ -26,6 +26,7 @@ class HandlerThread(name: String) {
 /** Work runs at once, so that the test decides what happens when. */
 class Handler(private val looper: Looper) {
     companion object {
+        val timers = mutableMapOf<Runnable, Long>()
         var pending: MutableList<Runnable>? = null
     }
     fun post(task: Runnable): Boolean {
@@ -33,6 +34,9 @@ class Handler(private val looper: Looper) {
         if (!looper.quit) task.run()
         return !looper.quit
     }
-    fun postDelayed(task: Runnable, delay: Long): Boolean = error("Unexpected delay")
-    fun removeCallbacks(task: Runnable): Unit = error("Unexpected delay")
+    fun postDelayed(task: Runnable, delay: Long): Boolean {
+        timers[task] = delay
+        return true
+    }
+    fun removeCallbacks(task: Runnable) { timers.remove(task) }
 }

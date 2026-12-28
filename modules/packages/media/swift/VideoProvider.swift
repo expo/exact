@@ -157,7 +157,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
           try work()
           done.resume()
         } catch {
-          discard()
+          if capture != nil { discard() }
           done.resume(throwing: error)
         }
       }
@@ -231,6 +231,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         guard session.canAddOutput(output) else { throw failed }
         session.addOutput(output)
       }
+      session.sessionPreset = .inputPriority
       let mode = try select(camera)
       video.setSampleBufferDelegate(self, queue: queue)
       audio.setSampleBufferDelegate(self, queue: queue)
@@ -309,7 +310,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     let time = sample.presentationTimeStamp
     if movie.firstFrame == nil {
       if video {
-        if firstPicture == nil { firstPicture = sample }
+        firstPicture = sample
         return
       }
       guard let picture = firstPicture, time >= picture.presentationTimeStamp else { return }
@@ -338,8 +339,8 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
 
   func mute(_ muted: Bool) async throws {
     try await perform { [self] in
-      guard let movie, !discarded else { throw notRecording }
-      if capture != nil { try movie.sound.setMuted(muted, at: now) }
+      guard capture != nil, let movie, !discarded else { throw notRecording }
+      try movie.sound.setMuted(muted, at: now)
     }
   }
 

@@ -140,6 +140,9 @@ fn still_camera_links_only_the_view_and_shutter() {
     assert!(!manifest.contains("RECORD_AUDIO"));
     assert!(read("nv_entry.kt").contains("exact-viewfinder"));
     assert!(read("calls.kt").contains("local/@exact/media"));
+    let preview = read("Viewfinder.kt");
+    assert!(!preview.contains("borrowCamera") && !preview.contains("recording"));
+    assert!(!staged.join("MoviePreview.kt").exists());
     assert!(!staged.join("VideoProvider.kt").exists());
     assert!(!staged.join("RecordingProvider.kt").exists());
 }

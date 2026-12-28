@@ -67,10 +67,13 @@ extension MovieCapture {
     }
   }
 
-  func shortest() async throws {
+  func shortest(_ checks: Checks) async throws {
     try await perform { [self] in
       try accept(packet(-100), video: false)
+      try accept(frame(-80), video: true)
+      try accept(frame(-40), video: true)
       try accept(frame(0), video: true)
+      checks.that(firstPicture?.presentationTimeStamp == ms(0), "kept a stale opening picture")
       try accept(packet(5), video: false)
       try accept(frame(100), video: true)
     }
@@ -215,6 +218,7 @@ extension ExactMediaModule {
       checks.that(
         sessions.holderCount == 0 && provider.busy,
         "automatic stop lost the take or held the microphone")
+      await refused("mute accepted a finished movie", mute)
       let saved = try await provider.stopVideoRecording(context: movieCall(), args: .init())
       checks.that(saved.durationMs == (limit ?? 300), "wrong duration after automatic stop")
       try await provider.session.removeFile(saved.path!)
@@ -242,6 +246,7 @@ extension ExactMediaModule {
         live.stopRunning()
         await shared.drain()
         checks.that(sessions.holderCount == 0, "stopped preview held the microphone")
+        await refused("mute accepted a closed preview", mute)
       }
       let partial = try await provider.stopVideoRecording(context: movieCall(), args: .init())
       checks.that(
@@ -263,7 +268,7 @@ extension ExactMediaModule {
     provider.onPrompt = {}
     let tiny = try provider.current()
     try await tiny.checkCamera(checks)
-    try await tiny.shortest()
+    try await tiny.shortest(checks)
     let brief = try? await provider.stopVideoRecording(context: movieCall(), args: .init())
     checks.that(brief?.durationMs == 1, "lost a short take to a late microphone")
     try await provider.session.removeFile(brief!.path!)
