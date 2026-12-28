@@ -305,6 +305,7 @@ export async function padShortcuts(build, visit) {
     await page.addInitScript(() => {
       const pad = (index, mapping) => ({index, mapping, connected:true, buttons:Array.from({length:17}, () => ({pressed:false}))});
       window.testPads = [null, pad(1, 'standard'), pad(2, '')];
+      window.testPads[1].buttons[0].pressed = true;
       Object.defineProperty(navigator, 'getGamepads', {value:() => window.testPads});
     });
     await page.goto(url.href);
@@ -319,6 +320,8 @@ export async function padShortcuts(build, visit) {
       await frames();
     }, [pad, button]);
     const counts = () => page.getByTestId('counts').textContent();
+    // A button held when the page opens has no down edge.
+    await press(1, 0);
     await press(1, 14);
     expect(await counts()).toBe('0 0');
     await press(1, 0);
@@ -344,9 +347,49 @@ export async function padShortcuts(build, visit) {
       window.testPads = [];
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       window.testPads = all;
-      dispatchEvent(new Event('gamepadconnected'));
+      dispatchEvent(Object.assign(new Event('gamepadconnected'), {gamepad: all[1]}));
     });
     await press(1, 14);
     expect(await counts()).toBe('2 3');
   });
+}
+
+export async function gamepadHints(build, visit) {
+  const card = new URL('../../../modules/schema/src/local/install/gamepad/card.contract', import.meta.url);
+  const {result, out} = build('pad-hints', readFileSync(card, 'utf8'), false, {
+    'app.json': JSON.stringify({app:{id:'dev.exact.hints',name:'Hints'}, web_shortcuts:{}}),
+  }, [], 'gamepad');
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(() => {
+      const small = {index: 1, connected: true, mapping: 'standard', buttons: [{pressed: false}]};
+      const devices = [null, small, {...small, index: 2, mapping: '', buttons: [{}, {}]}];
+      Object.defineProperty(navigator, 'getGamepads', {value: () => devices});
+      window.changePad = index => {
+        const gamepad = devices[index] ?? {...small, index, buttons: [{pressed: true}, {pressed: true}]};
+        const type = devices[index] ? 'gamepaddisconnected' : 'gamepadconnected';
+        devices[index] = devices[index] ? null : gamepad;
+        dispatchEvent(Object.assign(new Event(type), {gamepad}));
+      };
+    });
+    await page.goto(url.href);
+    const hints = async (good, easy) => {
+      for (const name of [good, easy]) await page.getByRole('button', {name, exact: true}).waitFor();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect((await page.locator('body').innerText()).replaceAll(/\s+/g, '')).toBe((good + easy).replaceAll(/\s+/g, ''));
+    };
+    await hints('A · Good', 'Easy');
+    await page.evaluate(() => changePad(0));
+    await hints('A · Good', 'B · Easy');
+    await page.evaluate(() => changePad(0));
+    await hints('A · Good', 'Easy');
+    await page.evaluate(() => changePad(1));
+    await hints('Good', 'Easy');
+    await page.evaluate(() => dispatchEvent(new GamepadEvent('gamepaddisconnected', {gamepad: null})));
+    expect(errors).toEqual([]);
+  }, path => path.endsWith('.mjs') ? new Response(readFileSync(join(out, path)), {
+    headers: {'content-type': 'text/javascript'},
+  }) : undefined);
 }

@@ -2,6 +2,7 @@ use super::*;
 
 const APP: &str = r#"use { AddressEntry, findContacts } from "local/contacts"
 use listFiles from "local/storage"
+use gamepadShortcuts from "local/gamepad"
 use addReminder from "local/reminders"
 use { requestCamera, camera-preview } from "local/camera"
 use { startListening, stopListening } from "local/speech"
@@ -16,6 +17,7 @@ component App:
   mutation words as shape string
   mutation reading as shape SpeechUtteranceInfo
   resource word = speechSynthesisState() as shape SpeechSynthesisState
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
   state phase = "starting"
   state message = ""
   action search:
@@ -51,6 +53,7 @@ component App:
       button "Read" press=read
       button "Stop" press=stop
       text word.utterance
+      text shortcuts.length.toString()
       camera-preview(id="finder", front=true, phase=update, width="100%", height=160, unavailable=unavailable)
       button "Shoot" press=shoot disabled=(phase != "live")
       button "Retake" press=again disabled=(phase != "review")
@@ -62,6 +65,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let app = dir.path();
     for name in [
         "contacts",
+        "gamepad",
         "reminders",
         "camera",
         "speech",
@@ -77,7 +81,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     }
     let manifest = serde_json::json!({
         "app":{"name":"Device","id":"dev.exact.device"},
-        "packages":["local/contacts", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
+        "packages":["local/contacts","local/gamepad", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
         "grants":["contacts.read","reminders.write","media.camera","speech.recognize","media.microphone","storage.files"],
         "apple":{"permissions":{
             "NSContactsUsageDescription":"Find a delivery contact.",
@@ -102,7 +106,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
             macos(&plan, app)
         }
         .unwrap();
-        assert_eq!(selected.providers.len(), 6);
+        assert_eq!(selected.providers.len(), 7);
         assert_eq!(selected.purposes.len(), 5);
         assert!(selected.calls && selected.views);
         check(host, &selected);
@@ -640,6 +644,13 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 #[test]
 fn speech_stop_waits_for_the_last_words() {
     run_installed("speech", include_str!("../../../tests/SpeechTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gamepad_shortcuts_follow_the_connected_profiles() {
+    let provider = provider_source("gamepad").replace("GCController.controllers()", "[initial]");
+    run_provider(include_str!("../../../tests/GamepadTest.swift"), &provider);
 }
 
 #[cfg(target_os = "macos")]
