@@ -6,6 +6,8 @@ typealias PlatformView = UIView
 let canonicalDepth = -CGFloat(1 << 20)
 /// Whether a link that is not paused always fires.
 let canonicalLinkIsSteady = true
+/// For how many refreshes after a change UIKit still moves what is in a window, as when a bar comes in.
+let canonicalSettling = 30
 
 extension CanonicalPages {
   /// Whether the renderer draws what this view shows. UIKit draws every other control itself.

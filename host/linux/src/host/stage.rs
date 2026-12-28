@@ -536,9 +536,10 @@ impl<
         }
     }
 
-    /// Tell the action of a `setSelectionRange` that no field took it.
+    /// Tell the action of a `setSelectionRange`, or the log for a `format`, that no field took it.
     #[cfg(feature = "commands")]
     fn decline(&mut self, edit: &exact_core_engine::EditorCommand) {
+        super::unformatted(edit, super::NO_MARKDOWN);
         if let &exact_core_engine::EditorCommand::Range { ticket, .. } = edit {
             if ticket != 0 {
                 self.engine.terminal_selected(ticket, "unavailable");

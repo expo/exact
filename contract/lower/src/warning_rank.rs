@@ -15,6 +15,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
     }
     match id {
         "lower-header-unplaced"
+        | "lower-toolbar-order"
         | "lower-header-nested"
         | "lower-header-routeless"
         | "lower-header-no-bar"

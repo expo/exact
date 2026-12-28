@@ -88,6 +88,13 @@ pub fn assemble_android_manifest<'a>(
             BundleContribution::AndroidQueryPackage { name } => {
                 queries.push_str(&format!(r#"<package android:name="{name}"/>"#));
             }
+            BundleContribution::AndroidQueryProvider { name, authorities } => {
+                queries.push_str("<provider");
+                if !name.is_empty() {
+                    queries.push_str(&format!(r#" android:name="{name}""#));
+                }
+                queries.push_str(&format!(r#" android:authorities="{authorities}"/>"#));
+            }
             BundleContribution::AndroidMetadata { name, value } => {
                 components.push_str(&format!(
                     r#"<meta-data android:name="{name}" android:value="{value}"/>"#

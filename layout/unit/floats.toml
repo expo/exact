@@ -160,13 +160,14 @@ reason = "A host's measurement states its ratio as a float. A ratio equal to the
 
 ["layout/api/src/natural.rs"]
 class = "distribution"
-reason = "The flex factors are tested against zero and one, and an authored percentage against 100%, to find an item that keeps its size or fills its column. A margin in percent is tested for its sign."
+reason = "The flex factors are tested against zero and one, and an authored percentage against 100%, to find an item that keeps its size or fills its column. A margin in percent is tested for its sign. A grid whose rows are given a height keeps its layout only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float."
 "fills_column" = "comparison 1, constant 1, field 1"
 "has_negative_margin" = "local 1, comparison 1, constant 1"
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"
 "natural_height_column_item" = "comparison 2, constant 2, field 2"
 "percentages_shorten_items" = "local 1, comparison 1, constant 1"
+"row_track_independent" = "local 1, comparison 1, constant 1"
 "squeezes" = "comparison 1, constant 1, field 1"
 "stretches_a_ratio" = "comparison 1, constant 1, field 1"
 
@@ -414,7 +415,9 @@ reason = "An edited grid of automatic height keeps its other rows only if no row
 
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"
-reason = "Exact intrinsic inline sizing tests a flex child's grow and shrink factors against zero to check whether it participates as an inflexible item."
+reason = "The grow factor of a grid in a column is tested against zero, since a grid that grows has a height that its rows can read. A square tile is told by its ratio of 1 / 1 and its width of 100%."
+"holds_empty_tiles" = "comparison 1, constant 1, field 1"
+"is_square_tile" = "call 1, constant 3"
 
 ["layout/flex/src/layout/cold.rs"]
 class = "distribution"
