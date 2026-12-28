@@ -203,8 +203,8 @@ pub fn unanswered(app: &Path) -> bool {
     !app.join("rust").is_dir() && !app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
 }
 
-/// Resolve the worker of a standalone app. Sends to other providers stay with them.
-pub fn standalone(
+/// Check the resource provider independently of whether the host also links its drawer.
+pub fn resource_queries(
     app: &Path,
     package: &str,
     plan: &exact_plan::Plan,

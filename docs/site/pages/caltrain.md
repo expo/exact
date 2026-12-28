@@ -78,7 +78,7 @@ See [testing](testing.md) for more steps and expectations.
 | `logic/` | A small crate that exports the data crate as the app's module |
 | `widget.contract` | The Next Trains widget, for the Home Screen and the Lock Screen |
 | `activities.contract` | The departure and service alert Live Activities |
-| `watch.contract` | An Apple Watch screen that `app.json` leaves out, because the watch cannot call an app's Rust crate yet |
+| `watch.contract` | An Apple Watch station picker and departure board that query the bundled schedule offline |
 | `deck/` | The HTML page that `/web-deck` opens in an `iframe` |
 | `deck.contract` | That `iframe`. `deck.ios.contract`, `deck.macos.contract` and `deck.android.contract` draw the same card in Contract |
 | `projector/` | The Linux GTK adapter that draws the map and train cards |
@@ -148,7 +148,20 @@ also draws the track and the trains of the line map. Android shows
 The sky and the panel with the next stop are drawn by shaders, so on these
 platforms you see their text without the effects.
 
-The checks for the other platforms each refuse a part of the app.
+The Apple Watch app reads the schedule directly from the data crate. On an
+Apple silicon Mac with Xcode, boot a paired watchOS simulator. From the checkout
+root, build and install the companion separately, replacing `WATCH_UDID` with
+the identifier from `xcrun simctl list pairs`.
+
+```sh
+rustup target add aarch64-apple-watchos-sim
+cargo test -p exact-apple-tool --lib caltrain_watch_product -- --ignored
+xcrun simctl install WATCH_UDID target/caltrain-query-watch/Watch.app
+xcrun simctl launch WATCH_UDID com.exact.caltrain.watchkitapp
+```
+
+Tap **Change station** to choose a stop. The watch remembers it when you
+reopen the app. The times come from the example schedule.
 
 To check the Rust resources on the web, you also need `exact-web-bake`.
 If you installed only the CLI, run `cargo build --locked -p exact-web-bake` at

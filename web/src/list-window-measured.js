@@ -133,9 +133,11 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   }
   /*}else{*//*}row-content*//*sections{*/
   // Cache the height without the inset so a key can move through the first position.
-  const size=(i,h)=>h===undefined?pitch:i===0?h+state.sectionInset:h;
-  /*}else{*//*}sections*/function adjust(i,from,to){
-    const delta=/*sections{*/size(i,to)-size(i,from)/*}else{*/(to??pitch)-(from??pitch)/*}sections*/;
+  /*}else{*//*}sections*//*across{*/
+  // The gap follows every item but one that is not displayed, whose size is null.
+  /*}else{*//*}across*//*sized{*/const size=(i,h)=>h===undefined?pitch:/*across{*/h===null?0:state.gap+(/*}else{*//*}across*//*sections{*/i===0?h+state.sectionInset:/*}else{*//*}sections*/h/*across{*/)/*}else{*//*}across*/;
+  /*}else{*//*}sized*/function adjust(i,from,to){
+    const delta=/*sized{*/size(i,to)-size(i,from)/*}else{*/(to??pitch)-(from??pitch)/*}sized*/;
     if(!delta)return false;
     for(i++;i<=state.next.length;i+=i&-i){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
@@ -191,14 +193,18 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(invalid){
       if(actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
       invalid=false;
-      tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*window-kept{*/
-      heights.width=width;
+      tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
+      heights.gap=state.gap;/*}else{*//*}across*//*window-kept{*/
+      heights.width=width;/*}else{*//*}window-kept*//*reuses{*/
       // Equal row keys can have different heights in another visit of the same list.
-      if(reuse)for(const [k,h] of heights){
+      if(/*across{*/spaced/*window-kept{*/||reuse/*}else{*//*}window-kept*//*}else{*/reuse/*}across*/)for(const [k,h] of heights){
         const i=state.keys.get(k);
-        if(i!==undefined)adjust(i,undefined,h);
-      }else /*}else{*//*}window-kept*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
-      state.slots.forEach(measure);
+        if(i!==undefined)adjust(i,undefined,h);/*across{*/
+        else if(spaced)heights.delete(k);/*}else{*//*}across*/
+      }else /*}else{*//*}reuses*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
+      state.slots.forEach(measure);/*across{*/
+      // The tree now holds the new rows.
+      if(spaced){rows=next;dirty.clear();}/*}else{*//*}across*/
     }
     const before=rows.length,after=next.length;
     for(let i=after+1;i<=before;i++)tree.delete(i);
@@ -264,12 +270,12 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     /*}else{*//*}window-element*/
     if(!anchor)return offset;
-    const h=heights.get(anchor.k);/*sections{*/
-    const extent=size(state.keys.get(anchor.k),h);/*}else{*//*}sections*/
+    const h=heights.get(anchor.k);/*sized{*/
+    const extent=size(state.keys.get(anchor.k),h);/*}else{*//*}sized*/
     // Delivery can place slots before the rail can accommodate the restored offset.
     const depth=placing?Math.min(anchor.d,d):anchor.d;
     if(h!==undefined&&!placing)anchor=undefined;
-    return offset+Math.min(depth,Math.max(0,/*sections{*/extent/*}else{*/(h??pitch)/*}sections*/-1))-d;
+    return offset+Math.min(depth,Math.max(0,/*sized{*/extent/*}else{*/(h??pitch)/*}sized*/-1))-d;
   };
   state.move=offset=>{
     /*work{*/node.windowRowWork.corrections=(node.windowRowWork.corrections??0)+1;/*}else{*//*}work*/
@@ -279,7 +285,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   };
   state.measured=key=>/*fresh{*/fresh/*}else{*/heights/*}fresh*/.has(key);
   // Empty rows touching either edge stay mounted so a new image can give them height.
-  state.empty=i=>heights.get(rows[i].key)===0;
+  state.empty=i=>/*across{*/{const h=heights.get(rows[i].key);return h===null||h===0&&!state.gap;}/*}else{*/heights.get(rows[i].key)===0/*}across*/;
   /*measured-end{*/state.near=(h,m,c)=>{/*work{*/const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;/*}else{*//*}work*/const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;};/*}else{*//*}measured-end*/state.observer=observer;
   const options={passive:true,signal};
   /*window-element{*/

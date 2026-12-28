@@ -293,7 +293,7 @@ extension SessionView {
       if parent == nil { besidePage(id) }
     #endif
     var anchor: Int64 = -1
-    while parent == nil && at >= 0 {
+    while !fixedTextRoot(self) && parent == nil && at >= 0 {
       if let view = views[UInt32(at)] {
         parent = view
         anchor = at
@@ -338,6 +338,7 @@ extension SessionView {
     let wasJoining = joinsLayout
     defer { joinsLayout = wasJoining }
     guard var (target, frame) = placement(id) else { return nil }
+    if target.window == nil { joinsLayout = false }
     #if NAVIGATION
       // The app lays out its root without the bar. Its background still reaches the end.
       if id == viewportOutlet, entryByNode[id] == nil {

@@ -576,7 +576,12 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> S
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
 pub(crate) fn modal_escape_js(plan: &Plan) -> String {
     let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
-    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();turn(()=>{{nav=routeMove('back',nav);}});}}}});")
+    let back = "turn(()=>{nav=routeMove('back',nav);})";
+    let back = match plan.facts.route_options.slide {
+        true => format!("routeSlide(()=>{back})"),
+        false => back.into(),
+    };
+    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();{back};}}}});")
 }
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).

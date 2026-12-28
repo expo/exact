@@ -777,7 +777,7 @@ impl Loader<'_, '_> {
 }
 
 /// What `app.ts` cannot do with a name of a module's schema that only Contract can use.
-fn contract_only(m: &contract_syntax::ModuleDecl) -> Option<&'static str> {
+pub(super) fn contract_only(m: &contract_syntax::ModuleDecl) -> Option<&'static str> {
     if m.live {
         Some("subscribe to a stream")
     } else if m.kind == contract_syntax::ModuleKind::Source && m.request.starts_with("schema:") {

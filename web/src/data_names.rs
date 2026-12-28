@@ -14,6 +14,7 @@ const DATA_MARKERS: &[&str] = &[
     "gesture-slot",
     "head",
     "k",
+    "route-base",
     "route-col",
     "route-frame",
     "route-list",

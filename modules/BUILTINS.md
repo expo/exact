@@ -17,6 +17,7 @@ nothing.
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
+| [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
@@ -142,6 +143,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web | `["coarse"]` on iOS and Android, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web | `"none"` on iOS and Android, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
+| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -182,6 +185,36 @@ component App:
       text `${view.visualViewport.width} at ${view.visualViewport.scale}`
 ```
 
+`orientationType` and `orientationAngle` say how the screen is turned, as the web's
+[`ScreenOrientation`](https://developer.mozilla.org/en-US/docs/Web/API/ScreenOrientation)
+does. They tell the two landscapes apart, which `width` and `height` cannot.
+In browsers without `screen.orientation`, the display's dimensions give
+`"landscape-primary"` or `"portrait-primary"` and the angle is 0.
+Android uses the rotation and natural shape of the display. On a phone
+whose natural position is portrait, the four positions are
+
+| Position | `orientationType` | `orientationAngle` |
+|---|---|---|
+| Upright | `"portrait-primary"` | 0 |
+| Its top to the left | `"landscape-primary"` | 90 |
+| Upside down | `"portrait-secondary"` | 180 |
+| Its top to the right | `"landscape-secondary"` | 270 |
+
+The angle counts from the natural position of the display. A tablet that is
+naturally landscape gives `"landscape-primary"` and 0 there. When a turn
+changes the size of the window, both fields change together with `width` and
+`height`. They follow the screen and not the device, so they stay the same
+while the person has locked the rotation.
+
+```contract
+type Screen = { orientationType: string, orientationAngle: number }
+
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text screen.orientationType
+```
+
 ### Page fields
 
 | Field | Type | Measured on | Value elsewhere |
@@ -191,7 +224,7 @@ component App:
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
-| `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
+| `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
@@ -237,9 +270,12 @@ cases:
 - The main window is closed, or hidden with `hideWindow()`, and the app keeps
   running.
 
-A window that only loses focus stays `"visible"`. In a Mac app that declares
-an origin collection, `visibilityState` stays `"visible"` and `hasFocus`
-stays `true`.
+A window that only loses focus to another window or app stays `"visible"`, with
+`hasFocus` `false`. `hasFocus` stays `true` while an alert, a sheet or a save
+panel of the window is open, so an app that covers private content while
+`hasFocus` is `false` keeps its own alerts. In a Mac app that declares an
+origin collection, `visibilityState` stays `"visible"` and `hasFocus` stays
+`true`.
 
 On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
 window is minimized, or while the app [keeps running without
@@ -289,6 +325,59 @@ component App:
   view:
     text latest
 ```
+
+## Count late screen updates
+
+An Android app can count how many updates its window drew and how many
+finished late. This works in distribution builds.
+
+```contract
+type Frames = { updates: number, late: number }
+
+component App:
+  state updates = 0
+  state late = 0
+  resource frames = exactFrames() as shape Frames
+  action start:
+    updates = frames.updates
+    late = frames.late
+  action read:
+    refresh frames
+  view:
+    column:
+      text `Late: ${frames.late - late} of ${frames.updates - updates}`
+      button "Start here" press=start
+      button "Read" press=read
+```
+
+- `updates` counts what the window drew since the app opened it, and `late`
+  counts those that finished after Android's deadline. Several changes can
+  appear in one update. To measure part of a visit, tap **Read** and then
+  **Start here** at the start. Tap **Read** again at the end.
+- The app gets new counts when an action runs `refresh frames`, when the person
+  leaves the app and when they come back. Counting never updates the screen by
+  itself. Showing a new count does, and that update counts too.
+- Exact sends the counts nowhere. To collect them, send them with a
+  [mutation](../docs/site/pages/contract.md#send-a-mutation) of your own. A
+  task that runs when [`visibilityState`](#page-fields) changes to `"hidden"`
+  reads the new counts. They hold no content, screen names or times.
+
+An update is late when its
+[total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
+exceeds its
+[deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
+Each platform sets its own deadline, so do not compare these counts with the
+[report of an iOS app](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios).
+
+- Both counts stay 0 before Android 12 (API 31), which has no deadline to read.
+- App actions run on a separate thread. A slow action can delay its result
+  without making a screen update late.
+- When the phone is too busy to report every update, Android gives the number
+  that it left out. They count in `updates`, never in `late`.
+- A sheet, a popover or a picker with a window of its own is not counted.
+
+Declare the resource in the app's root component. `exact check` refuses it for
+the other hosts. An app without it has no counter.
 
 ## Read the app's release
 
@@ -379,6 +468,49 @@ component App:
         button "Update" press=update
 ```
 
+On Android and Linux, read `refusedReason` and `refusedSeq` to say why
+the device did not take an update.
+
+```contract
+type Release = { seq: number, refusedReason: string, refusedSeq: number }
+component UpdateStatus:
+  resource release = exactDelivery() as shape Release
+  view:
+    column:
+      text `Update ${release.seq}`
+      if release.refusedReason == "network":
+        text "Connect to the internet to update."
+      if release.refusedReason == "storage":
+        text "Free some space to update."
+      if release.refusedReason == "incompatible":
+        text "Install the latest version of the app."
+```
+
+`refusedReason` is one of these values:
+
+| Value | Meaning |
+|---|---|
+| `""` | No update was refused since one was last selected |
+| `"network"` | The update service did not answer, or a file was missing there |
+| `"signature"` | The app cannot trust the metadata: it is damaged, expired or signed with another key |
+| `"sequence"` | The update is not newer than what the device already has |
+| `"incompatible"` | The update needs a part that the installed app lacks |
+| `"content"` | A file does not match its signed digest |
+| `"storage"` | The device could not keep a file |
+| `"boot"` | The update started, failed and was rolled back |
+
+`refusedSeq` is the refused update's sequence, or 0 if the app had not
+yet verified one. Both fields survive a restart. They clear when a later
+update is selected. A check that finds nothing new, or no metadata file
+(HTTP 404), leaves them unchanged. The path or address of a failure is
+only in the development log.
+
+On Android, an open window shows a refusal as soon as the check ends. On
+Linux, it does so with live updates. With `"nextLaunch"`, the app reads
+the refusal the next time it starts. An app without installed updates
+reads `""` and 0. An installed Android app that does not read these
+fields refuses an update that does, because it does not contain them.
+
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
 release reaches the app.
 
@@ -393,6 +525,8 @@ release reaches the app.
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
 | `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
+| `refusedReason` | `string` | Why the device last refused an update, on Android and Linux | Web, iOS, macOS |
+| `refusedSeq` | `number` | Sequence of the refused update, on Android and Linux. 0 if unknown | Web, iOS, macOS |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |
@@ -418,10 +552,10 @@ collection, uses a `canvas` element or has a nonempty `worlds` object in
 opens the app's settings.
 
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
-`text=` for a message or `url=` for a link. On iOS and macOS, you can
-also share a picture of a visible element. Give it `id="card"` and pass
-`files=["#card"]`. The web and Android cannot share a picture. To share a
-text there from the same action, test the page's `canSharePictures` field:
+`text=` for a message or `url=` for a link. On iOS, macOS and Android,
+you can also share a picture of a visible element. Give it `id="card"` and
+pass `files=["#card"]`. To share text on the web from the same action,
+test the page's `canSharePictures` field.
 
 ```contract
 type Page = { canSharePictures: bool }
@@ -438,7 +572,12 @@ component App:
       button "Share" press=send
 ```
 
-The web and Android accept a picture only in a branch that cannot run there:
+Android links picture sharing when a `share` call with `files=` can run
+on Android, including inside `if page.canSharePictures`. An app that shares
+only text or links has `canShare` set to true and `canSharePictures` set
+to false.
+
+The web accepts a picture only in a branch that cannot run there, such as
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
 name.
 
@@ -456,10 +595,20 @@ On Android, the message and the link go to the other app as one text,
 with a space between them. Write a whole URL, such as
 `https://example.com`. Android refuses a `file` URL.
 
+Android draws each element and its children as one PNG. The receiving app
+has read access to those pictures for up to an hour. The PNG uses
+software drawing, so it omits hardware backdrop blur. An image still
+loading in the drawn area cancels the share, even if another child later
+paints over it. A share can hold up to 16 pictures and
+8,388,608 pixels in all. The sheet stays closed if an element is missing or
+out of view, or if a text field, video, frame or native view that the canvas
+cannot draw is visible in the picture. The app sends none of the
+accompanying text either.
+
 On iOS, macOS and Android, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in `files=`
 outside `if page.canShareFiles`. If a computed value produces a path at run
-time, iOS and macOS refuse the whole request, including any text or pictures.
+time, all three refuse the whole request, including any text or pictures.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
@@ -1078,6 +1227,11 @@ A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 On the web, iOS and Android, a level bar or a mouth can
 [follow how loud the sound is](PACKAGES.md#show-the-level-of-a-playing-sound).
+
+To record a voice note, use [`@exact/media`](PACKAGES.md#exactmedia).
+On iOS, macOS and the web, `stopAudioRecording()` returns the finished
+note's temporary path in `result.path`. A local provider with
+`fs.read app:/tmp` can read it again until the session ends.
 
 ### Keep listening in the background
 

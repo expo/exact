@@ -449,13 +449,14 @@ fn seeded_app_groups_reach_the_app_and_its_extensions() {
         json!(["group.*"]),
         json!([shared, shared]),
     ] {
-        write_hello_app(app.path(), manifest("ios", groups));
+        write_hello_app(app.path(), manifest("ios", groups.clone()));
         let error = contract::Manifest::read(app.path()).unwrap_err();
         assert!(error.contains("/host/ios/appGroups"), "{error}");
+        write_hello_app(app.path(), manifest("macos", groups));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/macos/appGroups"), "{error}");
     }
-    for host in [
-        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
-    ] {
+    for host in ["android", "linux", "windows", "tvos", "watchos", "web"] {
         write_hello_app(app.path(), manifest(host, json!([shared])));
         let error = contract::Manifest::read(app.path()).unwrap_err();
         assert!(

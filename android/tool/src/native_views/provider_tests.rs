@@ -137,7 +137,14 @@ fn push_names_what_is_missing_in_the_firebase_settings() {
             .unwrap()
     };
     let other = good.replace("alarm-key-for-tests", "alarm-key-changed");
-    assert_ne!(record(&good), record(&other));
+    let default = record(&good);
+    assert_ne!(default, record(&other));
+    let mut config = crate::hybrid_verify::app_config(app).unwrap();
+    for quiet in [false, true] {
+        config["quiet_push_when_shown"] = quiet.into();
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        assert_eq!(record(&good) != default, quiet);
+    }
 }
 
 #[test]
@@ -207,6 +214,58 @@ component App:
     assert_eq!(copies, 1);
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
     assert!(calls.contains("override fun close() { device.close(); recorder.close() }"));
+}
+
+#[test]
+fn an_app_links_only_the_part_of_the_device_that_it_reads() {
+    let exits = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/device/tests/exits");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("exits");
+    // The app explains no permission, which the calls of the network need.
+    stage_package(&exits, &out);
+    assert!(out.join("ExitReasons.kt").exists());
+    for unused in ["ExactDevice.kt", "DeviceProvider.kt", "ModuleRuntime.kt"] {
+        assert!(!out.join(unused).exists(), "{unused}");
+    }
+
+    let network = exits.with_file_name("reconnect");
+    let out = dir.path().join("network");
+    stage_package(&network, &out);
+    assert!(!out.join("ExitReasons.kt").exists());
+
+    let both = dir.path().join("both-app");
+    std::fs::create_dir(&both).unwrap();
+    std::fs::copy(network.join("app.json"), both.join("app.json")).unwrap();
+    std::fs::write(
+        both.join("app.contract"),
+        r#"use exitReasons, networkChanges, ExitReason, NetworkState from "@exact/device"
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${exits.length} ${link.connection}`
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("both");
+    stage_package(&both, &out);
+    let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
+    assert!(calls
+        .contains(r#"if (operation == "exitReasons") exact.modules.exact_device.invokeExact("#));
+    assert!(calls.contains("else device.invokeExact("));
+}
+
+#[test]
+fn a_plan_that_sends_a_read_is_refused() {
+    let exits = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/device/tests/exits");
+    let mut plan = android_plan(&exits);
+    let dir = tempfile::tempdir().unwrap();
+    plan.modules[0].send = true;
+    let out = dir.path().join("exits");
+    let refusal = crate::stage_android_native_views(&plan, &exits, &out).unwrap_err();
+    assert!(refusal.contains("Recompile"), "{refusal}");
 }
 
 #[test]

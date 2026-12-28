@@ -280,6 +280,9 @@ fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
       canvas surface=meter() width=20 height=20 touch-action="auto" testId="auto"
       canvas surface=meter() width=20 height=20 touch-action="pan-x" testId="across"
       canvas surface=meter() width=20 height=20 touch-action="pan-y" testId="down"
+      canvas surface=meter() width=20 height=20 touch-action="pan-left pan-y" testId="right"
+      canvas surface=meter() width=20 height=20 touch-action="pan-up" testId="up"
+      canvas surface=meter() width=20 height=20 touch-action="pinch-zoom" testId="zoom"
 "#;
     let mut engine = boot_plan(contract::compile(source).unwrap());
     for (test_id, pans) in [
@@ -288,6 +291,9 @@ fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
         ("auto", Some(3)),
         ("across", Some(1)),
         ("down", Some(2)),
+        ("right", cfg!(exact_android_canvas).then_some(3)),
+        ("up", cfg!(exact_android_canvas).then_some(2)),
+        ("zoom", None),
     ] {
         let node = node(&mut engine, test_id);
         let generation = engine.node_generation(node).unwrap();
@@ -433,4 +439,21 @@ fn surface_record_enforces_size_limit_unread_ignore_and_duplicate_key_refusal() 
         Verdict::AppRefused
     );
     assert!(engine.take_revision().unwrap().is_none());
+}
+
+#[test]
+fn scroll_keeps_unlabelled_canvases_in_document_order() {
+    let source = r#"component App:
+  view:
+    scroll height=80:
+      canvas surface=first() touch-action="pan-x" width=60 height=20
+      canvas surface=second() touch-action="pan-y" width=60 height=20
+      box height=200
+"#;
+    let engine = boot_plan(contract::compile(source).unwrap());
+    let shown = engine.shown_surfaces();
+    assert_eq!(
+        shown.iter().map(|s| s.2.as_str()).collect::<Vec<_>>(),
+        ["first", "second"]
+    );
 }

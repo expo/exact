@@ -34,6 +34,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::bar_axis,
+        site: |sites| sites.bar_axis,
+        message: "cannot choose a bar button’s axis. Remove `-exact-bar-axis` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,
         message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
@@ -510,6 +516,25 @@ pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a s
         format!("`{package}`")
     } else {
         format!("`{package}` ({})", calls.join(", "))
+    }
+}
+
+/// Why a target refuses a whole package, for the calls that the app makes.
+pub(crate) fn refusal_for_calls<'a>(
+    package: &str,
+    names: impl Iterator<Item = &'a str>,
+    reason: &str,
+) -> String {
+    use local::device::{EXIT_REASONS, PACKAGE_ID};
+    let (exits, others): (Vec<_>, Vec<_>) = names.partition(|name| *name == EXIT_REASONS);
+    if package != PACKAGE_ID || exits.is_empty() {
+        return reason.into();
+    }
+    let exits = "exitReasons works on Android; this platform keeps no such record for an app.";
+    if others.is_empty() {
+        exits.into()
+    } else {
+        format!("{reason} {exits}")
     }
 }
 

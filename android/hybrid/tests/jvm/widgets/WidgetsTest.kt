@@ -22,38 +22,61 @@ internal class WidgetText(metrics: DisplayMetrics) {
 }
 
 internal fun widgetFace(id: Int, weight: Int) = "sans_serif_$weight"
-internal fun widgetPicture(assets: android.content.Assets, item: WidgetItem, density: Float): Bitmap? = null
+internal class Painting(val item: WidgetItem, val width: Int, val height: Int) {
+    val light = Bitmap()
+    val dark = if (item.changes) Bitmap() else light
+}
+
+/** Keeps what it has to paint, which `tests/material/WidgetPaintTest.kt` compares with the app. */
+internal class WidgetPainter(context: Context) {
+    fun paint(paintings: List<Painting>) { painted = paintings }
+
+    companion object {
+        var painted = listOf<Painting>()
+    }
+}
+
+internal const val AX_VALUE_MAX = 1_000_000
 
 private const val WHITE = -1
 private const val BLACK = -16777216
 
 private fun box(link: String = "", light: Int = 0, dark: Int = 0, radius: String = "0", hidden: Int = 0) =
-    listOf("0", "0", "100", "50", "$light", "$dark", "$hidden", "0", "A train", link, "", "0", radius) + List(12) { "" }
+    listOf("0", "0", "100", "50", "$light", "$dark", "$hidden", "0", "A train", link, "", "0", List(8) { radius }.joinToString(" ")) +
+        List(12) { "" } + listOf("0 0 0 0", "0 0 0 0 0 0 0 0", "0", "", "", "", "1", "1", "")
 
 private fun text(text: String, kind: String = "text", instant: Double = 0.0) = box().take(13) +
-    listOf(kind, text, "$instant", "20", "600", "0", "2", "$BLACK $WHITE", "2", "30", "0", "2")
+    listOf(kind, text, "$instant", "20", "600", "0", "2", "$BLACK $WHITE", "2", "30", "0", "2") + box().drop(25)
+
+/** This item with other fields, by their places in `WidgetItem`. */
+private fun List<String>.with(vararg changed: Pair<Int, Any>) =
+    toMutableList().also { for ((at, value) in changed) it[at] = "$value" }
 
 private class Home(vararg sizes: SizeF) {
     val files: File = kotlin.io.path.createTempDirectory("exact-widgets").toFile()
     val context = Context(files)
-    val laid = ArrayList<Pair<String, SizeF>>()
+    val laid = ArrayList<Pair<String?, SizeF>>()
+    var chosen: String? = null
     var items = listOf<List<String>>()
     private val manager = AppWidgetManager(Bundle(ArrayList(sizes.toList())))
 
-    fun show(): Map<SizeF, RemoteViews> {
+    fun show(id: Int = 1): Map<SizeF, RemoteViews> {
         laid.clear()
-        val lay = { _: ByteArray, props: String, size: SizeF, _: Double, _: WidgetText ->
+        val lay = { _: ByteArray, props: String?, choices: String?, size: SizeF, _: Double, _: WidgetText ->
             laid.add(props to size)
+            chosen = choices
             items.flatten().toTypedArray()
         }
-        WidgetViews(context, "a", "61", ComponentName(context, "exact.android.ExactWidget_61"), lay).show(manager, intArrayOf(1))
+        WidgetViews(context, "a", "61", ComponentName(context, "exact.android.ExactWidget_61"), lay).show(manager, intArrayOf(id))
         return manager.shown.sizes
     }
 
-    fun write(values: String?) = saveWidgetValues(context, 1) { _, names ->
-        check(names == "next\u0000trains")
-        values
-    }
+    fun write(values: String?) = saveWidgetValues(context, 1) { _, names -> values.takeIf { names == "next\u0000trains" } }
+
+    fun offer(countries: String, cities: String) =
+        saveWidgetValues(context, 1) { _, names -> mapOf("countries" to countries, "cities" to cities)[names] }
+
+    fun choose(id: Int, vararg choices: Pair<String, String>) = check(saveChoices(context, "a", id, mapOf(*choices)))
 }
 
 private val SMALL = SizeF(150f, 150f)
@@ -136,7 +159,7 @@ private fun unreadable() {
     check(name() == listOf("Trains") && home.laid.isEmpty())
     home.context.assets.broken = false
     check(name() == listOf("Oslo"))
-    val saved = widgetFile(home.context, "a")
+    val saved = widgetFile(home.context, "a.values")
     check(saved.delete() && saved.mkdir())
     check(name() == listOf("Trains") && home.laid.isEmpty())
 }
@@ -153,8 +176,170 @@ private fun removed() {
     check(home.context.alarms.at == null)
 }
 
+private const val NORWAY = """{"id":"no","title":"Norway"}"""
+private const val OSLO = """{"id":"oslo","title":"Oslo","within":"no"}"""
+private const val PARIS = """{"id":"paris","title":"Paris","within":"fr"}"""
+
+/** The names and values that the component reads. */
+private fun read(vararg parts: String) = parts.joinToString("\u0000")
+
+private fun choices() {
+    val home = Home(SMALL)
+    home.items = listOf(box(), text("Oslo"))
+    home.write("0 [\"first\"]\n")
+    home.offer("[$NORWAY]", "[$OSLO,$PARIS]")
+    check(home.context.sent.size == 2)
+    home.show()
+    check(home.chosen == "" && home.laid.single().first == "[\"first\"]")
+    home.choose(1, "land" to "no", "city" to "oslo", "unit" to "f")
+    home.choose(2, "city" to "paris", "unit" to "kelvin")
+    repeat(2) {
+        home.show(1)
+        check(home.chosen == read("land", "no", "city", "oslo", "unit", "f"))
+        home.show(2)
+        // This version of the app has no such unit.
+        check(home.chosen == read("city", "paris"))
+        home.write("0 [\"second\"]\n")
+    }
+
+    // Without its row the widget shows `preview`, and the next sign-in brings the choice back.
+    home.offer("[$NORWAY]", "[$PARIS]")
+    home.show(1)
+    check(home.chosen == read("land", "no", "unit", "f") && home.laid.single().first == null)
+    home.show(2)
+    check(home.laid.single().first == "[\"second\"]")
+    // A city that moved to another country is not in the chosen one.
+    home.offer("[$NORWAY]", "[$PARIS,${OSLO.replace("no", "fr")}]")
+    home.show(1)
+    check(home.chosen == read("land", "no", "unit", "f") && home.laid.single().first != null)
+    home.offer("[$NORWAY]", "[$OSLO,$PARIS]")
+    home.show(1)
+    check(home.chosen == read("land", "no", "city", "oslo", "unit", "f"))
+}
+
+/** The choices are gone with their widget, and follow one that a restored device numbers again. */
+private fun follows() {
+    val home = Home(SMALL)
+    home.choose(1, "unit" to "c")
+    home.choose(2, "unit" to "f")
+    val folder = widgetFile(home.context, "a.choices")
+    Provider().onReceive(home.context, Intent(AppWidgetManager.ACTION_APPWIDGET_RESTORED)
+        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OLD_IDS, 1, 2).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, 2, 3))
+    fun unit(id: Int) = savedChoices(home.context, "a", id)["unit"]
+    check(listOf(unit(1), unit(2), unit(3)) == listOf(null, "c", "f"))
+    Provider().onReceive(home.context, Intent(AppWidgetManager.ACTION_APPWIDGET_DELETED).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 2))
+    check(folder.list()!!.toList() == listOf("3") && unit(3) == "f")
+}
+
+private fun placed() {
+    val home = Home(SMALL)
+    val answers = ArrayList<List<String>>()
+    fun read() = readPlacedWidgets(home.context, 1, 7) { _, now, kind, _, names, values ->
+        check(now == 7L && kind == "a" && names == read("family", "land", "city", "unit"))
+        answers.add(if (values.isEmpty()) emptyList() else values.split('\u0000').chunked(4).map { it.joinToString() })
+        true
+    }
+    home.choose(1, "city" to "oslo")
+    home.choose(2, "city" to "paris", "unit" to "f")
+    home.context.home = AppWidgetManager(Bundle(null, mapOf("appWidgetMinWidth" to 300, "appWidgetMaxHeight" to 200)), intArrayOf(1, 2, 3, 4))
+    check(read())
+    // Two widgets without a choice are one placement.
+    check(answers.single() == listOf("systemMedium, , oslo, c", "systemMedium, , paris, f", "systemMedium, , , c"))
+    home.offer("[]", "[$PARIS]")
+    home.context.home = AppWidgetManager(Bundle(null), intArrayOf(1))
+    check(read() && answers.last() == listOf("systemSmall, , , c"))
+    home.context.home = AppWidgetManager(Bundle(null))
+    check(read() && answers.last().isEmpty())
+}
+
+/** The parts of a target of [link], as left, top, width and height. */
+private fun RemoteViews.parts(link: String) = children.map { if (it.layout == "exact_widget_hidden") it.children.single() to true else it to false }
+    .filter { (view, _) -> view.opens?.intent?.route == "https://localhost$link" }
+    .map { (view, silent) -> listOf("margin0", "margin1", "width", "height").map { view.set.getValue(it).single() as Float } to silent }
+
+/** A tap in the cut-away corner of a link is no tap on the link, and a screen reader finds one link. */
+private fun corners() {
+    val home = Home(WIDE)
+    home.items = listOf(
+        box(), box("/round", radius = "20"), box("/square"),
+        box("/left").with(12 to "20 20 0 0 0 0 20 20"),
+        box("/diagonal").with(12 to "160 80 0 0 80 40 0 0"),
+    )
+    home.write("0 []\n")
+    val wide = home.show().getValue(WIDE)
+    fun target(link: String): (Float, Float) -> Boolean {
+        val parts = wide.parts(link)
+        check(parts.count { (_, silent) -> !silent } == 1)
+        return { x, y -> parts.any { (at, _) -> x >= at[0] && y >= at[1] && x < at[0] + at[2] && y < at[1] + at[3] } }
+    }
+    val hit = target("/round")
+    for (x in 0 until 100) for (y in 0 until 50) {
+        val (left, top) = maxOf(20f - x, x + 1 - 80f, 0f) to maxOf(20f - y, y + 1 - 30f, 0f)
+        // The pixel of the target can reach half a pixel past the curve.
+        if (left > 0 && top > 0 && left * left + top * top > 21.5f * 21.5f) check(!hit(x + 0.5f, y + 0.5f)) { "$x $y" }
+    }
+    check(hit(50f, 1f) && hit(1f, 25f) && hit(99f, 25f) && hit(50f, 49f) && hit(8f, 8f))
+    check(wide.parts("/square").size == 1)
+    val left = target("/left")
+    check(left(99f, 1f) && left(99f, 49f) && !left(1f, 1f) && !left(1f, 49f))
+    // The top left spans the whole height after fitting. The opposite corner is half as large.
+    val diagonal = target("/diagonal")
+    check(!diagonal(30f, 2f) && !diagonal(88f, 48f))
+    check(diagonal(99f, 1f) && diagonal(1f, 49f) && diagonal(52f, 25f))
+}
+
+/** What a faded box holds fades once with it, and a time in it still ticks. */
+private fun fades() {
+    val home = Home(WIDE)
+    val end = System.currentTimeMillis() + 90_000.0
+    home.items = listOf(
+        box().with(32 to 5),
+        box(light = WHITE, dark = WHITE).with(31 to 0.5, 32 to 3), text("1:30", "countdown", end), text("a").with(31 to 0.25),
+        text("b"),
+    )
+    home.write("0 []\n")
+    val (group, after) = home.show().getValue(WIDE).children
+    check(after.set["text"] == listOf("b"))
+    check(group.set["setAlpha"] == listOf(0.5f) && group.set["width"] == listOf(288f))
+    val (ground, clock, inner) = group.children
+    check(ground.set["setBackgroundColor"] == listOf(WHITE, WHITE))
+    check(clock.layout.startsWith("exact_widget_clock") && clock.set["base"]!![1] == true)
+    check(listOf(ground, clock).none { "setAlpha" in it.set })
+    check(inner.set["setAlpha"] == listOf(0.25f) && inner.children.single().set["text"] == listOf("a"))
+}
+
+/** A picture over a time is a view of its own, so that the time under it still ticks. */
+private fun paintings() {
+    val home = Home(SMALL, WIDE)
+    val gradient = "00"
+    home.items = listOf(
+        box(light = WHITE, dark = BLACK).with(25 to "1 1 1 1", 26 to List(8) { BLACK }.joinToString(" "), 28 to gradient, 29 to gradient, 32 to 4),
+        text("1:30", "countdown", System.currentTimeMillis() + 90_000.0),
+        box().with(10 to "assets/fog.png"),
+        box().with(33 to 250_000, 30 to "$BLACK $WHITE"),
+    )
+    home.write("0 []\n")
+    val wide = home.show().getValue(WIDE)
+    val (border, clock, fog, progress) = wide.children
+    check(clock.layout.startsWith("exact_widget_clock") && clock.set["base"]!![1] == true)
+    check(fog.layout == "exact_widget_picture" && fog.set["picture"]!!.size == 1 && border.layout == "exact_widget_picture")
+    check(progress.set["picture"]!!.size == 2 && progress.set["setStateDescription"]!!.single().toString().startsWith("25"))
+    // The gradient of the outer box reaches the edge of the widget, and its border does not.
+    val grounds = WidgetPainter.painted.filter { it.item.lightGradient.isNotEmpty() }
+    check(grounds.map { it.width to it.height } == listOf(300 to 300, 640 to 300))
+    check(grounds.all { it.item.borders.all { side -> side == 0f } && it.item.light == WHITE })
+    // One update has the pictures of both sizes.
+    check(WidgetPainter.painted.size == 8)
+}
+
 fun main() {
     values()
+    choices()
+    follows()
+    placed()
+    corners()
+    fades()
+    paintings()
     unreadable()
     removed()
     taps()

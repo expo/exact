@@ -12,6 +12,9 @@ int32_t exact_session_widget_values(void *, const uint8_t *, size_t, const uint8
 int32_t exact_session_placed_widgets(void *, const uint8_t *, size_t, const uint8_t *, size_t);
 bool exact_widget_settle(void *, const uint8_t *, size_t);
 bool exact_widget_choose(void *, const uint8_t *, size_t);
+void *exact_watch_queries_open(void);
+void exact_watch_queries_close(void *);
+bool exact_watch_queries_run(void *, void *);
 bool exact_watch_clock(void *, double (*)(void));
 bool exact_watch_time(void *, double unix_ms, double utc_offset);
 bool exact_watch_wake(void *);

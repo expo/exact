@@ -297,7 +297,7 @@ impl Selected {
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
-            self.config.uikit.field_decorations = true;
+            self.config.field_decorations = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_atom_faces(plan) {
             reject_if!(!per_app => message.into());
@@ -322,7 +322,7 @@ impl Selected {
             && self.config.data_actor.is_empty()
             && (!standalone || self.config.event_streams.is_empty())
             && !self.uses_local_provider(plan)
-            && !self.config.uikit.field_decorations
+            && !self.config.field_decorations
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)

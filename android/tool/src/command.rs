@@ -223,19 +223,25 @@ fn command(args: Vec<OsString>) -> Result<()> {
         }
         [command, app, plan, out, no_widgets] if command == "stage-widgets" => {
             let app = Path::new(app);
-            let (widgets, pictures) = if no_widgets.is_empty() {
-                host::stage_widgets(app, &read_plan(Path::new(plan))?, Path::new(out))?
+            let plan = read_plan(Path::new(plan))?;
+            let no_widgets = no_widgets.to_str().ok_or(USAGE)?;
+            let staged = if no_widgets.is_empty() {
+                host::stage_widgets(app, &plan, Path::new(out))?
             } else {
-                if host::has_widgets(app)? {
+                if host::leaves_out_widgets(app, &plan, no_widgets)? {
                     eprintln!(
-                        "warning: This APK leaves out the `widgets` of app.json: {}.",
-                        no_widgets.display()
+                        "warning: This APK leaves out the `widgets` of app.json: {no_widgets}."
                     );
                 }
-                (0, false)
+                host::Staged::default()
             };
-            let (widgets, pictures) = (u8::from(widgets > 0), u8::from(pictures));
-            println!("has_widgets={widgets} widget_pictures={pictures}");
+            println!(
+                "has_widgets={} widget_pictures={} widget_choices={} widget_painters='{}'",
+                u8::from(staged.widgets > 0),
+                u8::from(staged.pictures),
+                u8::from(staged.choices),
+                staged.painters.join(" ")
+            );
         }
         [command, app, stage, facts, modules] if command == "stage-delivery" => {
             let path = |arg| Path::new(arg);

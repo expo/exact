@@ -437,9 +437,17 @@ fn a_macos_host_that_is_compiled_again_says_which_features_changed() {
     for (last, now) in [(&plain, &focus), (&focus, &plain)] {
         let why = host_again(Some(last), now).unwrap();
         assert!(why.contains("other features (mac focus)."), "{why}");
+        assert!(!why.contains("--release"), "{why}");
     }
     let why = host_again(Some(&plain), &(plain.clone() + " of a scroller")).unwrap();
-    assert!(why.contains("the app's expressions changed."), "{why}");
+    assert!(
+        why.contains("one of them, or a value in one, changed."),
+        "{why}"
+    );
+    assert!(
+        why.ends_with("without --release compiles nothing after such an edit"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -986,6 +994,7 @@ fn bar_menu_reader_only_enters_selected_products() {
     for enabled in [false, true] {
         own.config.uikit.bar_menus = enabled;
         own.config.header_default = enabled;
+        own.config.bar_axis = enabled;
         own.config.uikit.leading_titles = !enabled;
         own.config.title_segments = enabled;
         own.config.uikit.shared_elements = enabled;
@@ -993,6 +1002,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));
         assert_eq!(selected("exact_header_default"), enabled);
+        assert_eq!(selected("exact_bar_axis"), enabled);
         assert_eq!(selected("exact_bar_menus"), enabled);
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_segments"), enabled);

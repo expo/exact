@@ -45,7 +45,7 @@ pub fn select(
     if native_views::local::has_calls(plan) {
         return Err(format!("rust.module.package `{package}` cannot also dispatch local module calls. Export the sources from app.ts instead."));
     }
-    live::standalone(app, package, plan, origin)
+    live::resource_queries(app, package, plan, origin)
 }
 
 pub(super) const LIBRARY: &str = "exact_query_product";
@@ -61,6 +61,18 @@ pub fn exact_open_queries() -> exact_apple_session::mac_calls::Queries {{
 }}
 "#
     )
+}
+
+pub(super) fn archive_args(target: &str, directory: &str) -> Vec<String> {
+    let mut args = strings(&["rustc", "--message-format=json-render-diagnostics"]);
+    args.extend(staticlib_args(target, directory, "exact-query-product"));
+    for arg in args
+        .iter_mut()
+        .filter(|arg| **arg == catalogue::RELEASE_CONFIG)
+    {
+        *arg = canvas::release_config();
+    }
+    args
 }
 
 pub(super) fn command(

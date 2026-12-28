@@ -1,8 +1,8 @@
 //! What the `widgets` of app.json add to an APK (LLP 1126.000 D16).
 use crate::build::io;
 use crate::Result;
-use contract::snapshot::{compile_android, timelines, Declaration, Entry};
-use contract::Widget;
+use contract::snapshot::{compile_android, row_lists, timelines, Declaration, Entry};
+use contract::{Configuration, EntityKind, Widget};
 use exact_plan::Plan;
 use std::fmt::Write as _;
 use std::fs;
@@ -13,6 +13,35 @@ const FAMILIES: [&str; 3] = ["sans-serif", "serif", "monospace"];
 const ANDROID: &str = "xmlns:android=\"http://schemas.android.com/apk/res/android\"";
 /// `widget/WidgetText.kt` measures with the same choices.
 const LINE: &str = "android:id=\"@+id/exact_widget_view\" android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\" android:includeFontPadding=\"false\"";
+
+/// The variables of `build.sh` that select a painter, and whether a plan needs it. The app's own
+/// library does not change for its widgets, so these select Kotlin sources alone.
+type Painter = (&'static str, fn(&Plan) -> bool);
+const PAINTERS: [Painter; 5] = [
+    ("has_gradients", exact_core_link::plan_uses_gradient),
+    (
+        "has_background_layers",
+        exact_core_link::plan_uses_background_layers,
+    ),
+    (
+        "has_border_patterns",
+        exact_core_link::plan_uses_border_patterns,
+    ),
+    ("has_progress", exact_core_link::plan_uses_android_progress),
+    ("has_symbols", exact_core_link::plan_uses_images),
+];
+
+/// What [`stage_widgets`] staged, for the scripts of the build.
+#[derive(Debug, Default, PartialEq)]
+pub struct Staged {
+    pub widgets: usize,
+    /// Whether one draws a picture.
+    pub pictures: bool,
+    /// Whether one has a `configuration`.
+    pub choices: bool,
+    /// The names in `PAINTERS` that they need.
+    pub painters: Vec<&'static str>,
+}
 
 /// The part of a kind in the names of its class, its plan and its resources. Android knows a placed
 /// widget by its class, so the name does not depend on the order of the entries.
@@ -25,6 +54,9 @@ pub(crate) fn slug(kind: &str) -> String {
 
 /// The start of the name of each widget's class.
 pub(crate) const CLASS: &str = "exact.android.ExactWidget_";
+
+/// The screen of the widgets that have a `configuration`.
+pub(crate) const CONFIGURE: &str = "exact.android.WidgetConfigure";
 
 pub(crate) fn class(kind: &str) -> String {
     format!("{CLASS}{}", slug(kind))
@@ -70,9 +102,15 @@ fn literal(text: &str) -> String {
 /// https://developer.android.com/develop/ui/views/appwidgets/layouts
 fn provider(widget: &Widget, categories: &str) -> String {
     let (across, down) = cells(widget);
+    // https://developer.android.com/develop/ui/views/appwidgets/configuration
+    let choices = widget.configuration.as_ref().map(|choices| {
+        let optional = ["", "|configuration_optional"][usize::from(choices.has_defaults())];
+        format!("android:configure=\"{CONFIGURE}\" android:widgetFeatures=\"reconfigurable{optional}\"\n    ")
+    });
+    let choices = choices.unwrap_or_default();
     let (dp, slug) = (|cells: u32| 70 * cells - 30, slug(&widget.kind));
     format!(
-        "<appwidget-provider {ANDROID}\n    android:minWidth=\"{0}dp\" android:minHeight=\"{1}dp\" android:targetCellWidth=\"{2}\" android:targetCellHeight=\"{3}\"\n    android:minResizeWidth=\"{0}dp\" android:minResizeHeight=\"{1}dp\" android:resizeMode=\"horizontal|vertical\"\n    android:widgetCategory=\"{categories}\" android:description=\"@string/exact_widget_{slug}_description\"\n    android:initialLayout=\"@layout/exact_widget_{slug}\" android:previewLayout=\"@layout/exact_widget_{slug}\" />\n",
+        "<appwidget-provider {ANDROID}\n    android:minWidth=\"{0}dp\" android:minHeight=\"{1}dp\" android:targetCellWidth=\"{2}\" android:targetCellHeight=\"{3}\"\n    android:minResizeWidth=\"{0}dp\" android:minResizeHeight=\"{1}dp\" android:resizeMode=\"horizontal|vertical\"\n    {choices}android:widgetCategory=\"{categories}\" android:description=\"@string/exact_widget_{slug}_description\"\n    android:initialLayout=\"@layout/exact_widget_{slug}\" android:previewLayout=\"@layout/exact_widget_{slug}\" />\n",
         dp(across),
         dp(down),
         across,
@@ -90,6 +128,41 @@ fn receiver(widget: &Widget) -> String {
     )
 }
 
+/// The screen on which a person chooses what a widget shows. The launcher opens it, and a home
+/// screen that starts it by itself can do so only when it is exported.
+fn configure() -> String {
+    format!("<activity android:name=\"{CONFIGURE}\" android:exported=\"true\" android:enabled=\"@bool/exact_widgets\" android:theme=\"@style/exact_widget_configure\" android:windowSoftInputMode=\"adjustResize\" android:taskAffinity=\"\" android:excludeFromRecents=\"true\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_CONFIGURE\" /></intent-filter></activity>\n")
+}
+
+/// The six digits of `#RGB`, `#RRGGBB` or `#RRGGBBAA`.
+fn digits(colour: &serde_json::Value) -> Option<String> {
+    let hex = colour.as_str()?.strip_prefix('#')?;
+    let repeat = match hex.len() {
+        3 => 2,
+        6 | 8 => 1,
+        _ => return None,
+    };
+    let digits = hex.chars().all(|c| c.is_ascii_hexdigit());
+    let all = hex.chars().flat_map(|c| std::iter::repeat_n(c, repeat));
+    digits.then(|| all.take(6).collect())
+}
+
+/// The look of that screen: the device's own, with the `background_color` and the `theme_color` of
+/// app.json. The texts are dark or light as the background needs it, not as the mode is.
+fn theme(colours: &serde_json::Value, night: bool) -> String {
+    let [ground, accent] = ["background_color", "theme_color"].map(|key| digits(&colours[key]));
+    let light = ground.as_ref().map_or(!night, |hex| {
+        let part = |at: usize| u32::from_str_radix(&hex[at..at + 2], 16).unwrap_or_default();
+        part(0) * 299 + part(2) * 587 + part(4) * 114 >= 128_000
+    });
+    let item = |name: &str, colour: Option<String>| {
+        let colour = colour.map(|hex| format!("<item name=\"android:{name}\">#ff{hex}</item>"));
+        colour.unwrap_or_default()
+    };
+    format!("<resources><style name=\"exact_widget_configure\" parent=\"@android:style/Theme.DeviceDefault.{}NoActionBar\"><item name=\"android:windowLightStatusBar\">{light}</item><item name=\"android:windowLightNavigationBar\">{light}</item>{}{}</style></resources>\n",
+        ["", "Light."][usize::from(light)], item("windowBackground", ground), item("colorAccent", accent))
+}
+
 /// The ground of a widget. The launcher rounds the view with the id `background`:
 /// https://developer.android.com/develop/ui/views/appwidgets/enhance
 fn ground(inside: &str) -> String {
@@ -102,7 +175,7 @@ fn layouts() -> Vec<(String, String)> {
         format!("<TextView {ANDROID} {LINE} android:breakStrategy=\"simple\" android:hyphenationFrequency=\"none\" android:ellipsize=\"end\" {more}/>\n")
     };
     let mut all = vec![
-        ("".into(), ground("<FrameLayout android:id=\"@+id/exact_widget_content\" android:layoutDirection=\"ltr\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:layout_margin=\"16dp\" />")),
+        ("".into(), ground("<ImageView android:id=\"@+id/exact_widget_ground\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:scaleType=\"fitXY\" android:importantForAccessibility=\"no\" /><FrameLayout android:id=\"@+id/exact_widget_content\" android:layoutDirection=\"ltr\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:layout_margin=\"16dp\" />")),
         ("_box".into(), format!("<FrameLayout {ANDROID} android:id=\"@+id/exact_widget_view\" android:layout_width=\"0dp\" android:layout_height=\"0dp\" />\n")),
         ("_hidden".into(), format!("<FrameLayout {ANDROID} android:id=\"@+id/exact_widget_view\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:importantForAccessibility=\"noHideDescendants\" />\n")),
         ("_picture".into(), format!("<ImageView {ANDROID} android:id=\"@+id/exact_widget_view\" android:layout_width=\"0dp\" android:layout_height=\"0dp\" android:scaleType=\"fitXY\" />\n")),
@@ -130,27 +203,87 @@ fn plan(entry: &Entry) -> Vec<u8> {
     plan.encode()
 }
 
-/// Whether app.json has a widget for a home screen.
-pub fn has_widgets(app_dir: &Path) -> Result<bool> {
-    let widgets = contract::Manifest::read(app_dir)?.widgets()?;
+/// The names of a value and of the resources that it reads.
+fn names(value: &str, resources: &[String]) -> String {
+    literal(&[&[value.to_owned()], resources].concat().join("\0"))
+}
+
+/// A row of `widgetFiles`: a file, the names of its value, and the widgets that read it.
+fn file(name: &str, names: &str, kinds: &[&str]) -> String {
+    let classes: Vec<_> = kinds.iter().map(|kind| literal(&class(kind))).collect();
+    format!(
+        "    Triple({}, {names}, listOf({})),\n",
+        literal(name),
+        classes.join(", ")
+    )
+}
+
+/// The `WidgetConfiguration` of a widget, for `widget/WidgetChoices.kt`.
+fn choices(kind: &str, configuration: &Configuration, kinds: &[EntityKind]) -> String {
+    let rows = configuration.parameters.iter().map(|row| {
+        let named = format!("{}, {}", literal(&row.name), literal(&row.title));
+        let Some(entity) = kinds
+            .iter()
+            .find(|kind| Some(&kind.kind) == row.entity.as_ref())
+        else {
+            let values = row.values.iter();
+            let values = values
+                .map(|(value, title)| format!("WidgetRow({}, {})", literal(value), literal(title)));
+            let values = values.collect::<Vec<_>>().join(", ");
+            return format!(
+                "        WidgetParameter({named}, listOf({values}), {}),\n",
+                literal(&row.default)
+            );
+        };
+        let mut outer = configuration.parameters.iter();
+        let outer = outer.find(|row| row.entity.is_some() && row.entity == entity.within);
+        let within = outer.map_or(String::new(), |outer| {
+            format!(", within = {}", literal(&outer.name))
+        });
+        format!(
+            "        WidgetParameter({named}, entity = {}, row = {}{within}),\n",
+            literal(&entity.kind),
+            literal(&entity.title)
+        )
+    });
+    format!(
+        "    {} to WidgetConfiguration({}, {}, listOf(\n{}    )),\n",
+        literal(&class(kind)),
+        literal(kind),
+        literal(&configuration.title),
+        rows.collect::<String>()
+    )
+}
+
+/// Whether an APK that has no widgets for the given `reason` lacks one of app.json for a home screen.
+/// Refuses an app that reads its placed widgets.
+pub fn leaves_out_widgets(app_dir: &Path, app: &Plan, reason: &str) -> Result<bool> {
+    let manifest = contract::Manifest::read(app_dir)?;
+    let needs = format!("the widgets of the app, which this APK leaves out: {reason}");
+    contract::placed_widgets(&manifest, app, Some(&needs))
+        .map_err(|errors| contract::format_compile_errors(&errors))?;
+    let widgets = manifest.widgets()?;
     Ok(widgets.iter().any(Widget::on_home_screen))
 }
 
-/// Writes to `out` what the widgets add: `assets`, `res`, `receivers.xml` and `Declared.kt`. Gives
-/// the number of widgets, and whether one draws a picture. An app without a widget for a home
-/// screen gets nothing.
-pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<(usize, bool)> {
+/// Writes to `out` what the widgets add: `assets`, `res`, `components.xml` and `Declared.kt`. An
+/// app without a widget for a home screen gets nothing.
+pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<Staged> {
     let manifest = contract::Manifest::read(app_dir)?;
     let refused = |errors: Vec<_>| contract::format_compile_errors(&errors);
+    let placed = contract::placed_widgets(&manifest, app, None).map_err(refused)?;
     let entries = compile_android(app_dir, &manifest).map_err(refused)?;
     if entries.is_empty() {
-        return Ok((0, false));
+        return Ok(Staged::default());
     }
     let saved = timelines(&entries, app).map_err(refused)?;
+    let offered = row_lists(&manifest, app).map_err(refused)?;
+    let widgets = manifest.widgets()?;
+    let kinds = manifest.entity_kinds(&widgets)?;
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut strings = String::new();
-    let mut receivers = String::new();
-    let mut rows = String::new();
+    let mut components = String::new();
+    let mut configurations = String::new();
     let mut classes = String::new();
     let mut pictures = false;
     for (kind, entry) in &entries {
@@ -179,21 +312,63 @@ pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<(usize, b
         let first = ground(&format!("<TextView android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:padding=\"16dp\" android:gravity=\"center\" android:text=\"@string/exact_widget_{slug}_title\" android:textAppearance=\"@android:style/TextAppearance.DeviceDefault.Medium\" />"));
         files.push((format!("res/layout/exact_widget_{slug}.xml"), first.into()));
         files.push((format!("assets/widgets/{slug}.plan"), plan(entry)));
-        receivers += &receiver(widget);
-        let names = saved.iter().find(|row| row.kind == *kind).map(|row| {
-            let resources = row.resources.iter().map(|name| format!("\0{name}"));
-            literal(&format!("{}{}", row.value, resources.collect::<String>()))
-        });
-        let names = names.unwrap_or_else(|| "null".into());
-        let (class, kind) = (class(kind), literal(kind));
-        let _ = writeln!(rows, "    Triple(\"{class}\", {kind}, {names}),");
+        components += &receiver(widget);
+        if let Some(configuration) = &widget.configuration {
+            configurations += &choices(kind, configuration, &kinds);
+        }
+        let kind = literal(kind);
         let _ = writeln!(
             classes,
             "class ExactWidget_{slug} : ExactWidget({kind}, \"{slug}\")"
         );
         pictures |= exact_core_link::plan_uses_images(&entry.plan);
     }
-    let kotlin = format!("package exact.android\n\n/** The class of each widget, its kind, and the value that the app saves for it with the resources that the value reads. */\ninternal val declaredWidgets = listOf<Triple<String, String, String?>>(\n{rows})\n\n{classes}");
+    let mut saves = String::new();
+    for row in &saved {
+        let names = names(&row.value, &row.resources);
+        saves += &file(&format!("{}.values", row.kind), &names, &[&row.kind]);
+    }
+    let shown = |kind: &str| entries.contains_key(kind);
+    for row in &offered {
+        let kinds = widgets
+            .iter()
+            .filter(|w| shown(&w.kind) && w.offers(&row.kind));
+        let kinds: Vec<_> = kinds.map(|widget| &*widget.kind).collect();
+        if !kinds.is_empty() {
+            let names = names(&row.value, &row.resources);
+            saves += &file(&format!("{}.rows", row.kind), &names, &kinds);
+        }
+    }
+    let placed = placed.iter().filter(|kind| shown(kind));
+    let placed: Vec<_> = placed.map(|kind| literal(&class(kind))).collect();
+    let placed = placed.join(", ");
+    let choices = !configurations.is_empty();
+    if choices {
+        components += &configure();
+        for (dir, colours, night) in [
+            ("values", &manifest.json, false),
+            ("values-night", &manifest.json["color_scheme_dark"], true),
+        ] {
+            let name = format!("res/{dir}/exact_widget_configure.xml");
+            files.push((name, theme(colours, night).into()));
+        }
+    }
+    let kotlin = format!("package exact.android
+
+/** The files that the app saves: the name, the value with the resources that it reads, and the classes of the widgets that show it. */
+internal val widgetFiles = listOf<Triple<String, String, List<String>>>(
+{saves})
+
+internal const val WIDGET_CHOICES = {choices}
+
+/** The choices of each widget that has some, by its class. */
+internal val widgetConfigurations = mapOf<String, WidgetConfiguration>(
+{configurations})
+
+/** The classes of the widgets that the app reads with `placedWidgets`. */
+internal val placedWidgets = listOf<String>({placed})
+
+{classes}");
     let mut styles = String::new();
     for family in FAMILIES {
         for weight in (100..=900).step_by(100) {
@@ -209,7 +384,7 @@ pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<(usize, b
         ),
         ("res/values/exact_widgets_on.xml".into(), on(false)),
         ("res/values-v31/exact_widgets_on.xml".into(), on(true)),
-        ("receivers.xml".into(), receivers.into_bytes()),
+        ("components.xml".into(), components.into_bytes()),
         ("Declared.kt".into(), kotlin.into_bytes()),
     ]);
     files.extend(layouts().into_iter().map(|(name, xml)| {
@@ -226,7 +401,17 @@ pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<(usize, b
         )?;
         io(fs::write(file, bytes), "stage the widgets")?;
     }
-    Ok((entries.len(), pictures))
+    let needed = |(_, uses): &&Painter| entries.values().any(|entry| uses(&entry.plan));
+    Ok(Staged {
+        widgets: entries.len(),
+        pictures,
+        choices,
+        painters: PAINTERS
+            .iter()
+            .filter(needed)
+            .map(|(name, _)| *name)
+            .collect(),
+    })
 }
 
 #[cfg(test)]

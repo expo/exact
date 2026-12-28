@@ -31,7 +31,7 @@ fn drawn(view: &str, props: Option<&str>) -> Vec<Vec<String>> {
         height: 100.,
         font: 16.,
     };
-    let fields = frame(&plan, props, size, NOW, Fixed).unwrap();
+    let fields = frame(&plan, props, None, size, NOW, Fixed).unwrap();
     fields.chunks(FIELDS).map(<[String]>::to_vec).collect()
 }
 
@@ -52,17 +52,38 @@ fn the_saved_props_replace_the_preview() {
     }
 }
 
+/// An enum's default can be any member. A `string` takes what the menu offers.
+#[test]
+fn a_widget_draws_the_choices_of_its_copy() {
+    let source = "type Choices = { rows: enum<\"one\", \"two\">, unit: string, city: string? }\ncomponent App:\n  state snapshot_configuration = Choices(rows=\"two\", unit=\"C\", city=none)\n  view:\n    text `${snapshot_configuration.rows} ${snapshot_configuration.unit} ${snapshot_configuration.city ?? \"none\"}`\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let size = Viewport {
+        width: 200.,
+        height: 100.,
+        font: 16.,
+    };
+    for (choices, text) in [
+        (None, "two C none"),
+        (Some(""), "two C none"),
+        (Some("city\0oslo\0unit\0F\0rows\0one"), "one F oslo"),
+        (Some("rows\0three\0gone\0x\0city"), "two C none"),
+    ] {
+        let fields = frame(&plan, None, choices, size, NOW, Fixed).unwrap();
+        assert!(fields.iter().any(|field| field == text), "{choices:?}");
+    }
+}
+
 #[test]
 fn a_box_and_its_text_have_their_place_and_both_colours() {
     let items = drawn("column width=\"100%\" height=\"100%\" padding=10 border-radius=8 background-color=\"light-dark(#ffffff, #000000)\"\n  text \"Oslo\" font-size=20 font-weight=600 color=\"light-dark(#112233, #445566)\" font-variant-numeric=\"tabular-nums\" text-align=\"right\" line-clamp=2 line-height=\"30px\"", None);
     let shown = shown(&items);
     assert_eq!(shown[0][..6], ["0", "0", "220", "120", "-1", "-16777216"]);
-    assert_eq!(shown[0][12], "8");
+    assert_eq!(shown[0][12], "8 8 8 8 8 8 8 8");
     let text = shown[1];
     assert_eq!(text[..2], ["10", "10"]);
     let colours = format!("{} {}", 0xff11_2233_u32 as i32, 0xff44_5566_u32 as i32);
     let style = ["20", "600", "0", "2", &colours, "2", "30", "0", "2"];
-    assert_eq!(text[16..], style);
+    assert_eq!(text[16..LOOK], style);
 }
 
 #[test]
@@ -101,7 +122,7 @@ fn a_link_has_its_route_and_its_name() {
     assert_eq!(picture[2..4], ["20", "10"]);
     assert_eq!(
         (&*picture[6], &*picture[10], &*picture[11]),
-        ("1", "assets/a.png", "3")
+        ("1", "assets/a.png", "2")
     );
 }
 
@@ -159,4 +180,95 @@ fn the_widget_draws_what_the_app_saved_in_the_order_of_the_dates() {
         100
     );
     assert_eq!(saved(&format!("derive next = [{}]", many(101))), None);
+}
+
+#[test]
+fn a_box_has_its_borders_its_corners_and_both_gradients() {
+    let items = drawn("column width=100 height=40 border=\"2px dashed light-dark(#ff0000, #00ff00)\" border-bottom-width=0 border-radius=\"8px 4px\" background-image=\"linear-gradient(to right, light-dark(#ff0000, #00ff00), #0000ff), radial-gradient(red, blue)\"", None);
+    let item = &items[0];
+    assert_eq!(item[12], "8 8 4 4 8 8 4 4");
+    assert_eq!(item[LOOK], "2 2 0 2");
+    let inks: Vec<_> = item[LOOK + 1].split(' ').collect();
+    assert_eq!(
+        [inks[0], inks[4]],
+        [
+            (0xffff_0000_u32 as i32).to_string(),
+            (0xff00_ff00_u32 as i32).to_string()
+        ]
+    );
+    assert_eq!(item[LOOK + 2], 0x0500_0505.to_string());
+    // The bottom layer is radial and has another above it.
+    assert_eq!(&item[LOOK + 3][32..34], "c2");
+    assert_ne!(item[LOOK + 3], item[LOOK + 4]);
+}
+
+#[test]
+fn a_symbol_a_tint_and_a_progress_have_their_ink() {
+    let ink = |colours: [u32; 2]| joined(colours.map(argb));
+    let role = |role| ink(pair([0; 2], role));
+    for (view, source, expected) in [
+        (
+            "image \"symbol:star\" color=\"#ff0000\"",
+            "exact-vec:",
+            ink([0xff00_00ff; 2]),
+        ),
+        (
+            "image \"symbol:star\"",
+            "exact-vec:",
+            role(ColourRole::CanvasText),
+        ),
+        (
+            "image \"symbol:star\" color=\"AccentColor\"",
+            "exact-vec:",
+            role(ColourRole::AccentColor),
+        ),
+        (
+            "image \"assets/a.png\" -exact-tint-color=\"#0000ff\"",
+            "assets/a.png",
+            ink([0xffff; 2]),
+        ),
+        ("image \"assets/a.png\"", "assets/a.png", String::new()),
+        ("progress value=1 max=4", "", role(ColourRole::AccentColor)),
+    ] {
+        let items = drawn(&format!("{view} width=20 height=20"), None);
+        assert!(items[0][10].starts_with(source), "{view}");
+        assert_eq!(items[0][LOOK + 5], expected, "{view}");
+        let progress = if source.is_empty() { "250000" } else { "" };
+        assert_eq!(items[0][LOOK + 8], progress, "{view}");
+    }
+}
+
+#[test]
+fn a_colour_role_paints_a_box_and_its_text() {
+    let items = drawn(
+        "column background-color=\"AccentColor\"\n  text \"Oslo\" color=\"AccentColorText\"",
+        None,
+    );
+    let [light, dark] = pair([0; 2], ColourRole::AccentColor).map(argb);
+    assert_eq!(items[0][4..6], [light, dark]);
+    assert_eq!(
+        items[1][20],
+        joined(pair([0; 2], ColourRole::AccentColorText).map(argb))
+    );
+}
+
+#[test]
+fn a_faded_box_counts_what_is_in_it() {
+    let items = drawn(
+        "column\n  column opacity=0.5\n    text \"a\"\n    row\n      text \"b\"\n  text \"c\"",
+        None,
+    );
+    let groups: Vec<_> = items.iter().map(|i| (&*i[LOOK + 6], &*i[COUNT])).collect();
+    // A faded box is above the boxes beside it, as on the web.
+    assert_eq!(
+        groups,
+        [
+            ("1", "6"),
+            ("1", "1"),
+            ("0.5", "4"),
+            ("1", "1"),
+            ("1", "2"),
+            ("1", "1")
+        ]
+    );
 }

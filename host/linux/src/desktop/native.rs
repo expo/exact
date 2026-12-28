@@ -1185,6 +1185,8 @@ impl Native {
             field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
             edit.limit.set(c.meta.maxlength());
+            #[cfg(feature = "commands")]
+            edit.markdown.set(c.meta.markup_markdown);
             hints::apply(field, c, edit);
             let buffer = field.buffer();
             fields::speak_area(field, c.language);
