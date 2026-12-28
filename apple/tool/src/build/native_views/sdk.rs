@@ -571,6 +571,7 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
         }}}]
       }},
       {"type":"target","contents":{
+        "buildPhases":[{"type":"com.apple.buildphase.shellScript"}],
         "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
         "dependencies":[{"guid":"host-only","platformFilters":[]}],"buildConfigurations":[]
       }}

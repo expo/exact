@@ -26,8 +26,7 @@ struct Framework<'a> {
     version: Option<String>,
     arch: &'a str,
     fat: bool,
-    short_id: String,
-    versioned_id: Option<String>,
+    install_names: Vec<String>,
     dependencies: Vec<String>,
 }
 
@@ -114,14 +113,14 @@ impl<'a> Framework<'a> {
             return Ok(None);
         }
         // The checked aliases above and stage() supply both paths to the same image.
-        let short_id = format!("@rpath/{name}.framework/{name}");
-        let versioned_id = current
-            .as_ref()
-            .map(|v| format!("@rpath/{name}.framework/Versions/{v}/{name}"));
+        let mut install_names = vec![format!("@rpath/{name}.framework/{name}")];
+        if let Some(v) = &current {
+            install_names.push(format!("@rpath/{name}.framework/Versions/{v}/{name}"));
+        }
         let install_name = tool(&["otool", "-arch", arch, "-D", input])?;
         let id = install_name.lines().nth(1).unwrap_or_default();
-        reject_if!(id != short_id && versioned_id.as_deref()!=Some(id) =>
-            "expected a dynamic library with install name {short_id} or its checked versioned path");
+        reject_if!(!install_names.iter().any(|name| name == id) =>
+            "expected a dynamic library with install name {}", install_names.join(" or "));
         let commands = tool(&["vtool", "-arch", arch, "-show-build", input])?;
         let field = |key| {
             commands.lines().find_map(|row| {
@@ -177,8 +176,7 @@ impl<'a> Framework<'a> {
             version: current,
             arch,
             fat,
-            short_id,
-            versioned_id,
+            install_names,
             dependencies,
         }))
     }
@@ -255,7 +253,7 @@ pub(super) fn embed(
         reject_if!(root.is_symlink() => "framework destination may not be a symlink");
         for framework in &dynamic {
             for required in &framework.dependencies {
-                reject_if!(!dynamic.iter().any(|dep| dep.short_id == *required || dep.versioned_id.as_ref()==Some(required)) =>
+                reject_if!(!dynamic.iter().any(|dep| dep.install_names.contains(required)) =>
                     "{} requires {required}. Supply the selected platform framework next to it.",
                     framework.path.display());
             }

@@ -34,6 +34,7 @@ impl Reference {
 pub(super) struct Phase {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
     build_files: Vec<File>,
 }
 
@@ -41,6 +42,7 @@ pub(super) struct Phase {
 #[serde(rename_all = "camelCase")]
 struct File {
     file_reference: Option<String>,
+    #[serde(default)]
     platform_filters: Vec<Filter>,
 }
 
@@ -132,4 +134,99 @@ impl Target {
             .filter(move |file| selected(&file.platform_filters))
             .filter_map(|file| paths.get(file.file_reference.as_ref()?))
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn selected_package_binary_and_bundle_obey_destination_and_widget_rules() {
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let build = temp.path().canonicalize().unwrap();
+    let bin = build.join("Products/Release-iphoneos");
+    let bundle = bin.join("Maps.bundle");
+    let target = build.join("artifacts/Tiles.xcframework");
+    let framework = target.join("device/Tiles.framework");
+    fs::create_dir_all(&framework).unwrap();
+    fs::create_dir_all(&bundle).unwrap();
+    let plist = target.join("Info.plist");
+    let device = json!({"LibraryIdentifier":"device","LibraryPath":"Tiles.framework",
+        "SupportedPlatform":"ios","SupportedArchitectures":["arm64"]});
+    let write = |libraries| {
+        fs::write(&plist, json!({"AvailableLibraries":libraries}).to_string()).unwrap();
+    };
+    let release = json!([{"name":"Release","buildSettings":{"TARGET_NAME":"Maps"},
+        "impartedBuildProperties":{"buildSettings":{}}}]);
+    let pif = json!([
+        {"type":"project","contents":{"groupTree":{"guid":"root","path":"","children":[
+            {"guid":"tiles","path":target},{"guid":"other","path":"Missing.xcframework"}]}}},
+        {"type":"target","contents":{"guid":"PACKAGE-TARGET:ExactAppSDK",
+            "buildConfigurations":release,"dependencies":[{"guid":"resources","platformFilters":[]}],
+            "frameworksBuildPhase":{"type":"com.apple.buildphase.frameworks","buildFiles":[
+                {"fileReference":"tiles"},
+                {"fileReference":"other","platformFilters":[{"platform":"macos"}]}]}}},
+        {"type":"target","contents":{"guid":"resources","dependencies":[],
+            "productTypeIdentifier":"com.apple.product-type.bundle","buildConfigurations":release}},
+        {"type":"target","contents":{"guid":"unused","dependencies":[],
+            "productTypeIdentifier":"com.apple.product-type.bundle","buildConfigurations":release}}
+    ]).to_string();
+    let select = |extension| {
+        let mut graph = Graph {
+            extension,
+            ..Graph::default()
+        };
+        imports(
+            &mut graph,
+            &build,
+            "arm64",
+            pif.as_bytes(),
+            "iphoneos",
+            &bin,
+            &mut vec![],
+            &mut vec![],
+        )?;
+        Ok::<_, String>(graph)
+    };
+    let mut simulator = device.clone();
+    simulator["SupportedPlatformVariant"] = json!("simulator");
+    write(json!([device, simulator]));
+    let selected = select(false).unwrap();
+    assert_eq!(selected.frameworks["tiles"], framework);
+    assert_eq!(selected.bundles["maps"], bundle);
+    assert!(select(true)
+        .unwrap_err()
+        .contains("Widget products cannot embed"));
+    let refuse = |why: &str| {
+        let error = select(false).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    };
+    write(json!([simulator]));
+    refuse("needs a slice");
+    write(json!([device, device]));
+    refuse("multiple slices");
+    for (key, value, why) in [
+        ("LibraryPath", "Tiles.a", "needs a .framework"),
+        (
+            "LibraryIdentifier",
+            "device/../device",
+            "expected a directory",
+        ),
+        (
+            "LibraryPath",
+            "../device/Tiles.framework",
+            "expected a directory",
+        ),
+    ] {
+        let mut invalid = device.clone();
+        invalid[key] = json!(value);
+        write(json!([invalid]));
+        refuse(why);
+    }
+    let outside = build.join("outside");
+    fs::rename(&plist, &outside).unwrap();
+    std::os::unix::fs::symlink(outside, plist).unwrap();
+    refuse("may not be a symlink");
+    let error = Graph::default()
+        .binary(&build, &build, "arm64", "ios", None)
+        .unwrap_err();
+    assert!(error.contains("lies outside SDK/"));
 }
