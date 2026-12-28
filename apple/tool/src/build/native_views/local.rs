@@ -7,7 +7,9 @@ use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
-pub use exact_module_schema::local::{approves, check_apple_client, protocol_routes};
+pub use exact_module_schema::local::{
+    approves, check_apple_client, mounts_routes, protocol_routes,
+};
 pub use exact_module_schema::Target;
 use exact_module_schema::{codegen, local};
 use exact_plan::Plan;
@@ -486,7 +488,10 @@ impl Packages {
         if let Some(domain) = &self.passkey_domain {
             entitlements.enable_passkeys(domain);
         }
-        if self.push_notifications() || self.push_start {
+        if self.push_notifications()
+            || self.push_start
+            || self.signing_grants.contains_key(local::calls::PUSH)
+        {
             entitlements.enable_push(development);
         }
         entitlements
