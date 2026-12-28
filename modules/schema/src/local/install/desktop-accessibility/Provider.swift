@@ -167,8 +167,8 @@ private actor CaretReader {
       let skip = range.location > 0 && CFStringIsSurrogateLowCharacter(units[0]) ? 1 : 0
       let trim = CFStringIsSurrogateHighCharacter(units[length - 1]) ? 1 : 0
       let window = units.dropFirst(skip).dropLast(trim)
-      guard let valid = String(validating: window, as: UTF16.self) else { return failure }
-      prefix = valid
+      prefix = String(decoding: window, as: UTF16.self)
+      guard prefix.utf16.elementsEqual(window) else { return failure }
     }
     guard let current = focus(pid), CFEqual(start.field, current.field),
       current.role == start.role, current.editable == start.editable,
