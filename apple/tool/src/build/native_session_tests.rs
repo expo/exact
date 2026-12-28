@@ -639,6 +639,18 @@ fn seeded_editor_commands_bring_their_sources() {
 }
 
 #[test]
+fn embedded_access_disabled_follows_the_plan() {
+    for (attr, expected) in [("", false), (" aria-disabled=open", true)] {
+        let plan = plan(&format!("button \"More\" press=go{attr}"));
+        let bindings = host_without("").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_access_disabled"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
     let field = "column:\n      input aria-label=\"Name\"";
     let both = format!("{field}\n      button \"More\" aria-expanded=open press=go");
@@ -1080,5 +1092,42 @@ fn inset_clip_links_only_for_a_clipped_leaf() {
                 selected
             );
         }
+    }
+}
+
+#[test]
+fn share_answers_select_the_matching_archive_and_observer() {
+    for (call, answers, html) in [
+        (r#"share(text="Review")"#, false, false),
+        (
+            r#"send outcome = share(text="Review") key="word""#,
+            true,
+            false,
+        ),
+        (
+            r#"send outcome = share(text="Review", html="<b>Review</b>") key="word""#,
+            true,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  mutation outcome as shape string parallel
+  action send:
+    {call}
+  view:
+    button "Share" press=send
+"#
+        ))
+        .unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        let links = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
+        assert_eq!(links("ActivityResult.swift"), answers);
+        assert_eq!(links("Excerpt.swift"), html);
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_share_results"),
+            answers
+        );
+        assert_eq!(bindings.required_cfgs.contains(&"exact_share_html"), html);
     }
 }

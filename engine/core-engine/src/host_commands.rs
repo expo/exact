@@ -12,6 +12,9 @@ pub struct ShareRequest<Id> {
     pub text: String,
     pub url: Option<String>,
     pub pictures: Vec<Id>,
+    /// Each path follows this many pictures. The host must check its installed grants before use.
+    #[cfg(any(test, exact_share_files))]
+    pub paths: Vec<(usize, String)>,
     #[cfg(any(not(exact_core_product), exact_share_html))]
     pub html: String,
     /// The element that the sheet shows in place of what it sends.
@@ -105,6 +108,9 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     Reveal(Target, RevealPosition),
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     RevealTicket(u32, TicketTarget),
+    /// The following share must answer this ticket, even if preparation fails.
+    #[cfg(any(not(exact_core_product), exact_share_results))]
+    ShareTicket(u64),
     /// A refused request still occupies its place in the ordered drain.
     Share(Option<Box<ShareRequest<Id>>>),
     /// Named scroll view and signed x/y distances as finite float bits. An empty name is the
@@ -430,7 +436,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     Some(Box::new(([name, id].join("\0"), text.to_owned())))
 }
 
-/// A request names an element as `"#id"`. A path would need a file grant.
+/// A request names an element as `"#id"`.
 fn picture(entry: &Value) -> Option<String> {
     let id = entry.as_str()?.strip_prefix('#')?;
     (!id.is_empty()).then(|| id.to_owned())
@@ -440,19 +446,34 @@ fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>
     let [title, text, url, files, ..] = args else {
         return None;
     };
-    let pictures = match files {
-        Value::Option(None) => Vec::new(),
+    let mut pictures = Vec::new();
+    #[cfg(any(test, exact_share_files))]
+    let mut paths = Vec::new();
+    match files {
+        Value::Option(None) => {}
         Value::List(entries) if !entries.is_empty() => {
-            entries.iter().map(picture).collect::<Option<Vec<_>>>()?
+            for entry in entries.iter() {
+                #[cfg(any(test, exact_share_files))]
+                if let Some(path) = entry.as_str().filter(|s| s.starts_with("app:/")) {
+                    if path.contains('\0') || path.len() > 4096 || paths.len() == 20 {
+                        return None;
+                    }
+                    paths.push((pictures.len(), path.to_owned()));
+                    continue;
+                }
+                pictures.push(picture(entry)?);
+            }
         }
         _ => return None,
-    };
+    }
     Some(Box::new(ShareRequest {
         origin,
         title: title.as_str().unwrap_or_default().to_owned(),
         text: text.as_str().unwrap_or_default().to_owned(),
         url: url.as_str().map(str::to_owned),
         pictures,
+        #[cfg(any(test, exact_share_files))]
+        paths,
         #[cfg(any(not(exact_core_product), exact_share_html))]
         html: args
             .get(4)
@@ -564,6 +585,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ScrollBy(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
+                    #[cfg(exact_field_commands)]
+                    Format(..) => cfg!(exact_markdown_field),
                     _ => false,
                 }));
             }
@@ -647,7 +670,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "selectText" => apple || authored || cfg!(exact_field_commands),
             #[cfg(any(exact_show_picker, not(exact_core_product)))]
             "showPicker" => n == 1,
-            "setRangeText" | "format" => apple && !authored,
+            "setRangeText" => apple && !authored,
+            "format" => (apple || cfg!(exact_markdown_field)) && !authored,
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
@@ -845,6 +869,77 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
         self.collect_range_commits();
+        #[cfg(any(not(exact_core_product), exact_share_results))]
+        self.collect_share_sends(origin);
+    }
+
+    #[cfg(any(not(exact_core_product), exact_share_results))]
+    pub(super) fn collect_share_sends(&mut self, origin: Option<exact_core::SlotId>) {
+        if !DATA || !NATIVE_SHARE || self.authored_test() {
+            return;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let calls = session.take_calls_to(exact_plan::SHARE_SEND);
+        if calls.is_empty() {
+            return;
+        }
+        let node = origin.and_then(|id| {
+            self.view
+                .numbers
+                .held(id)
+                .or_else(|| session.reader().number(id))
+        });
+        for issued in calls {
+            let capability = self.capability(issued.capability);
+            let ticket = capability.ticket();
+            self.window
+                .command_calls
+                .push((exact_plan::SHARE_SEND, capability));
+            let request = match Value::from_bytes(&issued.call.args) {
+                Ok(Value::List(values)) => {
+                    let args: Vec<_> = values
+                        .iter()
+                        .map(|arg| match arg {
+                            Value::Option(Some(value)) => (**value).clone(),
+                            _ => Value::NONE,
+                        })
+                        .collect();
+                    share(&args, node)
+                }
+                _ => None,
+            };
+            self.window
+                .pending_host_commands
+                .extend([ShareTicket(ticket), Share(request)]);
+        }
+    }
+
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), exact_text_ranges, exact_share_results)
+    ))]
+    pub(super) fn finish_command_call(
+        &mut self,
+        source: &str,
+        ticket: u64,
+        result: Result<Vec<u8>, CallFailure>,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let waiting = &mut self.window.command_calls;
+        let Some(at) = waiting
+            .iter()
+            .position(|(name, c)| *name == source && c.ticket() == ticket)
+        else {
+            return Verdict::Dropped;
+        };
+        let (_, capability) = waiting.swap_remove(at);
+        let now = self.prepare_input(None);
+        let (verdict, changed) =
+            self.land_reply(&capability, Some(Reply::Called(result)), now, true);
+        writes.extend(changed);
+        verdict
     }
 
     /// Answer a key of a focused list and show the row that it reached.
@@ -1131,6 +1226,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
         let mut opened_picker = false;
         for cmd in pending {
+            // The next projection can mount or disable a control, and one press opens one picker.
+            #[cfg(any(exact_show_picker, not(exact_core_product)))]
+            if matches!(cmd, ShowPicker { .. }) && self.view.status.dirty() {
+                self.window.pending_host_commands.push(cmd);
+                continue;
+            }
             let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
@@ -1297,6 +1398,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     Some(Reveal(node, position))
                 }
+                #[cfg(any(not(exact_core_product), exact_share_results))]
+                ShareTicket(ticket) => Some(ShareTicket(ticket)),
                 Share(request) => Some(Share(request.and_then(|r| {
                     let only = |id: &String| target(id).filter(|t| t.unique).map(|t| t.node);
                     let pictures = r.pictures.iter().map(only).collect::<Option<Vec<_>>>()?;
@@ -1306,6 +1409,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         text: r.text,
                         url: r.url,
                         pictures,
+                        #[cfg(any(test, exact_share_files))]
+                        paths: r.paths,
                         #[cfg(any(not(exact_core_product), exact_share_html))]
                         html: r.html,
                         #[cfg(any(not(exact_core_product), exact_share_preview))]

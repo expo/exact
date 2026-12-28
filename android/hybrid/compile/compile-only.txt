@@ -47,6 +47,7 @@ FieldCommandsStubKt.class
 FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
+MarkdownFieldStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
 FrameCountsStubKt.class
@@ -57,6 +58,7 @@ HitSlopStubKt.class
 HoverLookStubKt.class
 ImageBlurStubKt.class
 ImageEventsStubKt.class
+ImageFadeStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
 InterestStubKt.class

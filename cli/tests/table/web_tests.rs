@@ -1138,6 +1138,16 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
         let out = check(host, app);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    for (role, silent) in [("option", true), ("treeitem", false)] {
+        let source = format!(
+            "component App:\n  view:\n    row role=\"{role}\" aria-label=\"Cherry\" aria-posinset=3 aria-setsize=200\n"
+        );
+        let out = check("macos", source.as_bytes());
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        let warned = |name: &str| out.findings.iter().any(|f| f.message.contains(name));
+        assert_eq!(warned("aria-posinset"), silent, "{role}");
+        assert!(warned("aria-setsize"), "{role}");
+    }
     for (role, name, value) in [
         ("listbox", "multiselectable", "false"),
         ("checkbox", "readonly", "true"),

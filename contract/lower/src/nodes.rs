@@ -634,6 +634,7 @@ impl Lowerer<'_> {
             scroll_bounds::check(expanded, named, self.parents, *span)?;
         }
         crate::scroll_zoom::check(tag, expanded, children, *span)?;
+        crate::image_fade::check(tag, positional.first(), expanded)?;
         controls::check_zero_size(tag, expanded, children, *span)?;
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
         let spaced = crate::system_spacing::lower(tag, expanded, site)?;

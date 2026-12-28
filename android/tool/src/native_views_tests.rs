@@ -971,6 +971,8 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         "location/tests/nearby",
         "media/tests/clip",
         "media/tests/still",
+        "photos/tests/choose",
+        "photos/tests/find",
         "sensors/tests/page",
     ]
     .map(|app| {
@@ -1477,4 +1479,80 @@ fun main() {
         "exact.local.fit_caption.ChoicesKt",
         &[activity_types(dir.path())],
     );
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn bluetooth_virtual_sensor() {
+    run_generated_calls(
+        "bluetooth",
+        "strap",
+        "exact.modules.exact_bluetooth.SensorKt",
+    );
+}
+
+#[test]
+fn bluetooth_only_requests_location_on_old_android() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (app, used) in [
+        ("modules/packages/bluetooth/tests/strap", true),
+        ("apps/hello", false),
+    ] {
+        let out = dir.path().join(if used { "strap" } else { "hello" });
+        stage_package(&root.join(app), &out);
+        assert_eq!(out.join("Bluetooth.kt").is_file(), used);
+        assert_eq!(out.join("Central.kt").is_file(), used);
+        if used {
+            let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+            assert!(xml.contains(r#"android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation""#),"{xml}");
+            assert!(xml.contains("android.permission.BLUETOOTH_CONNECT"));
+            for name in exact_module_schema::local::bluetooth::LEGACY {
+                assert!(
+                    xml.contains(&format!(r#"{name}" android:maxSdkVersion="30""#)),
+                    "{xml}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bluetooth_location_explanation_follows_the_minimum_sdk() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = &dir.path().join("app");
+    std::fs::create_dir(app).unwrap();
+    let strap = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/bluetooth/tests/strap");
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(strap.join("app.json")).unwrap()).unwrap();
+    let location = "android.permission.ACCESS_FINE_LOCATION";
+    config["permissions"]
+        .as_object_mut()
+        .unwrap()
+        .remove(location);
+    std::fs::copy(strap.join("app.contract"), app.join("app.contract")).unwrap();
+    let plan = android_plan(&strap);
+    for minimum in [30, 31] {
+        config["host"]["android"]["minSdkVersion"] = minimum.into();
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        let preflight = contract::preflight(app, Some("android"));
+        let check = crate::check_manifests(&plan, app, minimum);
+        let out = dir.path().join("staged");
+        let stage = stage_android_native_views(&plan, app, &out);
+        if minimum == 30 {
+            assert!(preflight.unwrap_err()[0].remedy.contains(location));
+            assert!(check.unwrap_err().contains(location));
+            assert!(stage.unwrap_err().contains(location));
+        } else {
+            preflight.unwrap();
+            check.unwrap();
+            stage.unwrap();
+            for file in ["AndroidManifest.xml", "calls.kt"] {
+                let text = std::fs::read_to_string(out.join(file)).unwrap();
+                assert!(text.contains("android.permission.BLUETOOTH_SCAN"));
+                assert!(!text.contains(location));
+            }
+        }
+    }
 }

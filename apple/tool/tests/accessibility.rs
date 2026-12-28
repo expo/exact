@@ -488,6 +488,14 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
     let report = device.install(&product).and_then(|()| {
         let arguments = ["--accessibility-suite", &format!("--{app}")];
+        if app == "collection-items" {
+            let seed = [arguments, ["--applier-seed", "tab-without-selected"]].concat();
+            let without_selection = device.launch_once(&product, "accessibility.json", &seed)?;
+            assert_eq!(
+                without_selection["steps"][0]["selected"],
+                serde_json::json!([])
+            );
+        }
         device.launch_once(&product, "accessibility.json", &arguments)
     });
     device.delete()?;
@@ -495,6 +503,16 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     eprintln!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]), "{report}");
     Ok(report["steps"].clone())
+}
+
+#[test]
+#[ignore = "activates a list box option through UIKit on a simulator"]
+fn collection_items_expose_their_names_states_and_press() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("collection-items")?,
+        serde_json::json!([{"selected":["Banana"]}, {"selected":["Cherry"]}])
+    );
+    Ok(())
 }
 
 #[test]
