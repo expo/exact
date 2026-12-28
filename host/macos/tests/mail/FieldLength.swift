@@ -7,9 +7,11 @@ struct MacBorderLayers {
 }
 func macMenuTitle(_ name: String) -> String { name }
 struct ExactSceneFieldHints {
+  let content: UInt32 = 0
   let max_length_plus_one, editor_events: UInt32
 }
 enum Row { case fieldhints }
+typealias Snapshot = Scene
 struct Scene {
   var limit: UInt32 = 0
   var events: UInt32 = 0
@@ -18,7 +20,11 @@ struct Scene {
   }
 }
 
+final class FieldViews { var recipients: AnyObject? }
 final class SessionView {
+  var views: [UInt32: NSView] = [:]
+  let session: Int? = 1
+  var fieldViews = FieldViews()
   var snapshot: Scene? = Scene()
   var changes: [String] = []
   var ends: [String] = []
@@ -211,3 +217,32 @@ area.setSelectedRanges(
   stillSelecting: false)
 area.insertText("xyz", replacementRange: none)
 precondition(area.string == "axb34", area.string)
+
+let recipients = SceneRecipientField.mount(8, in: host).0 as! SceneRecipientField
+recipients.frame = frame
+recipients.isEditable = true
+host.views[8] = recipients
+host.snapshot!.limit = 13
+window.contentView!.addSubview(recipients)
+precondition(window.makeFirstResponder(recipients))
+let tokens = recipients.currentEditor() as! NSTextView
+for key in ["a@b.c", ",", "d", "@", "e", ".", "f", "g"] {
+  tokens.insertText(key, replacementRange: tokens.selectedRange())
+}
+@MainActor func checkRecipients(_ last: String) {
+  let value = "a@b.c, " + last
+  precondition(host.changes.last == value, String(describing: host.changes.last))
+  precondition(tokens.string == "\u{fffc}" + last, tokens.string)
+  _ = RunLoop.main.run(mode: .default, before: Date())
+}
+checkRecipients("d@e.f")
+tokens.breakUndoCoalescing()
+tokens.setSelectedRange(NSRange(3..<4))
+let addresses = NSPasteboard.withUniqueName()
+addresses.setString("xyz", forType: .string)
+_ = tokens.readSelection(from: addresses, type: .string)
+addresses.releaseGlobally()
+checkRecipients("d@x.f")
+tokens.undoManager!.undo()
+precondition(recipients.commitDraft(to: host, id: 8))
+checkRecipients("d@e.f")
