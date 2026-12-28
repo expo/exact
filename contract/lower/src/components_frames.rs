@@ -275,8 +275,8 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls, untyped))
 }
 
-/// Refuse a `list` or a `scroll` that reads its place or its call: a window of rows, a list
-/// drawn by the platform, or the page's own scroll.
+/// Refuse a `list` or a `scroll` that reads its place or its call: a window of rows, a grouped
+/// list, or the page's own scroll.
 fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
     let reads = |a: &Attr| match a.name.as_str() {
         "listStyle" => !matches!(&a.value, Expr::Str(style, _) if style == "none"),

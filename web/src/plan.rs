@@ -24,6 +24,7 @@ use std::{
 mod routing;
 mod tree;
 pub(crate) use routing::{RouteArms, RouterCache};
+pub(crate) use tree::Place;
 
 /// Hash a declared type independently of its plan table indices.
 pub(crate) fn type_key<T: serde::Serialize>(

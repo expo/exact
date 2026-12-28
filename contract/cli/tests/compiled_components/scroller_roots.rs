@@ -106,7 +106,7 @@ fn a_scroller_that_reads_its_place_stays_inline() {
             "    list virtualized=true height=90:\n      for i in [n] key=i:\n        text `${i}`\n",
         ),
         (
-            "rows of the platform",
+            "a grouped list",
             two,
             "    list listStyle=\"inset-grouped\" height=90:\n      section:\n        text `${n}`\n",
         ),

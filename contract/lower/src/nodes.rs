@@ -592,7 +592,8 @@ impl Lowerer<'_> {
         let expanded = closedby.as_deref().unwrap_or(expanded);
         let menu_only = menus::menu_only(self, tag, expanded, *span, scope)?;
         let expanded = menu_only.as_deref().unwrap_or(expanded);
-        let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
+        let sheet =
+            scroll_bounds::sheet_column((tag, expanded), children, &self.file.components, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);

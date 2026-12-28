@@ -11,24 +11,30 @@ use std::collections::BTreeMap;
 
 /// A native sheet is as tall as its content, up to the height of the screen. A `dialog` that holds
 /// one `scroll` and nothing else becomes a flex column, so the `scroll` shrinks to fit the sheet.
-/// A browser scrolls the dialog itself, and the web leaves these rows out.
+/// A browser scrolls the dialog itself, and the web leaves these rows out. `components` give the
+/// view of a call that shares its body.
 pub(crate) fn sheet_column(
-    tag: &str,
-    attrs: &[Attr],
+    (tag, attrs): (&str, &[Attr]),
     children: &[Node],
+    components: &[Component],
     span: Span,
 ) -> Option<Vec<Attr>> {
-    fn scrolls(nodes: &[Node]) -> bool {
+    fn scrolls(nodes: &[Node], components: &[Component]) -> bool {
         match nodes {
             [Node::Element { tag, .. }] => tag == "scroll",
             [Node::When {
                 then, otherwise, ..
-            }] => scrolls(then) && (otherwise.is_empty() || scrolls(otherwise)),
+            }] => {
+                scrolls(then, components)
+                    && (otherwise.is_empty() || scrolls(otherwise, components))
+            }
+            [Node::Use { name, .. }] => (components.iter().find(|c| c.name == *name))
+                .is_some_and(|c| scrolls(&c.view, components)),
             _ => false,
         }
     }
     let laid_out = |a: &Attr| matches!(a.name.as_str(), "display" | "flex-direction");
-    if tag != "dialog" || attrs.iter().any(laid_out) || !scrolls(children) {
+    if tag != "dialog" || attrs.iter().any(laid_out) || !scrolls(children, components) {
         return None;
     }
     let mut attrs = attrs.to_vec();

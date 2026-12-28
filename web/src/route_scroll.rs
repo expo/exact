@@ -1,7 +1,7 @@
 use crate::control_emission::{choose, disabled_guard, optional, pick};
 use crate::events::Template;
 use crate::routes::back_or_select;
-use crate::{expr::Scope, mode::dom_parent, plan::Plan};
+use crate::{expr::Scope, mode::dom_parent, plan::Place, plan::Plan};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{ArmsId, Code, NodesId, Opcode, RegionKind, RegionsId, Stdlib};
 
@@ -375,10 +375,10 @@ pub(crate) fn capture_nodes(
     node: &str,
     direct: bool,
 ) -> String {
-    let overlay = kinds.iter().any(|&site| {
-        crate::mode::ancestry(plan, Some(NodesId(site as u32)))
-            .any(|id| crate::routes::dialog_or_popover(plan, id.0 as usize))
-    });
+    let around = plan.places_of(kinds).0.into_iter();
+    let around = around.flat_map(|(at, _)| crate::mode::ancestry(plan, at));
+    let mut boxes = kinds.iter().copied().chain(around.map(|id| id.0 as usize));
+    let overlay = boxes.any(|site| crate::routes::dialog_or_popover(plan, site));
     if overlay {
         format!("Array.from({query}).filter(n=>n.scrollLeft||n.scrollTop||!n.closest('dialog,[popover]')).map(n=>{node})")
     } else if direct {
@@ -388,21 +388,20 @@ pub(crate) fn capture_nodes(
     }
 }
 
-fn shared_paths(plan: &Plan, kinds: &[usize]) -> bool {
+fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
     let repeated = |id| {
         plan.region(id).kind == RegionKind::Each
             && !router_tabs(plan, id)
             && entry_tabs(plan, id).is_none()
     };
-    if let [site] = kinds {
-        let node = plan.node(NodesId(*site as u32));
-        return plan.arm_path(node.arm).any(|(_, id)| repeated(id));
+    if shown == 1 {
+        let mut regions = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
+        return regions.any(|(_, id)| repeated(id));
     }
     // With several paths, also check repeated siblings under any shared parent.
     let mut parents = std::collections::HashSet::new();
-    for &site in kinds {
-        let node = plan.node(NodesId(site as u32));
-        let path = crate::mode::ancestry(plan, crate::mode::parent(plan, &node));
+    for &(at, _) in places {
+        let path = crate::mode::ancestry(plan, at);
         for parent in path.map(Some).chain([None]) {
             if !parents.insert(parent) {
                 break;
@@ -589,15 +588,16 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let source = select_template(&source, "split-scroll-reader", split && !kinds.is_empty());
     let source = select_template(&source, "split-placement", carry);
     let source = select_template(&source, "split-top", split);
-    let shared = shared_paths(plan, kinds);
-    let indexed = retained && (split || kinds.len() > 1) || shared;
+    let (places, shown) = plan.places_of(kinds);
+    let shared = shared_paths(plan, (&places, shown));
+    let indexed = retained && (split || shown > 1) || shared;
     // A gesture on a box that the app places leaves the others to their restore.
     let own = boxes(plan, true);
     let more = optional(!own.is_empty(), || {
         format!("+',{}'", scroll_selector(plan, &own, !split && !retained))
     });
     let source = source.replace("/*own-boxes*/", &more);
-    let peers = kinds.len() > 1 || shared || !own.is_empty();
+    let peers = shown > 1 || shared || !own.is_empty();
     let source = select_template(&source, "scroll-peers", peers);
     let source = select_template(&source, "kept", crate::commands::scrolls_placed(plan));
     Ok(select_template(&source, "scroll-index", indexed))

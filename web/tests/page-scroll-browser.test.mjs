@@ -329,3 +329,79 @@ component App:
   await page.getByTestId('page').waitFor({state: 'detached'});
   expect(await said(page)).toBe(' 75 rests');
 });
+
+// One component draws both lists, so the page has one node for them.
+const feeds = (view, rows) => `routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state n = 0
+  action more:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        column:
+          link "Other" href="/other"
+          button "More" press=more
+          Feed(id="a", n=n)
+${view}
+      if top(nav).name == "other":
+        text "Second" testId="second"
+component Feed(id: string, n: number):
+  view:
+    list testId=id height=120:
+      for i in range(${rows}) key=i:
+        text \`\${n} \${i}\` height=30
+`;
+// A press that the session does not take for a gesture on a box.
+const click = (page, role, name) => page.getByRole(role, {name, exact: true}).evaluate(node => node.click());
+const scrollTo = (page, id, y) => page.getByTestId(id).evaluate((node, y) => { node.scrollTop = y; }, y);
+const place = (page, id) => page.getByTestId(id).evaluate(node => node.scrollTop);
+const leave = async page => {
+  await frames(page);
+  await click(page, 'link', 'Other');
+  await page.getByTestId('second').waitFor();
+};
+const back = async page => {
+  await page.goBack();
+  await page.getByTestId('a').waitFor();
+  await frames(page);
+};
+
+published('a wheel on one list of a component leaves the other to its restore', 'shared-restore',
+  feeds('          Feed(id="b", n=n)', '3 + n * 60'), '/', async page => {
+    await click(page, 'button', 'More');
+    await scrollTo(page, 'a', 600);
+    await scrollTo(page, 'b', 900);
+    await leave(page);
+    await page.reload();
+    await page.getByTestId('second').waitFor();
+    await back(page);
+    // The lists are too short for their places until the rows come.
+    await page.getByTestId('a').evaluate(node =>
+      node.dispatchEvent(new WheelEvent('wheel', {bubbles: true, composed: true, deltaY: 30})));
+    await click(page, 'button', 'More');
+    await page.waitForFunction(() => document.querySelector('[data-testid=b]').scrollTop === 900);
+    expect(await place(page, 'a')).toBe(0);
+  });
+
+published('the list of a closed dialog that is gone holds up no other list', 'shared-dialog',
+  feeds(`          if n > 0:
+            dialog id="d" aria-label="D":
+              Feed(id="b", n=n)`, '60'), '/', async page => {
+    await click(page, 'button', 'More');
+    await scrollTo(page, 'a', 600);
+    await leave(page);
+    await page.reload();
+    await page.getByTestId('second').waitFor();
+    await back(page);
+    expect(await place(page, 'a')).toBe(600);
+    await scrollTo(page, 'a', 330);
+    await leave(page);
+    await back(page);
+    expect(await place(page, 'a')).toBe(330);
+  });

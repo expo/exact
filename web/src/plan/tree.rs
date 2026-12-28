@@ -1,6 +1,9 @@
 //! The tree of the view: the arms that show, what encloses a row, and what a parent holds.
 use super::*;
 
+/// The element around another one, and the innermost arm there.
+pub(crate) type Place = (Option<exact_plan::NodesId>, Option<ArmsId>);
+
 impl Plan<'_> {
     pub(crate) fn baked_arms(&self) -> &BTreeMap<exact_plan::RegionsId, usize> {
         self.facts.view.baked_arms.get_or_init(|| {
@@ -119,6 +122,30 @@ impl Plan<'_> {
                 .collect()
         });
         callers.get(&arm).map(|id| self.component_use(*id))
+    }
+
+    /// Where elements show: around each of `sites`, and around each call whose shared body, or
+    /// whose children, hold one. The count is that of the elements, with one for each such call
+    /// and without the rows of a `for`.
+    pub(crate) fn places_of(&self, sites: &[usize]) -> (Vec<Place>, usize) {
+        let node = |&site: &usize| self.node(exact_plan::NodesId(site as u32));
+        let mut pending: Vec<_> = sites.iter().map(node).map(|n| (n.parent, n.arm)).collect();
+        let (mut places, mut seen, mut bodies) = (Vec::new(), BTreeSet::new(), 0);
+        while let Some((parent, arm)) = pending.pop() {
+            places.push((crate::mode::dom_parent(self, parent, arm), arm));
+            let root = self.arm_path(arm).last();
+            let Some((root, _)) = root.filter(|(root, _)| seen.insert(*root)) else {
+                continue;
+            };
+            let calls = self.component_uses.iter();
+            let calls = calls.filter(|call| self.component_defs[call.def.0 as usize].arm == root);
+            let calls = calls.chain(self.fill_call(root));
+            let inner = pending.len();
+            pending.extend(calls.map(|call| (call.parent, self.caller_arm(call))));
+            bodies += usize::from(pending.len() > inner);
+        }
+        let shown = places.len() - bodies;
+        (places, shown)
     }
 
     /// Children need an occurrence key when a component shows them in a loop, at several

@@ -262,3 +262,33 @@ component App:
         assert!(plan.component_uses.is_empty(), "{name}: {:?}", uses(&plan));
     }
 }
+
+/// A native sheet that holds one `scroll` is a flex column, also when a component draws it.
+#[test]
+fn a_sheet_that_a_component_scrolls_stays_a_column() {
+    let arms = "    if long:\n      scroll max-height=300:\n        text title\n    else:\n      scroll max-height=90:\n        text title\n";
+    for (view, uses) in [
+        ("    scroll max-height=300:\n      text title\n", 4),
+        (arms, 4),
+        ("    column:\n      text title\n", 4),
+    ] {
+        let source = format!(
+            r#"component App:
+  state long = true
+  view:
+    column:
+      dialog id="one" aria-label="One":
+        Body(title="a", long=long)
+      dialog id="two" aria-label="Two":
+        if long:
+          Body(title="b", long=long)
+        else:
+          Body(title="c", long=long)
+      Body(title="d", long=long)
+component Body(title: string, long: bool):
+  view:
+{view}"#
+        );
+        shares_alike(view, &source, &[("Body", uses)]);
+    }
+}
