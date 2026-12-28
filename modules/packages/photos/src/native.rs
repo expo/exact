@@ -305,9 +305,10 @@ impl NativePhotosHost {
                     })
                     .collect(),
             )),
-            "queryLibrary" => Err(DoorError::Custom {
+            // The Swift and Kotlin providers read the library of a phone.
+            crate::QUERY_LIBRARY | crate::OPEN_PHOTO => Err(DoorError::Custom {
                 code: "UnsupportedOperation".into(),
-                message: "This host cannot run `queryLibrary`. Use `pickMedia`.".into(),
+                message: format!("This host cannot run `{operation}`. Use `pickMedia`."),
             }),
             other => Err(DoorError::Custom {
                 code: "UnknownOperation".into(),

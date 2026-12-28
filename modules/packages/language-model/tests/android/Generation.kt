@@ -1,10 +1,13 @@
 package com.google.mlkit.genai.prompt
 
-import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.*
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 
 object Generation {
+    var downloads = 0
+    var prompts = 0
+    var finish: DownloadStatus? = null
     var open = 0
     var status = FeatureStatus.UNAVAILABLE
     var failure: Exception? = null
@@ -21,7 +24,16 @@ class GenerativeModel {
     suspend fun getAvailableFeatures() = if (Generation.separate) listOf(Feature.SYSTEM_PROMPT) else emptyList()
     fun close() { Generation.open-- }
 
+    fun download() = flow {
+        Generation.downloads++
+        emit(DownloadStatus.DownloadProgress(100))
+        val end = Generation.finish ?: awaitCancellation()
+        if (end == DownloadStatus.DownloadCompleted) Generation.status = FeatureStatus.AVAILABLE
+        emit(end)
+    }
+
     fun generateContentStream(request: GenerateContentRequest) = flow {
+        Generation.prompts++
         check(Generation.status == FeatureStatus.AVAILABLE)
         val prompt = request.text.textString
         if (Generation.separate) {

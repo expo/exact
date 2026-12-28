@@ -49,14 +49,7 @@ fn build_at(
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
     let mut own = core_product::Selected::for_build(&action, options.development);
-    let probe = match action {
-        BuildAction::LinkOriginProbe(source) => Some(source),
-        _ => None,
-    };
-    let qualify_origin = matches!(action, BuildAction::LinkOrigin) || probe.is_some();
-    #[cfg(test)]
-    let qualify_origin =
-        qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
+    let (qualify_origin, probe) = origin_product::qualification(&action);
     let unpublished = compile_only || options.reference;
     let source = &std::path::absolute(source)?;
     let app_dir = source
@@ -82,7 +75,7 @@ fn build_at(
         .transpose()
         .map_err(|error| Failure::check(error.message))?;
     let launch_link = launch_link(&manifest.json)?;
-    let (app_worlds, contact_surfaces) = check_worlds(app_dir, &manifest.json)
+    let (app_worlds, contact_surfaces) = world::checked_contacts(app_dir, &manifest.json)
         .map_err(|finding| Failure::Admission(vec![finding]))?;
     let default_world = app_worlds.keys().next().map_or("world", String::as_str);
     let Options {
@@ -294,7 +287,7 @@ fn build_at(
         )?;
         hooks.images = images;
         hooks.image_events = image_events;
-        stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
+        stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
@@ -570,7 +563,7 @@ fn build_at(
         {
             return Err(message.into());
         }
-        // A collection without an account is built only to qualify its archive, over one scene.
+        // Only the account door can share one writer between scenes.
         multiple_scenes = publication::supports_multiple_scenes(&plan)
             && origin.as_ref().is_none_or(|o| o.account.is_some());
         // A header that the bar shows needs a view to hide it in the page.
@@ -592,7 +585,11 @@ fn build_at(
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
-        let text_styles = hooks.field || typography || selection::text_styles(&plan);
+        // OriginStartup always passes measureStyledText, even for unstyled rows.
+        let text_styles = origin.is_some() && !account
+            || hooks.field
+            || typography
+            || selection::text_styles(&plan);
         (hooks.inline_controls, hooks.text_controls) = swift_link::text_sources(
             &mut sources,
             text_styles,
@@ -903,7 +900,7 @@ fn build_at(
                     &mut header,
                     &mut registry,
                     &mut sources,
-                    simulator,
+                    options,
                     clock,
                     probe,
                     origin.as_ref().and_then(origin::Origin::signs_in),
@@ -998,7 +995,7 @@ fn build_at(
                 field_submit,
                 keys,
                 hooks.hover,
-                hooks.gesture_commits && !account,
+                hooks.gesture_commits && origin.is_none(),
             ],
         );
         hooks.fields_acceptance =
@@ -1082,7 +1079,7 @@ fn build_at(
             frame_timers: enabled(selection::frame_timers),
             world_selector: world_surface_selector(&plan, default_world)
                 + &drawn_selector(&app_worlds),
-            contact_surfaces: contact_surfaces.clone(),
+            contact_surfaces: contact_surfaces.clone().into_iter().collect(),
             canvas_field_events,
             observation: simulator_checks || hooks.notes_acceptance,
             simulator_nav_walk: simulator_checks && navigation && !is_resident,

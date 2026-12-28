@@ -174,7 +174,7 @@ impl PresentedApp {
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
-        exact_apple_tool::build::stage_drag_reads(&dir, &self.plan, &self.map)?;
+        exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, None)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;

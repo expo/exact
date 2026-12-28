@@ -20,6 +20,7 @@ pub(crate) enum OriginCollection {
 pub(crate) struct OriginArchive {
     pub list_pins: bool,
     pub list_selection: bool,
+    pub markdown_runs: bool,
     /// The app hears `resize` or `intersect`.
     pub geometry: bool,
     pub collection: OriginCollection,
@@ -43,6 +44,7 @@ impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
         Ok(Self {
+            markdown_runs: super::markdown_labels(opened.plan()),
             localized: exact_origin_state::time::reads_region(opened.plan()),
             wall_clock: exact_engine_origin::reads_wall_clock(&opened),
             page: exact_core_plan::host_facts::reads_window_visibility(opened.plan()),

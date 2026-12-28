@@ -279,7 +279,7 @@ structs! {
     ComponentParam { name, kind, default, default_span, attrs, span }
     ParamAttr { name, value, span }
     Sequence { name, gate, key, tracks, options, ended, span }
-    Persist { name, span }
+    Persist { name, restore, span }
     Binding { name, expr, span }
     ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, tests_idle, span }
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }

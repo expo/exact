@@ -43,6 +43,9 @@ public final class ExactSDKHost {
     let wait: (() async -> Void)?
     var resolve: ((_ starting: Bool) -> ExactPresenter?)?
     var define: ((_ term: String) -> Bool)?
+    #if !os(macOS)
+      weak var scene: UIWindowScene?
+    #endif
     var presenting = false
     var ownsPresentation: Bool { !presenting || resolve?(false) != nil }
     var module: ObjectIdentifier?
@@ -95,6 +98,9 @@ public final class ExactSDKHost {
     guard !closed, requests[call.requestId] == nil else { return }
     requests[call.requestId] = Request(
       call: call, live: live, wait: wait, resolve: resolve, define: define)
+    #if !os(macOS)
+      requests[call.requestId]?.scene = pageScene
+    #endif
   }
 
   public func ownsPresentation(_ ticket: UInt64) -> Bool {
@@ -288,14 +294,34 @@ extension ExactModuleContext {
     }
   }
 #else
-  extension ExactModuleContext {
-    /// The window scene showing the calling page, while its request is live.
-    public func windowScene(_ call: CallContext) throws -> UIWindowScene {
-      let page = try sdk(call).anchor.map { sequence(first: $0 as UIResponder, next: \.next) }
+  extension ExactSDKHost {
+    fileprivate var pageScene: UIWindowScene? {
+      if let scene = anchor?.window?.windowScene { return scene }
+      let page = anchor.map { sequence(first: $0 as UIResponder, next: \.next) }
       let owner = page?.lazy.compactMap { $0 as? UIViewController }.first
       // UIKit detaches the page under an opaque full-screen route. A presented screen has the window.
       let shown = owner.map { sequence(first: $0, next: \.presentedViewController) }
-      guard let scene = shown?.lazy.compactMap({ $0.viewIfLoaded?.window?.windowScene }).first
+      return shown?.lazy.compactMap({ $0.viewIfLoaded?.window?.windowScene }).first
+    }
+  }
+
+  extension ExactModuleContext {
+    /// Run synchronously while the original scene is foreground-active and still
+    /// owns the page, including when another screen covers it as in windowScene(_:).
+    /// This grants no user activation and reserves no presenter.
+    public func withActiveScene(
+      _ call: CallContext, _ perform: @MainActor (UIWindowScene) -> Void
+    ) throws {
+      let host = try sdk(call)
+      guard let scene = host.requests[call.requestId]?.scene,
+        scene === host.pageScene, scene.activationState == .foregroundActive
+      else { return }
+      perform(scene)
+    }
+
+    /// The window scene showing the calling page, while its request is live.
+    public func windowScene(_ call: CallContext) throws -> UIWindowScene {
+      guard let scene = try sdk(call).pageScene
       else {
         throw ModuleCallError.declaredRefusal(reason: "The page has no window scene.")
       }

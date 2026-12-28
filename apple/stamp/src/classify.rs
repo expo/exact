@@ -410,6 +410,12 @@ pub(crate) fn classify_and_compile(
     }
     if packages
         .values()
+        .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
+    {
+        entitlements.enable_push(development || req.sdk == SdkTarget::Simulator);
+    }
+    if packages
+        .values()
         .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)
     {
         let domain = local::passkeys::rp_id(&manifest.json)
