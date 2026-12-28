@@ -139,7 +139,8 @@ impl MacosAppConfig {
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources! { swift;
-        selected.workspace => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands() }\n"];
+        selected.workspace && !selected.document => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands() }\n"];
+        selected.workspace && selected.document => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands(); installPackageCommands() }\n"];
         !selected.workspace && selected.document => [include_str!("../swift/DocumentCommands.swift")];
         !selected.workspace && !selected.document => ["@inline(__always) func installMacDocumentCommands() {}\n"];
         !selected.document => ["@inline(__always) func installMacDocuments() {}\n"];

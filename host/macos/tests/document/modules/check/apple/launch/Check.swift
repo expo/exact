@@ -130,6 +130,38 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     }
 
     switch mode {
+    case "commands":
+      let url = home.appendingPathComponent("One.lesson")
+      type("A")
+      await write(url)
+      type("B")
+      func open(_ name: String) async -> (NSDocument, NSTextView) {
+        let existing = NSDocumentController.shared.documents
+        let file = NSApp.mainMenu!.items.first { $0.submenu?.title == "File" }!.submenu!
+        let item = file.item(withTitle: name)!
+        require(NSApp.sendAction(item.action!, to: document, from: item))
+        func next() -> NSDocument? {
+          NSDocumentController.shared.documents.first { !existing.contains($0) }
+        }
+        await until(name) { next() != nil }
+        let other = next()!
+        let view = other.windowControllers.first!.window!.contentView!
+        await until("an independent editor") { find(view) != nil }
+        return (other, find(view)!)
+      }
+      let (copy, second) = await open("Duplicate")
+      await until("the edits in the copy") { second.string == "AB" }
+      require(document.isDocumentEdited && copy.isDocumentEdited && copy.fileURL == nil)
+      require(saved(url) == "A" && audio(url)[0] != audio(copy.autosavedContentsFileURL!)[0])
+      try! document.revert(toContentsOf: url, ofType: document.fileType!)
+      await until("the saved text after Revert") { editor.string == "A" }
+      require(!document.isDocumentEdited && second.string == "AB")
+      let (new, third) = await open("New")
+      require(third.string.isEmpty && !new.isDocumentEdited && new.fileURL == nil)
+      require(
+        new.autosavedContentsFileURL == nil && NSDocumentController.shared.documents.count == 3)
+      copy.close()
+      exit(0)
     case "save":
       require(!document.isDocumentEdited && document.fileURL == nil)
       let url = home.appendingPathComponent("One.lesson")

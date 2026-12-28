@@ -5,6 +5,11 @@ import ExactModules
 final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader {
   private var text = ""
   private var document: NSDocument?
+  private var changes: AsyncStream<Reload>.Continuation?
+
+  func restored(context: CallContext) -> AsyncStream<Reload> {
+    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { changes = $0 }
+  }
 
   func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
     let waiting = FileManager.default.homeDirectoryForCurrentUser.appending(path: "waiting")
@@ -20,6 +25,7 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
     let read = try String(contentsOf: package.appending(path: "text.txt"), encoding: .utf8)
     if read.contains("?") { throw CocoaError(.fileReadCorruptFile) }
     text = read
+    changes?.yield(Reload(revision: UUID().uuidString, text: text))
   }
 
   func edit(context: CallContext, args: LocalLesson_EditArgs) async throws -> String {

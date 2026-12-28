@@ -1,7 +1,12 @@
-use open, edit from "local/lesson"
+use open, edit, Reload, restored from "local/lesson"
 
 component App:
   state body = ""
+  resource reload = restored() as shape Reload
+  task reflect key=reload.revision:
+    change(restore)
+  action restore:
+    body = reload.text
   mutation opened as shape string then show
   mutation edited as shape string
   task start mount:

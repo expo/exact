@@ -1434,7 +1434,10 @@ Name one document type in `app.json`. `type` is a reverse-DNS name that your app
 ```
 
 ```text modules/lesson/module.contract
+type Reload = { revision: string, text: string }
+
 module:
+  stream restored: Reload latest-value
   async open() -> string
   async edit(text: string) -> string
   async addAudio() -> string
@@ -1455,6 +1458,11 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
 
   private var lesson = Lesson()
   private var document: NSDocument?
+  private var changes: AsyncStream<Reload>.Continuation?
+
+  func restored(context: CallContext) -> AsyncStream<Reload> {
+    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { changes = $0 }
+  }
 
   func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
     document = try self.context.openDocument(self)
@@ -1486,6 +1494,7 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
       saved.audio[file.lastPathComponent] = file
     }
     lesson = saved
+    changes?.yield(Reload(revision: UUID().uuidString, text: lesson.text))
   }
 
   func snapshot() throws -> Lesson { lesson }
@@ -1503,10 +1512,15 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
 ```
 
 ```contract app.contract
-use open, edit, addAudio from "local/lesson"
+use open, edit, addAudio, Reload, restored from "local/lesson"
 
 component App:
   state body = ""
+  resource reload = restored() as shape Reload
+  task reflect key=reload.revision:
+    change(restore)
+  action restore:
+    body = reload.text
   mutation opened as shape string then show
   mutation edited as shape string
   mutation added as shape string
@@ -1551,7 +1565,11 @@ AppKit also autosaves a document that was never saved, media included, to a draf
 - If `read` throws, `openDocument` throws too. That draft stays for the next launch, and another call goes on without it.
 - A module that is only an `ExactDocumentWriter` keeps no draft.
 
-An app declares one document type. **File** offers Save and Save As. Opening a package from Finder, **New**, **Duplicate** and **Revert** are not supported.
+With a reader, **File → New** starts a fresh window on the same route with the module’s initial values. **Duplicate** opens the current edits and a separate copy of the media as an unsaved draft. Both commands expect the new window to call `openDocument` on mount. They leave recovered drafts for later.
+
+**Revert to Saved** calls `read(from:)` again. Read into a temporary value so that an error leaves the edits intact. The example sends the new text to the page through `restored`. Each revision has a different ID so that reverting twice to the same text updates the field both times.
+
+Opening a package from Finder is not supported.
 
 ## Known limits
 

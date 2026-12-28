@@ -65,6 +65,8 @@ public protocol ExactDocumentEditor: NSView {
   func commitDocumentEdits() -> Bool
   /// Adopt the document's title and commands.
   func documentOpened()
+  /// Start a fresh session at the same editor.
+  func newDocumentWindow() -> NSWindow?
 }
 
 extension ExactModuleContext {
@@ -81,15 +83,21 @@ extension ExactModuleContext {
     guard old?.replaceable != false else { throw ModuleCallError.busy(resource: "document") }
     let reader = writer as? any ExactDocumentReader
     let controller = NSDocumentController.shared
-    let draft =
-      reader == nil || url != nil ? nil : (controller as? ExactDocumentController)?.drafts.popLast()
-    if let package = url ?? draft { try reader?.read(from: package) }
+    let host = controller as? ExactDocumentController
+    let opening = host?.openings.object(forKey: window)
+    let saved = opening == nil ? url : nil
+    var draft = opening?.copyURL
+    if opening == nil, saved == nil, reader != nil { draft = host?.drafts.popLast() }
+    if opening != nil, reader == nil { throw CocoaError(.featureUnsupported) }
+    if let package = saved ?? draft { try reader?.read(from: package) }
     let kind = reader == nil ? ExactPackageDocument.self : ExactDraftDocument.self
-    let document = try kind.init(editor, saved: url, draft: draft) { [weak writer] in
+    let document = try kind.init(editor, reader: reader, saved: saved, draft: draft) {
+      [weak writer] in
       guard let writer else { throw CocoaError(.userCancelled) }
       let snapshot = try writer.snapshot()
       return { try await writer.write(snapshot, to: $0) }
     }
+    host?.openings.removeObject(forKey: window)
     document.addWindowController(window.windowController ?? NSWindowController(window: window))
     old?.close()
     controller.addDocument(document)
@@ -151,7 +159,8 @@ private class ExactPackageDocument: NSDocument {
 
   private let kind: Kind
   private let take: () throws -> Write
-  private weak var editor: (any ExactDocumentEditor)?
+  fileprivate weak var reader: (any ExactDocumentReader)?
+  fileprivate weak var editor: (any ExactDocumentEditor)?
   // AppKit passes nothing from the change token to `write`, and calls `write` again if it fails.
   // One write step runs at a time. It fills this on the main thread and empties it at its end.
   private nonisolated(unsafe) var snapshot: Result<Write, Error>?
@@ -161,11 +170,13 @@ private class ExactPackageDocument: NSDocument {
   private var timer: Timer?
 
   required init(
-    _ editor: any ExactDocumentEditor, saved url: URL?, draft: URL?,
+    _ editor: any ExactDocumentEditor, reader: (any ExactDocumentReader)?, saved url: URL?,
+    draft: URL?,
     take: @escaping () throws -> Write
   ) throws {
     kind = try Kind()
     self.editor = editor
+    self.reader = reader
     self.take = take
     super.init()
     fileType = kind.type
@@ -354,6 +365,69 @@ private class ExactPackageDocument: NSDocument {
 /// A document whose draft AppKit keeps until the first save.
 private final class ExactDraftDocument: ExactPackageDocument {
   override class var autosavesDrafts: Bool { true }
+
+  override nonisolated func read(from url: URL, ofType type: String) throws {
+    guard Thread.isMainThread else { throw CocoaError(.userCancelled) }
+    try MainActor.assumeIsolated {
+      guard let reader, type == fileType else { throw CocoaError(.fileReadUnknown) }
+      try reader.read(from: url)
+    }
+  }
+
+  @objc func newPackage(_ sender: Any?) { openWindow(copy: nil) }
+
+  private func openWindow(copy: URL?) {
+    guard let host = NSDocumentController.shared as? ExactDocumentController,
+      let window = editor?.newDocumentWindow()
+    else {
+      presentError(CocoaError(.featureUnsupported))
+      return
+    }
+    host.openings.setObject(ExactDocumentController.Opening(copy), forKey: window)
+  }
+
+  @objc func duplicatePackage(_ sender: Any?) {
+    guard let host = NSDocumentController.shared as? ExactDocumentController, let fileType,
+      let suffix = fileNameExtension(forType: fileType, saveOperation: .saveToOperation)
+    else { return }
+    do {
+      // Scan recovered drafts before placing a copy in the same folder.
+      _ = host.drafts
+      try FileManager.default.createDirectory(at: host.folder, withIntermediateDirectories: true)
+      let copy = host.folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(
+        suffix)
+      // Save To takes the queued snapshot without moving the original or clearing its edits.
+      save(to: copy, ofType: fileType, for: .saveToOperation) { error in
+        if let error { self.presentError(error) } else { self.openWindow(copy: copy) }
+      }
+    } catch { presentError(error) }
+  }
+
+  override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    switch item.action {
+    case #selector(newPackage), #selector(duplicatePackage): return true
+    case #selector(revertPackage): return fileURL != nil && isDocumentEdited
+    default: return super.validateMenuItem(item)
+    }
+  }
+
+  @objc func revertPackage(_ sender: Any?) {
+    guard let window = editor?.window, let fileURL, let fileType else { return }
+    let alert = NSAlert()
+    alert.messageText = "Revert to the last saved version?"
+    alert.informativeText = "Unsaved changes will be lost."
+    alert.addButton(withTitle: "Revert")
+    alert.addButton(withTitle: "Cancel")
+    alert.beginSheetModal(for: window) { answer in
+      guard answer == .alertFirstButtonReturn else { return }
+      self.afterEdits { ready in
+        guard ready, fileURL == self.fileURL else { return explainOpenWindow() }
+        do { try self.revert(toContentsOf: fileURL, ofType: fileType) } catch {
+          self.presentError(error)
+        }
+      }
+    }
+  }
 }
 
 /// Quitting reviews the documents that AppKit knows are edited. An edit can still be on its way.
@@ -362,7 +436,24 @@ public final class ExactDocumentController: NSDocumentController {
     documents.compactMap { $0 as? ExactPackageDocument }
   }
 
-  private let folder = FileManager.default
+  fileprivate final class Opening {
+    let copyURL: URL?
+    init(_ url: URL?) { copyURL = url }
+  }
+  fileprivate let openings = NSMapTable<NSWindow, Opening>.weakToStrongObjects()
+
+  public static func installPackageCommands(in file: NSMenu, title: (String) -> String) {
+    file.addItem(
+      withTitle: title("New"), action: #selector(ExactDraftDocument.newPackage), keyEquivalent: "n")
+    file.addItem(
+      withTitle: title("Duplicate"), action: #selector(ExactDraftDocument.duplicatePackage),
+      keyEquivalent: "")
+    file.addItem(
+      withTitle: title("Revert to Saved…"), action: #selector(ExactDraftDocument.revertPackage),
+      keyEquivalent: "")
+  }
+
+  fileprivate let folder = FileManager.default
     .urls(for: .autosavedInformationDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "app") drafts")
 

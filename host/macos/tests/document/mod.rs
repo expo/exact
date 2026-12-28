@@ -22,6 +22,19 @@ fn run(executable: &Path, home: &Path, steps: &str, name: &str) -> (String, u64)
 }
 
 #[test]
+#[ignore = "opens three AppKit document windows"]
+fn seeded_package_commands_do_not_change_the_original() {
+    let source = workspace_root().join("host/macos/tests/document");
+    let out = workspace_root().join("target/macos-document/commands");
+    let home = tempfile::tempdir().unwrap();
+    let executable = build_app(&source, &release_in(out)).unwrap().executable;
+    assert_eq!(
+        run(&executable, home.path(), "commands", "One.lesson").0,
+        "A"
+    );
+}
+
+#[test]
 #[ignore = "opens AppKit windows, types in them and saves packages"]
 fn seeded_swift_document_keeps_every_edit() {
     let source = workspace_root().join("host/macos/tests/document");

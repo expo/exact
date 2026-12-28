@@ -105,7 +105,9 @@ fn seeded_document_needs_swift_and_links_only_when_declared() {
     assert!(swift.contains("func installMacDocuments() {}"));
     assert!(!swift.contains("macModulesSettled") && !swift.contains("NSDocument.save"));
     assert!(!header.contains("exact_app_modules_settled"));
-    let (_, swift) = emit_links(&select_for_plan(&plan, &document(lesson()).unwrap(), true));
+    let selected = select_for_plan(&plan, &document(lesson()).unwrap(), true);
+    assert!(selected.multi_window);
+    let (_, swift) = emit_links(&selected);
     assert!(swift.contains("#selector(NSDocument.saveAs(_:))"));
 }
 
