@@ -269,6 +269,25 @@ fn a_symbol_in_a_paragraph_selects_its_room() {
     assert!(hints("text") && !hints("row"));
 }
 
+#[test]
+fn only_axis_requests_link_the_bar_axis_setter() {
+    let source = include_str!("../../tests/duo_panes/axis/app.contract");
+    let plain = source
+        .replace(r#" -exact-bar-axis="horizontal-only""#, "")
+        .replace(
+            r#" -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")"#,
+            "",
+        );
+    for (source, linked) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("item.axisBehavior ="), linked);
+    }
+}
+
 fn menu_plan(container: &str, other_list: bool) -> exact_plan::Plan {
     let other = if other_list {
         r#"

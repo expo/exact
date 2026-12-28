@@ -140,9 +140,9 @@ impl Lowerer<'_> {
     /// secret is admitted only when the app declares an account partition (`partition account
     /// keep-sealed`), which keys kept answers per signed-in account; it is not over a list; and
     /// everything the launch feeds the request (its arguments, each `with` parameter, its gate) is
-    /// a literal, the router, or a derive or pure function of those (plus `exactAccount()` in the
-    /// gate of an account-partitioned app), so the next launch computes the same request before any
-    /// network answer lands.
+    /// a literal, the router, a `persist` state, another kept answer, or a derive or pure function
+    /// of those (plus `exactAccount()` in the gate of an account-partitioned app), so the next
+    /// launch computes the same request before any network answer lands.
     fn keep_identity(
         &self,
         root: &Component,
@@ -168,6 +168,7 @@ impl Lowerer<'_> {
             let method = plan.str(fetch.method);
             let body_kind = plan.str(fetch.body);
             let read_only = method == "GET"
+                || self.readonly_sources.contains(&r.source)
                 || (method == "POST"
                     && body_kind == "graphql"
                     && exact_plan::launch_set::is_readonly_graphql_document(
@@ -182,7 +183,7 @@ impl Lowerer<'_> {
                 return Err(refuse(
                     "lower-resource-keep-method",
                     format!(
-                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`",
+                        "its source `{}` sends a `{method}`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request is safe to repeat and asks for no change, or remove `keep`",
                         r.source
                     ),
                 ));
@@ -412,7 +413,8 @@ impl LaunchWalk<'_> {
                     self.expr(&root.derives[d as usize].expr)
                 }
                 Some(Ref::Slot(s)) if self.router == Some(self.slots[s as usize]) => Ok(()),
-                Some(Ref::Slot(_)) => Err(format!("its request reads the state `{name}`, which is not the router")),
+                Some(Ref::Slot(_)) if self.root.persists(name) => Ok(()),
+                Some(Ref::Slot(_)) => Err(format!("its request reads the state `{name}`, which is not the router and does not say `persist`")),
                 Some(Ref::Resource(r))
                     if self.allow_account_resource
                         && self
@@ -423,7 +425,16 @@ impl LaunchWalk<'_> {
                 {
                     Ok(())
                 }
-                Some(Ref::Resource(_) | Ref::Mutation(_)) => Err(format!("its request reads `{name}`, another answer")),
+                // Its own request is known at launch, so its kept answer is too.
+                Some(Ref::Resource(r))
+                    if self.root.resources.get(r as usize).is_some_and(|res| {
+                        res.keep && res.source != "exactSurface"
+                    }) =>
+                {
+                    Ok(())
+                }
+                Some(Ref::Resource(_)) => Err(format!("its request reads `{name}`, another answer, which does not say `keep`")),
+                Some(Ref::Mutation(_)) => Err(format!("its request reads `{name}`, another answer. Copy what it needs to a `persist` state")),
                 _ => Err(format!("its request reads `{}`, which is not a literal, the router or a derive of them", data_name(name))),
             },
         }

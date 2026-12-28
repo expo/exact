@@ -24,7 +24,7 @@ use exact_apple_tool::{
         build_target_core_archive, build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, canonical_archive, clipboard,
         compile_macos_release, core_archive_recipe, delivery, link_swift_product,
-        native_views::{local, reuse, sign_frameworks},
+        native_views::{local, reuse},
         prebuilt::compile_clock_object,
         scene_headers,
     },
@@ -1067,7 +1067,6 @@ fn build_compiled(
         .map_err(|e| e.to_string())?;
     }
     if signed {
-        sign_frameworks(&contents_dir, identity.unwrap_or("-"), hardened_runtime)?;
         let child = declared_helper.map(|path| contents_dir.join(path));
         package::sign_app(
             &stage_bundle,

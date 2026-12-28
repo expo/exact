@@ -348,6 +348,8 @@ impl GridFrame {
             (None, [LayoutUnit::ZERO, LayoutUnit::MAX])
         } else if let Some(resolved) = retry {
             (retry, [resolved; 2])
+        } else if axis == 1 && self.reviews_columns() && geometry.stretches_rows_late() {
+            (None, geometry.repeat_limits[1])
         } else {
             (geometry.basis[axis], geometry.limits[axis])
         };
@@ -385,6 +387,12 @@ impl GridFrame {
         }
         self.phase = Phase::Size(axis);
         Ok(())
+    }
+
+    /// Whether the columns are still to be sized again by the rows. Lanes have no row that an
+    /// item's column could depend on.
+    fn reviews_columns(&self) -> bool {
+        self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none()
     }
 
     fn item(&self, index: usize) -> Item {
@@ -526,8 +534,7 @@ impl GridFrame {
         if self.stack_axis() == Some(axis) {
             self.fit_stack();
         }
-        // Lanes have no row that an item's column could depend on.
-        let review = self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none();
+        let review = self.reviews_columns();
         let sizing = self.axes[axis].as_ref().unwrap();
         let (fit, geometry) = (&sizing.fit, self.geometry.as_ref().unwrap());
         let refitted = matches!(&self.kind, QuestionKind::Measure(space) | QuestionKind::Layout(space) if space.ignore_own_bounds[1]);
@@ -547,6 +554,7 @@ impl GridFrame {
             }
             let stack = self.stack_axis();
             let geometry = self.geometry.as_mut().unwrap();
+            let late = self.column_review.is_some() && geometry.stretches_rows_late();
             if let QuestionKind::Measure(space) | QuestionKind::Layout(space) = &self.kind {
                 let repeats = &style.grid_container.auto_repeat;
                 let columns = repeats[0].is_some() && geometry.basis[0].is_none();
@@ -577,11 +585,11 @@ impl GridFrame {
             }
             let resolved = self.axes[1]
                 .as_ref()
-                .filter(|_| self.reviewed_columns)
+                .filter(|_| self.reviewed_columns && !late)
                 .and_then(AxisSizing::reviewed_basis);
             if self.axes[1]
                 .as_ref()
-                .is_some_and(|rows| rows.prepared_for(geometry.basis[1]))
+                .is_some_and(|rows| !late && rows.prepared_for(geometry.basis[1]))
             {
                 self.phase = Phase::Size(1);
             } else {
@@ -861,8 +869,11 @@ impl GridFrame {
                     } else {
                         self.index = 0;
                         self.reviewed_columns = true;
+                        let late = self.geometry.as_ref().unwrap().stretches_rows_late();
                         let result = if self.repeat_columns {
                             self.start_axis(ctx, 0, None).map(|_| None)
+                        } else if late {
+                            self.start_axis(ctx, 1, None).map(|_| None)
                         } else if matches!(self.kind, QuestionKind::Intrinsic(_)) {
                             self.intrinsic_answer(ctx)
                         } else {

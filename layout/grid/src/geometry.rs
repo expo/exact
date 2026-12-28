@@ -101,6 +101,13 @@ impl BoxGeometry {
             && unit(rows) > inner
     }
 
+    /// Whether a flex container gives the grid a height that is not definite, below the grid's own
+    /// maximum. The rows are stretched to it only after they have given ratios their widths.
+    pub(super) fn stretches_rows_late(&self) -> bool {
+        let [min, max] = self.limits[1];
+        self.basis[1].is_none() && min == max && max < self.repeat_limits[1][1]
+    }
+
     /// Whether nothing keeps the block size below the content's.
     pub(super) fn block_holds_content(&self) -> bool {
         self.basis[1].is_none() && self.limits[1][1] == LayoutUnit::MAX
