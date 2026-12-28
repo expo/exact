@@ -11,6 +11,8 @@ paths = [
   "Cargo.lock",
   "apple",
   "apps/apple-appearance",
+  "apps/apple-gestures/ink",
+  "apps/apple-vectors/activity",
   "apps/apple-vectors/app.contract",
   "apps/notes/release",
   "apps/frame",

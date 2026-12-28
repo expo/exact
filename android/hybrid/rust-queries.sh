@@ -26,8 +26,7 @@ query_flags() {
 
 # Links the app's data crate and the host into one library.
 query_library() (
-    export EXACT_ROOT="$root" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-        CC_aarch64_linux_android="$clang" AR_aarch64_linux_android="$ar_bin" RUSTFLAGS="$rustflags"
+    export EXACT_ROOT="$root" EXACT_ANDROID_QUERY_TARGET="${rust_target:-aarch64-linux-android}" RUSTFLAGS="$rustflags"
     # The query builder runs Cargo in the app's data crate.
     target_dir=${CARGO_TARGET_DIR:-$root/target}
     case "$target_dir" in

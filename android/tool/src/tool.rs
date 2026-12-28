@@ -141,9 +141,9 @@ pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
 pub use hybrid_verify::{
-    assets::check_videos, check_hybrid_entries, check_play_input, check_secret_owner,
+    android_abis, assets::check_videos, check_hybrid_entries, check_play_input, check_secret_owner,
     draws_canonically, hybrid_settings, minimum_sdk, parse_verify_hybrid_args, record_icons,
-    stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions, SECRET_OWNER,
+    stage_icon, validate_abis, verify_hybrid_apk, HybridSizes, HybridVerifyOptions, SECRET_OWNER,
 };
 #[cfg(windows)]
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};

@@ -279,6 +279,7 @@ impl<'a> ColdContext<'a> {
         if !keeps_content_width(tree, &self.state.arena, node) {
             return None;
         }
+        let solver = info.style.display.child_solver();
         let input = IntrinsicInput {
             writing: info.style.writing,
             env,
@@ -286,18 +287,12 @@ impl<'a> ColdContext<'a> {
             epoch: info.epoch,
             ..Default::default()
         }
-        .normalize_for(
-            info.style.display.child_solver(),
-            info.deps,
-            info.hints,
-            info.style,
-            info.has_leaf,
-        );
+        .normalize_for(solver, info.deps, info.hints, info.style, info.has_leaf);
         observed
             .questions
             .iter()
             .find_map(|question| match question {
-                ObservedEntry::Intrinsic(_, held) => {
+                ObservedEntry::Intrinsic(by, held) if *by == solver => {
                     let mut asked = held.input();
                     asked.max_content_only = false;
                     (asked == input).then_some(held.sizes.max_content)

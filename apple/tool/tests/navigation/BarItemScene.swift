@@ -88,6 +88,7 @@ enum SceneKind: UInt32 { case button, field, box, image, text }
 enum SceneFlag {
   static let authoredInert: UInt32 = 1 << 9
   static let pressable: UInt32 = 1
+  static let disabled: UInt32 = 2
 }
 
 struct ExactSceneNode {
