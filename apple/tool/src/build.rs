@@ -419,6 +419,7 @@ fn build_at(
             &own,
         )?;
         hooks.images = images;
+        hooks.image_events = image_events;
         stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
@@ -1013,14 +1014,7 @@ fn build_at(
             registry += &image_swift;
         }
         hooks.source_pictures = plan.has_pictures() || reloadable && transport;
-        let app_files = media || app_upload || app_download || hooks.drag_files;
-        sources.swift(
-            images || hooks.source_pictures || app_files,
-            "image-pipeline/ExactAppFiles",
-        );
-        if images {
-            images::attach_sources(&mut sources, image_events.any());
-        }
+        hooks.attach_image_sources(&mut sources, own.config.playback.audio);
         let (measure_type, measure) = swift_hooks::measurement(text_styles);
         if !is_resident && captured && !worker_engine {
             header += &format!(
@@ -1196,7 +1190,6 @@ fn build_at(
             markdown,
             vectors,
             image_companion: companion,
-            image_events,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
             scene_content: navigation || hooks.alerts,

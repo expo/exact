@@ -107,16 +107,30 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
     selection::native_property(plan, &[PropId::SafeAreaExtend])
 }
 
-pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
-    sources.group("swift", &["ImageLoader", "ImageView", "ImageHost"]);
-    sources.group(
-        "image-pipeline",
-        &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
-    );
-    sources.swift(image_load, "swift/ImageLoad");
-}
-
 impl swift_hooks::SwiftHooks {
+    pub(super) fn needs_app_files(&self, audio: bool) -> bool {
+        self.images
+            || self.source_pictures
+            || self.video
+            || audio
+            || self.app_upload
+            || self.app_download
+            || self.drag_files
+    }
+
+    pub(super) fn attach_image_sources(&self, sources: &mut Vec<PathBuf>, audio: bool) {
+        sources.swift(self.needs_app_files(audio), "image-pipeline/ExactAppFiles");
+        if !self.images {
+            return;
+        }
+        sources.group("swift", &["ImageLoader", "ImageView", "ImageHost"]);
+        sources.group(
+            "image-pipeline",
+            &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
+        );
+        sources.swift(self.image_events.any(), "swift/ImageLoad");
+    }
+
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_cache_only =
