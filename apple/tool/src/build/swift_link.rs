@@ -603,6 +603,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
+    sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
@@ -910,7 +911,7 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
-        bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, const uint8_t *, size_t, double *);\n";
+        bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
     if ctx.resident.is_some() {
@@ -1115,7 +1116,8 @@ pub(super) fn compile_and_link(
     if ctx.flags.field_change && per_app {
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
-    let app_swift = has_app_swift(packages, false);
+    // App Intents uses reflection to match a parameter to its stored field.
+    let app_swift = has_app_swift(packages, false) || ctx.own.tools.is_some();
     let mut exported_hooks = Vec::new();
     if !development {
         args.extend(macos_release_swift_flags(app_swift));

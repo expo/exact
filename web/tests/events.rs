@@ -304,6 +304,7 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
         String::new(),
         false,
         false,
+        false,
         Default::default()
     )
     .is_ok());
@@ -315,6 +316,7 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
             &seeded,
             anchor,
             String::new(),
+            false,
             false,
             false,
             Default::default()
@@ -970,6 +972,7 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
             multi,
             input,
             String::new(),
+            false,
             false,
             false,
             Default::default(),

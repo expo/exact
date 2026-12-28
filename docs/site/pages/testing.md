@@ -1090,6 +1090,8 @@ To return immediately, run `exact verify --handle`. Exit 0 means the walk starte
 
 Starting another walk in the same session stops the previous one, even if the options differ. The previous handle names the new one and returns exit 1. `exact close` stops the walk and ends the session.
 
+A session keeps running the `exact` that started it. After you update Exact or switch to another copy of it, `exact verify` refuses to walk in the old session and leaves its work alone. Run `exact close`, then verify again.
+
 The walk has no host. It withholds HTTP replies in its main run, holds time still unless the app declares timers (when it may advance to the next timer deadline), and measures text in a monospace font. For an origin collection, each hostless replay starts a fresh writer in a temporary directory. The walk begins signed out and treats sign-in as cancelled. Run the app on a host to check what it looks like.
 
 ## State properties

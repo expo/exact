@@ -5,7 +5,7 @@ Typefaces drawn for Exact. An app that uses one copies its files, because the co
 | Family | For | Weights | Characters |
 |---|---|---|---|
 | Explain Sans | text | 400, 500, 600, 700 | Western European |
-| Extra | menus, titles, buttons and headings | 400 | Western European |
+| Extra | menus, titles, buttons and headings | 400 | Western European, arrows and key signs such as ⌘ |
 | Exchequer Mono | code | 400, 700 | Latin, line drawing and blocks |
 
 Copy the files you need into `assets/fonts/` and declare them:

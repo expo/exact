@@ -398,6 +398,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/accessibility/TestIdentifiers.swift"),
         &root.join("apple/tabs/TabBarHost.swift"),
         &root.join("apple/tabs/TabBarLayout.swift"),
+        &root.join("apple/tabs/TabAccessory.swift"),
         &root.join("apple/tabs/TabContext.swift"),
         &root.join("apple/tabs/SeparateTab.swift"),
         &root.join("apple/title/BackTitle.swift"),
