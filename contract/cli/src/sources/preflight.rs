@@ -496,6 +496,7 @@ impl Loader<'_, '_> {
                             .declaration_files
                             .boundary
                             .replace(app_root.to_path_buf());
+                        let wrist = watch_key.as_ref() == Some(&other_key);
                         let calls = loader.load_for_admission(
                             &other_key,
                             &src,
@@ -536,7 +537,13 @@ impl Loader<'_, '_> {
                                             )
                                         })
                                         .collect(),
-                                    p.metadata.cloned(),
+                                    p.metadata.cloned().map(|requirements| {
+                                        if wrist && p.name.starts_with("local/") {
+                                            requirements.for_watch()
+                                        } else {
+                                            requirements
+                                        }
+                                    }),
                                 )
                             })
                             .collect();
