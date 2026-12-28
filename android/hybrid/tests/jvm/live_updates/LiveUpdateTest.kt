@@ -26,6 +26,7 @@ private class Phone(sdk: Int, val activity: Activity = Activity()) {
 
     init {
         Build.VERSION.SDK_INT = sdk
+        activity.attached = true
         host.open(1L)
     }
 
@@ -147,6 +148,13 @@ private fun anEndCanLeaveTheLastState() {
     same(phone.send("endActivity", id, state(), ",5"), true to id)
     phone.manager.settle()
     check(phone.manager.shown.isEmpty() && id !in LiveUpdateNative.running)
+
+    // The time passes before the post. Android ignores a timeout that is not positive.
+    val late = phone.start()
+    phone.manager.channelMs = 600
+    same(phone.send("endActivity", late, state(), ",${System.currentTimeMillis() + 300}"), true to late)
+    phone.manager.settle()
+    same(phone.note(late).parts["timeout"], 1L)
 }
 
 private fun aStaleDateIsPublishedWhenItPasses() {
@@ -185,6 +193,10 @@ private fun aStartWaitsForThePermission() {
     for (allowed in listOf(true, false)) {
         val phone = Phone(33)
         phone.manager.enabled = false
+        // The person is not asked for a start that cannot run.
+        same(phone.send("startActivity", "other", state()), false to "unknown")
+        same(phone.send("startActivity", "delivery", state(), type = "Plain"), false to "encoding")
+        check(phone.activity.asked.isEmpty())
         same(phone.send("startActivity", "delivery", state()), null)
         same(phone.send("startActivity", "delivery", state()), null)
         val (name, code) = phone.activity.asked.single()

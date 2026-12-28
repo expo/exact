@@ -211,6 +211,11 @@ component Card:
     for permission in crate::native_views::activities::PERMISSIONS {
         assert_eq!(manifest.matches(permission).count(), 1, "{manifest}");
     }
+    // A tap reaches the running app without a launcher of its own, so windows need no other activity.
+    let window = write("openWindow(\"/\", reuse=false)\n    send sent = startActivity(\"ride\", State(place=\"Here\", done=0))");
+    assert!(exact_core_link::plan_opens_android_windows(&window));
+    assert!(!crate::native_views::protocol::validate(&window, &Default::default()).unwrap());
+
     // The Windows builder links no generated host code.
     assert!(crate::native_views::stage_or_check(&plan, &app, None, None, false).is_err());
 

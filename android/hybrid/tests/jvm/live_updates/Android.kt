@@ -28,9 +28,13 @@ class NotificationManager {
     val shown = linkedMapOf<String?, Notification>()
     private val late = mutableListOf<() -> Unit>()
     var posts = 0
+    var channelMs = 0L
 
     fun areNotificationsEnabled() = enabled
-    fun createNotificationChannel(made: NotificationChannel) { channels.getOrPut(made.id) { made } }
+    fun createNotificationChannel(made: NotificationChannel) {
+        Thread.sleep(channelMs)
+        channels.getOrPut(made.id) { made }
+    }
     fun getNotificationChannel(id: String) = channels.getValue(id)
     fun notify(tag: String, id: Int, post: Notification) {
         posts++

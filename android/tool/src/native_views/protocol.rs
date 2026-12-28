@@ -14,8 +14,9 @@ pub(super) fn literal(s: &str) -> Result<String> {
 /// Check the routes and report whether new windows need a separate document activity.
 pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String>) -> Result<bool> {
     contract::native::check_protocol_routes(plan, routes)?;
-    // One launcher that takes links or taps while it runs cannot also open a second window.
-    Ok((!routes.is_empty() || super::push::used(plan) || exact_core_plan::uses_activities(plan))
+    // One launcher that takes links or taps while it runs cannot also open a second window. The tap
+    // on a live activity needs no such launcher, because its intent has the flags itself.
+    Ok((!routes.is_empty() || super::push::used(plan))
         && exact_core_link::plan_opens_android_windows(plan))
 }
 

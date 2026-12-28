@@ -34,11 +34,16 @@ open class Context {
         check(intent.target == packageName) { "another app can read ${intent.action}" }
         for ((receiver, filter) in receivers.toList()) if (filter.action == intent.action) receiver.onReceive(this, intent)
     }
-    val packageName = "dev.exact.delivery"
+    /** An activity has no base context while its constructor and its field initializers run. */
+    var attached = false
+    val packageName: String get() = "dev.exact.delivery".also { check(attached) { "no base context yet" } }
     val packageManager = PackageManager()
     val applicationInfo = ApplicationInfo()
     var notifications = NotificationManager()
-    fun <T> getSystemService(type: Class<T>): T = type.cast(notifications)
+    fun <T> getSystemService(type: Class<T>): T {
+        check(attached) { "no base context yet" }
+        return type.cast(notifications)
+    }
 }
 
 class Intent(var action: String) {

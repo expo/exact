@@ -32,6 +32,12 @@ pub fn live_updates(
     if manifest.json["live_activities"].get(0).is_none() {
         return Ok(Vec::new());
     }
+    // The app's other entries have their own checks.
+    let mut manifest = manifest.clone();
+    if let Some(keys) = manifest.json.as_object_mut() {
+        keys.retain(|key, _| key != "widgets" && key != "watch");
+    }
+    let manifest = &manifest;
     let entries = super::compile_entries(app, manifest).map_err(|mut errors| {
         for error in &mut errors {
             if error.id == "lower-collection-port" {
@@ -230,6 +236,16 @@ mod tests {
 
     /// `more` holds the app's other declarations.
     fn shown_beside(more: &str, link: &str, android: Value) -> Result<Vec<ShownActivity>, String> {
+        shown_among(json!({}), more, link, android)
+    }
+
+    /// `entries` holds other keys of app.json.
+    fn shown_among(
+        entries: Value,
+        more: &str,
+        link: &str,
+        android: Value,
+    ) -> Result<Vec<ShownActivity>, String> {
         let slots: String = ["compactLeading", "compactTrailing", "minimal"]
             .iter()
             .map(|slot| format!("    view slot=\"{slot}\":\n      text place\n"))
@@ -240,7 +256,7 @@ mod tests {
             .collect();
         let props = STATE.replace(", ", "\n    ");
         let source = format!("type DeliveryState = {{ {STATE} }}\ncomponent Delivery:\n  props:\n    {props}\n  view:\n    view slot=\"lockScreen\":\n      {link}\n{slots}    view slot=\"expanded\":\n{regions}component Order:\n  props:\n    name: string\n  view:\n    link name href=\"/orders\"\ncomponent App:\n  view:\n    text \"App\"\nroutes nav:\n  home \"/\":\n    orders \"/orders/:id\"\n{more}");
-        let manifest = json!({
+        let mut manifest = json!({
             "app": {"id": "example.delivery", "name": "Delivery"},
             "host": {"android": {"notificationChannels": [
                 {"id": "deliveries", "name": "Deliveries"},
@@ -250,6 +266,9 @@ mod tests {
                 "preview": {"place": "Kitchen", "status": null, "done": 0.2, "eta": 1766490000000_u64, "late": false},
                 "android": android}]
         });
+        for (key, entry) in entries.as_object().unwrap() {
+            manifest[key] = entry.clone();
+        }
         let files = [
             ("app.contract", &*source),
             ("app.json", &manifest.to_string()),
@@ -336,6 +355,17 @@ mod tests {
                 "{link}: {refused}"
             );
         }
+    }
+
+    #[test]
+    fn a_fault_in_another_entry_is_left_to_its_own_check() {
+        let entries = json!({
+            "widgets": [{"kind": "next", "component": "Missing", "props": "Missing",
+                "families": ["systemSmall"], "refresh": "next", "preview": {}}],
+            "watch": {"source": "watch.contract", "component": "Watch"}
+        });
+        let shown = shown_among(entries, "", "text place", json!({"title": "place"}));
+        assert_eq!(shown.unwrap().len(), 1);
     }
 
     #[test]

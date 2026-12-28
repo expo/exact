@@ -51,7 +51,8 @@ private const val ENDED = "exact.ended"
 private const val STARTED = "exact.started"
 private const val ID = "id"
 private const val GONE = "gone"
-private const val ASK = 0x4C55
+/** Below the codes that `ExactPresentationGate` gives out. */
+private const val ASK = 0x3C55
 private const val WHOLE = 1000
 /** ActivityKit's limit, so that a state runs on both. */
 private const val STATE_BYTES = 4096
@@ -77,9 +78,10 @@ internal class LiveUpdates(
     /** From `until`, unless it is 0, the state is stale, or the ended activity leaves. */
     private class Row(val id: String, val kind: String, val state: String, val until: Long, val ended: Boolean, val started: Long)
 
-    private val manager = activity.getSystemService(NotificationManager::class.java)
+    /** Read late, because an activity's field creates this object before the activity has a context. */
+    private val manager get() = activity.getSystemService(NotificationManager::class.java)
     private val timer = Handler(Looper.getMainLooper())
-    private val changed = "${activity.packageName}.LIVE_UPDATE"
+    private val changed get() = "${activity.packageName}.LIVE_UPDATE"
     private var receiver: BroadcastReceiver? = null
     /** The rows of the last posts, each with the time from which Android's own list decides. */
     private val posted = HashMap<String, Pair<Row, Long>>()
@@ -121,8 +123,7 @@ internal class LiveUpdates(
         val sends = JSONArray(LiveUpdateNative.take(handle) ?: return)
         for (i in 0 until sends.length()) {
             val send = sends.getJSONArray(i)
-            if (send.optString(1) == "startActivity" && !manager.areNotificationsEnabled() && ask(send)) continue
-            run(handle, send)
+            run(handle, send, true)
         }
         send(handle)
         post(Runnable { if (handleProvider() == handle) onChanged() })
@@ -135,7 +136,7 @@ internal class LiveUpdates(
             asking = null
             val handle = handleProvider()
             if (handle == 0L) return@Runnable
-            for (send in starts) run(handle, send)
+            for (send in starts) run(handle, send, false)
             send(handle)
             onChanged()
         })
@@ -151,10 +152,10 @@ internal class LiveUpdates(
         return true
     }
 
-    private fun run(handle: Long, send: JSONArray) {
+    private fun run(handle: Long, send: JSONArray, asks: Boolean) {
         var done = false
         val answer = try {
-            perform(send).also { done = true }
+            perform(send, asks).also { done = true } ?: return
         } catch (refused: Refused) {
             refused.code
         }
@@ -163,8 +164,8 @@ internal class LiveUpdates(
 
     private class Refused(val code: String) : Exception(code)
 
-    /** Returns the activity's id. */
-    private fun perform(send: JSONArray): String {
+    /** Returns the activity's id, or null for a start that waits for the person's answer. */
+    private fun perform(send: JSONArray, asks: Boolean): String? {
         val operation = send.getString(1)
         if (operation == "encoding") throw Refused("encoding")
         val target = send.getString(3)
@@ -176,6 +177,7 @@ internal class LiveUpdates(
         if (text.encodeToByteArray().size > STATE_BYTES) throw Refused("size")
         val now = System.currentTimeMillis()
         if (row == null) {
+            if (asks && !manager.areNotificationsEnabled() && ask(send)) return null
             val id = UUID.randomUUID().toString()
             show(shown, Row(id, shown.kind, text, 0, false, now), state, null)
             return id
@@ -242,7 +244,8 @@ internal class LiveUpdates(
                 putBoolean(ENDED, row.ended)
                 putLong(STARTED, row.started)
             })
-        if (row.ended) note.setTimeoutAfter(row.until - System.currentTimeMillis())
+        // Android ignores a timeout that is not positive.
+        if (row.ended) note.setTimeoutAfter((row.until - System.currentTimeMillis()).coerceAtLeast(1))
         number(shown.time)?.let { note.setWhen(it.toLong()).setShowWhen(true) }
         val progress = number(shown.progress)?.let { (it.coerceIn(0.0, 1.0) * WHOLE).roundToInt() }
         if (progress != null) note.setCategory(Notification.CATEGORY_PROGRESS)
