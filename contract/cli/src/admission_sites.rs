@@ -135,7 +135,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{follows_box_around, gaps_lines, node_bindings, reads_display_corner};
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
-    let lines = !matches!(target, "ios" | "macos" | "android" | "terminal");
+    let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
             if !intervals && b.is_prop(PropId::Start) {

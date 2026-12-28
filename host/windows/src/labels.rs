@@ -167,12 +167,12 @@ impl Measurer {
             factory.CreateTextLayout(&runs.chars, &format, width.max(1.), height.max(1.))?
         };
         runs.apply(self, &layout, &style.face)?;
-        let mut metrics = space_lines(&layout, style.height)?;
+        let (mut metrics, gap) = space_lines(&layout, style.height)?;
         if style.balance && style.wraps() {
             runs::balance(&layout)?;
         }
         if style.clamp > 0 && style.wraps() {
-            metrics.height = runs::clamp(factory, &layout, style.clamp)?.ceil();
+            metrics.height = (runs::clamp(factory, &layout, style.clamp)? - gap).ceil();
         }
         Ok((layout, metrics))
     }
@@ -192,7 +192,7 @@ impl Measurer {
             break_words,
             clamp: paragraph.line_clamp,
             balance: paragraph.balances_lines() && matches!(request.width, AxisOffer::Definite(_)),
-            height: lead.line_height.filter(|&h| h > 0.),
+            height: lead.line_height.filter(|&h| h != 0.),
         };
         let width = match request.width {
             AxisOffer::MinContent => 1.,
@@ -237,7 +237,8 @@ pub(crate) fn line_box(
 }
 
 // Split extra leading equally above and below the natural line.
-fn space_lines(layout: &IDWriteTextLayout, height: Option<f32>) -> Result<Metrics> {
+fn space_lines(layout: &IDWriteTextLayout, height: Option<f32>) -> Result<(Metrics, f32)> {
+    let (height, gap) = height.map_or((None, 0.), exact_core::style_ir::named::line_and_room);
     let mut m = DWRITE_TEXT_METRICS::default();
     unsafe {
         layout.GetMetrics(&mut m)?;
@@ -245,12 +246,17 @@ fn space_lines(layout: &IDWriteTextLayout, height: Option<f32>) -> Result<Metric
         layout.GetLineMetrics(Some(&mut lines), &mut m.lineCount)?;
         let line = lines.first().copied().unwrap_or_default();
         let mut baseline = line.baseline;
-        if let Some(h) = height {
+        if height.is_some() || gap > 0. {
+            let h = height.unwrap_or(line.height);
             baseline += (h - line.height) / 2.;
-            layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, h, baseline)?;
+            layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, h + gap, baseline)?;
             layout.GetMetrics(&mut m)?;
         }
-        Ok(Metrics::new(m.width.ceil(), m.height.ceil(), baseline))
+        // DirectWrite counts a full advance for the final line too.
+        Ok((
+            Metrics::new(m.width.ceil(), (m.height - gap).ceil(), baseline),
+            gap,
+        ))
     }
 }
 
@@ -427,7 +433,9 @@ impl Labels {
         };
         // Only a paragraph can balance or clamp its lines.
         let body = !label.button && !label.field(view);
-        let height = lead.and_then(|p| p.line_height).filter(|&h| h > 0.);
+        let height = lead
+            .and_then(|p| p.line_height)
+            .filter(|&h| h > 0. || body && h < 0.);
         // Only a field of several lines keeps its spaces and still wraps.
         #[cfg(feature = "forms")]
         let (label, scrolled) = match label.field(view) && label.white_space == WhiteSpace::PreWrap

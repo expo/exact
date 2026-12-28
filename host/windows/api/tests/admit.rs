@@ -1404,3 +1404,11 @@ fn windows_shapes_each_run_in_its_language() {
     let plan = view("text lang=\"en\":\n        text \"Read \"\n        text \"骨\" lang=\"ja\"");
     assert_eq!(refused(&plan), "");
 }
+
+#[test]
+fn windows_accepts_room_between_lines() {
+    for height in ["calc(1lh + 4px)", "-exact-gap(4px)"] {
+        let p = view(&format!("text \"one\" line-height=\"{height}\""));
+        assert_eq!(refused(&p), "");
+    }
+}

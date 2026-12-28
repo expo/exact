@@ -382,3 +382,35 @@ fn removing_the_inner_language_restores_the_paragraph_language() {
         assert_eq!(held(&d, "Read 骨").len(), 1);
     }
 }
+
+#[test]
+fn a_line_gap_advances_only_the_baselines_after_the_first() {
+    use windows::Win32::Graphics::DirectWrite::*;
+    for text in ["山", "山\\n川\\n海"] {
+        let measure = |style: &str| {
+            let source = format!(
+                "component App:\n  view:\n    text \"{text}\" white-space=\"pre-line\" {style}\n"
+            );
+            let display = open(&source, (200, 240), 96);
+            let labels = display.view.labels.as_ref().unwrap();
+            let layout = &labels.layouts.values().next().unwrap().layout;
+            let mut lines = [DWRITE_LINE_METRICS::default(); 3];
+            let mut count = 0;
+            unsafe { layout.GetLineMetrics(Some(&mut lines), &mut count).unwrap() };
+            assert_eq!(count, if text == "山" { 1 } else { 3 });
+            (
+                unsafe { layout.GetMaxHeight() },
+                lines[0].baseline,
+                lines[0].height,
+            )
+        };
+        let (height, base, advance) = measure("");
+        for style in [
+            r#"line-height="calc(1lh + 4px)""#,
+            r#"line-height="-exact-gap(4px)""#,
+        ] {
+            let extra = if text == "山" { 0. } else { 8. };
+            assert_eq!(measure(style), (height + extra, base, advance + 4.));
+        }
+    }
+}
