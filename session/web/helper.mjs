@@ -296,7 +296,7 @@ async function configure(launch){
   }
   if(context)generation++;
   await fresh();
-  const {size,media,touch,zone='UTC',locale='en-US'}=launch;
+  const {size,media,touch,notifications,zone='UTC',locale='en-US'}=launch;
   if(size)await viewport(size);
   // A screen for fingers: `pointer: coarse` and `hover: none`.
   if(touch)await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
@@ -308,7 +308,9 @@ async function configure(launch){
   await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
   if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
   // A browser lets the page in front write to the clipboard. A headless one refuses.
-  await cdp.send('Browser.setPermission',{browserContextId:context,permission:{name:'clipboard-write'},setting:'granted'});
+  const permit=(name,setting)=>cdp.send('Browser.setPermission',{browserContextId:context,permission:{name},setting});
+  await permit('clipboard-write','granted');
+  if(notifications)await permit('notifications',notifications);
   await install(launch);
 }
 async function install(launch){

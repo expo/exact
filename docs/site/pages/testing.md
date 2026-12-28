@@ -844,7 +844,7 @@ tests/search.test.contract: 7 tests, 1 failed
 11 tests, 1 failed
 ```
 
-Exact compiles the app once for all of its files, so one command for many files is much faster than a command for each. If one file cannot be read or has a mistake in its syntax, the others still run. The command fails if any test fails or any file did not run. Keep tests that need a browser in a folder of their own, because `exact test` reports them as `unknown`.
+Exact compiles the app once for all of its files, so one command for many files is much faster than a command for each. If one file cannot be read or has a mistake in its syntax, the others still run. The command fails if any test fails or any file did not run. Keep tests that need a browser in a folder of their own, because `exact test` reports them as `unknown`. Do the same with tests that only `exact test` can run, such as those with `emit`, and leave their folder out of `exact test web`.
 
 A file tests the app in its own folder, then the app in the directory you run from, then the nearest app in a folder above the file. From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take the folder of one app.
 
@@ -937,6 +937,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `size 390x844` | Set the viewport in CSS pixels. |
 | `prefer prefers-color-scheme dark`, `prefer prefers-reduced-motion reduce` | Set the opening media preferences. The other values are `light` and `no-preference`. |
 | `prefer pointer coarse` | Open the page as on a touch screen, which also matches `hover: none`. `tap` still sends a mouse click. The default is `fine`. |
+| `prefer permission.notifications granted` | Give or refuse (`denied`) the browser’s permission for notifications. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |

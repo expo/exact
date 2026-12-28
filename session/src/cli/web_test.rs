@@ -189,15 +189,21 @@ fn unsupported(source: &str, step: &Step) -> Error {
     let line = source.lines().nth(span.line as usize - 1);
     let line = line.unwrap_or(step.kind()).trim();
     let mut why = format!("web tests do not support `{line}`");
-    if matches!(step, Step::Emit { .. } | Step::ReleaseEmit { .. }) {
-        why.push_str(". Run this case with `exact test` without a host.");
+    if matches!(
+        step,
+        Step::Emit { .. } | Step::ReleaseEmit { .. } | Step::Prefer { .. }
+    ) {
+        why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
     }
     (span, why)
 }
 
 /// Whether the page of a test can open with this preference.
 fn opens_with(preference: &str) -> bool {
-    ["prefers-color-scheme", "prefers-reduced-motion", "pointer"].contains(&preference)
+    matches!(
+        preference,
+        "prefers-color-scheme" | "prefers-reduced-motion" | "pointer" | "permission.notifications"
+    )
 }
 
 fn preflight<'a>(
@@ -837,6 +843,7 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
                     ("prefers-color-scheme", "dark" | "light")
                         | ("prefers-reduced-motion", "reduce" | "no-preference")
                         | ("pointer", "coarse" | "fine")
+                        | ("permission.notifications", "granted" | "denied")
                 ) {
                     return Err((
                         *span,
@@ -845,10 +852,10 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
                         )),
                     ));
                 }
-                if name == "pointer" {
-                    config["touch"] = json!(value == "coarse");
-                } else {
-                    media.push(json!({"name":name,"value":value}));
+                match name.as_str() {
+                    "pointer" => config["touch"] = json!(value == "coarse"),
+                    "permission.notifications" => config["notifications"] = json!(value),
+                    _ => media.push(json!({"name":name,"value":value})),
                 }
             }
             Step::Stored { name, value, span } => {
