@@ -172,6 +172,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
+| [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.

@@ -259,6 +259,20 @@ pub(crate) fn check_with_requests(
     }: LegacyRequests<'_>,
 ) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
+    if target == Target::Ios
+        && calls(plan).any(|m| {
+            plan.str(m.package) == "local/window-resize" && plan.str(m.declared) == "windowResize"
+        })
+    {
+        let manifest = contract::Manifest::read(app).map_err(general)?;
+        if manifest.json.pointer("/host/ios/minimumOS").is_none()
+            || exact_apple_stamp::plist::minimum_os(&manifest, Some("26.0")).is_err()
+        {
+            return Err(general(
+                "windowResize needs iOS 26 or later. Set host.ios.minimumOS to \"26.0\" or remove windowResize.".into(),
+            ));
+        }
+    }
     let mut result = Packages {
         calls: has_calls(plan),
         routes: protocol_routes(app).map_err(general)?,

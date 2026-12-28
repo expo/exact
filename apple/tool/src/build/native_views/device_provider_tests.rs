@@ -1097,3 +1097,16 @@ fn scene_refusal_belongs_to_the_latest_request() {
     let provider = provider_source("scenes").replace("import UIKit", "");
     run_provider(include_str!("../../../tests/ScenesTest.swift"), &provider);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn window_resize_reports_only_the_calling_windows_drag_edges() {
+    let fixture = include_str!("../../../tests/WindowResizeTest.swift");
+    let provider = provider_source("window-resize");
+    run_provider(fixture, &provider);
+    // A KVO scene double sends geometry changes between and outside the two edges.
+    let ios = provider
+        .replace("#if os(macOS)", "#if false")
+        .replace("import UIKit", "");
+    run_provider(fixture, &ios);
+}

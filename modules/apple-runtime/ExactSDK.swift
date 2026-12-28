@@ -312,6 +312,14 @@ extension ExactModuleContext {
   }
 #else
   extension ExactModuleContext {
+    /// The window scene showing the calling page, while its request is live.
+    public func windowScene(_ call: CallContext) throws -> UIWindowScene {
+      guard let scene = try sdk(call).anchor?.window?.windowScene else {
+        throw ModuleCallError.declaredRefusal(reason: "The page has no window scene.")
+      }
+      return scene
+    }
+
     /// Attach an interaction to the session that owns the call. Remove it when the stream ends.
     public func attach(_ interaction: UIInteraction, for call: CallContext) throws {
       guard let view = try sdk(call).anchor else {
