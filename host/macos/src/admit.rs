@@ -479,6 +479,15 @@ pub(super) fn plan_refusals(
             ..keyed(r.key, r.message)
         })
         .collect();
+    out.extend(
+        contract::drags::appkit_refusals(plan)
+            .into_iter()
+            .map(|r| MacosAdmissionRefusal {
+                sites: BTreeSet::from([AdmissionSite::Node(r.node)]),
+                guidance: Some(r.hint.into()),
+                ..keyed(format!("host.macos.{}", r.key), r.message)
+            }),
+    );
     if exact_core_link::plan_uses_vectors(plan) {
         let (_, issues) =
             exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Appkit);
@@ -819,6 +828,9 @@ pub fn refusal_guidance<'a>(
     key: &str,
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
+    if key == "value.style.animation_timeline" {
+        return Some("On macOS, name a horizontal swipe with `-exact-drag-timeline` and use that name in `animation-timeline`, or remove the timeline to play by time.".into());
+    }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }
 

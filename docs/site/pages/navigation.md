@@ -535,11 +535,20 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 settings "/settings" modal detents="medium,large" Settings
 ```
 
-On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode. [`color-scheme`](forma.md#light-and-dark) on the same element picks one of the two for the page, its bar and the buttons in it.
+On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet's look depends on the iOS version:
+
+- From iOS 26, the system's sheet material shows through the page, and through pages without a `background-color` that are pushed inside the same sheet.
+- Before iOS 26, the sheet has the background of the system: white in light mode and black in dark mode.
+
+A page that scrolls a list with `listStyle="grouped"` or `"inset-grouped"` gets the system's background for grouped lists instead.
+
+For a solid sheet on every version, write `background-color="-exact-background"` on the outer element of each page in it.
+
+[`color-scheme`](forma.md#light-and-dark) on the same element picks light or dark for the page, its bar and the buttons in it, but not for the sheet material. Set a `background-color` with it, so that light text does not end up on a light sheet.
 
 The bar and the toolbar of a pushed screen follow the `color-scheme` of its outer element too. If such a screen has no `background-color` and its title could not be read on the app's background, the screen gets the background of the system.
 
-In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
+In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `120` is 120 pixels high and `45%` is a share of the window’s height. `fit-content` fits the contents. No sheet passes the limit of `large`. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
 The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back in a browser returns focus to the opener, unless the action also calls `focus` or `selectText`:
 
@@ -564,7 +573,7 @@ In a stack that you write with `for e in stack(nav)`, a sheet can change its hei
 column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "medium") navigationGrabber="hidden":
 ```
 
-On iOS, a page can also change which heights its sheet offers while it is open. List every height on the route line, then bind `navigationDetent` on the page's outer element to the ones available now. This sheet has no 120-point stop while its text is being edited:
+On iOS, Android and the web, a page can also change which heights its sheet offers while it is open. List every height on the route line, then bind `navigationDetent` on the page's outer element to the ones available now. This sheet has no 120-point stop while its text is being edited:
 
 ```text
 lookup "/lookup" modal detents="120 medium large" undimmed="120"
@@ -577,10 +586,12 @@ column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120
 - Name heights from the route's `detents`, spelled the same way and each once. Every possible value must be written out in the app, and none can be empty. In a conditional, either branch can list the heights in any order. The route sets their order.
 - In a tab, put the same binding on the keyed page inside `for e in t.stack key=e.id:` under `for t in nav.tabs key=t.name:`. If a page serves several sheet routes, each needs `detents` for a computed list. Use a test such as `if e.name == "lookup" || e.name == "notes":` to limit the binding to those routes.
 - For a single literal, write the heights from shortest to tallest, as in `navigationDetent="medium large"`. In that literal, keep point heights separate from `medium` and percentages.
-- If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back, also bind `navigationSelectedDetent`.
-- While the `undimmed` height is not offered, the page behind is dimmed and takes no touches.
+- If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back on iOS and Android, also bind `navigationSelectedDetent`.
+- On iOS, while the `undimmed` height is not offered, the page behind is dimmed and takes no touches. On Android and the web it never takes them.
 - A `navigationSelectedDetent` that is not offered is ignored.
 - The page stays open and keeps its text and scroll position.
+- In a browser at least 840 pixels wide the sheet is a centered card, and the list changes nothing.
+- In a browser, a page that computes `navigationPresentation`, or sets it on a `modal-on-compact` route, has no Resize handle. If its list starts with `medium` or `fit-content`, it has that height. Otherwise it is as tall as `large`.
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 
@@ -596,7 +607,7 @@ column navigationKey=`${e.id}` navigationFullSizeContent="true" background-color
 - The first page of the sheet decides for the pages pushed inside it. The value can be computed.
 - iOS, macOS and the web accept the attribute on a sheet, and it changes nothing there.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On macOS, Android, Linux and Windows a page cannot set `navigationDetent`.
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On Android a page’s `navigationDetent` can only choose among the `detents` of its route. On macOS, Linux and Windows a page cannot set it.
 
 Three other route options change the presentation.
 

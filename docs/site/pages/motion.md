@@ -48,7 +48,7 @@ component Card:
 - `transform` takes CSS's list of 2D functions, for a shear or for functions in another order: `transform="skewX(-3deg) scaleY(1.06)"`. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. Give both ends of a transition the same functions in the same order, or `none`. For a percentage, use the `translate` property. Every host draws a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when nothing else transforms the box: no `translate`, `rotate` or `scale` of its own and no transition of `transform`. The web and Linux draw the others, and `exact check` refuses them for other hosts. There, use the three properties by name.
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
-- During a `height` transition on macOS, the boxes and texts around the box move with it, and a box around it grows with it. On iOS only the box itself changes over time, and what stands below takes its new place at once.
+- On iOS and macOS, a row directly below a box in the same container keeps its gap as the box changes `height`. On iOS the row may move to its new place at once if its own height changes too or if two boxes above it grow together. On macOS a box around them also grows with them.
 - Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing.
 - On iOS and Android, a box with a `gesture` uses the timing that `transition` gives `translate`, `scale` and `rotate`, both when the app writes a value and when the finger lets go. The same rule applies to `translate` and `scale` on a photo moved by `transformDragFor`. A property that the list does not name moves on the gesture's spring, and a bound `"none"` moves all three at once if another choice times one of them. On Android a constant `transition="none"` also applies changes immediately.
 - On macOS a swipe uses the box’s `translate` transition on release. The same timing applies if the app moves the card while it is still displaced. At its authored position the card follows the usual rules for a box.
@@ -245,7 +245,7 @@ Android check and build point to `animation` or `-exact-exit-animation` if the p
 
 ### Animation clocks
 
-An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS and the web can follow [a named scroller or an element inside it](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android and Linux. macOS and Windows refuse `animation-timeline`.
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS and the web can follow [a named scroller or an element inside it](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android, macOS and Linux. Windows refuses `animation-timeline`.
 
 ```contract
 keyframes slide:
@@ -315,7 +315,7 @@ component App:
 ```
 
 - iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. For `view()`, use `view(x)` or `view(inline)` to follow a horizontal scroller. The default is vertical (`view(y)` or `view(block)`). iOS ignores a range name such as `entry` and refuses `view-timeline`, `scroll()` and explicit lengths or percentages inside `view()`.
-- Android and Linux accept `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuse `scroll-timeline`, `scroll()` and `view()`. macOS and Windows refuse all of them.
+- Android, macOS and Linux accept `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuse `scroll-timeline`, `scroll()` and `view()`. Windows refuses all of them.
 - A name that nothing declares passes the check, and the animation never moves.
 - Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
@@ -325,7 +325,7 @@ On the other hosts, keep a header in view with `position="sticky"`, which works 
 
 ### Follow a drag
 
-On iOS, Android, Linux and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
+On iOS, Android, macOS, Linux and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
 
 ```contract
 keyframes fade:
@@ -352,13 +352,14 @@ component App:
 
 - The value is a name and an axis, `x` or `y`. Without an axis it is `y`. The timeline reads how far the element has moved on screen, during the drag and while it springs back. No action runs until the swipe commits.
 - Write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends. A drag has no length to take a percentage of, and the check refuses one.
-- Put the style on the element that its own `gesture` moves along the named axis. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
+- Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
 - Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
 - Give a drag and a scroller different names. The check refuses a name that both use, anywhere in the app.
 - An element outside the card can use the name if a parent of both has `timeline-scope="--grade"`.
 - With Reduce Motion on, the animation still follows the finger, as the card does.
 - On Linux, a swiped card returns to its place at once when the finger lifts, and the animation returns with it.
-- macOS and Windows refuse `-exact-drag-timeline`.
+- On macOS the timeline follows a horizontal swipe. Give the name an explicit `x` axis, as in `--grade x`. If the app changes the knee or `cancel-press` while the card returns, the next mouse down picks it up where it is and uses the new settings.
+- Windows refuses `-exact-drag-timeline`.
 
 ### Clocks that no host plays yet
 
@@ -396,7 +397,7 @@ component Banner:
 | `-exact-exit-animation` | Yes | Yes | Yes | Yes | Yes |
 | `-exact-layout-transition` | Yes | Yes | Yes | Yes | Refused |
 
-- A row of a [`list virtualized=true`](interactions.md#long-and-grouped-lists) does not slide on any platform. When the rows change order, each stands in its new place at once, and `exact check` warns `lower-row-motion`. To slide the rows, put the `for` in a `column` inside a `scroll`, which keeps every row mounted. For many rows, let the `for` read only the rows near the screen. A box inside a row plays its own `-exact-layout-transition`.
+- On iOS and macOS, put `-exact-layout-transition="600ms ease"` on the outer `row` of a [`list virtualized=true`](interactions.md#long-and-grouped-lists). Rows of one loop that stay mounted slide when they trade places, also into or out of the visible part. To move a word between sections, put headings and words in that loop, `for item in entries key=item.id:`. Give each heading its own key and keep the word’s ID when its section changes. Scrolling, corrections to estimated heights and rows that the list keeps in place on screen do not trigger a slide. On the web and Android, rows move immediately. `exact check` reports this difference as `lower-row-motion`.
 - On the web, a box also plays a size that its content gives it, such as a `textarea` with `field-sizing="content"` that gains a line. Put the style on each box that should move, including the ones below or beside the box that grows. A box moves at once when the window changes size, when an image inside it loads, with reduced motion on, and when it is a row of a virtualized list. For a `dialog` or a popover, put the style on a box inside it. On the element itself, `exact check web` warns with `web.motion-ignored`.
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - On Linux, the departing box stays in its container, over its siblings, until the animation ends. It plays the keyframe properties that `animation` plays there, and `exact check linux` refuses the others by name. The box leaves at once with GTK animations off, when its page changes, when a box around it leaves, and when it is scrolled out of view.
@@ -1109,13 +1110,12 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-gesture-spec` | All | A `gesture` string, or one of the strings it chooses from, does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)` or `pinch` without a `pinch(...)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. The four cases that iOS reports under the `host.ios.drag-timeline` ids below. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
-| `style.animation_timeline` | macOS | `animation-timeline` with any value. |
-| `value.style.animation_timeline` | iOS, Android, Linux | `scroll()` or a custom clock on any of them, `view()` on Android and Linux, or a length or percentage inside `view()` on iOS. |
-| `style.drag_timeline` | macOS | `-exact-drag-timeline` with any value. |
-| `host.ios.drag-timeline` | iOS | The element's own `gesture` does not move it along the axis of its `-exact-drag-timeline`, or the element also has `scroll-timeline`, `transformDragFor` or `heightDragFor`. |
+| `value.style.animation_timeline` | iOS, Android, macOS, Linux | `scroll()` or a custom clock on any of them, `view()` on Android, macOS and Linux, or a length or percentage inside `view()` on iOS. |
+| `host.macos.drag-timeline` | macOS | Give a box with a `swipe` gesture an `x` timeline, such as `-exact-drag-timeline="--grade x"`. |
+| `host.ios.drag-timeline` | iOS | Neither the element’s own `gesture` nor a descendant’s `transformDragFor` moves it along the axis of its `-exact-drag-timeline`, or the element also has `scroll-timeline`, `transformDragFor` or `heightDragFor`. |
 | `host.ios.drag-timeline-name` | iOS | A drag and a scroller use the same timeline name. |
-| `host.ios.drag-timeline-range` | iOS | An animation that follows a drag has no `animation-range` of two lengths, such as `0px 64px`. |
-| `host.ios.drag-timeline-self` | iOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
+| `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | An animation that follows a drag has no `animation-range` of two lengths, such as `0px 64px`. |
+| `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | Linux and Windows | `motion(transition="none")`. |
 | `command.motion.then` | Android, Linux and Windows | `motion("card", then=advance)`. |

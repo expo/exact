@@ -123,7 +123,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
         ("navigationDetent.page-height", "A modal page with `navigationDetent=\"fit-content\"` measures its children. Remove the page's `height` or full-height `min-height`, or choose `navigationDetent=\"large\"`. If the route declares `detents`, those apply and the page needs no `navigationDetent`."),
-        ("prop.navigationDetent", "declare the heights of a sheet route on its line, as in `modal detents=\"120 medium large\"`. On iOS its page can then choose among them with `navigationDetent`. Otherwise set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
+        ("prop.navigationDetent", "declare the heights of a sheet route on its line, as in `modal detents=\"120 medium large\"`. On iOS, Android and the web its page can then choose among them with `navigationDetent`. Otherwise set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
         ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
@@ -300,14 +300,26 @@ pub struct UnkeptStep {
     pub repair: &'static str,
 }
 
-/// The pickers offer every day, and count minutes from the hour.
+/// macOS offers every day. Both platforms count minutes from the hour.
 pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
+    picker_step(plan, node, false)
+}
+
+fn picker_step(plan: &Plan, node: &NodesRow, ios: bool) -> Option<UnkeptStep> {
     let ids = node.bindings.iter();
     let binding = ids
         .filter(|&id| plan.binding(id).is_prop(PropId::Step))
         .last()?;
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
+        // The scene carries whole days exactly through 2^24.
+        Kind::Date if ios => (!matches!(step, Some(1..=16_777_216))).then_some(UnkeptStep {
+            binding,
+            key: "date-step",
+            reason: "calendars need a fixed step in whole days",
+            repair:
+                "Set `step` to a whole number from 1 to 16777216, or omit it to offer every day.",
+        }),
         Kind::Date => unkept_date_step(plan, node).map(|binding| UnkeptStep {
             binding,
             key: "date-step",
@@ -821,7 +833,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
-    let drags = contract::drags::refusals(plan);
+    let drags = contract::drags::uikit_refusals(plan);
     let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
@@ -917,7 +929,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
-            if let Some(step) = unkept_step(plan, &node).filter(|_| type_ok) {
+            if let Some(step) = picker_step(plan, &node, true).filter(|_| type_ok) {
                 if !inactive_site(plan, node_id) {
                     refusals.push(IosAdmissionRefusal {
                         key: Some(format!("host.ios.{}", step.key)),

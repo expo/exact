@@ -959,6 +959,13 @@ fn atlas_evicts_and_zeroes_remapped_tiles() {
         assert!(!d.raw.supportsFamily(MTLGPUFamily::Apple6) || cfg!(target_env = "sim"));
         return;
     }
+    let Object::Texture(t) = &d.resources[&(Kind::Texture as u32, h.index)] else {
+        unreachable!()
+    };
+    assert_eq!(
+        t.raw.heap().unwrap().size(),
+        2 * d.raw.sparseTileSizeInBytes()
+    );
     assert!(d.prepare(write.clone()).is_err());
     d.set_atlas_tiles(h, &[a]).unwrap();
     assert!(d.set_atlas_tiles(h, &[a, b]).is_err());
@@ -1258,3 +1265,27 @@ fn depth_atlas_renders_samples_and_evicts() {
     render(&mut d, 8, &resample);
     assert_eq!(atlas_pixel(&mut d, texture, 9), [0; 4]);
 }
+
+#[test]
+fn registration_makes_a_detached_replay_validate_again() {
+    let setup = exact_gpu_ring_fixture::case(1, 15, 0);
+    let baked = exact_gpu_bake::rewrite_frames(&[setup], target(), MetalMathMode::DefaultFast);
+    let mut device = MetalDevice::new(Capabilities::default()).unwrap();
+    let mut stamp = device.replay_state.stamp(device.generation());
+    device
+        .register_shaders(baked.unwrap().metal_variants)
+        .unwrap();
+    let mut validations = 0;
+    for _ in 0..2 {
+        let validate = || {
+            validations += 1;
+            Ok(())
+        };
+        stamp
+            .check(&device.replay_state, device.generation(), validate)
+            .unwrap();
+    }
+    assert_eq!(validations, 1);
+}
+
+mod atlas;

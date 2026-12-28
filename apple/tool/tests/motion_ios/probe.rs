@@ -488,6 +488,7 @@ typealias ExactGestureBridge = GestureProbe
 func gestureEnded(_: GestureInput, _: UInt64?) {{}}
 func gestureStarted(_: GestureInput, _: UInt64, _: UInt32, _: UInt32, _: Bool) {{}}
 enum GestureSessionHost {{
+  static func photo(in view: SessionView, for id: UInt32) -> UIView? {{ nil }}
   @MainActor static func sample(in view: SessionView, for id: UInt32) -> GestureProbe.Sample? {{
     guard let gesture = view.gesture, gesture.nodeId == id else {{ return nil }}
     return gesture.sample(now: CACurrentMediaTime())
@@ -1318,6 +1319,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .join("apple/motion/KeyframeTracks.swift")
                 .to_str()
                 .unwrap(),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/TimelineNames.swift"),
             repo_root()
                 .join("apple/motion/ScrollTimelines.swift")
                 .to_str()

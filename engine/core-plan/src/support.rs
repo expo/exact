@@ -312,13 +312,13 @@ pub(crate) fn lookup_for(
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
-        // The Android canvas and the GTK window follow a drag but no scroller.
+        // AppKit, Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"
         | "style.timeline_scope"
         | "style.drag_timeline"
-            if !uikit && !canvas && host != crate::AdmissionHost::Gtk =>
+            if !apple_canvas && host != crate::AdmissionHost::Gtk =>
         {
             None
         }

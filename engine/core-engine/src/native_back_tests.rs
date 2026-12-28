@@ -287,6 +287,39 @@ component App:
 
 #[cfg(exact_host_appkit)] // The portable host admits no `toggle`.
 #[test]
+fn scrolling_popover_receives_its_close_toggle() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+    let mut host = presented(
+        r#"component App:
+  state label = "open"
+  action changed(e: ToggleEvent):
+    label = e.newState
+  view:
+    column:
+      text label testId="label"
+      scroll height=100 popover="auto" id="panel" testId="panel" toggle=changed:
+        text "Options"
+"#,
+    );
+    let panel = host.node("panel");
+    let generation = host.scene.item(panel).unwrap().node.generation;
+    let event = Event::Native {
+        target: Target::new(host.scene.header.revision, panel, generation),
+        kind: NativeEvent::Toggle,
+        value: "open,closed".into(),
+        request: 0,
+    };
+    assert_eq!(host.engine.post(event), Verdict::Queued);
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    host.apply(&Op::Present);
+    let id = host.node("label");
+    let label = host.scene.row::<exact_scene::Text>(id);
+    assert_eq!(label.unwrap().1, "closed");
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn a_header_search_reports_its_state_and_closes_by_id() {
     use exact_engine_api::{DialogAction, DialogCommands, Engine, Event, Verdict};
     use exact_scene::{NativeEvent, Target};

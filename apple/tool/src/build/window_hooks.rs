@@ -404,64 +404,7 @@ pub(super) fn sheet_options(
 #[path = "window_hooks_tests.rs"]
 mod tests;
 
-const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
-
-impl super::SwiftHooks {
-    pub(crate) fn resizable_split(&self) -> bool {
-        self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
-    }
-
-    pub(crate) fn hides_panes(&self) -> bool {
-        self.window_host && self.route_split && self.pane_choice
-    }
-
-    pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
-        let root = crate::root();
-        if self.window_host {
-            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
-            sources.swift(self.back_history, "swift/HistoryPop");
-            sources.swift(!self.account_view, "swift/WindowHost");
-            sources.swift(self.route_split, "panes/SplitHost");
-        }
-        sources.swift(
-            self.window_split_acceptance,
-            "tests/swift/WindowSplitChecks",
-        );
-        if self.resident
-            || self.navigation_acceptance
-            || self.tabs_acceptance
-            || self.notes_acceptance
-        {
-            sources.push(root.join("apple/development/Visibility.swift"));
-        }
-        if self.resident {
-            sources.group("development", &["Input", "Listener", "FrameSpan"]);
-        }
-        sources.swift(self.tabs_acceptance, "development/Input");
-        if self.notes_acceptance {
-            let patterns = root.join(BORDER_PATTERNS);
-            if !sources.contains(&patterns) {
-                sources.push(patterns);
-            }
-            sources.push(root.join("apple/development/Input.swift"));
-            sources.group(
-                "tests/swift",
-                &[
-                    "Notes",
-                    "Comparison",
-                    "Fixtures",
-                    "Drawing",
-                    "SceneChecks",
-                    "Buttons",
-                    "Fields",
-                    "Timing",
-                    "Back",
-                    "WireNotes",
-                ],
-            );
-        }
-    }
-}
+pub(super) const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
 
 /// Emit `SessionView` extension methods for `WindowHost`, `SplitHost`, and `ExactApp` session
 /// creation (compiling to `@inline(__always)` zero-cost stubs when unselected, `P9`).
@@ -511,7 +454,14 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
+    if activity {
+        let host = swift(
+            hooks.restoration_lookup,
+            "RestoringWindowHost",
+            "WindowHost",
+        );
+        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
+    }
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
         activity || scenes, "drainWindowIntents()" =>
@@ -1228,52 +1178,6 @@ impl super::SwiftHooks {
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
     }
 
-    fn sidebar_lists(&self) -> bool {
-        self.grouped_rows
-            && self.owner.inspector
-            && self.window_host
-            && self.route_split
-            && self.chrome_badges
-    }
-
-    pub(crate) fn select_list_paint(
-        &mut self,
-        plan: &exact_plan::Plan,
-        dynamic: bool,
-        sources: &mut Vec<PathBuf>,
-    ) {
-        self.pinned_headers = self.appearance && (dynamic || selection::pinned_headers(plan));
-        self.grouped_rows =
-            self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
-        sources.swift(self.pinned_headers, "list-placement/SectionPinning");
-        sources.swift(self.pinned_headers, "swift/SectionHeaders");
-        self.swipe_actions =
-            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
-        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
-        sources.swift(self.swipe_actions, "swift/SwipeActions");
-        let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
-        sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
-        sources.swift(
-            self.snap && self.row_recycle && self.appearance,
-            "list-placement/PageReuse",
-        );
-        if self.grouped_rows {
-            sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
-            sources.swift(true, "list-placement/GroupedTitle");
-            sources.swift(
-                dynamic || selection::readable_rows(plan),
-                "list-placement/ReadableLines",
-            );
-            self.delete_rows =
-                self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
-            sources.swift(self.delete_rows, "swift/DeleteDismissal");
-            sources.swift(self.sidebar_lists(), "panes/SidebarList");
-            self.sidebar_counts = self.sidebar_lists()
-                && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
-            sources.swift(self.sidebar_counts, "panes/SidebarCount");
-        }
-    }
-
     pub(super) fn emit_scroll_base(&self, out: &mut String, scroll: &str) {
         return_if!(!self.appearance);
         if self.grouped_rows {
@@ -1486,6 +1390,7 @@ pub(crate) fn attach_effect_hosts(
                 "selection",
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
+            hooks.select_paragraph_reports(plan, reloadable, sources);
             let undo = reloadable || crate::selection::undo_button(plan);
             sources.swift(undo, "selection/ParagraphUndo");
             sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
@@ -1508,7 +1413,7 @@ pub(crate) fn attach_effect_hosts(
     if reloadable {
         hooks.vector_colours = crate::build::system_colours::all();
     } else if !canvas {
-        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
+        hooks.vector_colours = crate::build::system_colours::vectors(plan);
     }
     hooks.vector_motion = enabled(exact_vector::uikit_moves);
     hooks.vector_loops =

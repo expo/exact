@@ -18,7 +18,7 @@ mod metadata;
 mod motion;
 #[cfg(feature = "bundled-page")]
 pub mod page;
-#[cfg(feature = "transfers")]
+#[cfg(feature = "photos")]
 pub mod photos;
 mod remote;
 #[cfg(feature = "wall-clock")]
@@ -46,13 +46,18 @@ pub use format::{decode, decode_desktop, decode_for, encode, encode_update};
 use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
+#[cfg(feature = "photos")]
+pub use images::copied_png;
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
     own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still, svg,
     Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
-pub use remote::{invalid_socket_url, read_url, socket_url, web_link};
+pub use remote::{
+    invalid_socket_url, loopback_client, names_client, read_url, request_headers, socket_url,
+    web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
+};
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -211,8 +216,10 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut drags = false;
     let commands = presenter::commands(plan);
-    let mut collection_commands =
-        commands.editor || presenter::shows_picker(plan) || exact_core_plan::pointer_events(plan);
+    let mut collection_commands = commands.editor
+        || presenter::shows_picker(plan)
+        || exact_core_plan::pointer_events(plan)
+        || presenter::text_selection(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
@@ -259,9 +266,9 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    clock, context_menus, context_part, field_groups, menus, unsupported, DataWindow, MotionWindow,
-    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR,
-    TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, context_part, field_groups, menus, module_commands, unsupported,
+    DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR,
+    HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -461,7 +468,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     app.images.check(p)?;
-    #[cfg(feature = "transfers")]
+    #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
     streams::admit(app, presenter)?;
@@ -531,13 +538,19 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             return Err(presenter::STATUS_REFUSAL.into());
         }
     }
-    let sends = presenter.sends_pointers() || collection && cfg!(feature = "commands");
+    let module_commands = module_commands(app, p);
+    let sends =
+        presenter.sends_pointers() || module_commands || collection && cfg!(feature = "commands");
     if exact_core_plan::pointer_events(p) && !sends {
         return Err(presenter::POINTER_REFUSAL.into());
+    }
+    if presenter::text_selection(p) && !sends {
+        return Err(presenter::SELECTION_REFUSAL.into());
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
+            _ if module_commands && app.workspace.is_none() => {}
             _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
