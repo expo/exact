@@ -46,6 +46,7 @@ private val TOUCH_ACTIONS = listOf(
 private const val PAGER = 1
 private const val FEED = 2
 private const val ROW = 3
+private const val PANEL = 4
 
 private const val CANCEL = 69
 private const val PAN = 29
@@ -53,29 +54,33 @@ private const val PAN = 29
 private typealias RowReport = (Int, Int, String) -> Unit
 private typealias RowCanvas = (SceneState, (Int) -> Unit, RowReport) -> ExactCanvasView
 
-/** A row in a feed that goes up and down, in a pager that turns to both sides. Places are in dp. */
+/**
+ * A row in a feed that goes up and down, in a pager that turns to both sides. Places are in dp. The [holder] has the
+ * policy: the row, the feed, or a panel between the feed and the pager.
+ */
 private class SwipeRow(
-    create: RowCanvas, policy: Int, rtl: Boolean = false, wrapped: Boolean = false,
+    create: RowCanvas, policy: Int, rtl: Boolean = false, holder: Int = ROW,
 ) {
     val scene = SceneState()
     val told = ArrayList<Int>()
-    private val canvas = create(scene, {}) { id, kind, _ -> if (id == ROW) told += kind }
+    private val canvas = create(scene, {}) { id, kind, _ -> if (id == holder) told += kind }
     private val pager get() = scene.nodes.getValue(PAGER)
     private val feed get() = scene.nodes.getValue(FEED)
 
     init {
         val turned = if (rtl) FLAG_LAYOUT_RTL else 0
         scene.publish(1, true, listOf(
-            ToggleBox(PAGER, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS or turned, listOf(FEED)),
-            ToggleBox(FEED, PAGER, listOf(400f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS or turned, listOf(ROW)),
-            ToggleBox(ROW, FEED, listOf(0f, 400f, 400f, 300f), pointer = true),
+            ToggleBox(PAGER, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS or turned, listOf(PANEL)),
+            ToggleBox(PANEL, PAGER, listOf(400f, 0f, 400f, 700f), children = listOf(FEED), pointer = true.takeIf { holder == PANEL }),
+            ToggleBox(FEED, PANEL, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS or turned, listOf(ROW)),
+            ToggleBox(ROW, FEED, listOf(0f, 400f, 400f, 300f), pointer = true.takeIf { holder == ROW }),
         ))
         pager.contentWidth = 1200f
         feed.contentHeight = 2000f
         pager.leftward = rtl
         pager.scrollX = 400f
         feed.scrollY = 300f
-        scene.nodes.getValue(if (wrapped) FEED else ROW).motion = CanvasMotion(0, 0, policy, 0f, 0f, 1f, null)
+        scene.nodes.getValue(holder).motion = CanvasMotion(0, 0, policy, 0f, 0f, 1f, null)
     }
 
     private fun send(action: Int, x: Int, y: Int) {
@@ -114,6 +119,12 @@ internal fun testTouchActionDirections(create: RowCanvas) {
         val free = scrolls == "" || policy == 0
         requireHybridEquals(if (free) "" else scrolls, pans.drag(step), "$name with a pan")
         requireHybridEquals(free, PAN in pans.told, "$name starts the pan")
+        // Around the feed, the value counts only for the pager. A closed way does not reach the feed when the finger turns.
+        val across = way == "left" || way == "right"
+        val panel = SwipeRow(create, policy, rtl, PANEL)
+        val turned = if (across) panel.drag(step, step.first to 200) else panel.drag(step)
+        requireHybridEquals(if (across) scrolls else "feed", turned, "$name around the feed")
+        requireHybridEquals(!across || scrolls != "", CANCEL in panel.told, "$name around the feed takes the pointer")
     }
 
     val leftward = TOUCH_ACTIONS.first { it.first == "pan-left pan-y" }.second
@@ -123,7 +134,15 @@ internal fun testTouchActionDirections(create: RowCanvas) {
         requireHybridEquals("", row().drag(-60 to 0, -60 to 200), "a finger that turns down does not reach the feed")
         requireHybridEquals("pager", row().drag(120 to 0, 40 to 0), "the pager keeps a finger that turns back")
         // The feed does not scroll to the sides, so its own policy counts for the pager around it.
-        requireHybridEquals("", SwipeRow(create, leftward, rtl, wrapped = true).drag(-90 to 2), "a policy on the feed")
-        requireHybridEquals("pager", SwipeRow(create, leftward, rtl, wrapped = true).drag(90 to 2), "a policy on the feed")
+        requireHybridEquals("", SwipeRow(create, leftward, rtl, FEED).drag(-90 to 2), "a policy on the feed")
+        requireHybridEquals("pager", SwipeRow(create, leftward, rtl, FEED).drag(90 to 2), "a policy on the feed")
+        // The row starts at the left side of the screen, and the finger 200 dp from it.
+        for (band in listOf(100f, 300f)) {
+            fun near() = SwipeRow(create, leftward or 4 or (band.toBits() shl 1), rtl)
+            val pan = near()
+            requireHybridEquals("", pan.drag(-90 to 2), "a pan that starts within $band dp")
+            requireHybridEquals(band == 300f, PAN in pan.told, "a pan that starts within $band dp")
+            requireHybridEquals("pager", near().drag(90 to 2), "the pager around a pan that starts within $band dp")
+        }
     }
 }

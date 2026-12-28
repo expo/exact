@@ -302,11 +302,16 @@ fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
       row touch-action="pan-y" pan=drag
       row touch-action="pan-x pan-y" pan=drag
       row touch-action="pan-left pan-y"
+      row touch-action="pinch-zoom" pan=drag
+      canvas surface=meter() touch-action="pan-left pan-y" width=20 height=20
+      canvas surface=meter() touch-action="pan-x pan-y" width=20 height=20
+      canvas surface=meter() touch-action="pan-y" width=20 height=20
+      canvas surface=meter() touch-action="pinch-zoom" width=20 height=20
 "#;
     let (out, _) = run("exact check macos", &[("app.contract", app)]);
     assert_eq!(
         finding_sites(&out, "host.macos.touch-action"),
-        [("app.contract", 6), ("app.contract", 7)]
+        [6, 7, 12, 13].map(|line| ("app.contract", line))
     );
     assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
     let (out, _) = run("exact check android", &[("app.contract", app)]);

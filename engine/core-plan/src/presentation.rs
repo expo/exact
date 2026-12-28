@@ -1413,3 +1413,18 @@ fn pan_start_requires_a_positive_finite_distance() {
         assert_eq!(pan_start(&data, false), 0, "{length}");
     }
 }
+
+#[test]
+fn pan_start_leaves_room_for_the_directions_of_touch_action() {
+    for px in [0.1f32, 4., 20.3, 20.5, 1234.56] {
+        let start = pan_start(
+            &alloc::format!(r#"{{"exact-pan-start":"right {px}px"}}"#),
+            false,
+        );
+        assert_eq!(start & 0x3ff, 1 << 6, "{px}");
+        // Apple hosts read the length from bit 8 and Android from bit 10.
+        assert_eq!((start >> 8) << 7, (start >> 10) << 9);
+        let read = f32::from_bits((start >> 8) << 7);
+        assert!((read - px).abs() <= px / 32768., "{px} became {read}");
+    }
+}

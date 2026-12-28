@@ -211,7 +211,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     report(
         one_way,
         "host.macos.touch-action",
-        "On an element with `pan` and on a `canvas`, macOS does not obey a `touch-action` that names one direction or `pinch-zoom`.",
+        "macOS does not obey this `touch-action` on an element with `pan` or on a `canvas`.",
         "Use \"auto\", \"none\", \"pan-x\" or \"pan-y\" there. Other elements can keep the value, because a mouse drag does not scroll the page.",
     );
     report(

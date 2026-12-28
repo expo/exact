@@ -132,6 +132,8 @@ internal class NativeViewProjection(
 internal const val SCROLL_MASK_X: Int = 1
 internal const val SCROLL_MASK_Y: Int = 2
 internal const val HANDOFF_PAN = 4
+/** `touch-action` closes the drag. */
+internal const val HANDOFF_CLOSED = 8
 
 internal fun pointInClipQuad(x: Float, y: Float, quad: FloatArray): Boolean {
     val n = quad.size / 2
@@ -432,20 +434,20 @@ internal fun CanvasPrimitives.punchNativeViewDescendantsGeometry(
  * respecting `touch-action` along the chain from [nodeId] upward (matching `CanvasHitResult.include`).
  * [ways] holds the way of the drag on each axis. A finger that moves down can also pull a list that is
  * too short to scroll. The nearest scroller with `refresh` decides, as in `beginPull`.
+ * The result is `HANDOFF_CLOSED` when `touch-action` closes the axis of the [drag].
  */
 internal fun scrollableAncestorAxes(
-    scene: SceneState, nodeId: Int, rootOverride: Int = 0, ways: Int = PAN_ALL, obey: Boolean = true,
+    scene: SceneState, nodeId: Int, rootOverride: Int = 0, ways: Int = PAN_ALL, drag: Int = 0,
 ): Int {
     val node = scene.nodes[nodeId] ?: return 0
     var allowed = SCROLL_MASK_X or SCROLL_MASK_Y
     // The nearest scroller of an axis already decided for it.
     fun applyTouchAction(node: SceneNode, axes: Int) {
-        val open = if (obey) ways and (node.motion?.closed ?: 0).inv() else ways
+        val open = ways and (node.motion?.closed ?: 0).inv()
         val shut = (if (open and PAN_X == 0) SCROLL_MASK_X else 0) or (if (open and PAN_Y == 0) SCROLL_MASK_Y else 0)
         allowed = allowed and (shut and axes.inv()).inv()
     }
     applyTouchAction(node, 0)
-    if (allowed == 0) return 0
     var pid = if (rootOverride != 0 && nodeId == rootOverride) 0 else node.parentId
     var axes = 0
     var pulls = PULL_REFRESH && ways and PAN_Y == PAN_UP
@@ -465,7 +467,7 @@ internal fun scrollableAncestorAxes(
         pid = p.parentId
         depth++
     }
-    return axes
+    return if (drag and allowed.inv() != 0) HANDOFF_CLOSED else axes
 }
 
 /**

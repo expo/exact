@@ -140,6 +140,8 @@ internal class CanvasHitResult(
 
     fun choose(scene: SceneState, dx: Float, dy: Float): ExactCanvasView.ScrollAxisLock {
         val way = panWay(dx, dy)
+        // Without this, a closed drag to the side would take a list inside the element that closed it.
+        if (open and way == 0) return ExactCanvasView.ScrollAxisLock(0, ExactCanvasView.SCROLL_AXIS_NONE)
         val valid = candidates.filterIndexed { i, _ -> scrollerAt(i, scene, way) != null }
         if (valid.isEmpty()) return ExactCanvasView.ScrollAxisLock(0, ExactCanvasView.SCROLL_AXIS_NONE)
         val ids = IntArray(valid.size) { valid[it].id }

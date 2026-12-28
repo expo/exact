@@ -127,6 +127,9 @@ internal object NativeHandoffTest {
             }
             route.begin(down)
             check(route.axes(45f, 0f) != 0) { "The next finger has the last one's way" }
+            pane.contentWidth = 0f
+            route.begin(down)
+            check(route.axes(-45f, 0f) == 0 && route.axes(-45f, 90f) == 0) { "A list took a finger that turned down" }
             down.recycle()
         }
         check(Fixture(Context()).drag(3f) == retained)
