@@ -1,7 +1,11 @@
 import UIKit
 
 enum SceneTable: UInt32 { case nativeviewdata = 1 }
-struct ExactSceneNode { var generation: UInt32 = 1 }
+enum SceneKind: UInt32 { case box, scroll }
+struct ExactSceneNode {
+  var generation: UInt32 = 1
+  var kind = SceneKind.scroll.rawValue
+}
 struct ExactSceneEntry {
   var visit: UInt64
   var node: UInt32
@@ -27,7 +31,7 @@ final class Snapshot {
 }
 
 func stringBytes(_ read: (UnsafeMutablePointer<UInt8>?) -> Int) -> String {
-  let text = "arranged-panes\0{\"pane-layout\":\"split\"}"
+  let text = "arranged-panes\0" + #"{"title-display":"inline","content-scroll":"secondary"}"#
   return text
 }
 func exact_snapshot_side_text(
@@ -217,6 +221,28 @@ struct ArrangementChecks {
     let reparented = syncInAnimation(targetB, CGRect(x: 0, y: 0, width: 520, height: 480))
     precondition(reparented.superview === targetB, "arrangement stayed in old parent")
     assertSnapped(reparented, width: 520, "reparented arrangement animated")
+    closeArrangements(host)
+    let pad = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    let stroke = CAShapeLayer()
+    stroke.path = UIBezierPath(ovalIn: pad.bounds).cgPath
+    pad.layer.addSublayer(stroke)
+    host.snapshot?.nodes[11]?.kind = SceneKind.box.rawValue
+    host.views[11] = pad
+    secondary.contentSize = CGSize(width: 200, height: 2000)
+    secondary.contentOffset.y = 320
+    host.views[12] = secondary
+    syncArrangements(host, rev)
+    guard let parent = arrangedParent(host, 11) else { fatalError("fixed pane missing") }
+    for size in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)] {
+      host.placed = (targetA, CGRect(origin: .zero, size: size))
+      syncArrangements(host, rev)
+      window.layoutIfNeeded()
+      precondition(pad.superview === parent && stroke.superlayer === pad.layer)
+      precondition(parent.hitTest(CGPoint(x: 10, y: 10), with: nil) === pad)
+      precondition(secondary.superview === arrangedParent(host, 12))
+      precondition(owner.contentScrollView(for: .top) === secondary)
+      precondition(secondary.contentOffset.y == 320)
+    }
     closeArrangements(host)
     print("Arrangement settings passed")
   }

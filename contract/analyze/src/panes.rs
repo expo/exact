@@ -10,7 +10,11 @@ const ID: &str = "analyze-arranged-panes";
 const OWN: &str = "css";
 
 /// Check literal layouts and the direct children that can be identified statically.
-pub fn check_arranged_panes(file: &File, layouts: &[&str]) -> Vec<AnalyzeError> {
+pub fn check_arranged_panes(
+    file: &File,
+    layouts: &[&str],
+    is_box: impl Fn(&str) -> bool,
+) -> Vec<AnalyzeError> {
     let mut out = Vec::new();
     let views = file.components.iter().flat_map(|c| Node::walk(&c.view));
     for node in views {
@@ -54,13 +58,24 @@ pub fn check_arranged_panes(file: &File, layouts: &[&str]) -> Vec<AnalyzeError> 
             continue;
         }
         let mut other = Vec::new();
-        let count = panes(children, file, None, 0, &mut other);
+        let count = panes(children, file, None, 0, Some(0), &mut other);
         // Panes of a condition can belong to the app's own layout.
         let own = words.iter().any(|&(word, _)| word == OWN);
-        for (tag, at, _) in other.iter().filter(|pane| !(own && pane.2)) {
+        let fitted = words
+            .iter()
+            .any(|&(word, _)| matches!(word, "vertical-fit" | "split fit"));
+        for pane in other.iter().filter(|pane| !(own && pane.conditional)) {
+            let tag = &pane.tag;
+            let reason = if !is_box(tag) {
+                format!("`arranged-panes` takes boxes or scroll views, and this one is a `{tag}`.")
+            } else if fitted && pane.index == Some(1) {
+                "A fitted layout measures the second pane from its scroll content.".to_owned()
+            } else {
+                continue;
+            };
             out.push(finding(
-                *at,
-                format!("`arranged-panes` takes two `scroll` children, and this one is a `{tag}`, so iOS shows the app's own layout instead of the system's panes. Put it in a `scroll`, or choose the app's own layout with `data-pane-layout=\"{OWN}\"`."),
+                pane.span,
+                format!("{reason} Put it in a `scroll`, or choose the app's own layout with `data-pane-layout=\"{OWN}\"`."),
             ));
         }
         if let Some((least, most)) = count.filter(|&(least, most)| least > 2 || most < 2) {
@@ -71,7 +86,7 @@ pub fn check_arranged_panes(file: &File, layouts: &[&str]) -> Vec<AnalyzeError> 
             };
             out.push(finding(
                 *span,
-                format!("`arranged-panes` takes two `scroll` children, and this box has {has}, so iOS shows the app's own layout instead of the system's panes. Give it two, or choose the app's own layout with `data-pane-layout=\"{OWN}\"`."),
+                format!("`arranged-panes` takes two children, and this box has {has}, so iOS shows the app's own layout instead of the system's panes. Give it two, or choose the app's own layout with `data-pane-layout=\"{OWN}\"`."),
             ));
         }
     }
@@ -106,6 +121,13 @@ fn literals<'a>(value: &'a Expr, out: &mut Vec<(&'a str, Span)>) {
     }
 }
 
+struct NonScroll {
+    tag: String,
+    span: Span,
+    conditional: bool,
+    index: Option<usize>,
+}
+
 /// Return the range of possible child counts and record non-scroll children in
 /// `other`, each with whether a condition decides on it. A component substitutes
 /// `fill` where its view renders `children`.
@@ -114,18 +136,24 @@ fn panes(
     file: &File,
     fill: Option<&[Node]>,
     depth: u8,
-    other: &mut Vec<(String, Span, bool)>,
+    start: Option<usize>,
+    other: &mut Vec<NonScroll>,
 ) -> Option<(usize, usize)> {
     let mut total = Some((0, 0));
     for node in nodes {
+        let index = start
+            .zip(total)
+            .and_then(|(start, (least, most))| (least == most).then_some(start + least));
         let mut either = |arms: &[&[Node]]| {
             let from = other.len();
             let counts: Vec<_> = arms
                 .iter()
-                .map(|arm| panes(arm, file, fill, depth, other))
+                .map(|arm| panes(arm, file, fill, depth, index, other))
                 .collect();
             if arms.len() > 1 {
-                other[from..].iter_mut().for_each(|pane| pane.2 = true);
+                other[from..]
+                    .iter_mut()
+                    .for_each(|pane| pane.conditional = true);
             }
             let counts: Vec<_> = counts.into_iter().collect::<Option<_>>()?;
             let least = counts.iter().map(|&(least, _)| least).min()?;
@@ -134,20 +162,32 @@ fn panes(
         let count = match node {
             Node::Element { tag, span, .. } => {
                 if tag != "scroll" {
-                    other.push((tag.clone(), *span, false));
+                    other.push(NonScroll {
+                        tag: tag.clone(),
+                        span: *span,
+                        conditional: false,
+                        index,
+                    });
                 }
                 Some((1, 1))
             }
             Node::Use { name, children, .. } => {
                 let mut named = file.components.iter().filter(|c| c.name == *name);
                 match (named.next(), named.next()) {
-                    (Some(component), None) if depth < 8 => {
-                        panes(&component.view, file, Some(children), depth + 1, other)
-                    }
+                    (Some(component), None) if depth < 8 => panes(
+                        &component.view,
+                        file,
+                        Some(children),
+                        depth + 1,
+                        index,
+                        other,
+                    ),
                     _ => None,
                 }
             }
-            Node::Children { .. } => fill.and_then(|fill| panes(fill, file, None, depth, other)),
+            Node::Children { .. } => {
+                fill.and_then(|fill| panes(fill, file, None, depth, index, other))
+            }
             Node::When {
                 then, otherwise, ..
             } => either(&[then, otherwise]),

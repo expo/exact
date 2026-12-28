@@ -11,17 +11,23 @@ pub(in super::super) fn controller_child(scene: &exact_scene::Snapshot, node: u3
     }
     let arranged = ARRANGEMENTS
         && scene.parent(node).is_some_and(|id| {
-            scene
+            let Some(settings) = scene
                 .row::<exact_scene::NativeViewData>(id)
-                .is_some_and(|(_, p)| p.starts_with("arranged-panes\0"))
-                && scene.item(id).is_some_and(|item| {
-                    item.children.len() == 2
-                        && item.children.iter().all(|&c| {
-                            scene
-                                .item(c)
-                                .is_some_and(|r| r.node.kind == exact_scene::Kind::Scroll as u32)
-                        })
-                })
+                .and_then(|(_, p)| p.strip_prefix("arranged-panes\0"))
+            else {
+                return false;
+            };
+            let Some([first, second]) = scene.item(id).map(|item| item.children.as_slice()) else {
+                return false;
+            };
+            let kind = |child| scene.item(child).map(|r| r.node.kind);
+            let scroll = Some(exact_scene::Kind::Scroll as u32);
+            let fixed = Some(exact_scene::Kind::Box as u32);
+            let (primary, secondary) = (kind(*first), kind(*second));
+            (primary == scroll || primary == fixed)
+                && (secondary == scroll
+                    || secondary == fixed
+                        && !exact_core_plan::presentation::fits_secondary_pane(settings))
         });
     arranged
         || scene

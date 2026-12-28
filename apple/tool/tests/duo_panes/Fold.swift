@@ -71,6 +71,36 @@ final class Fold: XCTestCase {
     return app.staticTexts[row].frame.minY - frame.minY
   }
 
+  @MainActor func testFixedPad() throws {
+    app.launch()
+    app.buttons["Pad"].tap()
+    let ink = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ink '")).firstMatch
+    var mark = "Ink 0"
+    var offset: CGFloat?
+    for side in [UIDeviceOrientation.portrait, .landscapeLeft, .portrait] {
+      pose("Pad", angle: 110, side)
+      let pair = panes()
+      XCTAssertEqual(pair.count, 2)
+      let pad = try XCTUnwrap(pair.first?.frame)
+      let list = try XCTUnwrap(pair.last?.frame)
+      XCTAssertFalse(pad.intersects(list))
+      XCTAssertEqual(ink.label, mark)
+      if offset == nil {
+        app.staticTexts["Example 4"].swipeUp(velocity: .slow)
+        rest(app.staticTexts["Example 9"])
+        offset = line("Example 9", 1)
+        XCTAssertLessThan(try XCTUnwrap(offset), 340)
+      }
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+      let start = origin.withOffset(CGVector(dx: pad.midX, dy: pad.midY))
+      start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 20, dy: -60)))
+      rest(ink)
+      XCTAssertNotEqual(ink.label, mark)
+      mark = ink.label
+      XCTAssertEqual(line("Example 9", 1), try XCTUnwrap(offset), accuracy: 1)
+    }
+  }
+
   /// An overlay divides in the folds that it names. In every other pose the words lie over the
   /// notes, which have no element then and come back at the same line.
   @MainActor func testPanes() {

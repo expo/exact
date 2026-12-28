@@ -189,6 +189,15 @@ private final class Arrangements {
     return hidden
   }
 
+  // A plain box can have no UIView. Its layer and its first mounted descendants
+  // then move together when the pane gains or releases its controller.
+  private func mount(_ host: SessionView, _ id: UInt32, ordering: Bool) {
+    host.mount(id, ordering: ordering)
+    if host.views[id] == nil, let scene = host.snapshot {
+      for child in scene.children(id) { mount(host, child, ordering: ordering) }
+    }
+  }
+
   static func sync(_ host: SessionView, _ scene: Snapshot, _ revision: Revision) {
     let current = installed(host)
     guard current != nil || !revision.native_views.isEmpty else { return }
@@ -202,9 +211,12 @@ private final class Arrangements {
       let binding: ExactSceneNativeViewData? = scene.row(id, .nativeviewdata)
       let settings = changed.contains(id) ? readSettings(scene, id) : pair?.bar.settings
       let children = scene.children(id)
+      let fitted = settings?.layout == "vertical-fit" || settings?.layout == "split fit"
       guard binding != nil, let settings, children.count == 2,
-        let primary = host.views[children[0]] as? UIScrollView,
-        let secondary = host.views[children[1]] as? UIScrollView,
+        let first = scene.node(children[0]), let second = scene.node(children[1]),
+        first.kind == SceneKind.box.rawValue || host.views[children[0]] is UIScrollView,
+        (!fitted && second.kind == SceneKind.box.rawValue)
+          || host.views[children[1]] is UIScrollView,
         let (owner, ownerNode) = owner(host, scene, id),
         let (target, frame) = host.views[id].map({ ($0, $0.bounds) }) ?? host.placement(id)
       else {
@@ -219,9 +231,6 @@ private final class Arrangements {
         state.remove(host, id, pair)
       }
       if state.pairs[id] == nil {
-        guard let first = scene.node(children[0]), let second = scene.node(children[1]) else {
-          continue
-        }
         let pair = Pair([
           ContentPane(
             host, children[0], first.generation,
@@ -247,16 +256,17 @@ private final class Arrangements {
         joinLayout(host) { controller.view.frame = frame }
       }
       // An overlay shows the second pane wherever the author of the first one painted nothing.
+      let primary = host.views[children[0]]
+      let secondary = host.views[children[1]] as? UIScrollView
       let front = pair.panes[0].view!
       let clear =
         settings.resolvedLayout.hasPrefix("overlay")
-        && (primary.alpha < 1 || needsFullscreenBackdrop(host, children[0]))
+        && ((primary?.alpha ?? 1) < 1 || needsFullscreenBackdrop(host, children[0]))
       if front.isOpaque == clear {
         (front.isOpaque, front.backgroundColor) = (!clear, clear ? .clear : .systemBackground)
       }
-      let fitted = settings.layout == "vertical-fit" || settings.layout == "split fit"
       (pair.panes[1].view as? SecondaryPaneView)?.contentHeight =
-        fitted ? secondary.contentSize.height : nil
+        fitted ? secondary?.contentSize.height : nil
       if settings.resolvedLayout != pair.bar.settings?.resolvedLayout {
         let animated =
           !initial && controller.view.window != nil && !UIAccessibility.isReduceMotionEnabled
@@ -284,9 +294,9 @@ private final class Arrangements {
       }
       if initial {
         controller.didMove(toParent: owner)
-        for child in children { host.mount(child, ordering: false) }
+        for child in children { state.mount(host, child, ordering: false) }
       }
-      pair.bar.apply(settings, to: owner, primary: primary, secondary: secondary)
+      pair.bar.apply(settings, to: owner, primary: primary as? UIScrollView, secondary: secondary)
       pair.ownerNode = ownerNode
       syncArrangementTitle(host, owner, ownerNode)
     }
@@ -328,7 +338,7 @@ private final class Arrangements {
     pair.controller.willMove(toParent: nil)
     for pane in pair.panes where roots[pane.root] === pane {
       roots[pane.root] = nil
-      host.mount(pane.root)
+      mount(host, pane.root, ordering: true)
       pane.releaseOwner()
     }
     pair.controller.view.removeFromSuperview()
