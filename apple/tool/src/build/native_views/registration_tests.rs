@@ -403,13 +403,15 @@ fn an_installed_provider_awaits_a_continuation_beside_the_sdk() {
     let flags = development_flags(ctx.sdk_name, dir, "");
     let runtime = root().join("modules/apple-runtime");
     for (name, sources) in [
-        ("ExactModules", &["ExactModules"][..]),
-        ("ExactAppModules", &["ExactAppModules", "ExactSDK"]),
+        ("ExactModules", swift_link::module_runtime(ctx.triple)),
+        (
+            "ExactAppModules",
+            vec![
+                runtime.join("ExactAppModules.swift"),
+                runtime.join("ExactSDK.swift"),
+            ],
+        ),
     ] {
-        let sources: Vec<_> = sources
-            .iter()
-            .map(|file| runtime.join(format!("{file}.swift")))
-            .collect();
         ctx.compile(name, &sources, &[], Product::PublicAPI, &flags)
             .unwrap();
     }

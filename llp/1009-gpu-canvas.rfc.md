@@ -13,6 +13,7 @@
 | `1009/rest-draws-nothing` | A surface that returned `Next::Rest` draws nothing until an input, a resize or a wake (D3). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test stage` | holds |
 | `1009/one-wake-one-draw` | Wakes before a draw ask for one draw together, and a wake during a draw asks for one more (D4). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test stage` | holds |
 | `1009/arguments-once` | A surface gets the newest arguments once before a draw, before a message of the same turn, and not at all when none changed (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-game-surface` | holds |
+| `1009/colours-of-the-place` | A surface gets the colour that a box in its place shows, and one new set of arguments when the scheme changes it (D6). | `CHROME_NO_SANDBOX=1 bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
 | `1009/messages-in-order` | The app gets every message that `send` accepted, in order. The 65th that waits is refused, and `send` never waits (D6). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test args` | holds |
 | `1009/wheel-as-one` | Wheel and pinch steps that come before a frame arrive as one of each phase, and take no place from a key (D14). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test surface_link` | holds |
 | `1009/contacts-end` | Every contact that a surface heard go down ends with `Up` or `Cancel` (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
@@ -94,6 +95,17 @@ keeps the scrollback. Contract passes settings in and hears events.
 
 - **In:** `surface=name(arg=value)` for settings, and `postMessage(text, name)` for events, within the
   mount's queue of 64 entries and 64 KiB.
+- **A colour** is `surface=name(arg=color("…"))`, with a token, a colour role or a CSS colour as a
+  literal. The app resolves its own tokens, and the surface receives four 8-bit sRGB numbers. The plan
+  keeps the token's name as the argument's text and marks the argument in `surface_colors`, a table
+  that only such a plan has. The host resolves the text for the canvas's place, so the nearest
+  `color-scheme` and `setScheme` count, and a changed result is a changed argument. On Android the
+  engine's scene gives the scheme and the palette gives the roles. On the web each colour is a
+  registered custom property in the style of the canvas. The browser resolves it, and its transition
+  tells the page of a new value. `AccentColor` is the nearest `accent-color`, else the design's colour
+  for it, else the system's. An Android box whose design sets `AccentColor` does not follow the nearest
+  `accent-color` yet, so there the canvas can differ from it. A colour is no value of Contract, so it cannot travel through state as
+  text. A token that follows a mode or a dial is refused, as is every colour on another host.
 - **Out:** `cx.send(text)` runs the action of `message=` for each text, in order. The queue holds 64
   messages and 64 KiB; a full one answers `Err(Full)`, since a frame thread that waited for the app
   would hold up its own drawing. `cx.publish(json)` keeps only the newest object, which
