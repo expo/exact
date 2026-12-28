@@ -258,6 +258,32 @@ fn title_row(row: &Node, styles: &[StyleDecl]) -> bool {
     heading
 }
 
+/// A decorative picture paired with the inline heading takes its place on iOS.
+fn wordmark(group: &Node, styles: &[StyleDecl]) -> Option<Span> {
+    let [image, heading] = kids(group) else {
+        return None;
+    };
+    let Node::Element {
+        tag,
+        positional,
+        attrs,
+        ..
+    } = image
+    else {
+        return None;
+    };
+    let Node::Element { attrs: title, .. } = heading else {
+        return None;
+    };
+    (tag == "image"
+        && matches!(positional.first(), Some(Expr::Str(src, _)) if src.starts_with("assets/"))
+        && literal(attrs, "alt") == Some("")
+        && matches!(part(heading, styles), Part::Heading)
+        && !title::large(heading)
+        && !matches!(literal(title, "text-align"), Some("start" | "left")))
+    .then(|| image.span())
+}
+
 /// What the walk of one header has seen.
 #[derive(Default)]
 struct Bar<'a> {
@@ -372,7 +398,17 @@ pub(super) fn route_header<'a>(
             span: a.span,
         });
     }
+    let mark = if bar.tablist || bar.unplaced.is_empty() {
+        None
+    } else {
+        kids(header)
+            .iter()
+            .find_map(|group| wordmark(group, styles))
+    };
     for (span, what) in bar.unplaced {
+        if Some(span) == mark {
+            continue;
+        }
         out.push(LowerError {
             id: "lower-header-unplaced",
             message: format!(

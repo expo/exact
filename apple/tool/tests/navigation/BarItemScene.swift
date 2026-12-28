@@ -13,9 +13,12 @@ enum SceneTable: UInt32 {
   case authored = 9
   case label = 10
   case colourscope = 11
+  case heading = 12
 }
 
 enum SceneScopeScheme: UInt32 { case inherit, light, dark }
+
+struct ExactSceneHeading {}
 
 struct ExactSceneColourScope { var scheme: UInt32 }
 
@@ -184,6 +187,7 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .heading: return id == 66 ? ExactSceneHeading() as? T : nil
     case .chrome: return chromes[id] as? T
     case .chromeitem: return chromeItems[id] as? T
     case .node: return node(id) as? T
@@ -228,7 +232,22 @@ func arrangementOwnsBar(_ host: SessionView, _ controller: UIViewController) -> 
   host.arrangementOwner === controller
 }
 
+struct LoadedImage { let image: UIImage }
+
+final class MarkLoader {
+  var pending: [(Result<LoadedImage, Error>) -> Void] = []
+  func loadAsset(
+    _ name: String, pixels: CGSize, done: @escaping (Result<LoadedImage, Error>) -> Void
+  ) {
+    pending.append(done)
+  }
+}
+
 final class SessionView: UIView {
+  let imageLoader = MarkLoader()
+  func currentImageSource(_ scene: Snapshot, _ id: UInt32) -> String {
+    id == 65 ? "assets/mark.png" : ""
+  }
   weak var arrangementOwner: UIViewController?
   let editor = BarEditor()
   var identity: UInt64 = 1

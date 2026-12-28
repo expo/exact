@@ -358,6 +358,50 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
 }
 
 #[test]
+fn only_a_decorative_title_image_links_the_wordmark() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (src, alt, selected) in [
+        ("assets/logo.png", "", true),
+        ("assets/logo.png", "Profile", false),
+        ("symbol:add", "", false),
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"routes nav:
+  home "/"
+component App:
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            row:
+              image "{src}" alt="{alt}" height=24
+              h2 "Library"
+"#
+            ),
+        )
+        .unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/Wordmark.swift"),
+            selected
+        );
+        if selected {
+            for file in ["title/TitleView", "swift/Chrome", "swift/ImageHost"] {
+                assert!(
+                    linked.names.contains(&format!("apple/{file}.swift")),
+                    "{file}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn only_segmented_controls_link_repeat_taps() {
     let tests = root().join("apple/tool/tests");
     for (source, radio, title) in [

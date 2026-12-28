@@ -160,6 +160,10 @@ fn a_symbol_beside_the_heading_in_its_row_is_the_titles() {
     assert!(unplaced(header("box display=\"flex\"", "symbol:add", "")).is_empty());
     assert_eq!(unplaced(header("column", "symbol:add", "")), [11]);
     assert_eq!(unplaced(header("row", "photo.png", "")), [11]);
+    let mark = header("row", "assets/mark.png", "").replace(".png\"", ".png\" alt=\"\"");
+    assert!(unplaced(mark.clone()).is_empty());
+    assert_eq!(unplaced(mark.replace("alt=\"\"", "alt=\"Profile\"")), [11]);
+    assert_eq!(unplaced(mark.replace("aria-level=2", "aria-level=1")), [11]);
     let beside = "\n              text \"draft\"";
     assert_eq!(
         unplaced(header("row", "symbol:add", beside)),

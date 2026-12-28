@@ -738,6 +738,35 @@ extension ChromeBarItemsMain {
     snap.kids[21] = kids
     session.applyNavigationChrome(changed: true, coverage: [])
     check(item.titleView === module, "title segments kept a module's title view")
+    snap.labelled.insert(65)
+    snap.kids[64] = [65, 66]
+    snap.kids[21] = (kids ?? []) + [64]
+    session.applyNavigationChrome(changed: true, coverage: [])
+    guard let mark = item.titleView as? UIImageView else {
+      return check(false, "missing inline wordmark")
+    }
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 40)).image { _ in }
+    session.imageLoader.pending.removeFirst()(.success(LoadedImage(image: image)))
+    check(
+      mark.intrinsicContentSize == CGSize(width: 72, height: 24)
+        && mark.contentMode == .scaleAspectFit && mark.image?.renderingMode == .alwaysTemplate
+        && mark.tintColor == .label, "wordmark lost size, fit or label tint")
+    check(
+      item.title == "Detail" && mark.isAccessibilityElement && mark.accessibilityLabel == item.title
+        && mark.accessibilityTraits == .header, "wordmark lost the heading")
+    let page = session.controllers[2]!
+    session.arrangementOwner = page
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView === module, "wordmark displaced the arrangement")
+    session.arrangementOwner = nil
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView is UIImageView, "wordmark did not return after the arrangement")
+    snap.kids[21] = kids
+    session.applyNavigationChrome(changed: true, coverage: [])
+    session.imageLoader.pending.removeFirst()(.success(LoadedImage(image: image)))
+    check(item.titleView === module, "wordmark kept a module's title view")
+    snap.labelled.remove(65)
+    snap.kids[64] = nil
     item.titleView = nil
     for id: UInt32 in 60...63 { (snap.chromeItems[id], snap.kids[id]) = (nil, nil) }
     session.pressed.removeAll()
