@@ -314,6 +314,7 @@ fn prepare_inner(
         return Err(last.into());
     }
     let authored = compiled;
+    census.restored = web_persist::restored(compiled);
     let mut compiled = compiled.clone();
     lower_plan(&mut compiled, admitted, !options.development)?;
     let mut expansions = std::borrow::Cow::Borrowed(map.expansions());
@@ -500,7 +501,10 @@ fn prepare_inner(
     if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
         let key = route_window::app_id_hash(&plan, census.app_id.as_deref());
         let script = concat!("<script>", include_str!("past-page.js"), "</script>");
+        let drop = web_persist::drop_restored(census);
+        let script = web_persist::with_drop(script, drop.as_deref());
         plan.facts.route_options.fresh = Some(script.replace("/*app.key*/", &key));
+        plan.facts.route_options.restored = drop;
     }
     if standalone {
         plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();

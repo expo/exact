@@ -163,6 +163,24 @@ impl GridFrame {
         self.known_area_height(item).is_some() || geometry.has_maximum_height()
     }
 
+    /// When the height that a question for an item's width takes from its rows became known. A
+    /// column that wraps asks for its content's widths in its own height, whenever that is known.
+    fn height_known(&self, ctx: &StepContext<'_>, item: Item) -> HeightKnown {
+        let asked = match &self.kind {
+            QuestionKind::Intrinsic(input) => input.height_known,
+            _ => HeightKnown::First,
+        };
+        let limited =
+            asked == HeightKnown::Limited || self.geometry.as_ref().unwrap().has_maximum_height();
+        if self.known_area_height(item).is_some() || wraps_columns(ctx.tree.style(item.node)) {
+            HeightKnown::First
+        } else if limited {
+            HeightKnown::Limited
+        } else {
+            HeightKnown::Late
+        }
+    }
+
     /// Whether an item's rows have one size whatever is in them.
     fn has_fixed_rows(&self, item: Item) -> bool {
         self.axes[1].as_ref().is_some_and(|rows| {
@@ -239,7 +257,7 @@ impl GridFrame {
             ignore_preferred_inline_size: content_only,
             ignore_inline_bounds: content_only,
             max_content_only,
-            ..Default::default()
+            ..IntrinsicInput::new(self.height_known(ctx, item))
         });
         let probe = other.map_or(ContributionProbe::Column, |(sizes, more)| {
             ContributionProbe::OtherRow(sizes, more)

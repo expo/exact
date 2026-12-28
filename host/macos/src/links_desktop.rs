@@ -355,6 +355,10 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     if selected.archive_plan.wakelock {
         exact_apple_tool::build::wakelock::register(prefix, header, swift);
+        swift.push_str(include_str!(
+            "../../../apple/wakelock/WindowVisibility.swift"
+        ));
+        swift.push_str(include_str!("../swift/DisplayVisibility.swift"));
         swift.push_str(include_str!("../../../apple/wakelock/WakeCombiner.swift"));
         swift.push_str(include_str!("../swift/Wakelock.swift"));
     } else {

@@ -12,6 +12,7 @@ mod letter;
 mod lower;
 mod outline;
 mod picture;
+mod quick;
 mod render;
 mod rest;
 mod shadow;
@@ -28,6 +29,7 @@ pub use lower::{
 };
 pub use outline::Outline;
 pub use picture::{Picture, Pictures, RasterKey};
+pub use quick::{QuickMap, QuickSet};
 pub use render::{PAGE_WGSL, Renderer, vertex_layout};
 pub use rest::lower_rest;
 pub use shadow::{Blurred, Shadow};

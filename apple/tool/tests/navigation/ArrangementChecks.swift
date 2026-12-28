@@ -64,7 +64,12 @@ func exact_session_update_owner(
 { 0 }
 @MainActor func watchOwnerEdge(_: UIView, changed: @escaping @MainActor () -> Void) {}
 
+@MainActor func nativeViewsShown(_ host: SessionView) {
+  host.covered = coveredArrangementRoots(host) ?? []
+}
+
 final class SessionView: UIView {
+  var covered = Set<UInt32>()
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
@@ -260,6 +265,14 @@ struct ArrangementChecks {
     let reparented = syncInAnimation(targetB, CGRect(x: 0, y: 0, width: 520, height: 480))
     precondition(reparented.superview === targetB, "arrangement stayed in old parent")
     assertSnapped(reparented, width: 520, "reparented arrangement animated")
+    for alpha: CGFloat in [1, 0.5, 1] {
+      host.views[11]?.alpha = alpha
+      UIView.performWithoutAnimation {
+        syncArrangements(host, rev)
+        window.layoutIfNeeded()
+      }
+      precondition(host.covered.contains(12) == (alpha == 1), "overlay coverage did not change")
+    }
     closeArrangements(host)
     let scene = host.snapshot!
     let scrollers = [primary, secondary]

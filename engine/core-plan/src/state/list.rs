@@ -588,7 +588,7 @@ impl List {
         };
         #[cfg(all(target_os = "ios", exact_list_selection))]
         list.read_editing(p, scope)?;
-        list.read_follow(p, scope)?;
+        list.read_policy(p, scope)?;
         list.replace(program, p, scope, false)?;
         list.fold();
         let window = list.children()?;
@@ -630,7 +630,7 @@ impl List {
         !self.subject.is_disjoint(cells)
             || self
                 .options
-                .follow_reader
+                .policy
                 .as_ref()
                 .is_some_and(|r| !r.reads.is_disjoint(cells))
             || self.body_reads_any(cells)
@@ -648,7 +648,7 @@ impl List {
         self.subject.contains(&cell)
             || self
                 .options
-                .follow_reader
+                .policy
                 .as_ref()
                 .is_some_and(|r| r.reads.contains(&cell))
             || self.body_reads.contains(&cell)
@@ -679,12 +679,12 @@ impl List {
         if let Some(site) = site {
             next.site = site;
         }
-        if next.options.follow_reader.as_ref().is_some_and(|r| {
+        if next.options.policy.as_ref().is_some_and(|r| {
             change != EnclosingChange::Same
                 || !r.reads.is_disjoint(changed)
                 || !writes.is_empty() && next.enclosing_reads(r.reads.iter().copied(), writes)
         }) {
-            next.read_follow(p, scope)?;
+            next.read_policy(p, scope)?;
         }
         #[cfg(all(target_os = "ios", exact_list_selection))]
         next.read_editing(p, scope)?;
@@ -1065,10 +1065,10 @@ impl List {
         (self.staged_pop_front, self.staged_pop_back) = (0, 0);
         Ok((keys, visits))
     }
-    fn children(&self) -> Result<Vec<Child>, Trap> {
+    fn children(&mut self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)
     }
-    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 4]), Trap> {
+    fn window_children(&mut self) -> Result<(Vec<Child>, [Range<usize>; 4]), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
@@ -1094,6 +1094,24 @@ impl List {
                 let [host, shown, other] = bands.map(|band| index.cover(&mut window, band));
                 (window.segments, [window.overscan, host, shown, other])
             }
+        };
+        #[cfg(exact_list_pins)]
+        let ranges = {
+            let mut ranges = ranges;
+            if let Some(reader) = &mut self.options.policy {
+                if let Some(pins) = &reader.pins {
+                    // Keep the original edges even when a pin abuts the window.
+                    let ordinary = match (ranges.first(), ranges.last()) {
+                        (Some(first), Some(last)) => first.start..last.end,
+                        _ => 0..0,
+                    };
+                    pins.include(&index, &mut ranges);
+                    if pins.ordinary != ordinary {
+                        Rc::make_mut(reader).pins.as_mut().unwrap().ordinary = ordinary;
+                    }
+                }
+            }
+            ranges
         };
         let rows = ranges.iter().map(Range::len).sum::<usize>();
         let (mut children, mut cursor, mut space) =

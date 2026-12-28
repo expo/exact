@@ -178,6 +178,9 @@ pub fn documents(
             if navigates && vetoes(plan, node) {
                 return Err(refuse(FOLLOWS));
             }
+            if exact_core_plan::presentation::fits_document(plan, &node) {
+                return Err(refuse(FITS));
+            }
             let known = |token| token == "allow-scripts" || web.allows.contains(&token);
             if messages || closes || !sandbox.is_some_and(|s| s.split_ascii_whitespace().all(known))
             {
@@ -502,6 +505,8 @@ fn trusted(origin: &str) -> bool {
         && exact_core_fetch::normalized_request_url(origin)
             .is_some_and(|url| url.strip_suffix('/') == Some(origin))
 }
+
+const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 
 const FOLLOWS: &str =
     "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";

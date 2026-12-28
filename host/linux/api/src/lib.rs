@@ -628,6 +628,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut photo_scales = std::collections::BTreeSet::new();
     let mut gestured = std::collections::BTreeSet::new();
     let mut panes = std::collections::BTreeSet::new();
+    let mut browser_links = std::collections::BTreeSet::new();
+    let mut search_tabs = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
     // The style sheet of a widget draws a hover look. No look needs a row checked here: Linux
@@ -751,6 +753,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             (n.bindings.iter().map(|id| p.binding(id)))
                 .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
         };
+        if exact_core_plan::opens_browser(p, &n, &["https://"]) {
+            browser_links.extend(n.bindings.iter().map(|id| id.0));
+        }
+        if exact_core_plan::marks_search_tab(p, &n) {
+            search_tabs.extend(n.bindings.iter().map(|id| id.0));
+        }
         if has(PropId::NavigationKey) && !has(PropId::NavigationBack) {
             panes.extend(n.bindings.iter().map(|id| id.0));
         }
@@ -1145,6 +1153,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     Dataset | Hatch | ReorderGroup | ReorderFor | HeightDragFor
                 ) {
                     continue;
+                }
+                if prop == Rel && search_tabs.contains(&(index as u32)) {
+                    continue;
+                }
+                if prop == Target {
+                    if browser_links.contains(&(index as u32)) {
+                        continue;
+                    }
+                    return Err(r#"Linux opens a link with `target="_blank"` in the person's browser. Start its `href` with https://, or remove `target` or `window`"#.into());
                 }
                 if !matches!(
                     prop,

@@ -23,7 +23,9 @@ function claim(event) {
   const plain = !(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey);
   if (plain && event.key === 'Escape' && 'popover' in root &&
       [...document.querySelectorAll(':popover-open')].some(panel => panel.popover !== 'manual')) return;
-  const field = target.isContentEditable || target.closest('input,textarea,select');
+  // A field keeps the keys that type or edit. Another chord with Control or Command is the app's.
+  const field = (target.isContentEditable || target.closest('input,textarea,select')) &&
+    (!(event.ctrlKey || event.metaKey) || /^([acvxyz]|arrow.*|home|end|page.*|backspace|delete|insert)$/i.test(event.key));
   const native = target.closest('button,summary,a[href],[role=button]')/*press-keys{*/ ??
     (target.matches('[data-exact-press]') ? target : null)/*}else{*//*}press-keys*/;
   if (plain && native && native !== pointerFocus &&

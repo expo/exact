@@ -29,8 +29,9 @@ extension SessionView: UITextPasteDelegate {
     let whole = input.textInputText
     settleFieldLength(input)
     guard input.textInputText == whole else { return input.selectedTextRange ?? range }
-    let start = input.offset(from: input.beginningOfDocument, to: range.start)
-    let replaced = input.offset(from: range.start, to: range.end)
+    let origin = input.textInputStart
+    let start = max(0, input.offset(from: origin, to: range.start))
+    let replaced = max(0, input.offset(from: origin, to: range.end) - start)
     let value = verticalPaste(input)?(text.string) ?? text.string
     let kept =
       lengthLimit(input).map {

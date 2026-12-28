@@ -234,6 +234,9 @@ open class PullRefreshHost : FileInputHost() {
 private val SceneNode.hearsRefresh
     get() = isScrollable && !isDisabled && flags and (FLAG_REFRESH or FLAG_REFRESHING) == FLAG_REFRESH
 
+/** Whether a scroller may have an indicator to draw. */
+internal val SceneState.refreshes get() = indicators.isNotEmpty()
+
 private fun SceneState.indicatorOf(node: SceneNode) = indicators[node.id]?.takeIf { it.generation == node.generation }
 
 internal fun SceneState.canPull(node: SceneNode) = node.hearsRefresh && indicatorOf(node)?.waiting != true

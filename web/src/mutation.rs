@@ -338,8 +338,7 @@ pub(crate) fn script(
         js.push_str(&crate::web_persist::runtime(
             plan,
             &persisted_slots,
-            census.settings.as_ref(),
-            census.app_id.as_deref(),
+            census,
         )?);
     } else if crate::commands::selected(plan).forgets {
         js.push_str("const persistForget=(_,value)=>value;");

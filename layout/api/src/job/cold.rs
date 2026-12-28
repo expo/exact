@@ -285,7 +285,7 @@ impl<'a> ColdContext<'a> {
             env,
             percent_basis: [basis, None],
             epoch: info.epoch,
-            ..Default::default()
+            ..IntrinsicInput::new(HeightKnown::First)
         }
         .normalize_for(solver, info.deps, info.hints, info.style, info.has_leaf);
         observed

@@ -28,7 +28,13 @@ function persistDecode(row, raw/*legacy{*/, path/*}else{*//*}legacy*/) {
 /*account{*/let persistPartition;
 function persistOpen(name) {
   persistPartition = name;
-  if (!name) return;
+  /*tab{*/// `null` is a fence. A confirmed session keeps only its own values in this tab.
+  if (name !== null) try {
+    for (const key of Object.keys(globalThis.sessionStorage))
+      // An account's name holds no colon.
+      if (key.slice(key.indexOf(':') + 1).startsWith(PERSIST_PRE) && !key.startsWith(name + ':')) globalThis.sessionStorage.removeItem(key);
+  } catch {}
+  /*}else{*//*}tab*/if (!name) return;
   for (const row of PERSIST_SLOTS) {
     row[1] = name + ':' + row.base;
     write(row[0], persistHydrate(row[0], row.initial));
@@ -42,7 +48,7 @@ function persistOpen(name) {
     row.base = row[1];
     return initial;
   }
-  /*}else{*//*}account*//*origin{*/row.initial = initial;/*}else{*//*}origin*/
+  /*}else{*//*}account*//*initial{*/row.initial = initial;/*}else{*//*}initial*/
   const key = row[1];
   let value, why;
   try {
@@ -98,6 +104,20 @@ function persistOpen(name) {
 }
 addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
+/*hears{*/// The restored states belong to the person before the `reset` of another tab. The history entry
+// takes the number of that reset, so that `past-page.js` keeps what is chosen from here on.
+function persistHearReset() {
+  const gen = routeAfRead()?.g;
+  if (!published || !gen || routeAfNum(gen) <= routeAfNum(routeAuthGen)) return;
+  routeEndRestored();
+  routeAuthGen = gen;
+  routeAfTab();
+  turn(() => {});
+  writeRecord({});
+}
+addEventListener('storage', ({key}) => { if (key === routeAfKey) persistHearReset(); });
+addEventListener('pageshow', ({persisted}) => { if (persisted) persistHearReset(); });
+/*}else{*//*}hears*/
 /*forgets{*/// The initial value that the turn stores. Its key goes once the turn stands.
 function persistForget(index, value) {
   browserCommands.push([persistRemove, index, persistSnapshot(value)]);
