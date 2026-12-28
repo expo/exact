@@ -35,6 +35,17 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
+        "gamepad" => vec![
+            ("module.contract".into(), include_str!("install/gamepad/module.contract").into()),
+            ("apple/Provider.swift".into(), concat!(
+                include_str!("../../../../apple/keyboard/PadInputs.swift"),
+                include_str!("install/gamepad/Provider.swift")
+            ).into()),
+            ("web/index.mjs".into(), concat!(
+                include_str!("../../../../web/src/pad-names.js"),
+                include_str!("install/gamepad/index.mjs")
+            ).into()),
+        ],
         "midi" => vec![
             ("module.contract".into(), include_str!("install/midi/module.contract").into()),
             ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
@@ -176,7 +187,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
+                "Choose audio, camera, contacts, desktop-window, documents, gamepad, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
                     .into(),
             )
         }

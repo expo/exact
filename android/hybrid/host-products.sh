@@ -23,7 +23,8 @@ if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resol
 
 recipe = root / "android/hybrid"
 inputs = [recipe / "build.sh", recipe / "host-products.sh", recipe / "plan-features.sh", recipe / "rust-queries.sh",
-          recipe / "sounds.sh", recipe / "compile/compile-only.txt", java, jdk / "lib/modules", Path(stdlib), Path(android)]
+          recipe / "sounds.sh", recipe / "widgets.sh", recipe / "compile/compile-only.txt",
+          java, jdk / "lib/modules", Path(stdlib), Path(android)]
 inputs.extend(sorted((jdk / "lib/server").glob("libjvm.*")))
 if compiler_cp:
     inputs.extend(map(Path, compiler_cp.split(os.pathsep)))
@@ -38,7 +39,8 @@ else:
     inputs.extend([kotlin, home / "bin" / kotlin.name, *sorted((home / "lib").glob("*.jar"))])
 if kind == "dex":
     inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
-                   recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro"])
+                   recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro",
+                   recipe / "app/proguard-widgets.pro"])
     outputs = [stage / "dex/classes.dex"]
 else:
     outputs = [stage / "app-classes.jar", modules / "exact-native-api.jar"]
