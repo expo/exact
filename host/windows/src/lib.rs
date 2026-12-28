@@ -269,6 +269,7 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     let tables = tables
+        .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
         .with_media_rate(C::MEDIA_RATE)
@@ -1087,7 +1088,7 @@ impl<C: Sources> Display<C> {
     }
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
-        let input = self.view.accept(&message);
+        let input = self.view.accept_for::<C>(&message);
         #[cfg(feature = "web")]
         let input = {
             let view = &mut self.view;

@@ -2186,7 +2186,7 @@ To tell an interruption from a release, add `pointercancel`. The element then he
 
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
-On iOS, a button, box or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
+On iOS, a button, box, range or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
 
 For handwriting on the web and iOS, bind the four handlers on the drawing pad.
 

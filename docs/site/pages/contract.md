@@ -1853,7 +1853,7 @@ This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or arou
 
 A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
 
-The web, iOS, macOS, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check windows` and `contract build --target tvos` refuse `lang`. For those targets, [give the component its own file](#use-another-file-on-one-platform) without `lang`. On Windows, `langOf` gives the page’s language.
+The web, iOS, macOS, Android, Linux and Windows accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `contract build --target tvos` refuses `lang`. For tvOS, [give the component its own file](#use-another-file-on-one-platform) without `lang`. On Windows, `langOf` gives the page’s language.
 
 #### Plural forms
 
