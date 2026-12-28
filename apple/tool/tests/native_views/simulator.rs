@@ -111,6 +111,34 @@ fn check_product_on(
 }
 
 #[test]
+#[ignore = "taps and selects a sentence on an owned iOS simulator"]
+fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
+    let app = tempfile::tempdir()?;
+    for (name, content) in exact_module_schema::local::install::files("reading-text")? {
+        let file = app.path().join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, content)?;
+    }
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )?;
+    let entry = app.path().join("app.contract");
+    fs::copy(
+        repo_root().join("modules/schema/src/local/install/reading-text/sentence.contract"),
+        &entry,
+    )?;
+    let product = exact_apple_tool::build::build_simulator_app("reading-text", &entry)?;
+    check_product_on(
+        Simulator::named,
+        "reading-text",
+        &product,
+        "testReadings",
+        include_str!("Readings.swift"),
+    )
+}
+
+#[test]
 #[ignore = "reads the documents of an app in an owned iOS simulator"]
 fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(

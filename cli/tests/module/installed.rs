@@ -285,7 +285,7 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
-fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
+fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -303,7 +303,7 @@ fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
     .unwrap();
     for host in ["web", "ios", "macos", "android", "linux", "windows"] {
         let out = exact_cli::run(&["check".into(), host.into()], app);
-        if host == "web" {
+        if matches!(host, "web" | "ios") {
             assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
             continue;
         }
@@ -329,11 +329,7 @@ fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
     };
     assert!(advised("android"));
     let modules = app.join("modules");
-    fs::rename(
-        modules.join("reading-text/web"),
-        modules.join("reading-text/ios"),
-    )
-    .unwrap();
+    fs::rename(modules.join("reading-text/web"), app.join("removed-web")).unwrap();
     assert!(!advised("web"));
     fs::rename(modules.join("reading-text"), modules.join("story")).unwrap();
     for file in ["app.json", "app.contract"] {
