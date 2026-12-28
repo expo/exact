@@ -456,7 +456,7 @@ A button takes one row field as its action argument. Its label, `aria-expanded` 
 
 A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
-The publisher includes the shared Rust reader only for a changing binding. In a release of an app with routes and without `client_shell`, the pages load it from one file, `/assets/reader.<hash>.wasm`, so the browser fetches it once if the host lets it keep `/assets/`. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 16 KiB of UTF-8. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal. To format a text with links, set [`data-markdown-links="true"`](#edit-a-markdown-document) on it. Use typed runs for feeds.
+The publisher includes the shared Rust reader only for a changing binding. In a release of an app with routes and without `client_shell`, the pages load it from one file, `/assets/reader.<hash>.wasm`, so the browser fetches it once if the host lets it keep `/assets/`. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
 
 ### Quote across a Markdown preview
 
@@ -592,9 +592,11 @@ A styled field with `maxlength` refuses an edit, `format` or `setRangeText` comm
 
 Declare `markdown-paragraphs` in the manifest's `data` list and set `data-markdown-paragraphs="true"` on the field to start a new paragraph with Enter. Shift+Enter inserts a line break. In a list or quote, both keys continue the block.
 
-With `web_live_markdown` enabled and no static page enumeration, an editor page can also preview changing text in keyed rows and routes. The reader formats up to 64 KiB of UTF-8 when the links, tables or plain preview below are active, and 16 KiB otherwise. Its `selectionchange` handler receives UTF-16 source offsets, even inside a table cell.
+With `web_live_markdown` enabled and no static page enumeration, an editor page can also preview changing text in keyed rows and routes. Its `selectionchange` handler receives UTF-16 source offsets, even inside a table cell.
 
-Declare any of the following data keys in the app manifest and set the attribute to `"true"` on the Markdown text.
+### Links, tables and previews
+
+These options work on every page with `web_live_markdown`, with or without a field. Declare any of the following data keys in the app manifest and set the attribute to `"true"` on the Markdown text.
 
 - `data-markdown-links` enables HTTP, HTTPS and root-relative links. They open in a new tab without an opener or referrer. Without it, a text that holds a link shows its source, `##` and `**` included.
 - `data-markdown-tables` draws pipe tables with column headers.

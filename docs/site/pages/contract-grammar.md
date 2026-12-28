@@ -593,6 +593,10 @@ A route line takes these fields:
 
 `detents`, `sizing` and the sheet options need `modal` or `modal-on-compact`. An `inspector` route also takes `detents`, and needs a parent route. See [Routes and overlays](contract.md#routes-and-overlays).
 
+Use `lookup "/lookup" modal detents="medium large" -exact-sheet-placement="trailing"` to keep the leading side visible when space allows. Choose `leading`, `center`, `trailing` or `automatic`. The edges follow the writing direction. iOS 27 and later decide where the sheet fits. Earlier versions keep automatic placement. The web applies the preference from 840 pixels wide. Omit it on other hosts.
+
+On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The action `action recordStop(stop: string):` receives the declared word when the sheet opens and whenever the selected stop changes. Dragging leaves `navigationSelectedDetent` unchanged.
+
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
 ### component
@@ -1556,6 +1560,20 @@ State can change these values of a shape. A choice is one between literals, as i
 | --- | --- | --- |
 | `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes |
 | `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes |
+
+Only the web takes a `viewBox` or a `preserveAspectRatio` that follows state. For a drawing that pans or zooms on the other hosts, write the `viewBox` as a literal and compute the points in its units:
+
+```contract
+component App:
+  state x = 0
+  action pan:
+    x = x + 20
+  view:
+    column gap=8:
+      svg width=200 height=100 viewBox="0 0 200 100" aria-label="Map":
+        path d=`M${10 - x} 10L${100 - x} 90` stroke="#245c43" stroke-width=2 fill="none"
+      button "Pan" press=pan
+```
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 

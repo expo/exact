@@ -10,7 +10,7 @@ use exact_core_plan::native_tables::{
     is_alertdialog_role, is_popover_command, is_popover_hide_action, is_show_modal_command,
     panel_commands, uikit_admits_popover_close, uikit_refuses_popover_root,
 };
-use exact_core_plan::{binding_literal_value, closed_string_words, BindingKey, Mounts};
+use exact_core_plan::{closed_string_words, BindingKey, Mounts};
 use exact_plan::{
     ArmsId, BindingsId, BindingsRow, ComponentDefsId, NodesId, NodesRow, Opcode, Plan, RegionKind,
     Stdlib, StrId,
@@ -1435,7 +1435,7 @@ pub fn page_menu_anchor(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) 
     !anchors.is_empty()
 }
 
-/// UIKit places menus on its own and reads labels from the actions, not their images.
+/// UIKit chooses the side of a menu and only honors anchors on page buttons.
 pub fn unread_menu_bindings(
     plan: &Plan,
     inactive_site: fn(&Plan, NodesId) -> bool,
@@ -1448,41 +1448,21 @@ pub fn unread_menu_bindings(
     let mounts = Mounts::new(plan, &mut built);
     let mut page_anchors = BTreeSet::new();
     let menus = menu_nodes(&mounts, inactive_site, &mut page_anchors);
-    let is_menu =
-        |id: NodesId| menus.contains(&id) && last_prop(plan, &plan.node(id), Popover).is_some();
-    let named = |node: &NodesRow, id: BindingsId| {
-        let b = plan.binding(id);
-        let hidden = last_prop(plan, node, AccessibilityElementsHidden).is_some_and(|b| {
-            binding_literal_value(plan, &b) == Some(exact_plan::Value::Bool(true))
-        });
-        b.is_prop(AccessibilityLabel) && !hidden && !all_closed_words(plan, &b, str::is_empty)
-    };
-    let mut names = Vec::new();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        let id = NodesId(index as u32);
-        if is_menu(id) {
+    let mut unread = Vec::new();
+    for id in menus {
+        let node = plan.node(id);
+        if last_prop(plan, &node, Popover).is_some() {
             for binding in node.bindings.iter() {
                 let b = plan.binding(binding);
                 if b.is_style(exact_schema::StyleId::PositionArea)
                     || b.is_prop(PositionAnchor) && !page_anchors.contains(&id)
                 {
-                    names.push((id, binding));
+                    unread.push((id, binding));
                 }
             }
         }
-        let row = node
-            .parent
-            .filter(|row| node.node_type == NodeType::Image as u8 && menus.contains(row))
-            .map(|row| plan.node(row));
-        if row.is_some_and(|row| {
-            last_prop(plan, &row, AccessibilityLabel).is_none()
-                && mounts.ancestors(&row).into_iter().any(is_menu)
-        }) {
-            let name = node.bindings.iter().find(|&id| named(&node, id));
-            names.extend(name.map(|name| (NodesId(index as u32), name)));
-        }
     }
-    names
+    unread
 }
 
 #[cfg(test)]

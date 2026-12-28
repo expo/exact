@@ -457,7 +457,6 @@ variants!(
     CreateTextureViewMip {handle:Handle<TextureView>, texture:Handle<Texture>, base_mip:u32, mip_count:u32}=39,
     CreateAnisotropicSampler(handle:Handle<Sampler>, desc:SamplerDesc, anisotropy:u8)=40,
     // Fills mip 0 from tightly packed blocks at the start of the buffer.
-    #[native_only = "wasm32"]
     CopyBlocks {source:Handle<Buffer>, target:Handle<Texture>}=41,
     // Packed 20-byte records, GPU u32 count clamped to max_count.
     #[native_only = "wasm32"]
@@ -466,7 +465,6 @@ variants!(
     #[native_only = "wasm32"]
     MultiDrawIndirectCount(buffer:Handle<Buffer>, offset:u64, count:Handle<Buffer>, count_offset:u64, max_count:u32)=43,
     // GPU block rows. Region coordinates are texels in the selected mip.
-    #[native_only = "wasm32"]
     CopyBlockRegion {source:Handle<Buffer>, offset:u64, bytes_per_row:u32, target:Handle<Texture>, region:Rect, layer:u32, mip:u32}=44
 });
 record!(#[derive(Default)] Frame { commands:Vec<Command>, bytes:Vec<u8> });
@@ -493,6 +491,16 @@ copies!(
     Capability,
     StencilFace
 );
+
+impl PresentTarget {
+    /// The texture the consumer can retain after presentation.
+    pub fn texture(&self) -> &Handle<Texture> {
+        match self {
+            Self::Surface { texture, .. } | Self::SharedTexture(texture) => texture,
+            Self::CompletedImage(image) => &image.texture,
+        }
+    }
+}
 
 impl Frame {
     /// The last present names the picture for the submission receipt. Earlier

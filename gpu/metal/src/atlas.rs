@@ -10,7 +10,41 @@ impl MetalDevice {
         size: Size,
         budget: usize,
     ) -> Result<Option<Size>, String> {
-        let desc = atlas_texture(size);
+        self.create_atlas_texture(handle, atlas_texture(size), budget)
+    }
+
+    /// Sparse Depth32Float tile dimensions in texels, without allocating an atlas.
+    /// Allocation can still fall back to dense storage for a particular size or budget.
+    pub fn depth_atlas_tile_size(&self) -> Option<Size> {
+        if self.lost {
+            return None;
+        }
+        ffi::native("query depth atlas tile size", || {
+            ffi::atlas_tile_size(&self.raw, Format::Depth32Float, self.zeros.length())
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Like create_atlas, for a sampled Depth32Float render attachment.
+    pub fn create_depth_atlas(
+        &mut self,
+        handle: Handle<Texture>,
+        size: Size,
+        budget: usize,
+    ) -> Result<Option<Size>, String> {
+        self.create_atlas_texture(handle, depth_atlas_texture(size), budget)
+    }
+
+    fn create_atlas_texture(
+        &mut self,
+        handle: Handle<Texture>,
+        desc: TextureDesc,
+        budget: usize,
+    ) -> Result<Option<Size>, String> {
+        if self.layer_memory.contains_key(&handle.index) {
+            return Err("layer memory cannot back an atlas".into());
+        }
         let frame = Frame {
             commands: vec![Command::CreateTexture(handle, desc.clone())],
             bytes: vec![],
@@ -25,15 +59,21 @@ impl MetalDevice {
             .ok()
             .flatten()
         };
-        let texture = ffi::native("create atlas", || -> Result<_, String> {
+        if sparse.is_none() && self.flight.len() >= IN_FLIGHT_LIMIT {
+            self.wait_atlas(self.flight[0].serial)?;
+        }
+        let (texture, clear) = ffi::native("create atlas", || -> Result<_, String> {
             if let Some((raw, state)) = sparse {
-                return Ok(TextureData {
-                    layer_backed: false,
-                    raw,
-                    desc,
-                    levels: 1,
-                    sparse: Some(Box::new(state)),
-                });
+                return Ok((
+                    TextureData {
+                        layer_backed: false,
+                        raw,
+                        desc,
+                        levels: 1,
+                        sparse: Some(Box::new(state)),
+                    },
+                    None,
+                ));
             }
             let raw = ffi::texture(&self.raw, &desc, 1).ok_or("dense atlas allocation failed")?;
             let t = TextureData {
@@ -50,9 +90,12 @@ impl MetalDevice {
             let blit = cmd.blitCommandEncoder().ok_or("atlas clear unavailable")?;
             transfer::clear_texture_mip(&blit, &self.zeros, &t, 0);
             blit.endEncoding();
-            finish(&cmd)?;
-            Ok(t)
+            Ok((t, Some(cmd)))
         })??;
+        if let Some(cmd) = clear {
+            self.submit_atlas(cmd)?;
+            self.wait_atlas(self.serial)?;
+        }
         let tile = texture.sparse.as_ref().map(|r| r.residency.tile_size());
         self.resources.insert(
             (Kind::Texture as u32, handle.index),
@@ -70,6 +113,85 @@ impl MetalDevice {
         handle: Handle<Texture>,
         tiles: &[AtlasTile],
     ) -> Result<(), String> {
+        self.update_atlas_tiles(handle, AtlasUpdate::Replace(tiles))
+    }
+
+    /// Update residency synchronously. New tiles start at zero.
+    pub fn update_atlas_tiles(
+        &mut self,
+        handle: Handle<Texture>,
+        update: AtlasUpdate<'_>,
+    ) -> Result<(), String> {
+        if self.enqueue_atlas_tiles(handle, update)? == AtlasEnqueue::Busy {
+            self.wait_atlas(self.flight[0].serial)?;
+            if self.enqueue_atlas_tiles(handle, update)? == AtlasEnqueue::Busy {
+                return Err("atlas queue full; poll and retry".into());
+            }
+        }
+        // Even an unchanged working set can still be waiting for an earlier enqueue.
+        let Some(flight) = self.flight.iter().rev().find(|f| f.atlas) else {
+            return Ok(());
+        };
+        self.wait_atlas(flight.serial)
+    }
+
+    fn wait_atlas(&mut self, serial: u64) -> Result<(), String> {
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match ffi::native("wait for atlas", || {
+                self.event.waitUntilSignaledValue_timeoutMS(serial, 20)
+            }) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(reason) => {
+                    self.lose_device();
+                    return Err(reason);
+                }
+            }
+            // A failed command buffer never signals its serial. Reaping reports it.
+            self.reap_atlas()?;
+            if std::time::Instant::now() >= limit {
+                let oldest = self
+                    .flight
+                    .front()
+                    .map_or(SubmissionId(0), |f| f.submission);
+                self.fault(
+                    oldest,
+                    "Metal completion timed out; fix: recover the device".into(),
+                );
+                self.lose_device();
+                return Err("Metal atlas update timed out".into());
+            }
+        }
+        // The event can precede the final timestamps, and a measured command
+        // buffer keeps its slot until it has them.
+        if self.measure_elapsed || self.completion.is_some() {
+            ffi::native("wait for atlas timestamps", || {
+                for f in self.flight.iter().take_while(|f| f.serial <= serial) {
+                    f.wait_for_timestamps();
+                }
+            })?;
+        }
+        self.reap_atlas()
+    }
+
+    fn reap_atlas(&mut self) -> Result<(), String> {
+        ffi::native("poll atlas", || self.reap(&mut None))??;
+        if self.lost {
+            return Err("device lost during atlas update".into());
+        }
+        Ok(())
+    }
+
+    /// Schedule mapping and zeroing before subsequent work on this device.
+    /// Poll as for normal submissions. On AtlasEnqueue::Busy, retry after
+    /// progress. A failed command buffer invalidates the device generation.
+    pub fn enqueue_atlas_tiles(
+        &mut self,
+        handle: Handle<Texture>,
+        update: AtlasUpdate<'_>,
+    ) -> Result<AtlasEnqueue, String> {
+        self.reap_atlas()?;
         if self.lost || handle.generation != self.generation() {
             return Err("atlas generation is no longer live".into());
         }
@@ -81,12 +203,16 @@ impl MetalDevice {
         };
         let atlas = t.sparse.as_mut().ok_or("texture is not a sparse atlas")?;
         let current = &mut atlas.residency;
-        let next = current.with_tiles(tiles)?;
-        if *current == next {
-            return Ok(());
+        let Some(next) = current.plan(update)? else {
+            return Ok(AtlasEnqueue::Unchanged);
+        };
+        if self.flight.len() >= IN_FLIGHT_LIMIT {
+            return Ok(AtlasEnqueue::Busy);
         }
-        let mut submitted = false;
-        let result = ffi::native("update atlas", || -> Result<(), String> {
+        if self.serial == u64::MAX {
+            return Err("completion serial exhausted".into());
+        }
+        let cmd = ffi::native("update atlas", || -> Result<_, String> {
             let cmd = self
                 .queue
                 .commandBuffer()
@@ -136,26 +262,37 @@ impl MetalDevice {
                 }
                 blit.endEncoding();
             }
-            submitted = true;
-            finish(&cmd)
-        })
-        .and_then(|r| r);
-        if result.is_ok() {
-            *current = next;
-        } else if submitted {
-            // A failed command buffer may have applied only part of the delta.
-            self.lose_device();
-        }
-        result
+            Ok(cmd)
+        })??;
+        // A failed submit invalidates the whole generation, including this snapshot.
+        *current = next;
+        self.submit_atlas(cmd)?;
+        Ok(AtlasEnqueue::Queued)
     }
-}
 
-fn finish(cmd: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<(), String> {
-    cmd.commit();
-    cmd.waitUntilCompleted();
-    if cmd.status() == MTLCommandBufferStatus::Completed {
+    fn submit_atlas(&mut self, cmd: Obj<dyn MTLCommandBuffer>) -> Result<(), String> {
+        let serial = self
+            .serial
+            .checked_add(1)
+            .ok_or("completion serial exhausted")?;
+        if let Err(reason) = ffi::native("submit atlas", || {
+            cmd.encodeSignalEvent_value(ProtocolObject::from_ref(&*self.event), serial);
+            cmd.commit();
+        }) {
+            self.lose_device();
+            return Err(reason);
+        }
+        self.serial = serial;
+        self.count.command_buffers_created(1);
+        self.count.command_buffers_committed(1);
+        self.count.events_signaled(1);
+        self.flight.push_back(InFlight {
+            atlas: true,
+            serial,
+            submission: SubmissionId(0),
+            cmd,
+            transfers: self.transfers_pool.pop().unwrap_or_default(),
+        });
         Ok(())
-    } else {
-        Err("Metal atlas update failed".into())
     }
 }

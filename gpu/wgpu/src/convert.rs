@@ -218,6 +218,7 @@ pub(crate) fn features_inner(
     for cap in [
         d::Capability::MultiDrawIndirect,
         d::Capability::FramebufferFetch,
+        d::Capability::ComputeSubgroups,
     ] {
         if c.has(cap) {
             return Err(format!(

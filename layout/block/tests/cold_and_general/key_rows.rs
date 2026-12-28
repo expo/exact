@@ -216,6 +216,28 @@ fn a_wrapping_column_keeps_the_lines_by_its_ratio_in_a_row() {
     );
 }
 
+/// A row lays an item with a ratio out again at the row's height only if a box in the item reads
+/// that height. An edit that takes the last reader away tells the row, though the item keeps its
+/// size.
+#[test]
+fn a_row_learns_that_no_box_in_its_item_reads_the_height() {
+    let of_height = |height| {
+        let mut s = style(Display::Block);
+        s.size[1] = px(height);
+        s
+    };
+    let mut item = style(Display::Grid);
+    (item.size[0], item.aspect_ratio) = (px(40.), Some(AspectRatio::new(3., 1.)));
+    item.gap[1] = LengthValue::Percent(0.1);
+    let mut reader = of_height(30.);
+    reader.gap[1] = LengthValue::Percent(0.3);
+    let items = vec![node(reader, vec![]), node(of_height(20.), vec![])];
+    let row = node(flex(FlexDirection::Row), vec![node(item, items)]);
+    let around = node(style(Display::Grid), vec![row]);
+    let root = node(style(Display::Block), vec![around]);
+    assert_edit(root, &[0, 0, 0, 0], of_height(30.));
+}
+
 /// Beside keys of a given height, the ratios cost less than one more layout of the row, also where
 /// it stands in a box that is as wide as its content.
 #[test]

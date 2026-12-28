@@ -1,5 +1,18 @@
 //! Record pass bodies on CPU workers. Only the ordered result reaches the executor.
 use crate::*;
+use std::borrow::Cow;
+
+impl From<Frame> for Cow<'_, Frame> {
+    fn from(frame: Frame) -> Self {
+        Self::Owned(frame)
+    }
+}
+
+impl<'a> From<&'a Frame> for Cow<'a, Frame> {
+    fn from(frame: &'a Frame) -> Self {
+        Self::Borrowed(frame)
+    }
+}
 
 /// Each callback owns one complete render or compute pass. Workers can borrow
 /// scene data. Command indices and validation order follow the input order.
@@ -11,17 +24,25 @@ pub fn record_passes<T: Sync>(
 ) -> Result<Frame, Refusal> {
     let mut slots = vec![Vec::new(); passes.len()];
     let chunk = passes.len().div_ceil(workers.get()).max(1);
-    std::thread::scope(|scope| {
-        for (inputs, outputs) in passes.chunks(chunk).zip(slots.chunks_mut(chunk)) {
-            let record = &record;
-            scope.spawn(move || {
-                for (input, out) in inputs.iter().zip(outputs) {
-                    record(input, out);
-                }
-            });
+    let run = |inputs: &[T], outputs: &mut [Vec<Command>]| {
+        for (input, out) in inputs.iter().zip(outputs) {
+            record(input, out);
         }
-    });
-    let mut commands = Vec::new();
+    };
+    if passes.len() <= chunk {
+        run(passes, &mut slots);
+    } else {
+        std::thread::scope(|scope| {
+            let mut batches = passes.chunks(chunk).zip(slots.chunks_mut(chunk));
+            let (first, out) = batches.next().unwrap();
+            let run = &run;
+            for (inputs, outputs) in batches {
+                scope.spawn(move || run(inputs, outputs));
+            }
+            run(first, out);
+        });
+    }
+    let mut commands = Vec::with_capacity(slots.iter().map(Vec::len).sum());
     for mut pass in slots {
         use Command::*;
         let valid = matches!(
@@ -54,7 +75,7 @@ pub fn record_passes<T: Sync>(
 /// replacement of any validated binding or device generation between replays.
 pub struct CommandTemplate<'a, D> {
     device: &'a mut D,
-    frame: Frame,
+    frame: Cow<'a, Frame>,
     submit: Box<ReplayFn<D>>,
 }
 type ReplayFn<D> = dyn Fn(&mut D, SubmissionId, &Frame);
@@ -64,9 +85,10 @@ impl<'a, D: Device> CommandTemplate<'a, D> {
     /// check device loss and use the normal submission and retirement paths.
     pub fn checked(
         device: &'a mut D,
-        frame: Frame,
+        frame: impl Into<Cow<'a, Frame>>,
         submit: impl Fn(&mut D, SubmissionId, &Frame) + 'static,
     ) -> Result<Self, Refusal> {
+        let frame = frame.into();
         for (i, c) in frame.commands.iter().enumerate() {
             if create_key(c).is_some()
                 || matches!(c, Command::Destroy(..) | Command::Present { .. })
@@ -89,7 +111,9 @@ impl<'a, D: Device> CommandTemplate<'a, D> {
     pub fn poll(&mut self) -> Vec<Reply> {
         self.device.poll()
     }
+    /// Returns the original owned frame or clones a borrowed one. To reuse a
+    /// borrowed recording without copying, drop the template and bind it again.
     pub fn into_frame(self) -> Frame {
-        self.frame
+        self.frame.into_owned()
     }
 }
