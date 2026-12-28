@@ -964,6 +964,8 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
     repairs().find_map(|(name, fix)| (name == key).then_some(fix))
 }
 
+pub const RESOURCE_USAGE: &str = "Only iOS reports `prefersReducedResourceUsage`. Remove this field from the `exactViewport()` type for this target";
+
 #[cfg(not(exact_core_product))]
 const MIDI: &str = "No host runs the built-in MIDI, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`";
 
@@ -998,6 +1000,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("stdlib.scrollMetrics", "The web, iOS, macOS, Android and Linux answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-orientation", "Only the web and Android answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
+        #[cfg(not(exact_core_product))]
+        ("resources.viewport-resource-usage", RESOURCE_USAGE),
         #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]

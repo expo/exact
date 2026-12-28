@@ -385,6 +385,8 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.uikit.resource_usage =
+            self.links_every_reader(resident) || selection::resource_usage(plan);
         if has_canvas || origin {
             if let Some((_, message)) = selection::unlinked_file_drops(plan) {
                 return Err(message.into());
