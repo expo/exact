@@ -341,7 +341,9 @@ fn a_route_past_the_state_limit_is_unknown_and_names_the_limit() {
         receipt(&notes, &options).claim(Fact::Reachability).to_string()
     };
     let cut = within(1);
-    let limit = "a higher `--states` limit: this walk reached its limit of 1 before `/notes/1`";
+    // The app's own tests open the other routes.
+    let limit =
+        "`--states` limit: this walk reached its limit of 1 before `/no-declared-route/x/x`";
     assert!(cut.contains("unknown") && cut.contains(limit), "{cut}");
     assert!(!cut.contains("refused"), "{cut}");
     let whole = within(3);

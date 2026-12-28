@@ -242,6 +242,9 @@ impl SwiftHooks {
                 &flag("FileCancel", self.file_cancel),
                 &flag("FileError", self.file_error)
             ];
+            self.slider && !self.slider_marks => [
+                "extension SessionView { @inline(__always) func refreshSliderMarks(_: UInt32) {} }\n"
+            ];
             self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
             self.slider => [
                 &flag("SliderNeutral", self.slider_neutral),

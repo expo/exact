@@ -636,18 +636,16 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On the web, a mutation can take the outcome of a share. Declare
-`mutation outcome as shape string`, then write
-`send outcome = share(url=link)` in the action.
-[Read how a share ended](../web/DATA.md#read-how-a-share-ended) lists the
-answers.
+On iOS, macOS and the web, declare `mutation outcome as shape string` and
+write `send outcome = share(url=link)` in the action. Leave out `preview=`.
+On iOS and macOS the activity or service reports `"completed"` or
+`"cancelled"`. On the [web](../web/DATA.md#read-how-a-share-ended) the
+browser reports `"handoff"` or `"cancelled"`. A refusal or error sets
+`failed(outcome)`.
 
-`exact check` refuses this `send` for iOS, macOS, Android, Linux and Windows,
-even inside `if page.platform == "web"`. In an app that also runs there, put
-the `send` in a `.web.contract` file and choose it with
-[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
-On iOS, macOS and Android, call `share` without `send`. On Linux and Windows,
-use `copyText`.
+`exact check` refuses this `send` for Android, Linux and Windows, even in
+a platform guard. Choose a file [by platform](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+On Android call `share` without `send`. On Linux and Windows use `copyText`.
 
 This example runs on the web, iOS, Android and macOS.
 

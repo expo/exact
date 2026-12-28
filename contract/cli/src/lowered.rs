@@ -969,7 +969,9 @@ fn compile_loaded_once(
         }
         account => account,
     };
-    if let (true, Some(sites), Some(warnings)) = (checking, &sites, warned) {
+    // A web build counts the warnings that `exact check web` shows.
+    let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
+    if let (true, Some(sites), Some(warnings)) = (grouped, &sites, warned) {
         let plan = match &lowered {
             LoweredPlan::Ordinary(plan) => plan,
             LoweredPlan::Collection(plan, _) => plan.plan(),

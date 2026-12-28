@@ -206,6 +206,12 @@ pub(crate) fn bridges(
             &["take", "answer", "running"],
         ),
         ("LiveUpdateStubKt", false, &[]),
+        (
+            "MarkdownNative",
+            exact_core_link::plan_uses_markdown_field(plan),
+            &["style", "format"],
+        ),
+        ("MarkdownFieldStubKt", false, &[]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
         (

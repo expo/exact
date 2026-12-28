@@ -81,6 +81,8 @@ mod gestures;
 mod kept_secrets;
 #[cfg(exact_layout_motion)]
 mod layout;
+#[cfg(all(exact_native, exact_markdown_field))]
+mod markdown;
 #[cfg(exact_orientationlock)]
 mod orientation;
 #[cfg(exact_page)]

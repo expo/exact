@@ -579,15 +579,25 @@ component Notes:
         "a field's `submit` handler",
     );
     let column = "column gap=8:";
+    // A link opens a new window there; one that would move the page is refused.
+    let linked = |target: &str| {
+        column.replace(
+            " gap=8:",
+            &format!(":\n      link href=\"/\"{target}:\n        text \"Open\""),
+        )
+    };
+    let opens = notes.replace(column, &linked(" target=\"_blank\""));
+    let (out, _) = super::run(
+        "exact check macos",
+        &[("app.contract", opens.as_bytes()), account[1]],
+    );
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    change(
+        column,
+        &linked(""),
+        "use an internal link with target=\"_blank\"",
+    );
     for (from, to) in [
-        (
-            column,
-            "column:\n      link href=\"/\" target=\"_blank\":\n        text \"Open\"",
-        ),
-        (
-            column,
-            "column:\n      link href=\"/\":\n        text \"Open\"",
-        ),
         (
             "action signIn:",
             "action signIn:\n    openURL(\"https://example.org/\")",
