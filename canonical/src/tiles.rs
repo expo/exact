@@ -1,7 +1,7 @@
 //! A page as tiles (LLP 1172.023.007 D9): what each scroller moves is drawn once, into textures
 //! that the window system then moves, so that a scroll draws only what comes near the screen.
 use crate::{
-    Corners, Group, Page, RasterKey, Renderer, Shape,
+    Apart, Corners, Group, Page, RasterKey, Renderer, Shape,
     lower::{Placed, UNCLIPPED, placed},
     render::{Cover, Pass},
 };
@@ -77,6 +77,9 @@ pub enum Shows {
 pub struct Plan {
     /// To be submitted. The host calls [`Tiles::done`] with the number once the GPU has done it.
     pub frame: Option<(u64, Frame)>,
+    /// Whether `frame` draws a tile that is on the screen. A host that waits for the GPU plans again
+    /// to show it at once.
+    pub urgent: bool,
     /// To be shown now, the lowest first, over the page's background.
     pub layers: Vec<Layer>,
     /// Textures that no layer shows any longer. One may be drawn into again when the window
@@ -89,6 +92,20 @@ pub struct Plan {
     pub late: bool,
     /// Whether there is more to plan even when nothing is scrolled, shown or given.
     pub busy: bool,
+    /// Where the view of each of [`Page::apart`] is.
+    pub parts: Vec<Place>,
+}
+
+/// Where a part of a page is that a view of its own shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub node: u32,
+    /// How far, in device pixels, what it is in has moved right and down.
+    pub offset: [i32; 2],
+    /// The left, top, right and bottom of what shows of it.
+    pub clip: [i32; 4],
+    /// A box whose corners cut it too.
+    pub round: Option<Shape>,
 }
 
 /// What a tile was drawn from and as, and whether every picture was there.
@@ -191,7 +208,10 @@ struct Cell {
 pub struct Tiles {
     renderer: Renderer,
     size: Size,
+    /// Where the left top of the window is in the page, in device pixels.
+    corner: [i32; 2],
     background: Option<[u8; 3]>,
+    apart: Vec<Apart>,
     planes: Vec<Plane>,
     /// The page's groups within their layers, where a layer's scroller moves and cuts nothing.
     groups: Vec<Group>,
@@ -227,6 +247,13 @@ fn is_empty([left, top, right, bottom]: [f32; 4]) -> bool {
     left >= right || top >= bottom
 }
 
+fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| match i {
+        0 | 1 => a[i].min(b[i]),
+        _ => a[i].max(b[i]),
+    })
+}
+
 fn floats(edges: [i32; 4]) -> [f32; 4] {
     edges.map(|edge| edge as f32)
 }
@@ -239,7 +266,9 @@ impl Tiles {
                 width: 0,
                 height: 0,
             },
+            corner: [0; 2],
             background: None,
+            apart: vec![],
             planes: vec![],
             groups: vec![],
             placed: vec![],
@@ -259,12 +288,29 @@ impl Tiles {
     /// Fails as [`Renderer::show`] does.
     pub fn show(&mut self, page: &Page) -> Result<(), String> {
         self.placed.clear();
+        self.apart.clone_from(&page.apart);
         self.renderer.show(page)
     }
 
     /// The pixels of a picture, as [`RasterKey::resample`] makes them.
     pub fn give(&mut self, key: RasterKey, pixels: Vec<u8>) {
         self.renderer.give(key, pixels);
+    }
+
+    /// Lets go of every tile until a page is shown again, and gives their textures.
+    pub fn clear(&mut self) -> Vec<Handle<TextureView>> {
+        (self.planes, self.apart) = (vec![], vec![]);
+        self.placed.clear();
+        for (_, kept) in self.kept.drain() {
+            if let Some((_, Shows::Drawn(view))) = kept.shown {
+                self.free.push(view);
+            }
+            let drawing = kept.drawing.map(|(frame, _, view)| (frame, view));
+            self.leaving.extend(drawing);
+        }
+        self.free
+            .extend(self.left.drain().map(|(_, left)| left.view));
+        std::mem::take(&mut self.free)
     }
 
     /// Takes back a plan's frame that was submitted, as [`Renderer::reuse`] does.
@@ -361,6 +407,7 @@ impl Tiles {
                 continue;
             }
             let view = target(sides);
+            plan.urgent |= shows;
             kept.drawing = Some((self.planned + 1, look, view));
             passes.push((view, sides, within, pass));
         }
@@ -398,8 +445,55 @@ impl Tiles {
             }
         }
         plan.layers = layers;
+        plan.parts = self.parts(&window);
         plan.free = std::mem::take(&mut self.free);
         plan
+    }
+
+    /// The edges of all that the page shows when nothing in it is scrolled.
+    pub fn extent(&self) -> [i32; 4] {
+        let placed = placed(&self.renderer.groups, |_| [0; 2]);
+        let chunks = self.renderer.chunks.iter();
+        let shown = chunks.map(|chunk| shown(chunk.bounds, placed[chunk.group], UNCLIPPED));
+        let union = shown.filter(|edges| !is_empty(*edges)).reduce(union);
+        let [left, top, right, bottom] = union.unwrap_or_default();
+        [left.floor(), top.floor(), right.ceil(), bottom.ceil()].map(|edge| edge as i32)
+    }
+
+    /// Moves the window over the page from the next plan on, so that its left top is at `corner`, in
+    /// device pixels. [`Layer::clip`] and [`Place::clip`] are in the page's pixels too.
+    pub fn look_at(&mut self, corner: [i32; 2]) {
+        if self.corner != corner {
+            self.corner = corner;
+            self.placed.clear();
+        }
+    }
+
+    /// The edges of the window in the page.
+    fn screen(&self) -> [i32; 4] {
+        let [left, top] = self.corner;
+        let [right, bottom] = [self.size.width, self.size.height].map(|side| side as i32);
+        [left, top, left + right, top + bottom]
+    }
+
+    fn parts(&self, window: &[Placed]) -> Vec<Place> {
+        let screen = floats(self.screen());
+        let place = |part: &Apart| Place {
+            node: part.node,
+            offset: window[part.group].offset.map(|by| by as i32),
+            clip: shown(UNCLIPPED, window[part.group], screen).map(|edge| edge as i32),
+            round: self.round(window, part.group),
+        };
+        self.apart.iter().map(place).collect()
+    }
+
+    /// The nearest box around a group whose corners cut it.
+    fn round(&self, window: &[Placed], group: usize) -> Option<Shape> {
+        let at = window[group].round;
+        (at != 0).then(|| Shape {
+            edges: window[at].edges,
+            corners: self.renderer.groups[at].corners,
+        })
     }
 
     /// Shows a tile that was drawn before in this place, if it shows what the place wants.
@@ -495,12 +589,7 @@ impl Tiles {
                     .iter()
                     .map(|chunk| shown(chunk.bounds, self.placed[chunk.group], UNCLIPPED))
                     .filter(|bounds| !is_empty(*bounds))
-                    .reduce(|a, b| {
-                        std::array::from_fn(|i| match i {
-                            0 | 1 => a[i].min(b[i]),
-                            _ => a[i].max(b[i]),
-                        })
-                    })
+                    .reduce(union)
                     .unwrap_or_default();
             }
         }
@@ -520,8 +609,7 @@ impl Tiles {
         if window[scroller].round != 0 {
             return None;
         }
-        let screen = [0., 0., self.size.width as f32, self.size.height as f32];
-        let clip = shown(UNCLIPPED, window[scroller], screen);
+        let clip = shown(UNCLIPPED, window[scroller], floats(self.screen()));
         // What another scroller holds may move, there or away.
         let still = |cover: &Cover| {
             let mut planes = below.iter().filter(|plane| plane.scroller.is_none());
@@ -557,21 +645,16 @@ impl Tiles {
     /// Where a plane shows, and the tiles of it that a plan looks at.
     fn look(&mut self, index: usize, window: &[Placed], cells: &mut Vec<Cell>) -> Layer {
         let plane = &self.planes[index];
-        let screen = [self.size.width, self.size.height].map(|side| side as i32);
         let [mut offset, mut from] = [[0; 2]; 2];
-        let mut clip = [0, 0, screen[0], screen[1]];
+        let mut clip = self.screen();
         let mut round = None;
         if let Some(scroller) = plane.scroller {
             let Placed {
                 offset: by,
                 clip: of,
-                round: at,
                 ..
             } = window[scroller];
-            round = (at != 0).then(|| Shape {
-                edges: window[at].edges,
-                corners: self.renderer.groups[at].corners,
-            });
+            round = self.round(window, scroller);
             offset = by.map(|by| by as i32);
             from = [of[0] as i32, of[1] as i32];
             clip = shown(UNCLIPPED, window[scroller], floats(clip)).map(|edge| edge as i32);

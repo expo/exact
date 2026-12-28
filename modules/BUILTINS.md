@@ -551,7 +551,7 @@ collection, uses a `canvas` element or has a nonempty `worlds` object in
 `app.json`. Use `openURL` with one argument. `openURL("app-settings:")`
 opens the app's settings.
 
-`share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
+`share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Use
 `text=` for a message or `url=` for a link. On iOS, macOS and Android,
 you can also share a picture of a visible element. Give it `id="card"` and
 pass `files=["#card"]`. To share text on the web from the same action,
@@ -571,6 +571,24 @@ component App:
       text "12 reviewed" id="card"
       button "Share" press=send
 ```
+
+On iOS and macOS, `preview=` chooses what the share sheet shows. The receiver
+still gets only the report:
+
+```contract
+component App:
+  action send:
+    share(title="Weekly report", files=["#report"], preview="#chart")
+  view:
+    column id="report" background-color="-exact-secondary-grouped-background":
+      view id="chart" width=120 height=120 background-color="AccentColor"
+      text "12 reviewed"
+      button "Share" press=send
+```
+
+Both elements must be on screen, and each needs something of its own to draw,
+such as a `background-color`. The web and Android refuse `preview=` in a
+call that can run there.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares

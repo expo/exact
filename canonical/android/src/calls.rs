@@ -1,9 +1,9 @@
 //! The functions of `exact.android.CanonicalNative`, which the host calls on one thread.
-use crate::view::{View, log};
+use crate::view::{Moved, View, log};
 use exact_canonical::Scheme;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
-use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JString};
+use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jintArray, jlong, jstring};
 use jni::{Env, EnvUnowned, errors::LogErrorAndDefault};
 use std::{cell::UnsafeCell, ffi::c_void, mem, slice, sync::Mutex};
@@ -240,13 +240,15 @@ pub unsafe extern "system" fn Java_exact_android_CanonicalNative_picture(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Plans and draws what the page for 0, or the open dialog `top`, shows at a revision, and says whether to call it again for the next refresh.
+/// Plans and draws what the page for 0, or the open dialog `top`, shows at a revision, and says whether
+/// to call it again for the next refresh. `moves` has four numbers for each box in it that the host
+/// moves: its node, how far right and down in device pixels, and its colour as 0xAARRGGBB.
 ///
 /// # Safety
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_CanonicalNative_refresh(
-    _: EnvUnowned,
+    mut env: EnvUnowned,
     _: JClass,
     open: jlong,
     top: jint,
@@ -256,7 +258,14 @@ pub unsafe extern "system" fn Java_exact_android_CanonicalNative_refresh(
     scale: jfloat,
     dark: jboolean,
     ground: jint,
+    moves: JIntArray,
 ) -> jboolean {
+    let moves = env.with_env(|env| -> jni::errors::Result<_> {
+        let mut out = vec![0; moves.len(env)?];
+        moves.get_region(env, 0, &mut out)?;
+        Ok(out)
+    });
+    let moves = moves.resolve::<LogErrorAndDefault>();
     if width <= 0 || height <= 0 {
         return false;
     }
@@ -279,10 +288,39 @@ pub unsafe extern "system" fn Java_exact_android_CanonicalNative_refresh(
         }
         view.apply(&revision);
     }
-    view.refresh(top as u32, size, scale, scheme, ground)
+    let moves = moves.as_chunks::<4>().0.iter();
+    let moves = moves.map(|&[node, x, y, fill]| Moved {
+        node: node as u32,
+        by: [x, y],
+        fill: (fill as u32).rotate_left(8),
+    });
+    view.refresh(top as u32, size, scale, scheme, ground, moves.collect())
 }
 
-/// What the last refresh of `top` shows, as [`surface::Surface::shown`] writes it.
+/// Draws a box of the scene that the last refresh showed, for [`Java_exact_android_CanonicalNative_shown`],
+/// before the host takes it away.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_CanonicalNative_still(
+    _: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    node: jint,
+    width: jint,
+    height: jint,
+) {
+    let size = Size {
+        width: width as u32,
+        height: height as u32,
+    };
+    unsafe { held(view) }.still(node as u32, size);
+}
+
+/// What the last refresh shows of the page for 0, of a dialog or of a box that moves, as
+/// [`Surface::shown`](crate::surface::Surface::shown) writes it. For -1, the textures that are gone, as
+/// [`Gpu::gone`](crate::surface::Gpu::gone) writes them.
 ///
 /// # Safety
 /// The view is open.
@@ -291,9 +329,13 @@ pub unsafe extern "system" fn Java_exact_android_CanonicalNative_shown(
     mut env: EnvUnowned,
     _: JClass,
     view: jlong,
-    top: jint,
+    node: jint,
 ) -> jintArray {
-    let shown = unsafe { held(view) }.shown(top as u32);
+    let view = unsafe { held(view) };
+    let shown = match u32::try_from(node) {
+        Ok(node) => view.shown(node),
+        Err(_) => view.gone(),
+    };
     env.with_env(|env| -> jni::errors::Result<_> {
         let out = env.new_int_array(shown.len())?;
         out.set_region(env, 0, &shown)?;
@@ -302,7 +344,7 @@ pub unsafe extern "system" fn Java_exact_android_CanonicalNative_shown(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Copies the pixels of a tile's texture of `top` into a buffer that holds them, once.
+/// Copies the pixels of a tile's texture into a buffer that holds them, once.
 ///
 /// # Safety
 /// The view is open, and the buffer is direct.
@@ -311,11 +353,10 @@ pub unsafe extern "system" fn Java_exact_android_CanonicalNative_pixels(
     mut env: EnvUnowned,
     _: JClass,
     view: jlong,
-    top: jint,
     texture: jint,
     into: JByteBuffer,
 ) -> jboolean {
-    let pixels = unsafe { held(view) }.pixels(top as u32, texture as u32);
+    let pixels = unsafe { held(view) }.pixels(texture as u32);
     env.with_env(|env| -> jni::errors::Result<bool> {
         let (at, room) = (
             env.get_direct_buffer_address(&into)?,
