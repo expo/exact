@@ -788,6 +788,7 @@ fn compile_loaded_once(
                 )]);
             }
         }
+        crate::frames::check(&file, plan).map_err(|e| vec![sources.resolve(e)])?;
         if let Some(target) = answers {
             plan.bind_page_target(target)
                 .map_err(|why| invalid_manifest(why.to_owned(), path))?;

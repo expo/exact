@@ -4,6 +4,9 @@ use crate::TypeKind;
 /// The choices of the widgets of one `kind` on the Home Screen, `placedWidgets(kind="…")`.
 pub const PLACED_WIDGETS: &str = "placedWidgets";
 
+/// How many updates of the window the screen has shown, and how many were late, `exactFrames()`.
+pub const FRAMES: &str = "exactFrames";
+
 /// Sources answered by the runner, with a result shape selected by each reader.
 pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "exactDelivery",
@@ -21,6 +24,7 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "updateActivity",
     "endActivity",
     PLACED_WIDGETS,
+    FRAMES,
     crate::COMMIT_TEXT_RANGE,
     crate::SHARE_SEND,
 ];

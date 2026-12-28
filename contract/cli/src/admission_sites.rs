@@ -630,6 +630,7 @@ pub(crate) fn check_saved_host_support(
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
+    errors.extend(crate::frames::refusals(plan, target, None));
     errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     check_node_features(plan, target, None, &mut errors);
@@ -888,6 +889,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
+        errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
