@@ -995,6 +995,17 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                     }
                 }
             }
+            // Such a page also keeps the early edits of its choices, which its controls then deliver.
+            let delivers = |s: &String| s.starts_with("function deliverPicks(");
+            if !joined.iter().any(delivers) && monolithic.iter().any(delivers) {
+                let picks = |s: &String| {
+                    delivers(s)
+                        || s.starts_with("deliverPicks(")
+                        || s.starts_with("function controlActivate(")
+                };
+                joined.retain(|s| !picks(s));
+                monolithic.retain(|s| !picks(s));
+            }
             joined.sort();
             monolithic.sort();
             assert_eq!(joined, monolithic, "{app} {file}");

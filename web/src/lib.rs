@@ -995,7 +995,7 @@ fn prepare_inner(
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
     OpenStage::Assemble.report(options, census)?;
-    route_documents::project_large(
+    route_documents::project_early(
         &shared,
         &plan,
         census,

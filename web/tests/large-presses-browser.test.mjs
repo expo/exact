@@ -503,9 +503,10 @@ afterAll(async () => {
 // Opens a page on a connection that stalls after its first flight and presses `early` in that
 // time. Then the rest arrives and `late` is pressed. With `before`, an earlier visit presses
 // those, and this one is its reload, or with `back` the return to it. With `site`, the script files
-// of that page wait too, and with `whole` only they do.
-async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = '', site, whole, reply} = {}) {
-  const rest = Promise.withResolvers(), bytes = gzipSync(html);
+// of that page wait too, and with `whole` only they do. With `at`, the page stalls at that place.
+async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = '', site, whole, reply, at} = {}) {
+  const rest = Promise.withResolvers();
+  const [bytes, sent] = at === undefined ? [gzipSync(html), flight] : [Buffer.from(html), Buffer.byteLength(html.slice(0, at))];
   let stalls = !before;
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, async fetch(request) {
     const {pathname} = new URL(request.url);
@@ -515,11 +516,11 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
     }
     if (pathname !== '/') return new Response('Elsewhere', {status: 404});
     return new Response(new ReadableStream({async start(body) {
-      body.enqueue(bytes.subarray(0, flight));
+      body.enqueue(bytes.subarray(0, sent));
       if (stalls && !whole) await rest.promise;
-      body.enqueue(bytes.subarray(flight));
+      body.enqueue(bytes.subarray(sent));
       body.close();
-    }}), {headers: {'content-type': 'text/html', 'content-encoding': 'gzip',
+    }}), {headers: {'content-type': 'text/html', ...at === undefined && {'content-encoding': 'gzip'},
       // A return makes the document again.
       ...back && {'cache-control': 'no-store'}}});
   }});
@@ -1008,9 +1009,14 @@ for (const engine of engines) test(`${engine}: a page whose script is in a file 
   expect((await visit(engine, last, ['add', 'add'], [], count, {site: 'shared'}))[0], 'a door behind the page').toEqual(['0']);
 }, 90000);
 
-test('a page of one flight keeps no presses', () => {
-  expect(gzipSync(pages.small).length).toBeLessThan(flight);
-  expect(pages.small).not.toContain('_log');
-  expect(pages.large).toContain('_log');
+for (const engine of engines) test(`${engine}: a short page keeps early presses when it stalls before its script`, async () => {
+  const {small} = pages;
+  expect(gzipSync(small).length).toBeLessThan(flight);
   expect(pages.sites).toContain('data-x=');
-});
+  const script = html => html.indexOf('<script>(()=>{');
+  expect(script(small)).toBeGreaterThan(0);
+  expect(small.slice(0, script(small))).toContain('data-testid="add"');
+  const run = async html => (await visit(engine, html, ['add'], ['add'], state, {at: script(html)})).map(([text]) => text);
+  expect(await run(small)).toEqual(['1 0 none', '2 0 none']);
+  expect(await run(seeds['no queue'](small)), 'no queue').toEqual(['0 0 none', '1 0 none']);
+}, 60000);

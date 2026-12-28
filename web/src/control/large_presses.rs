@@ -1,4 +1,4 @@
-//! Presses that a person makes on a large page before its script has arrived.
+//! Presses that a person makes on a page before its script has arrived.
 //!
 //! LLP 1172.011.000 §9 states the rule and its limits.
 use super::{admission, ColdControls, Inert};
@@ -14,27 +14,7 @@ use exact_plan::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The size in Brotli above which a page keeps early presses. A new connection usually sends ten
-/// segments of 1,460 bytes before it waits for the browser (RFC 6928). A page that fits there
-/// arrives together with its script. Of a larger page the browser can paint the buttons and
-/// then wait. The publisher measures the strongest setting. A host that compresses faster, or
-/// with gzip, sends about a tenth more, and the response head comes on top.
-const FIRST_FLIGHT: usize = 12_500;
-
-/// Which of these documents a connection can deliver in parts.
-pub(crate) fn exceed_first_flight(
-    documents: Vec<(String, Vec<u8>)>,
-) -> Result<BTreeSet<String>, Box<exact_diag::Diagnostic>> {
-    let documents = documents
-        .iter()
-        .map(|(file, html)| (file.clone(), html.as_slice()));
-    let long = documents.filter(|(_, html)| html.len() > FIRST_FLIGHT);
-    let (sizes, _) = crate::output_measure::measure_brotli_parallel(long.collect())?;
-    let large = sizes.into_iter().filter(|(_, size)| *size > FIRST_FLIGHT);
-    Ok(large.map(|(file, _)| file).collect())
-}
-
-/// The buttons of a document whose early presses a large page keeps, and why the others wait.
+/// The buttons of a document whose early presses the page keeps, and why the others wait.
 #[derive(Default)]
 pub(crate) struct Presses {
     pub(crate) kept: BTreeSet<usize>,
@@ -169,8 +149,8 @@ fn routes(plan: &Plan, codes: Vec<Code>) -> bool {
     found
 }
 
-/// How a large page keeps an early choice of this control, unless the start can give its element
-/// to another item, value or use.
+/// How a page outside admission keeps an early choice of this control, unless the start can give
+/// its element to another item, value or use.
 pub(crate) fn picks(plan: &Plan, node: &NodesRow) -> Option<super::Picks> {
     let still = presses(plan).still;
     (still || !held(plan, node)).then_some(super::Picks { still })
@@ -771,18 +751,14 @@ component Put:
     }
 
     #[test]
-    fn only_a_page_above_the_first_flight_keeps_early_presses() {
-        let (small, built) = build(1);
-        assert!(!small.contains("_log"));
-        assert!(built.text.contains("\nnote: early presses in index.html: a press runs no action before the page's script has run"), "{}", built.text);
-        let (large, built) = build(600);
-        assert!(large.contains("const q=r._log=[];"));
-        assert!(built.text.contains("buttons and labels"), "{}", built.text);
-        assert!(
-            built.text.contains("These actions wait for the script: "),
-            "{}",
-            built.text
-        );
+    fn a_page_of_any_size_keeps_early_presses() {
+        for lines in [1, 600] {
+            let (html, built) = build(lines);
+            assert!(html.contains("const q=r._log=[];"));
+            assert!(built.text.contains("buttons and labels"), "{}", built.text);
+            let waiting = "These actions wait for the script: ";
+            assert!(built.text.contains(waiting), "{}", built.text);
+        }
     }
 
     #[test]
@@ -924,15 +900,15 @@ component App:
         }
     }
 
-    /// The page as it is written if its size counts as large, or as small.
-    fn projected(source: &str, large: bool) -> String {
+    /// The page as it is written with its recorder, or without it.
+    fn projected(source: &str, keeps: bool) -> String {
         let dir = tempfile::tempdir().unwrap();
         let entry = dir.path().join("app.contract");
         std::fs::write(&entry, source).unwrap();
         let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
         let runner = crate::projection::boot(plan, "/").unwrap();
         let mut census = crate::census::Census::default();
-        census.large = large;
+        census.keeps_early = keeps;
         let page =
             crate::projection::project(&runner, &map, dir.path(), &[], &mut census, true, false);
         let page = page.unwrap();
@@ -993,7 +969,7 @@ component App:
     }
 
     #[test]
-    fn only_a_large_page_with_a_choice_outside_admission_keeps_choices() {
+    fn only_a_page_with_a_choice_outside_admission_keeps_choices() {
         let choice = r#"component App:
   state looks = 0 persist
   state kind = "a"

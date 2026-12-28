@@ -108,7 +108,7 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
     })
 }
 
-/// The choices that a large document outside admission keeps for its script.
+/// The choices that a document outside admission keeps for its script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Picks {
     /// The start leaves each control the place in the source that it has in the document.
@@ -124,7 +124,7 @@ pub(crate) struct ColdControls {
     pub press: bool,
     /// A document outside admission has a button with a press.
     pub pressed: bool,
-    /// That document is large, so it keeps those presses for its script (`large_presses`).
+    /// That document keeps those presses for its script (`large_presses`).
     pub queued: bool,
     /// One of those buttons is a `label` around a control.
     pub labelled: bool,
@@ -135,7 +135,7 @@ pub(crate) struct ColdControls {
     pub late: bool,
     /// A document outside admission shows a choice that an action reads.
     pub picked: Option<Picks>,
-    /// That document is large, so it keeps the choices made before its script.
+    /// That document keeps the choices made before its script.
     pub picks: Option<Picks>,
     pub control_press: bool,
     pub press_point: bool,
@@ -686,7 +686,7 @@ impl Hooks {
                 js.push_if(self.persisted_text, "r._draftEdits?.();");
                 js.push_str(COLD_MODELS);
             }
-            // Outside admission only a large page has presses to deliver.
+            // Outside admission a page can keep presses without fields.
             js.push_if(presses, &format!("drain({refused});"));
             return;
         }

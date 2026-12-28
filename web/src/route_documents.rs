@@ -787,11 +787,9 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Projects the large documents outside admission again, so that they keep early presses and
-/// choices. The size that decides is the finished document's with its script and without what
-/// keeps them. A shell asks for its script only once the page has arrived (`cache_session`), so
-/// it keeps them at any size.
-pub(crate) fn project_large(
+/// Projects the documents outside admission again, so that they keep early presses and choices.
+/// Only the finished documents show whose script moves to a file.
+pub(crate) fn project_early(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
@@ -815,28 +813,15 @@ pub(crate) fn project_large(
             needs.early_presses = None;
         }
     }
-    let large = if shared.cache_session {
-        early
-    } else {
-        let documents = early.into_iter().map(|file| {
-            let mut html = out.files[&file].clone();
-            if let Some(script) = out.tabs_by_document.get(&file) {
-                tab_keys::emit(&mut html, None, *script, None);
-            }
-            html.extend_from_slice(output::DOCUMENT_END.as_bytes());
-            (file, html)
-        });
-        control::large_presses::exceed_first_flight(documents.collect())?
-    };
     let routes = shared
         .routes
         .iter()
-        .filter(|(_, file)| large.contains(file));
+        .filter(|(_, file)| early.contains(file));
     let routes: Vec<_> = routes.cloned().collect();
     if routes.is_empty() {
         return Ok(());
     }
-    census.large = true;
+    census.keeps_early = true;
     census.css_sheet.resume();
     let mut again = Out::default();
     if threads > 1 {
@@ -849,7 +834,7 @@ pub(crate) fn project_large(
         };
         project(shared, plan, census, &routes, alone, &mut again)?;
     }
-    census.large = false;
+    census.keeps_early = false;
     again.finish_styles(census);
     // The first projection's records of a route hold for this one.
     again.route_records.clear();
