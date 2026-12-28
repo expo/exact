@@ -647,7 +647,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "selectText" => apple || authored || cfg!(exact_field_commands),
             #[cfg(any(exact_show_picker, not(exact_core_product)))]
             "showPicker" => n == 1,
-            "setRangeText" | "format" => apple && !authored,
+            "setRangeText" => apple && !authored,
+            "format" => (apple || cfg!(exact_markdown_field)) && !authored,
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }

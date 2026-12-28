@@ -23,7 +23,7 @@ mod atoms;
 // A host made for one app links this crate too, without the readers of features it lacks.
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
 pub mod command;
-pub use atoms::{check_atoms, check_canvas_atoms};
+pub use atoms::{check_atoms, check_canvas_atoms, plan_uses_markdown_field};
 mod decorations;
 pub use decorations::check_decorations;
 mod development;

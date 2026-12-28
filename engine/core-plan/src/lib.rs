@@ -1174,7 +1174,8 @@ impl Links {
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.setRangeText" => apple,
+                    "command.format" => apple || host == AdmissionHost::AndroidCanvas,
+                    "command.setRangeText" => apple,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),

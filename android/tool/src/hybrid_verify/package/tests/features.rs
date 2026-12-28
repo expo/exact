@@ -75,6 +75,29 @@ fn only_a_decorated_field_selects_its_paint() {
 }
 
 #[test]
+fn only_a_markdown_field_selects_its_styles_and_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (field, selected) in [
+        ("", false),
+        (r#" markup="none""#, false),
+        (r#" markup="markdown""#, true),
+    ] {
+        let source = format!("component App:\n  state note = \"\"\n  view:\n    column:\n      text \"**a**\" markup=\"markdown\"\n      textarea bind=note aria-label=\"Note\"{field}\n");
+        let features = Features::for_plan(&contract::compile(&source).unwrap());
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/MarkdownField.kt"), selected, "{field}");
+        assert_eq!(has("MarkdownFieldStub.kt"), !selected, "{field}");
+        assert_eq!(
+            features.jni_map().contains("MarkdownNative"),
+            selected,
+            "{field}"
+        );
+    }
+}
+
+#[test]
 fn only_a_drag_listener_selects_the_drag_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 internal const val FIELD_COMMANDS = true
 
 // One counter per surface invalidates requests still waiting for window focus.
-internal open class FieldCommandHost : DisclosureHost() {
+internal open class FieldCommandHost : MarkdownHost() {
     var focusCommand = 0L
 }
 
@@ -65,6 +65,7 @@ internal fun ByteBuffer.commandsField(row: Int) = getInt(row + 4) in 3 until REV
 // Pass each run of reveals, including its insets, to the canvas in authored order.
 internal inline fun ByteBuffer.applyFieldCommands(
     reveal: (ByteBuffer, Boolean) -> Unit, select: (id: Int, anchor: Int, edge: Int) -> Unit, field: (id: Int, blur: Boolean) -> Unit,
+    format: (id: Int, words: String) -> Unit,
 ) {
     val end = limit()
     var start = position()
@@ -74,6 +75,11 @@ internal inline fun ByteBuffer.applyFieldCommands(
     while (start < end) {
         if (commandsField(start)) {
             val kind = getInt(start + 4)
+            if (MARKDOWN_FIELD && kind == 7) {
+                format(getInt(start), formatWords(start))
+                start += 24
+                continue
+            }
             if (kind != 5) field(getInt(start), kind == 4)
             if (kind >= 5) select(getInt(start), getInt(start + 8), getInt(start + 12))
             start += 24

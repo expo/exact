@@ -62,6 +62,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("text \"b\" user-select=\"text\"", "--has-text-selection"),
         ("button \"b\" press=go contextmenu=go", "--has-context-menus"),
         ("text \"**b**\" markup=\"markdown\"", "--has-markdown"),
+        ("textarea value=\"**b**\" aria-label=\"b\" markup=\"markdown\"", "--has-markdown-field"),
         ("select aria-label=\"b\":\n        optgroup label=\"c\":\n          option \"d\" value=\"d\"", "--has-option-groups"),
         ("select aria-label=\"b\":\n        option value=\"c\":\n          text \"c\"\n          text \"d\"", "--has-option-lines"),
     ] {

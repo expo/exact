@@ -561,6 +561,7 @@ internal class ExactFieldHost(
 
             if (FIELD_DECORATIONS) syncDecorations(binding)
             if (INLINE_ATOMS) syncPills(binding)
+            if (MARKDOWN_FIELD) syncMarkdown(binding)
 
             if (isNewBinding) {
                 installListeners(binding)
@@ -866,6 +867,7 @@ internal class ExactFieldHost(
             }
             if (FIELD_DECORATIONS) syncDecorations(binding)
             if (INLINE_ATOMS) syncPills(binding)
+            if (MARKDOWN_FIELD) syncMarkdown(binding)
         }
         edit.setOnFocusChangeListener { _, hasFocus ->
             val target = scene.nodes[id]
@@ -913,6 +915,7 @@ internal class ExactFieldHost(
                     if (marked && !isComposing(edit)) edit.onCompositionChanged?.invoke() else startComposition(binding)
                 }
                 if (INLINE_ATOMS && !edit.inImeBatchEdit) syncPills(binding)
+                if (MARKDOWN_FIELD) syncMarkdown(binding)
                 if (binding.changeOnlyMode) {
                     binding.changeDraftDirty = !android.text.TextUtils.equals(s ?: "", binding.changeDraftOriginal)
                     return
@@ -1164,6 +1167,7 @@ internal class ExactFieldHost(
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
             if (FIELD_DECORATIONS) syncDecorations(binding)
             if (INLINE_ATOMS) syncPills(binding)
+            if (MARKDOWN_FIELD) syncMarkdown(binding)
         }
     }
 
