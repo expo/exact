@@ -860,8 +860,8 @@ private. While the element is displayed on a visible route, screenshots,
 recordings, casts and the list of recent apps leave the app's window out.
 Android sets
 [`FLAG_SECURE`](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_SECURE)
-on the window and on every dialog and menu over it, before the first frame
-that shows the element.
+on the window and on every dialog, menu and hint over it, before the first
+frame that shows the element.
 
 ```contract
 type Page = { platform: string }
@@ -883,7 +883,8 @@ component App:
 The request ends when the last such element leaves or is hidden, once its
 page has finished moving out. An element that is scrolled out of view, or
 under a sheet, still asks. To ask only in some state, put the element in an
-`if`, as here. An empty `column` is enough.
+`if`, as here. An empty `column` is enough. On Android 10 and 11, a recording
+can still show the magnifier that opens while a person selects text.
 
 The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
 them too keeps it under `if page.platform == "android":`. There, show the

@@ -167,3 +167,32 @@ fn the_brightest_displayed_element_sets_the_level() {
     while !app.engine.retire_step() {}
     assert_eq!(app.engine.screen_brightness(), None);
 }
+
+#[test]
+fn only_a_level_from_0_to_1_asks_for_a_brightness() {
+    let mut app = App::new(
+        r#"component App
+  state level = 0
+  action up
+    level = level + 1
+  action down
+    level = level - 1
+  view
+    column screenbrightness=level
+      button "Up" press=up testId="up"
+      button "Down" press=down testId="down"
+"#,
+    );
+    assert_eq!(app.engine.screen_brightness(), Some(0.0));
+    for (press, now) in [
+        ("up", Some(1.0)),
+        ("up", None),
+        ("down", Some(1.0)),
+        ("down", Some(0.0)),
+        ("down", None),
+        ("up", Some(0.0)),
+    ] {
+        app.press(press);
+        assert_eq!(app.engine.screen_brightness(), now, "after {press}");
+    }
+}

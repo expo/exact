@@ -26,6 +26,7 @@ class ViewTreeObserver {
 
 class View(var layoutParams: Any? = null, val windowToken: Any? = null) {
     val viewTreeObserver = ViewTreeObserver()
+    val isAttachedToWindow get() = this in WindowInspector.roots
     private var dirty = false
 
     /** Whether the frame that this window drew last could be captured. */
@@ -57,6 +58,7 @@ class WindowManager {
 
     fun updateViewLayout(view: View, params: LayoutParams) {
         check(view.layoutParams === params)
+        require(view.isAttachedToWindow) { "not attached to window manager" }
         updated += view
     }
 

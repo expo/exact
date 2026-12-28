@@ -81,7 +81,7 @@ open class WindowRequestActivity : Activity() {
         settle()
     }
 
-    /** A dialog or a menu has opened, and has not drawn yet. */
+    /** A dialog, a menu or a hint has opened, and has not drawn yet. */
     internal fun secureNewWindow() {
         if (capture and SHOWN != 0 || waiting) secure()
     }
@@ -104,7 +104,10 @@ open class WindowRequestActivity : Activity() {
         for (root in secured) {
             root.viewTreeObserver.registerFrameCommitCallback {
                 root.post {
-                    if (capture and SHOWN == 0 && !waiting && secured.remove(root)) flag(root, false)
+                    // A dialog or a menu can close after its last frame.
+                    if (capture and SHOWN == 0 && !waiting && secured.remove(root) && root.isAttachedToWindow) {
+                        flag(root, false)
+                    }
                 }
             }
             root.invalidate()
@@ -153,7 +156,7 @@ internal fun WindowRequestActivity.takeWindowRequests(handle: Long, delta: Boole
     return takeCapture(WindowNative.capture(handle), delta, Native.inFlightSeq(handle) != 0L, post)
 }
 
-/** Call it after a dialog or a menu with this context has opened. */
+/** Call it after a dialog, a menu or a hint with this context has opened. */
 internal fun Context.secureNewWindow() {
     val contexts = generateSequence(this) { (it as? ContextWrapper)?.baseContext }
     contexts.firstNotNullOfOrNull { it as? WindowRequestActivity }?.secureNewWindow()

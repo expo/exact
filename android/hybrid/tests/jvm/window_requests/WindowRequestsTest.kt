@@ -5,6 +5,12 @@ import android.view.Frames
 import android.view.View
 import android.view.WindowManager.LayoutParams
 import android.view.inspector.WindowInspector
+import exact.android.AuthFenceWaker
+import exact.android.Measurer
+import exact.android.Native
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** The engine's answers, the scenes and the frames in the order a session gives them. */
 object WindowRequestsTest {
@@ -86,8 +92,8 @@ object WindowRequestsTest {
 
     private fun aPageThatStillMovesStaysPrivate() = with(Host()) {
         scene(SHOWN)
-        moving = true
         scene(COVERED)
+        moving = true
         repeat(3) { Frames.run() }
         check(secure) { "the page that slides away" }
         moving = false
@@ -147,7 +153,23 @@ object WindowRequestsTest {
         val plain = opens("app")
         ContextWrapper(activity).secureNewWindow()
         check(!plain.secure)
+        scene(SHOWN)
+        scene(NONE)
+        Frames.run(draws = false)
+        val next = opens("app")
+        ContextWrapper(activity).secureNewWindow()
+        check(secure && !next.secure) { "only the page's window still has a private frame" }
         ContextWrapper(android.content.Context()).secureNewWindow()
+    }
+
+    private fun aWindowCanCloseBeforeItsFlagGoes() = with(Host()) {
+        val dialog = opens("app")
+        scene(SHOWN)
+        scene(NONE)
+        Frames.posts += { WindowInspector.roots -= dialog }
+        Frames.run()
+        check(!secure)
+        check(dialog.secure) { "a closed window was updated" }
     }
 
     private fun aRequestSetsTheWindowsOwnBrightness() {
@@ -161,6 +183,61 @@ object WindowRequestsTest {
         }
     }
 
+    /** Press the buttons of a compiled app and read the engine's answers, as the drain does. */
+    private fun theEngineAnswersThroughJni(plan: ByteArray, nodes: Map<String, Pair<Int, Int>>) = with(Host()) {
+        val waker = object : AuthFenceWaker {
+            override fun onAuthFenceWake() {}
+        }
+        val app = Native.appCreate(plan)
+        val session = Native.createInApp(
+            app, 1, true, false, "/", null, null, 390f, 844f, 16f, 0f, 0f, 0f, 0f, true, Measurer, waker,
+        )
+        var revision = 0L
+        fun drain(applies: Boolean = true) {
+            val delta = Native.takeDelta(session)
+            val after = activity.takeWindowRequests(session, delta != null, posts::add)
+            if (delta != null && applies) posts += Runnable { activity.applyCapture(after) }
+            ui()
+            val header = ByteBuffer.wrap(delta ?: return).order(ByteOrder.LITTLE_ENDIAN)
+            val (seen, generation) = header.long to header.int
+            val flight = Native.inFlightSeq(session)
+            if (applies) {
+                check(Native.acknowledgeDelta(session, flight, seen, generation))
+                revision = seen
+            } else {
+                check(Native.refuseDelta(session, flight, seen, generation))
+            }
+        }
+        fun press(name: String, applies: Boolean = true) {
+            val (id, generation) = nodes.getValue(name)
+            check(Native.press(session, revision, id, generation, 10)) { name }
+            drain(applies)
+        }
+        fun expect(capture: Int, brightness: Float, secure: Boolean, why: String) {
+            Frames.run()
+            val found = listOf(WindowNative.capture(session), WindowNative.brightness(session), this.secure)
+            check(found == listOf(capture, brightness, secure)) { "$why: $found" }
+            check(activity.window.attributes.screenBrightness == brightness) { why }
+        }
+        drain()
+        expect(NONE, -1f, false, "no element")
+        press("flip")
+        expect(SHOWN, 0.25f, true, "a displayed element")
+        press("fold")
+        expect(COVERED, -1f, false, "a hidden element")
+        press("fold")
+        press("flip", applies = false)
+        expect(NONE, -1f, true, "the refused scene leaves the element on the screen")
+        drain()
+        expect(NONE, -1f, false, "the scene after a refused end")
+        press("flip", applies = false)
+        expect(SHOWN, 0.25f, true, "the request precedes its scene")
+        press("flip")
+        expect(NONE, -1f, false, "a request that ended before its scene was applied")
+        Native.destroy(session)
+        Native.appDestroy(app)
+    }
+
     @JvmStatic fun main(args: Array<String>) {
         aRequestSetsTheWindowsOwnBrightness()
         aRequestComesBeforeItsSceneAndEndsAfterAFrame()
@@ -168,5 +245,12 @@ object WindowRequestsTest {
         aPageThatStillMovesStaysPrivate()
         aNewRequestOutlivesTheEndOfTheOneBefore()
         dialogsAndMenusFollowTheirActivity()
+        aWindowCanCloseBeforeItsFlagGoes()
+        System.load(args[0])
+        val nodes = args.drop(2).associate { node ->
+            val (name, id, generation) = node.split(":")
+            name to (id.toInt() to generation.toInt())
+        }
+        theEngineAnswersThroughJni(File(args[1]).readBytes(), nodes)
     }
 }
