@@ -17,7 +17,10 @@ pub(super) fn exports(required: &str) -> impl Fn((char, &str)) -> bool + '_ {
     move |(ty, name)| name == required && matches!(ty, 'T' | 'W')
 }
 
-pub(super) fn check_dynamic_colour_symbols(expect_dynamic_colours: bool, symbols: &str) -> Result<()> {
+pub(super) fn check_dynamic_colour_symbols(
+    expect_dynamic_colours: bool,
+    symbols: &str,
+) -> Result<()> {
     let mut parsed = symbols.lines().filter_map(parse_nm_symbol_line).peekable();
     reject_if!(parsed.peek().is_none() =>
         "{HYBRID_LIB} dynamic symbol table contains zero parseable symbols; verify packaged JNI exports");

@@ -34,8 +34,6 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
-use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
-pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
 pub(crate) use manifest::{
     check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, PLAYBACK_PERMISSIONS,
     TV_BANNER, WINDOW_EXTENSIONS,
@@ -45,6 +43,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
+pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
 pub use version::{hybrid_settings, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
