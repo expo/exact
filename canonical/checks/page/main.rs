@@ -11,7 +11,7 @@ mod support;
 
 use device::Screen;
 use exact_canonical::{Item, Page, Picture, Pictures, Scheme, Vectors, lower};
-use exact_canonical_text::InterShaper;
+use exact_canonical_text::BundledShaper;
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{Engine, Reply, Viewport};
 use exact_painted::{Drawing, Figure, Read};
@@ -44,7 +44,7 @@ fn open(app: &Path, route: &str) -> Result<(Read, Vectors), String> {
     };
     let mut engine = CoreEngine::new(plan, 1, host).map_err(|e| format!("{e:?}"))?;
     let driver = || {
-        let shaper = Rc::new(RefCell::new(InterShaper::default()));
+        let shaper = Rc::new(RefCell::new(BundledShaper::default()));
         exact_core_layout::driver_all_with_inline(shaper)
     };
     engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));

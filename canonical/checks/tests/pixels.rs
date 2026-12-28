@@ -13,7 +13,7 @@ mod support;
 use area::Seen;
 use device::{Screen, Window};
 use exact_canonical::{Corners, Glyph, Item, Page, Picture, Pictures, Scheme, Vectors, lower};
-use exact_canonical_text::InterShaper;
+use exact_canonical_text::BundledShaper;
 use exact_painted::Read;
 use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
 use std::{
@@ -166,7 +166,7 @@ fn plan_list(plan: exact_plan::Plan) -> Result<Listed, String> {
     let vectors = vectors(&plan)?;
     let session = support::start_with(plan, |engine| {
         let driver = || {
-            let shaper = Rc::new(RefCell::new(InterShaper::default()));
+            let shaper = Rc::new(RefCell::new(BundledShaper::default()));
             exact_core_layout::driver_all_with_inline(shaper)
         };
         engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));

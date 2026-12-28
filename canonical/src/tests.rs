@@ -12,7 +12,7 @@ use crate::{
     lower::placed,
     *,
 };
-use exact_canonical_text::InterShaper;
+use exact_canonical_text::BundledShaper;
 use exact_gpu_device::*;
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
@@ -88,7 +88,7 @@ fn one(drawing: Drawing, scheme: Scheme) -> Quad {
 
 /// `text` on one line with its baseline 30 below the box's top, as the engine publishes it.
 pub(crate) fn written(text: &str, style: &FontStyle) -> Drawing {
-    let mut shaper = InterShaper::default();
+    let mut shaper = BundledShaper::default();
     let font = shaper.fallback(text, style, Lang(0))[0].1;
     let run = shaper.shape(&ShapeRequest {
         paragraph: text,
@@ -302,9 +302,8 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         ..FontStyle::default()
     };
     for (font, part) in [
-        (FontId::generic(0, true), "italics"),
+        (FontId::generic(2, true), "italics"),
         (FontId::generic(1, false), "serif"),
-        (FontId::generic(2, false), "monospaced"),
         (FontId::custom_stack(8, false), "own font"),
     ] {
         refused(
@@ -857,8 +856,12 @@ fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
             ],
         ),
     ];
+    // Chrome drew the text in Inter, which has the character.
+    let style = FontStyle::default();
+    let font = BundledShaper::default().fallback("Ω", &style, Lang(0))[0].1;
     for (size, thickness, parts) in chrome {
         let style = FontStyle {
+            font,
             size,
             ..FontStyle::default()
         };
