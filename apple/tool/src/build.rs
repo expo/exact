@@ -273,6 +273,8 @@ fn build_at(
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
         publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        exact_module_schema::local::check_apple_client(&plan, &manifest.json, &identifier)
+            .map_err(Failure::check)?;
         reader::stage(&plan, app_dir, &bundle)?;
         if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));

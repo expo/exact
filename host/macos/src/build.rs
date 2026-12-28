@@ -529,6 +529,8 @@ fn build_compiled(
         !use_pack && compiled.account.is_some(),
         options.release,
     )?;
+    local::check_apple_client(plan, &manifest.json, &config.bundle_id)
+        .map_err(BuildError::Admission)?;
     let groups = plan::app_groups(&manifest);
     plan::check_groups(&groups, options, packages.needs_profile())?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(

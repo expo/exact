@@ -972,6 +972,7 @@ pub(crate) fn wire(
     let covers = pages.is_some();
     if selection.focus {
         let focus = crate::focus::runtime(
+            plan,
             development,
             selection.select_text,
             selection.reveal,
