@@ -5494,7 +5494,7 @@ component BadPending:
 ### `route-guard-resource-shape`
 
 ```text
-guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`
+guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`: guard on a state instead, and set it when the answer arrives
 ```
 
 ### `route-guard-static-render`
