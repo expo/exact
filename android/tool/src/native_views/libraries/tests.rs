@@ -1439,3 +1439,20 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
         .unwrap_err()
         .contains("provider DEX disagrees"));
 }
+
+#[test]
+fn staging_uses_the_resolved_classes_even_if_the_lock_names_the_car_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let android = tmp.path();
+    std::fs::create_dir(android.join("SDK")).unwrap();
+    std::fs::write(
+        android.join("SDK/gradle.lockfile"),
+        "androidx.car.app:app:1.7.0=releaseRuntimeClasspath\n",
+    )
+    .unwrap();
+    let mut libraries = Libraries::default();
+    libraries
+        .link("local/one", android, &[], Some(android), 29)
+        .unwrap();
+    assert!(!libraries.has_car_library);
+}

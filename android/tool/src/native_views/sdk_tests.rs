@@ -80,7 +80,7 @@ pub(super) fn finish(command: &mut Command) -> Vec<u8> {
 }
 
 /// An empty class file. The names have slashes: `app/User` or `app/User extends app/Base`.
-pub(super) fn class_file(name: &str) -> Vec<u8> {
+pub(crate) fn class_file(name: &str) -> Vec<u8> {
     let (name, base) = name
         .split_once(" extends ")
         .unwrap_or((name, "java/lang/Object"));

@@ -673,10 +673,12 @@ impl Libraries {
             .filter(|p| p.parent() == Some(android) && p.extension().is_some_and(artifact))
             .collect();
         let has_sdk = inputs.iter().any(|p| p.starts_with(&sdk));
-        self.approvals.pending_sdk |= has_sdk && out.is_none();
-        // Without Gradle, only the lockfile names the libraries.
-        let lock = std::fs::read_to_string(sdk.join("gradle.lockfile")).unwrap_or_default();
-        self.has_car_library |= lock.contains(&format!("{}:", super::car::LIBRARY));
+        if has_sdk && out.is_none() {
+            self.approvals.pending_sdk = true;
+            // At staging only the classes Gradle resolved count.
+            let lock = std::fs::read_to_string(sdk.join("gradle.lockfile")).unwrap_or_default();
+            self.has_car_library |= super::car::locked(&lock);
+        }
         let has_binary = has_sdk && out.is_some()
             || artifacts
                 .iter()
@@ -1126,11 +1128,14 @@ def targeted_rule(source, name):
     return ((not low or version >= list(map(int, low.split('.'))))
             and (not high or version < list(map(int, high.split('.')))))
 
-def open_bind(data):
+def open_bind(source, data):
     """Clear ACC_FINAL (JVMS 4.6) on `CarAppService.onBind`, which the host's base class overrides."""
     names = {}
     at = 10
     for i in (indexes := iter(range(1, int.from_bytes(data[8:10], 'big')))):
+        if at + 3 > len(data):
+            refuse(source, 'truncated constant pool', 'Supply a complete Car App Library')
+            return data
         tag = data[at]
         size = int.from_bytes(data[at + 1:at + 3], 'big')
         if tag == 1:
@@ -1140,7 +1145,8 @@ def open_bind(data):
             next(indexes, None)
     method = names.get(b'onBind', b'') + names.get(b'(Landroid/content/Intent;)Landroid/os/IBinder;', b'')
     if len(method) != 4 or data.count(b'\0\x11' + method, at) != 1:
-        raise ValueError('CarAppService has no public final onBind. Use androidx.car.app:app 1.7.0 or 1.8.0')
+        refuse(source, 'no public final onBind', 'Use androidx.car.app:app 1.7.0 or 1.8.0')
+        return data
     return data[:at] + data[at:].replace(b'\0\x11' + method, b'\0\x01' + method)
 
 version = []
@@ -1282,6 +1288,8 @@ def extract(z, source, data, jars, digest, product, member):
         digest = digest or hashlib.sha256(data).hexdigest()
         jars[member or source] = digest
         classes[digest] = definitions
+        car = 'androidx/car/app/CarAppService.class'
+        opened = open_bind(source + "!/" + car, z.read(car)) if car in names else None
         if not out or digest == host:
             return
         target = out / (digest+'.jar')
@@ -1291,9 +1299,7 @@ def extract(z, source, data, jars, digest, product, member):
             with zipfile.ZipFile(target, 'x') as jar:
                 for name, entry in {e.filename: e for e in z.infolist()}.items():
                     if not name.startswith(rule_dirs + (service_dir,)):
-                        code = z.read(entry)
-                        if name == 'androidx/car/app/CarAppService.class':
-                            code = open_bind(code)
+                        code = opened if name == car else z.read(entry)
                         jar.writestr(entry, code, zipfile.ZIP_STORED)
         return
     if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:

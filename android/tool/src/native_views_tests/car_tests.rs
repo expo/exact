@@ -84,12 +84,29 @@ fn a_car_service_needs_its_library_and_stays_the_only_open_component() {
             && error.contains("androidx.car.app:app-projected"),
         "{error}"
     );
-    let class = "androidx/car/app/CarAppService.class";
-    library(
-        root,
-        &crate::hybrid_fixture::zip(&[(class, b"class", 0)], false, None),
-    );
-    check().unwrap();
+    // Before Gradle runs, the lockfile names the library.
+    let sdk = root.join("modules/stations/android/SDK");
+    fs::create_dir(&sdk).unwrap();
+    fs::write(sdk.join("build.gradle"), "").unwrap();
+    for (row, found) in [
+        (
+            "androidx.car.app:app-testing:1.7.0=releaseRuntimeClasspath",
+            false,
+        ),
+        ("androidx.car.app:app:1.7.0=runtimeClasspath", true),
+        (
+            "# androidx.car.app:app:1.7.0=releaseRuntimeClasspath",
+            false,
+        ),
+        ("androidx.car.app:app:1.7.0=testRuntimeClasspath", false),
+        (
+            "androidx.car.app:app:1.7.0=debugRuntimeClasspath,releaseRuntimeClasspath",
+            true,
+        ),
+    ] {
+        fs::write(sdk.join("gradle.lockfile"), row).unwrap();
+        assert_eq!(check().is_ok(), found, "{row}");
+    }
 
     // Neither the module nor the app can open another service.
     let open = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name="exact.local.stations.Other" android:exported="true"/></application></manifest>"#;
@@ -104,17 +121,6 @@ fn a_car_service_needs_its_library_and_stays_the_only_open_component() {
             "{error}"
         );
         fs::remove_file(file).unwrap();
-    }
-
-    fs::remove_file(root.join("modules/stations/android/car.aar")).unwrap();
-    // Before Gradle runs, the lockfile names the library.
-    let sdk = root.join("modules/stations/android/SDK");
-    fs::create_dir(&sdk).unwrap();
-    fs::write(sdk.join("build.gradle"), "").unwrap();
-    for (row, found) in [("app-testing", false), ("app", true)] {
-        let lock = format!("androidx.car.app:{row}:1.7.0=releaseRuntimeClasspath\n");
-        fs::write(sdk.join("gradle.lockfile"), lock).unwrap();
-        assert_eq!(check().is_ok(), found, "{row}");
     }
 }
 
@@ -186,6 +192,7 @@ fn a_car_service_answers_only_car_hosts() {
     let root = dir.join("app");
     let plan = app(&root);
     library(&root, &jar);
+    crate::check_manifests(&plan, &root, 29).unwrap();
     let stage = |name: &str| {
         let out = dir.join(name);
         crate::stage_android_native_views(&plan, &root, &out).unwrap();
@@ -194,13 +201,15 @@ fn a_car_service_answers_only_car_hosts() {
     };
     let (staged, xml) = stage("staged");
     let tree = linked_manifest(&staged, "com.example.charge");
-    assert!(tree.contains("ChargeCarService"), "{tree}");
-    let apk = fs::read(staged.join("app.apk")).unwrap();
-    let descriptor = b"res/xml/automotive_app_desc.xml";
-    assert!(apk.windows(descriptor.len()).any(|name| name == descriptor));
+    check_packaged_service(&staged, &tree, &root);
 
     // Without the key, the manifest differs in these rows alone.
     declare(&root, "");
+    let undeclared = crate::hybrid_verify::app_manifest(&root).unwrap();
+    assert!(
+        crate::native_views::car::verify(&tree, true, Some(&undeclared), || unreachable!())
+            .is_err()
+    );
     let (plain, without) = stage("plain");
     let rows = [
         r#"<uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
@@ -280,4 +289,72 @@ fn a_car_service_answers_only_car_hosts() {
         "{said}{}",
         tools::diagnostic(&output.stderr)
     );
+}
+
+#[test]
+fn an_unusable_car_library_names_the_class_without_a_traceback() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("app");
+    let root = folder.as_path();
+    let plan = app(root);
+    let class = "androidx/car/app/CarAppService.class";
+    let data = crate::native_views::sdk_tests::class_file("androidx/car/app/CarAppService");
+    for (bytes, reason) in [
+        (&data[..], "public final onBind"),
+        (&data[..10], "truncated"),
+    ] {
+        library(
+            root,
+            &crate::hybrid_fixture::zip(&[(class, bytes, 0)], false, None),
+        );
+        for error in [
+            crate::check_manifests(&plan, root, 29).unwrap_err(),
+            crate::stage_android_native_views(&plan, root, &dir.path().join("out")).unwrap_err(),
+        ] {
+            assert!(
+                error.contains(class) && error.contains(reason) && !error.contains("Traceback"),
+                "{error}"
+            );
+        }
+    }
+}
+
+/// Check the rows and the resource that aapt2 linked, including their agreement with app.json.
+fn check_packaged_service(staged: &Path, tree: &str, root: &Path) {
+    use crate::native_views::car::{verify, FILE};
+    let dump = |args: &[&str]| {
+        let result = std::process::Command::new(std::env::var_os("EXACT_AAPT2").unwrap())
+            .current_dir(staged)
+            .arg("dump")
+            .args(args)
+            .arg("app.apk")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let table = dump(&["resources"]);
+    let xml = dump(&["xmltree", "--file", FILE]);
+    let read = || Ok((table.clone(), xml.clone()));
+    let manifest = crate::hybrid_verify::app_manifest(root).unwrap();
+    let expected = Some(&manifest);
+    verify(tree, true, expected, read).unwrap();
+    verify(tree, true, None, read).unwrap();
+    assert!(verify(tree, false, expected, read).is_err());
+    for (from, to) in [
+        ("ChargeCarService", "OtherService"),
+        ("androidx.car.app.CarAppService", "other.action"),
+        ("exported(0x01010010)=true", "exported(0x01010010)=false"),
+        ("category.POI", "category.WEATHER"),
+        ("MAP_TEMPLATES", "NAVIGATION_TEMPLATES"),
+        ("value(0x01010024)=2", "value(0x01010024)=3"),
+        ("resource(0x01010025)=@0x7f", "resource(0x01010025)=@0x70"),
+    ] {
+        assert!(
+            verify(&tree.replace(from, to), true, expected, read).is_err(),
+            "{from}"
+        );
+    }
+    let other = xml.replace("template", "media");
+    assert!(verify(tree, true, expected, || Ok((table, other))).is_err());
 }

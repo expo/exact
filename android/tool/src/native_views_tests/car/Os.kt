@@ -1,5 +1,9 @@
 package android.os
 
+object Process {
+    @JvmStatic fun myUid() = 10001
+}
+
 class Parcel {
     var refusal: Exception? = null
     fun writeException(e: Exception) { refusal = e }

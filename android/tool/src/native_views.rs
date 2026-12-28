@@ -1,7 +1,7 @@
 //! Link app-owned Android providers from the resolved plan (LLP 1172.008.003 D2–D3).
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
-mod car;
+pub(crate) mod car;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
@@ -872,7 +872,7 @@ pub(crate) fn stage_or_check(
     }
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;
-        permissions.extend(car::permission(car));
+        permissions.extend(car::permission(&car.category));
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;

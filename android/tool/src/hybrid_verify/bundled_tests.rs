@@ -72,6 +72,12 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
     // non-image extension, wrong prefix, stored-empty and deflated-empty assets.
     for (bad_name, payload, method, expected_err) in [
         (
+            "res/xml/automotive_app_desc.xml",
+            &b"<other/>"[..],
+            0,
+            "carAppService",
+        ),
+        (
             "assets/app_assets/../app.plan.png",
             &b"png"[..],
             0,

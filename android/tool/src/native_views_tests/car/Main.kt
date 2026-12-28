@@ -15,8 +15,14 @@ fun main() {
     val service = ChargeCarService()
     val binder = service.onBind(Intent())
     /** Whether the app's code ran for a caller with this package and signer. */
-    fun reaches(name: String?, signer: String = "00", flags: Int = 0, to: IBinder = binder): Boolean {
-        Binder.caller += 1
+    fun reaches(
+        name: String?,
+        signer: String = "00",
+        flags: Int = 0,
+        to: IBinder = binder,
+        uid: Int = Binder.caller + 1,
+    ): Boolean {
+        Binder.caller = uid
         if (name != null) {
             PackageManager.packages[Binder.caller] = name
             PackageManager.signers[name] = signer
@@ -29,6 +35,8 @@ fun main() {
         return ran
     }
 
+    // The app itself is not a car host.
+    check(!reaches("com.example.charge", uid = android.os.Process.myUid()))
     check(!reaches(null))
     check(!reaches("com.example.other"))
     check(!reaches("com.example.other", flags = IBinder.FLAG_ONEWAY))
