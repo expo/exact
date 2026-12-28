@@ -187,6 +187,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "Remove `-exact-symbol-effect`",
         ),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        (
+            "row -exact-max-text-size=\"xxx-large\"",
+            "Omit `-exact-max-text-size`",
+        ),
         ("text \"a\" text-fit=\"shrink 90%\"", "Put `text-fit`"),
         (
             "button \"a\" white-space=\"nowrap\" text-fit=\"shrink 90%\"",

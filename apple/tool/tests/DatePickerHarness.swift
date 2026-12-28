@@ -24,10 +24,14 @@ for (value, expected) in [("2023-12-31", "2024-01-01"), ("2025-01-01", "2024-12-
   let day = PickerValue(.day, text: value, bounds: year)
   precondition(day.valid && local.format(day.chosen) == expected)
 }
-for value in ["2024-03-10", "2024-11-03", "2018-11-04", "1969-12-31", "2019-12-30"] {
+for value in [
+  "2026-03-08", "2026-04-02", "2024-03-10", "2024-11-03", "2018-11-04", "1969-12-31", "2019-12-30",
+] {
   let day = PickerValue(.day, text: value, bounds: nil)
   precondition(day.valid && local.format(day.chosen) == value)
   precondition(PickerValue.display(day.chosen, .day) == value)
+  let parts = day.calendar.dateComponents([.year, .month, .day], from: day.chosen)
+  precondition(day.selectedDay(parts) == value)
 }
 // In São Paulo the last allowed day started at 01:00.
 let limit = ExactSceneFormControl(flags: 16, min: 0, max: 17839)

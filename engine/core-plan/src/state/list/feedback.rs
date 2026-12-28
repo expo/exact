@@ -91,6 +91,77 @@ impl<'a> WindowReader<'a> {
                 .is_some_and(|(list, ..)| list.placement.counts())
     }
 
+    #[cfg(exact_native)]
+    /// A plain list with one aligned root filling each row can describe its
+    /// unmounted targets with the same heights that place the mounted rows.
+    pub(crate) fn snap_rows(self, core: &CoreSession, id: SlotId) -> Option<String> {
+        use core::fmt::Write;
+        use exact_core::style_ir::literal;
+        fn inner_target(reader: &exact_core::scene_delta::ReaderProjection, id: SlotId) -> bool {
+            let children = reader.child_order(id);
+            (0..children.len()).any(|i| {
+                let child = children.get(i).unwrap();
+                reader
+                    .extended(child)
+                    .is_some_and(|e| literal::scroll_snap_align_along(e.snap >> 4, true) != 0)
+                    || inner_target(reader, child)
+            })
+        }
+        let list = self.get(id)?.0;
+        let index = list.index.borrow();
+        let reader = core.reader();
+        let mut rule = None;
+        for mount in list.mounted.iter() {
+            let Child::Row(_) = mount.child else {
+                continue;
+            };
+            let wrapper = mount.slot?;
+            let children = reader.child_order(wrapper);
+            if children.len() != 1 {
+                return None;
+            }
+            let root = children.get(0)?;
+            let [_, y, _, height] = core.host_frame(&reader.get(root)?);
+            if y != 0. || height != core.host_frame(&reader.get(wrapper)?)[3] {
+                return None;
+            }
+            let snap = reader.extended(root)?.snap;
+            let align = literal::scroll_snap_align_along(snap >> 4, true);
+            if align == 0 || inner_target(&reader, root) {
+                return None;
+            }
+            let [top, _, bottom, _] = crate::native_tables::scroll_edges(core, root, true);
+            let current = (
+                align,
+                u8::from(snap & literal::SNAP_STOP_ALWAYS != 0),
+                top,
+                bottom,
+            );
+            if rule
+                .replace(current)
+                .is_some_and(|previous| previous != current)
+            {
+                return None;
+            }
+        }
+        let (align, stop, top, bottom) = rule?;
+        let port = core.scroll_port(id)?;
+        let first = port.top + port.padding[0] - top as f32 / 64.;
+        let extra = (top as f32 + bottom as f32) / 64.;
+        let mut rows = alloc::format!("{align} {stop} {first} {extra}");
+        let mut start = 0;
+        while start < index.len() {
+            let height = index.height(start)?;
+            let mut end = start + 1;
+            while index.height(end) == Some(height) {
+                end += 1;
+            }
+            write!(rows, " {} {height}", end - start).unwrap();
+            start = end;
+        }
+        Some(rows)
+    }
+
     pub(crate) fn total_count(self, id: SlotId) -> Option<u32> {
         self.get(id)
             .map(|(list, _)| u32::try_from(list.len()).unwrap_or(u32::MAX))
@@ -339,7 +410,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         list_id: &str,
         key: &Value,
         outer: Option<&Value>,
-    ) -> Option<(SlotId, &List, usize, Option<(usize, section::Section)>)> {
+    ) -> Option<(
+        SlotId,
+        &List,
+        usize,
+        Option<(section::Place, section::Section)>,
+    )> {
         use exact_core::scene_delta::StringProperty;
         use exact_core_regions::key_identity;
         let ident = key_identity(key)?;
@@ -379,7 +455,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         list: &List,
         mut sections: Range<usize>,
         ident: &str,
-    ) -> Option<(usize, usize, section::Section)> {
+    ) -> Option<(usize, section::Place, section::Section)> {
         if !list.sections.grouped() {
             return None;
         }
@@ -446,7 +522,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         slot: SlotId,
         pos: usize,
-        inside: Option<usize>,
+        inside: Option<section::Place>,
         block: &str,
         offset: Option<f64>,
         how: Seek,

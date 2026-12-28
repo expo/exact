@@ -527,8 +527,9 @@ impl PaintOp {
                 PaintField::Corner(i),
                 PaintValue::Rem(n.to_bits()),
                 |out, [n, _], [i, _], basis| {
-                    out.corners[i as usize] =
-                        [basis.core.body_font().points() * f32::from_bits(n); 2];
+                    let limit = basis.row.layout.map_or(0, |l| l.text_limit());
+                    let body = basis.core.body_font().limited(limit);
+                    out.corners[i as usize] = [body.points() * f32::from_bits(n); 2];
                     out.corners_written = true;
                 },
             )

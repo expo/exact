@@ -393,7 +393,7 @@ extension SessionView {
     updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
-    var touched = Set(withLanguages(revision.presented, revision))
+    var touched = Set(withTextSizeLimits(withLanguages(revision.presented, revision), revision))
     #if APPEARANCE
       for id in raisedNodes(self, revision, revision.raising) + movedChildren {
         let view = views[id]
