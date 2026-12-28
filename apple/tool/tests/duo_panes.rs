@@ -43,7 +43,7 @@ fn bar_axis_on_duo() -> Result<()> {
     let tests = root().join("apple/tool/tests/duo_panes");
     let product = build::build_simulator_app("bar-axis", &tests.join("axis/app.contract"))?;
     let out = build::product_directory("ui-tests").join("bar-axis");
-    let mut phone = exact_apple_tool::simulator::Simulator::duo("bar-axis")?;
+    let mut phone = exact_apple_tool::simulator::Simulator::duo("k-duo-bar-axis")?;
     observer::install(&phone.id, &product.bundle)?;
     let source = fs::read_to_string(tests.join("Axis.swift")).map_err(|e| e.to_string())?;
     let source = source.replace("BUNDLE_ID", &product.identifier);
