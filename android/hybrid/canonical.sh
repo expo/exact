@@ -12,14 +12,12 @@ fi
 canonical_cfgs=$(printf '%s\n' "$rustflags" | grep -o -e '--cfg [^ ]*' | tr '\n' ' ')
 (
     export CARGO_TARGET_DIR="$root/target/android/canonical-target" \
-        CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-        CC_aarch64_linux_android="$clang" AR_aarch64_linux_android="$ar_bin" \
         EXACT_VULKAN_MANIFEST_SHA256="$(cat "$root/canonical/checks/tests/vulkan.sha256")" \
-        RUSTFLAGS="$canonical_cfgs-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs"
+        RUSTFLAGS="$canonical_cfgs-C link-arg=-Wl,-z,max-page-size=$page_size -C link-arg=-Wl,-z,defs"
     run_locked_cdylib_build "$root/target/android/canonical-target.lock" \
         "$stage/unstripped/libexact_canonical.so" "" "" \
         cargo build --locked --offline --manifest-path "$root/canonical/android/Cargo.toml" --release \
-        --target aarch64-linux-android --message-format=json-render-diagnostics \
+        --target "$rust_target" --message-format=json-render-diagnostics \
         --config 'profile.release.panic="abort"' --config 'profile.release.lto="fat"' \
         --config 'profile.release.codegen-units=1'
 )

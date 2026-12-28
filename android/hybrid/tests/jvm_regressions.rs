@@ -21,7 +21,11 @@ mod tools;
 #[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
 mod shown;
 
-#[cfg(any(exact_orientationlock, all(exact_android_share, exact_android_haptics)))]
+#[cfg(any(
+    exact_orientationlock,
+    exact_window_requests,
+    all(exact_android_share, exact_android_haptics)
+))]
 mod wire;
 
 use std::fs;
@@ -53,6 +57,9 @@ mod quiet;
 #[path = "jvm/steps.rs"]
 mod steps;
 use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
+#[cfg(exact_window_requests)]
+#[path = "jvm/window_requests.rs"]
+mod window_requests;
 
 /// Android sends the `Host` that a client sets. A JVM does so only with this switch.
 const SEND_HOST: &str = "-Dsun.net.http.allowRestrictedHeaders=true";

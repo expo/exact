@@ -308,3 +308,48 @@ fn a_maximum_height_shrinks_the_row_beside_a_square() {
         }
     }
 }
+
+/// Flexible tracks that lose a part of a layout unit in the size of their content share that size
+/// again as a given one, wherever the grid is. The boxes are Chromium's.
+#[test]
+fn a_grid_shares_its_content_size_again() {
+    let grid = |axis: usize, edit: fn(&mut BoxStyle)| {
+        let item = |line, size: f32| {
+            let mut s = style(Display::Block);
+            s.size = [px(10.); 2];
+            s.size[axis] = px(size);
+            s.grid_item.placement[axis] = [GridLine::Line(line), GridLine::Auto];
+            node(s, vec![])
+        };
+        let mut s = style(Display::Grid);
+        s.size[0] = [LengthValue::Keyword(SizeKeyword::MaxContent), px(20.)][axis];
+        let tracks = [3., 1., 3.].map(GridTrackSize::Fr).into();
+        if axis == 0 {
+            s.grid.columns = tracks;
+        } else {
+            s.grid.rows = tracks;
+        }
+        edit(&mut s);
+        node(s, vec![item(2, 1.), item(3, 154.)])
+    };
+    let starts = |root: &Node, axis: usize| {
+        let layouts = [solve(root, u32::MAX), solve(root, 1), solve_in_turn(root)];
+        layouts.map(|tree| {
+            let all = boxes(&tree);
+            [all.len() - 2, all.len() - 1].map(|item| all[item][axis])
+        })
+    };
+    let shares = [153.984375, 205.328125];
+    for axis in [0, 1] {
+        let grid = grid(axis, |_| {});
+        assert_eq!(starts(&grid, axis), [shares; 3]);
+        // The columns shrink to the width of the row.
+        let shares = [[124.5, 166.], shares][axis];
+        let row = node(style(Display::Flex), vec![grid]);
+        assert_eq!(starts(&row, axis), [shares; 3]);
+    }
+    let higher = grid(1, |s| s.min_size[1] = px(400.));
+    assert_eq!(starts(&higher, 1), [[171.421875, 228.5625]; 3]);
+    let lower = grid(1, |s| s.max_size[1] = px(300.));
+    assert_eq!(starts(&lower, 1), [[109.5, 146.]; 3]);
+}

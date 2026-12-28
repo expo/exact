@@ -213,6 +213,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video-poster", native_tables::video_poster),
     ("--has-wakelock", features::wakelock_required),
     ("--has-wall-clock", link::plan_uses_android_wall_clock),
+    ("--has-window-requests", features::window_requests_required),
     ("--tier2-text", |plan| {
         let promotions = link::plan_tier2_text_promotions(plan);
         if !promotions.is_empty() {
