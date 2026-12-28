@@ -108,8 +108,10 @@ fn reads_percent_inside(
         if reads_itself {
             return true;
         }
-        // A box whose width follows from a height can have another one once a height is given.
-        if ends && info.hints.intrinsic_depends_on_block == 0 {
+        // A box whose width follows from a height can have another one once the row around it is
+        // given its height. A block gives that only to percentages, and the lines of a wrapping row
+        // stay as high as their items.
+        if ends && (info.hints.intrinsic_depends_on_block == 0 || !gives_items_height(node_s)) {
             continue;
         }
         // A flex basis replaces the height of a column's item.
