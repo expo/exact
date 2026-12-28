@@ -227,7 +227,15 @@ pub(super) fn settles_text(kind: Kind) -> bool {
         || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
 }
 
-/// `#rrggbb`, the value of a colour input.
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+pub(crate) fn color_alpha(properties: &Properties) -> bool {
+    properties.carried().is_some_and(|set| {
+        crate::carried::column_text(set.as_ref(), PropId::Alpha)
+            .is_some_and(|v| v.with_str(|text| text == "true"))
+    })
+}
+
+/// Native colour events carry lowercase sRGB bytes, including opacity only by request.
 #[cfg(any(
     not(exact_core_product),
     exact_date_input,
@@ -254,10 +262,7 @@ fn day_list(text: &str) -> Value {
 #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
 fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
     if exact_core_plan::COLOR_WELLS && kind == Kind::Color {
-        return simple_color(
-            text,
-            properties.and_then(|p| p.flag(PropId::Alpha as u16)) == Some(true),
-        );
+        return simple_color(text, properties.is_some_and(color_alpha));
     }
     #[cfg(any(not(exact_core_product), exact_date_input))]
     return {
@@ -849,10 +854,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Kind::Date => {
                         "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
                     }
-                    Kind::Color
-                        if props.as_ref().and_then(|p| p.flag(PropId::Alpha as u16))
-                            == Some(true) =>
-                    {
+                    Kind::Color if props.as_ref().is_some_and(color_alpha) => {
                         "a colour with alpha takes `#rrggbbaa` in lower case"
                     }
                     Kind::Color => "a colour takes `#rrggbb` in lower case",

@@ -1177,3 +1177,25 @@ component Notes:
         );
     }
 }
+
+#[test]
+fn only_apple_color_pickers_admit_alpha() {
+    let source = r##"component App:
+  view:
+    input type="color" alpha=true value="#ffff004d" aria-label="Highlight"
+"##;
+    for host in ["ios", "macos", "web", "linux", "windows", "android"] {
+        let out = run_app(&format!("exact check {host}"), source);
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("Remove `alpha`")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

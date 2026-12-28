@@ -1290,9 +1290,11 @@ impl Lowerer<'_> {
                             a.span,
                         );
                     };
-                    let mut asm = Asm::new();
-                    asm.bool(alpha);
-                    bindings.push(prop_row(prop, self.b.code(asm), a.written));
+                    if alpha {
+                        let mut asm = Asm::new();
+                        asm.str(self.b.str("true"));
+                        bindings.push(prop_row(prop, self.b.code(asm), a.written));
+                    }
                     return Ok(());
                 }
                 if prop == PropId::Alpha && tag != "video" {
