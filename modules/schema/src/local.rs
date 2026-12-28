@@ -598,6 +598,9 @@ impl ModuleSchema {
     /// Use a slice-specific remedy when a target excludes several different features.
     pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
         let reason = row.refusal_for_slice(slice)?;
+        if self.package_id == device::PACKAGE_ID && slice == device::PIN {
+            return Some(device::pin_refusal(row.target.as_str()));
+        }
         if self.package_id != local::NOTIFICATIONS || !row.supported {
             return Some(reason);
         }
@@ -863,7 +866,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG)
-        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS) => target == "android",
+        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
+        | (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1097,6 +1101,7 @@ pub fn device_provider(
         &[
             (device::CORE, device::CALLS),
             (device::EXITS, &[device::EXIT_REASONS]),
+            (device::PIN, &[device::REQUEST_PIN_WIDGET]),
         ],
         include_bytes!("../../registry/declarations/device.json"),
     )

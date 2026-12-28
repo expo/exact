@@ -103,6 +103,8 @@ impl RowMeasured {
 enum ContributionProbe {
     Column,
     RatioColumn(AspectRatio, ConstraintSpace),
+    /// The same question in a higher row, and the answer in the row.
+    HigherRow(MinMaxSizes),
     Row(Option<RowMeasureSpec>),
 }
 
@@ -585,8 +587,8 @@ impl GridFrame {
             }
             let resolved = self.axes[1]
                 .as_ref()
-                .filter(|_| self.reviewed_columns && !late)
-                .and_then(AxisSizing::reviewed_basis);
+                .filter(|_| self.reviewed_columns)
+                .and_then(|rows| rows.basis_after_review(geometry));
             if self.axes[1]
                 .as_ref()
                 .is_some_and(|rows| !late && rows.prepared_for(geometry.basis[1]))
@@ -814,7 +816,7 @@ impl GridFrame {
                         Progress::Initialized => {
                             if let Phase::PrepareRows(index) = self.phase {
                                 self.phase = Phase::Size(0);
-                                return Ok(self.measure_column(ctx, index)?);
+                                return Ok(self.measure_column(ctx, index, None)?);
                             }
                         }
                         Progress::Refused(error) => return Err(error),
@@ -862,18 +864,20 @@ impl GridFrame {
                         }
                         let (index, part) = &self.inline_contributions[self.index];
                         let ColumnInput::Content(content) = part.input else {
-                            return Ok(self.measure_column(ctx, *index)?);
+                            return Ok(self.measure_column(ctx, *index, None)?);
                         };
                         self.review_ratio_column(ctx, self.item(*index), content)?;
                         self.index += 1;
                     } else {
                         self.index = 0;
                         self.reviewed_columns = true;
-                        let late = self.geometry.as_ref().unwrap().stretches_rows_late();
+                        let geometry = self.geometry.as_ref().unwrap();
                         let result = if self.repeat_columns {
                             self.start_axis(ctx, 0, None).map(|_| None)
-                        } else if late {
-                            self.start_axis(ctx, 1, None).map(|_| None)
+                        } else if geometry.stretches_rows_late() {
+                            let rows = self.axes[1].as_ref().unwrap();
+                            let basis = rows.basis_after_review(geometry);
+                            self.start_axis(ctx, 1, basis).map(|_| None)
                         } else if matches!(self.kind, QuestionKind::Intrinsic(_)) {
                             self.intrinsic_answer(ctx)
                         } else {

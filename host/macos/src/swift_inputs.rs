@@ -20,7 +20,7 @@ pub(super) fn frameworks(s: &SelectedPlan) -> Vec<String> {
     let mut names = vec!["AppKit", "CoreText", "QuartzCore", "Security"];
     names.extend(s.archive_plan.images.then_some("ImageIO"));
     names.extend(s.webview.then_some("WebKit"));
-    names.extend((s.video || s.worlds).then_some("AVFoundation"));
+    names.extend((s.audio || s.video || s.worlds).then_some("AVFoundation"));
     names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
     names.extend(s.video_controls.then_some("AVKit"));
     if s.worlds || s.uniform {
@@ -112,11 +112,13 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (
             s.archive_plan.images
                 || s.video
+                || s.audio
                 || s.drag_files
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
+        (s.audio, "apple/video/AudioPlayer.swift"),
         (s.video_part, "apple/video/VideoPart.swift"),
         (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.video_reports, "apple/video/VideoReports.swift"),
