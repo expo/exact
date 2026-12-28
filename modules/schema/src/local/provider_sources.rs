@@ -297,6 +297,9 @@ pub(super) fn add_sources(
                     if slug == "reading-text" && reads && target != Target::Web {
                         reason += ". `exact module install` has one for the web. On this host, show the sentence in a `text` without its readings.";
                     }
+                    if slug == "scenes" && schema.operations.iter().any(|op| op.name == "requestScene") {
+                        reason += ". The installed requestScene and sceneState work on standalone iOS. Use openWindow here if opening in place is acceptable.";
+                    }
                     if slug == "gamepad" && schema.streams.iter().any(|s| s.name == "gamepadShortcuts") {
                         reason += ". The installed gamepadShortcuts stream works on iOS, macOS and the web. Show the buttons without hints on this host.";
                     }

@@ -1344,6 +1344,8 @@ The compiler has 108 tags, including the headings `h1` to `h6`. Other tags with 
 | `strong`, `em` | Bold and italic text, alone or inside a `text`. | All five |
 | `time` | A date or time, with `datetime` and `format`. | All five |
 
+Use `text-wrap="pretty"` or `text-wrap-style="pretty"` to let the browser improve paragraph breaks. Native hosts wrap these paragraphs as `auto`. The style is inherited. Use `text-wrap="balance"` to even out the lines of a short heading.
+
 #### The language of a text
 
 A character can have one code point and a different shape in each language. Write `lang` with a [BCP 47 tag](https://www.rfc-editor.org/info/bcp47) to choose the shape, and the language's rules for breaking lines:

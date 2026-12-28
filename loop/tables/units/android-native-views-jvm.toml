@@ -8,7 +8,7 @@ cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_v
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::contacts_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::clipboard_through_generated_calls native_views_tests::clipboard_pictures_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::local_auth_through_generated_calls
-cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::network_changes_through_generated_calls
+cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::exit_reasons_through_generated_calls native_views_tests::network_changes_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::nearby_services_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::reminders_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::passkeys_through_generated_calls
