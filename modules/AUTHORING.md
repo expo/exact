@@ -862,12 +862,21 @@ component Reader:
 ```
 
 To prepare the next sentence while the first plays, call
-`speak(text="本を読む", lang="ja-JP", queue=true)`. Each call returns a
+`enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
 when the voice starts it, even if the voice gives no word ranges. The
 previous mark stays until the next sentence starts or the queue empties.
 `cancelSpeech()` stops the whole queue. A dictionary pronunciation can
 replace it by omitting `queue`.
+
+On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
+`resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
+the request. On the web, true means the browser reported an immediate
+change in pause state. A browser may report the change later.
+Switch the button when `word.paused` changes. The highlight
+stays in place and queued sentences wait. Use `speak` to skip ahead.
+Both calls return false for an old ID and on Android, where the engine
+cannot resume at the playback position.
 
 Use `word.charIndex` and `word.charLength` to paint a
 highlight over the original string without moving the selection. Both
@@ -879,6 +888,56 @@ Android engines speak without reporting a usable range. On the web,
 canceling this module’s pending speech clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
+
+Save the `voiceURI` and check it against `speechSynthesisVoices()` before
+each sentence. The list may be empty while voices load. On iOS 17 and
+macOS 14 or later and on the web, it refreshes when voices change. On
+Android, iOS 16 and macOS 13 it refreshes on return to the app.
+Each entry includes the voice name, language, quality
+(`default`, `enhanced` or `premium`), whether it runs locally
+(`localService`) and whether it is the system default (`default`).
+A host without a quality tier reports `default`.
+
+Pass `voice=""` or omit it to use the language default. If a selected
+voice disappears before the call, check `Failure.code` for `invalidArgument`.
+The reader below explicitly chooses the Japanese default while the saved
+voice is missing. It keeps the saved ID for the next time the voice is
+available.
+
+```contract
+use speak, enqueueSpeech, pauseSpeech, resumeSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice from "local/speech-synthesis"
+
+component Reader:
+  state saved = "" persist
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
+  resource installed = speechSynthesisVoices() as shape SpeechSynthesisVoice[]
+  derive japanese = installed.slice(0, 500).filter(v => v.lang == "ja-JP")
+  derive missing = saved != "" && japanese.filter(v => v.voiceURI == saved).length == 0
+  mutation first as shape SpeechUtteranceInfo
+  mutation second as shape SpeechUtteranceInfo
+  mutation held as shape bool
+  mutation going as shape bool
+  action read:
+    send first = speak(text="お茶を飲む。", lang="ja-JP", voice=(missing ? "" : saved))
+    send second = enqueueSpeech(text="本を読む。", lang="ja-JP", voice=(missing ? "" : saved))
+  action hold:
+    send held = pauseSpeech(id=word.utterance)
+  action go:
+    send going = resumeSpeech(id=word.utterance)
+  action choose(id: string):
+    saved = id
+  view:
+    column:
+      button "Read" press=read
+      if word.paused:
+        button "Play" press=go
+      else:
+        button "Pause" press=hold
+      if missing:
+        text "Your saved voice is not installed. Reading with the default Japanese voice."
+      for v in japanese key=v.voiceURI:
+        button v.name press=choose(v.voiceURI)
+```
 
 ### Read an article sentence by sentence
 
@@ -4961,6 +5020,18 @@ operation declared `-> string`.
 On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`
 needs one in `apple.permissions.NSPhotoLibraryUsageDescription`.
+
+For [photo access on Android through API 32](https://developer.android.com/about/versions/14/changes/partial-photo-video-access),
+limit the legacy permission in the module's `android/AndroidManifest.xml`.
+
+```xml
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+                 android:maxSdkVersion="32"/>
+```
+
+Approve the permission by name in `android.permissions`. The limit also
+applies if another module requests the same permission without a limit.
+On newer Android versions, declare and request the media permissions you use.
 
 For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
 in the provider's `module.contract` and add `"signin.apple"` to `grants`

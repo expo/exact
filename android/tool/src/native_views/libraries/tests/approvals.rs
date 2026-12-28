@@ -596,6 +596,71 @@ fn seeded_a_library_can_write_the_merge_that_is_the_default() {
 }
 
 #[test]
+fn storage_read_preserves_the_api_32_limit() {
+    use std::fs;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let config = root.join("app.json");
+    let module = root.join("modules/one/android/AndroidManifest.xml");
+    let app = root.join("android/AndroidManifest.xml");
+    let read = "android.permission.READ_EXTERNAL_STORAGE";
+    let cap = r#"android:maxSdkVersion="32""#;
+    let bare = format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="{read}"/></manifest>"#
+    );
+    let capped = bare.replace("/>", &format!(" {cap}/>"));
+    fs::write(&module, &capped).unwrap();
+    let check = || crate::check_manifests(&plan, &root, 29);
+    let error = check().unwrap_err();
+    assert!(error.contains("app.json android.permissions"), "{error}");
+
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["android"]["permissions"] = serde_json::json!([read]);
+    fs::write(config, settings.to_string()).unwrap();
+    let stage = |label| {
+        let out = tmp.path().join(label);
+        stage_android_native_views(&plan, &root, &out).unwrap();
+        fs::read_to_string(out.join("AndroidManifest.xml")).unwrap()
+    };
+    let one_capped_read = |xml: String| {
+        assert_eq!(xml.matches(read).count(), 1, "{xml}");
+        assert!(
+            xml.contains(&format!(r#"android:name="{read}" {cap}"#)),
+            "{xml}"
+        );
+    };
+    one_capped_read(stage("module"));
+    fs::create_dir(root.join("android")).unwrap();
+    fs::write(&app, &bare).unwrap();
+    one_capped_read(stage("bare-app"));
+    fs::write(&module, &bare).unwrap();
+    let xml = stage("uncapped");
+    assert!(
+        xml.contains(read) && !xml.contains("maxSdkVersion"),
+        "{xml}"
+    );
+    fs::write(&app, &capped).unwrap();
+    one_capped_read(stage("bare-module"));
+    fs::write(&module, &capped).unwrap();
+    one_capped_read(stage("both"));
+
+    for invalid in [
+        capped.replace(read, "android.permission.CAMERA"),
+        capped.replace("32", "33"),
+        capped.replace("/>", r#" android:usesPermissionFlags="neverForLocation"/>"#),
+        capped.replace("/>", r#" android:extra="1"/>"#),
+    ] {
+        fs::write(&app, invalid).unwrap();
+        let error = check().unwrap_err();
+        assert!(
+            error.contains("unsupported Android contribution"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn bluetooth_scan_requires_the_apps_assertion_and_permission() {
     use std::fs;
     let (tmp, plan) = resource_app();

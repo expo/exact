@@ -1765,9 +1765,7 @@ component Stats:
 
 - `compact` goes after `inset-grouped` or `grouped`. It leaves less space between sections. The space above the first card, the space around a header or footer and the height of the rows stay as they are. A `margin-top` or `margin-bottom` of your own on a section wins. macOS has no compact spacing, so the list keeps its ordinary spacing there.
 - `readable` goes after `plain`. On iOS and iPadOS, the text of the rows, headers and footers keeps to a width that is comfortable to read, and the lines between the rows start and end with it. The rows still reach across the list, so the highlight, a press and a swipe do too. The margins follow the list's own width and the text size, and are never less than a row's ordinary margin. The web, Android, Linux, Windows and macOS have no readable margins, so the list keeps its ordinary margins there.
-- A `strong` heading has a larger type style and the color of a label. It follows the text size and keeps the alignment of the list. In a `plain` list it has the size and color of an ordinary header.
-
-iOS refuses `compact` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
+- A `strong` heading uses a larger title style and the color of a label. On iOS and iPadOS it uses semibold Title 3. It follows the text size and keeps the alignment of the list. A `plain` list keeps the ordinary header size and color. On macOS, grouped forms already use bold body text for both headings.
 
 ### Lines between rows
 

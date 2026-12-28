@@ -147,32 +147,6 @@ impl Look {
             _ => self.readable.then_some("plain readable"),
         }
     }
-
-    /// Where the list first uses what a host can lack: a word of its `listStyle`, or the `strong`
-    /// of a prominent heading.
-    pub(crate) fn uses(
-        self,
-        attrs: &[Attr],
-        sections: &[Node],
-    ) -> [(&'static str, Option<Span>); 2] {
-        let written = attrs.iter().rev().find(|a| a.name == "listStyle");
-        let written = written.map(|a| a.span);
-        let font = metric("heading-font");
-        let strong = Node::walk(sections).find_map(|node| match node {
-            Node::Element {
-                attrs, children, ..
-            } if is(node, "header")
-                && (attrs.iter()).any(|a| matches!(&a.value, Expr::Str(v, _) if *v == font)) =>
-            {
-                children.first().map(Node::span)
-            }
-            _ => None,
-        });
-        [
-            ("compact", written.filter(|_| self.compact)),
-            ("strong", strong),
-        ]
-    }
 }
 
 /// Give the rows, headers and footers of a list the inset that widens to the readable width. A
