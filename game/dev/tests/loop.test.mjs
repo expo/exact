@@ -1248,6 +1248,61 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   }, 15_000);
 
+  test('web dev follows a page file when a directory or a link on its way is replaced in an output directory', async () => {
+    const game = makeFakeGame();
+    const at = name => join(game.dir, name);
+    for (const version of ['v1', 'v2', 'v3']) {
+      mkdirSync(at(`dist/${version}`), { recursive: true });
+      writeFileSync(at(`dist/${version}/app.js`), version);
+    }
+    symlinkSync('v1', at('dist/current'));
+    symlinkSync('dist/current', at('public'));
+    writeFileSync(at('page.mjs'), "export default { files: ['public/app.js'] };");
+    const edits = [
+      () => {
+        symlinkSync('v2', at('dist/next'));
+        renameSync(at('dist/next'), at('dist/current'));
+      },
+      () => {
+        renameSync(at('dist/v2'), at('dist/old'));
+        renameSync(at('dist/v3'), at('dist/v2'));
+      },
+    ];
+    const stopped = Promise.withResolvers();
+    const timeout = setTimeout(() => stopped.reject(new Error(`missed a replacement after ${served}`)), 5_000);
+    let url, probe;
+    const served = [];
+    try {
+      await dev(game, ['--port', '0'], {
+        env: { EXACT_GAME_DEV_CACHE: makeTemp('exact-page-links-') },
+        stopped: stopped.promise,
+        compileWasm: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
+        generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+        output: {
+          error() {}, // Between its two steps, a replacement leaves the page without its file.
+          async log(line) {
+            url ??= line.match(/serving (.+)/)?.[1];
+            if (!line.includes(' ready ')) return;
+            const text = await (await fetch(url + '/public/app.js')).text();
+            const first = !served.length;
+            if (served.at(-1) !== text) served.push(text);
+            if (first) {
+              probe = setInterval(() => writeFileSync(at('src/lib.rs'), 'edited'), 50);
+              return;
+            }
+            clearInterval(probe);
+            if (text === 'v3') stopped.resolve();
+            else edits.splice(0, 1)[0]?.();
+          },
+        },
+      });
+      expect(served).toEqual(['v1', 'v2', 'v3']);
+    } finally {
+      clearInterval(probe);
+      clearTimeout(timeout);
+    }
+  }, 15_000);
+
   test('web dev reports a deleted page file in a linked output directory when the game has no HTML of its own', async () => {
     const game = makeFakeGame();
     const app = join(game.dir, 'dist/app.js');

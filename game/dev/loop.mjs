@@ -15,21 +15,24 @@ import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, p
 
 function watchGame(game, snapshotDir, edit, pageFiles = []) {
   // An edit arrives under the file's name on the disk. The page may name it through a linked directory, or in
-  // another case on a volume that ignores case. The last place found still names a file that was deleted.
+  // another case on a volume that ignores case. A replaced directory or link gives only its own name: it is on
+  // the way to the file, or the file is now found elsewhere.
   const places = new Map();
   const served = name => {
+    let changed = false;
     for (const declared of pageFiles) {
-      try {
-        const place = pageFile(game.dir, declared);
-        if (place) places.set(declared, place);
-      } catch {}
+      let place = null;
+      try { place = pageFile(game.dir, declared); } catch {}
+      if (place !== places.get(declared)) changed = true;
+      places.set(declared, place);
+      if ([declared, place].some(file => file === name || file?.startsWith(`${name}/`))) changed = true;
     }
-    return pageFiles.includes(name) || [...places.values()].includes(name);
+    return changed;
   };
   served();
   return fsWatch(game.dir, { recursive: true }, (_, filename) => {
     const name = filename && String(filename).replace(/\\/g, '/');
-    if (!name || !ignoredPreview(name, game.dir, snapshotDir) || served(name)) edit();
+    if (!name || served(name) || !ignoredPreview(name, game.dir, snapshotDir)) edit();
   });
 }
 export { parseDevArgs };
