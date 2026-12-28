@@ -143,6 +143,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),

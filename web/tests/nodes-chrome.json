@@ -748,6 +748,10 @@
   {
    "property": "navigationBackDisplay",
    "reason": "Remove `navigationBackDisplay` outside iOS."
+  },
+  {
+   "property": "tabPlacement",
+   "reason": "Remove `tabPlacement` outside iOS."
   }
  ],
  "View": {

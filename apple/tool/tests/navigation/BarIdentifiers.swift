@@ -1173,6 +1173,27 @@ enum Main {
     check(
       !session.chromeOwnsBackTestIdentifier(30), "removed controls must release their Back binding")
 
+    if #available(iOS 27.0, *) {
+      print("UIKit can set a tab apart")
+      // The two flags mark a search tab, and one that stands apart.
+      for (flags, apart) in [(1 << 2, false), (1 << 2 | 1 << 5, true), (1 << 2, true)]
+        as [(UInt32, Bool)]
+      {
+        // The host reads the placement when it makes the tabs.
+        for next in [0, flags] {
+          snap.tabBarItems[42]?.flags = next
+          session.syncTabBarHost()
+        }
+        let tabs = rootVC.children.compactMap { $0 as? UITabBarController }.first!
+        guard let search = tabs.tabs.last as? UISearchTab else { fail("missing search tab") }
+        check(
+          tabs.prominentTabIdentifier == (apart ? search.identifier : nil),
+          "tab flags \(flags) set \(tabs.prominentTabIdentifier ?? "no tab") apart")
+        check(!search.automaticallyActivatesSearch, "a separate tab must not open its field")
+      }
+      snap.tabBarItems[42]?.flags = 0
+    }
+
     if #available(iOS 18.0, *) {
       session.testIdentifiers.names[45] = (slot: 3, value: "overflow")
       snap.tabBars[40]?.count = 7

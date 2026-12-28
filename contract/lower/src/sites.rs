@@ -268,6 +268,8 @@ pub struct Sites {
     pub bar_axis: Option<Span>,
     /// First route or navigation root that chooses how Back looks.
     pub back_display: Option<Span>,
+    /// First search tab that stands apart.
+    pub tab_placement: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.

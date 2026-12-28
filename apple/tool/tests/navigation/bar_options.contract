@@ -42,6 +42,6 @@ component App:
         button role="tab" aria-controls="panel-saved" aria-selected=(nav.tab == "saved") press=pick("saved") flex=1:
           image "symbol:star"
           text "Saved"
-        button role="tab" rel="search" aria-controls="panel-speakers" aria-selected=(nav.tab == "speakers") press=pick("speakers") flex=1:
+        button role="tab" rel="search" tabPlacement="separate" aria-controls="panel-speakers" aria-selected=(nav.tab == "speakers") press=pick("speakers") flex=1:
           image "symbol:people"
           text "Speakers"

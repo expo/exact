@@ -262,7 +262,9 @@ fn check_probe(device: &Simulator, probe: Probe) {
         );
     };
     // The first UIKit process may wait for services that start after SpringBoard.
-    check(run(&clean, "clean", 120), success);
+    let output = run(&clean, "clean", 120);
+    let sets_apart = String::from_utf8_lossy(&output.stdout).contains("UIKit can set a tab apart");
+    check(output, success);
     check(run(&seeded, "clean", 30), success);
     let mut at_once = false;
     if !hosted_failures.is_empty() {
@@ -292,6 +294,10 @@ fn check_probe(device: &Simulator, probe: Probe) {
         eprintln!("{name} refused: {failure} ({case})");
     }
     for (index, failure) in failures.into_iter().enumerate() {
+        if !sets_apart && failure.starts_with("tab flags") {
+            eprintln!("{name} has no prominent tab for: {failure}");
+            continue;
+        }
         let output = run(&seeded, &index.to_string(), 30);
         assert_eq!(output.status.code(), Some(2), "{name} {index}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -393,6 +399,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/tabs/TabBarHost.swift"),
         &root.join("apple/tabs/TabBarLayout.swift"),
         &root.join("apple/tabs/TabContext.swift"),
+        &root.join("apple/tabs/SeparateTab.swift"),
         &root.join("apple/title/BackTitle.swift"),
         &root.join("apple/swift/ContextClick.swift"),
         &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
@@ -460,6 +467,18 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "back.label ?? back.title",
                 replacement: "back.label ?? ($active ? nil : back.title)",
                 failure: "a titled Back must be named by its title",
+            },
+            Mutation {
+                file: "SeparateTab.swift",
+                anchor: "$0.flags & 1 << 5 != 0",
+                replacement: "$active || $0.flags & 1 << 5 != 0",
+                failure: "tab flags 4 set com.apple.UIKit.Search apart",
+            },
+            Mutation {
+                file: "SeparateTab.swift",
+                anchor: "tabs.prominentTabIdentifier = search.identifier",
+                replacement: "if !$active { tabs.prominentTabIdentifier = search.identifier }",
+                failure: "tab flags 36 set no tab apart",
             },
             Mutation {
                 file: "Chrome.swift",

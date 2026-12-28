@@ -758,6 +758,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // `env(safe-area-inset-*)` lengths carry the insets.
         "viewport-fit" => Prop(ViewportFit),
         "tab-bar-minimize" => Prop(TabBarMinimize),
+        "tabPlacement" => Prop(TabPlacement),
         // The status bar's text over this node's screen, from state (LLP 1105).
         "-exact-defer-system-gestures" => Prop(DeferredGestureEdges),
         "status-bar-style" => Prop(StatusBarStyle),

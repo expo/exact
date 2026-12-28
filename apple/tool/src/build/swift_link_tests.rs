@@ -1102,6 +1102,10 @@ component App:
             linked("tabs/TabBarLayout.swift"),
             linked("tabs/TabBarHost.swift")
         );
+        assert_eq!(
+            linked("tabs/SeparateTab.swift"),
+            dynamic_core || source.contains("tabPlacement")
+        );
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
@@ -1116,6 +1120,9 @@ component App:
     assert_eq!(selects(&page(""), false), (true, false, false));
     assert_eq!(selects(&page(""), true), (true, true, true));
     let plain = page("");
+    let separate = r#"role="tab" rel="search" tabPlacement="separate""#;
+    let search = plain.replace("role=\"tab\"", separate);
+    assert_eq!(selects(&search, false), (true, false, false));
     let plan = contract::compile(&plain).unwrap();
     assert!(!crate::selection::tab_fade(&plan, false, true));
     let (prefix, row) = plain.split_once("      row").unwrap();

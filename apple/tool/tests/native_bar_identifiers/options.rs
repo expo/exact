@@ -93,3 +93,28 @@ fn a_pushed_editor_shows_cancel_in_place_of_back() -> exact_apple_tool::Result<(
     leftOnce()"#,
     )
 }
+
+/// From iOS 27, UIKit keeps a search tab without a field among the others unless the app asks.
+#[test]
+#[ignore = "drives a linked release app on the iPhone Duo simulator"]
+fn a_separate_search_tab_stands_apart_from_the_others() -> exact_apple_tool::Result<()> {
+    let device = Simulator::duo(&format!("separate-tab-{}", std::process::id()))?;
+    compare(
+        &device,
+        "testSeparateTab",
+        r#" tabPlacement="separate""#,
+        r#"    let tab = { (name: String) in app.tabBars.buttons[name].firstMatch }
+    XCTAssertTrue(tab("Speakers").waitForExistence(timeout: 20), app.debugDescription)
+    let (first, second, last) = (tab("Home").frame, tab("Saved").frame, tab("Speakers").frame)
+    let gap = max(last.minX - second.maxX, last.minY - second.maxY)
+    let between = max(second.minX - first.maxX, second.minY - first.maxY)
+    print("UIKIT FIELD marked=\(marked) \(first) \(second) \(last)")
+    XCTAssertEqual(gap > between + 4, marked, "\(first) \(second) \(last)")
+    for name in ["Speakers", "Saved", "Speakers", "Home"] {
+      tab(name).tap()
+      XCTAssertTrue(
+        app.navigationBars[name.lowercased()].waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }"#,
+    )
+}
