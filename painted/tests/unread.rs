@@ -130,6 +130,24 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert!(text.faded.is_none() && text.within.is_none());
 }
 
+#[cfg(exact_native)]
+#[test]
+fn the_view_of_a_part_moves_and_fades_it() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      column opacity=0.5 transform=\"translateX(5px)\":\n        text \"In\"\n",
+    );
+    let s = page.snapshot();
+    let whole = read(s).unwrap();
+    let moved = |d: &&Drawing| d.unread == Some("a transform");
+    let top = Some(whole.display.iter().find(moved).unwrap().node);
+    let part = read_part(s, Part { top, apart: &[] }).unwrap();
+    assert_eq!(part.display.len(), 2);
+    assert!(part
+        .display
+        .iter()
+        .all(|d| d.unread.is_none() && d.faded.is_none()));
+}
+
 #[test]
 fn what_is_not_displayed_has_no_place_on_the_page() {
     for style in ["", " position=\"relative\" z-index=1"] {

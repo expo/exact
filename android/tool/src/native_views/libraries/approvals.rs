@@ -56,12 +56,13 @@ fn location_service(c: &Component) -> bool {
 }
 
 /// The Android type of a component whose class is in the Kotlin of a local module or a standard
-/// package. Only a standard package can have a provider or a receiver of its own.
+/// package. Only a standard package can have a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
     let standard = c.name.starts_with("exact.modules.");
+    let module = standard || c.name.starts_with("exact.local.");
     match c.element.as_str() {
-        "service" if standard || c.name.starts_with("exact.local.") => Some("android.app.Service"),
-        "provider" if standard => Some("android.content.ContentProvider"),
+        "service" if module => Some("android.app.Service"),
+        "provider" if module => Some("android.content.ContentProvider"),
         "receiver" if standard => Some("android.content.BroadcastReceiver"),
         _ => None,
     }
@@ -629,7 +630,10 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             (ANDROID, "configChanges") if tag == "activity" => words(value),
             (ANDROID, "launchMode") if tag == "activity" => word(value),
             (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
-            (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",
+            (ANDROID, "grantUriPermissions") if tag == "provider" => {
+                value == "false"
+                    || value == "true" && node.attribute((ANDROID, "exported")) == Some("false")
+            }
             (ANDROID, "authorities") if tag == "provider" => address(value),
             (ANDROID, "targetActivity") if tag == "activity-alias" => class_name(value),
             (ANDROID, "theme") if tag == "activity" => identifier(

@@ -5,7 +5,9 @@ use exact_gpu_metal::{LayerMemory, MetalDevice};
 use objc2::rc::Retained;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColor;
-use objc2_quartz_core::{CACornerMask, CALayer, CATransaction, kCAFilterNearest};
+use objc2_quartz_core::{
+    CACornerMask, CAEdgeAntialiasingMask, CALayer, CATransaction, kCAFilterLinear, kCAFilterNearest,
+};
 use std::collections::{HashMap, VecDeque};
 
 /// Textures of the renderer have the handles below, and tiles those from here on.
@@ -54,6 +56,8 @@ const BELOW: f64 = -((1 << 20) as f64);
 /// Shows a page's tiles in layers, and keeps the memory that they are drawn into.
 pub struct Host {
     pub device: MetalDevice,
+    /// Whether the platform turns or scales the root, so that its pixels are not the screen's.
+    pub moves: bool,
     submissions: Submissions,
     root: Retained<CALayer>,
     size: Size,
@@ -77,12 +81,23 @@ fn layer() -> Retained<CALayer> {
     layer
 }
 
+/// Shows a tile that is turned or scaled without steps, and without a line to the next tile.
+fn smooth(tile: &CALayer) {
+    // SAFETY: Core Animation's names for its filters live as long as the process.
+    unsafe {
+        tile.setMagnificationFilter(kCAFilterLinear);
+        tile.setMinificationFilter(kCAFilterLinear);
+    }
+    tile.setEdgeAntialiasingMask(CAEdgeAntialiasingMask::empty());
+}
+
 impl Host {
     /// Shows a page in `root`, whose sublayers nothing else changes. Its y axis runs down.
     pub fn new(device: MetalDevice, root: Retained<CALayer>) -> Self {
         root.setMasksToBounds(true);
         Self {
             device,
+            moves: false,
             submissions: Submissions::default(),
             root,
             size: Size {
@@ -331,6 +346,9 @@ impl Host {
                 let layer = held.map_or_else(
                     || {
                         let layer = layer();
+                        if self.moves {
+                            smooth(&layer);
+                        }
                         panel.body.addSublayer(&layer);
                         layer
                     },

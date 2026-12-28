@@ -724,7 +724,7 @@ A `keydown`, `keycapture` or `keyup` action on the group or on an element inside
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 

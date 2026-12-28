@@ -174,8 +174,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
-    if selected.markdown_editor {
+    if selected.markdown_editor || selected.field_atoms {
         header.push_str(include_str!("../../../apple/include/Markdown.h"));
+    }
+    if selected.markdown_editor {
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
         hooks! { swift, selected.growing_textarea;
             @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
@@ -190,14 +192,6 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             include_str!("../../../apple/selection/BlockMove.swift"),
             include_str!("../swift/BlockMoves.swift")
         ]);
-        swift_sources!(swift; selected.field_atoms => [
-            include_str!("../../../apple/fonts/FieldAtoms.swift"),
-            include_str!("../swift/AtomTextArea.swift"),
-            optional(selected.archive_plan.atom_press, concat!(
-                include_str!("../../../apple/fonts/FieldPress.swift"),
-                include_str!("../swift/AtomFieldPress.swift")
-            ))
-        ]);
         swift_sources!(swift; selected.block_handles => [include_str!("../swift/BlockHandle.swift")]);
     } else {
         swift.push_str(
@@ -207,6 +201,17 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
              @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
         );
     }
+    if selected.field_atoms && !selected.markdown_editor {
+        swift.push_str("class MacMarkdownArea: SceneTextAreaView {}\n");
+    }
+    swift_sources!(swift; selected.field_atoms => [
+        include_str!("../../../apple/fonts/FieldAtoms.swift"),
+        include_str!("../swift/AtomTextArea.swift"),
+        optional(selected.archive_plan.atom_press, concat!(
+            include_str!("../../../apple/fonts/FieldPress.swift"),
+            include_str!("../swift/AtomFieldPress.swift")
+        ))
+    ]);
     if !selected.block_handles {
         swift.push_str("struct MacBlockHover { @discardableResult @inline(__always) func move(_ hit: NSView?, _ point: NSPoint = .zero) -> NSCursor? { nil } }\n");
     }
@@ -237,6 +242,8 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             ] else include_str!("../swift/CompositionStartStub.swift"));
         }
         let area = if selected.markdown_editor {
+            "MacTaskArea"
+        } else if selected.field_atoms {
             "MacMarkdownArea"
         } else {
             "SceneTextAreaView"
@@ -372,8 +379,11 @@ extension SessionView {
     ] else r#"@inline(__always) func zoomMacPresentations(_: SessionView) {}
 @inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }
 "#);
-    swift_sources!(swift; selected.field && selected.pointer => [
-        "@MainActor func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { macPointerBox(hit()) { $0.pointerTarget.listens } != nil }\n"
+    swift_sources!(swift; selected.field && (selected.pointer || selected.markdown_editor) => [
+        "@MainActor func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { ",
+        optional(selected.markdown_editor, "if hit() is MacTaskBox { return true }\n"),
+        if selected.pointer { "return macPointerBox(hit()) { $0.pointerTarget.listens } != nil" } else { "return false" },
+        " }\n"
     ] else "@inline(__always) func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { false }\n");
     swift_sources!(swift; selected.field && selected.dialogs => [r#"extension MacSheetContainerView {
   override func mouseDown(with event: NSEvent) {
@@ -705,20 +715,9 @@ extension MacTextBox {
 }"#];
         "freeTestIdentifierCursor(_ cursor: OpaquePointer?)" => "if let cursor { exact_identifier_cursor_free(cursor) }";
     }
-    swift_sources!(swift; selected.scroll && selected.scroll_drag_start => [r#"@MainActor func startMacScrollDrag(_ scroll: SceneScrollView, _ event: NSEvent?) {
-  if let event, event.type == .scrollWheel, event.phase.isEmpty || !event.momentumPhase.isEmpty {
-    return
-  }
-  let id = scroll.nodeId
-  guard let host = scroll.host, !host.retired, let session = host.session,
-    let scene = host.snapshot, let extent: ExactSceneScrollExtent = scene.row(id, .scrollextent),
-    extent.drag_start != 0, let node = scene.node(id) else { return }
-  let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: node.generation)
-  if postAppNativeEvent(session, target, SceneNativeEvent.scrolldragstart.rawValue, "", scene) {
-    host.take()
-  }
-}
-"#]);
+    swift_sources!(swift; selected.archive_plan.scroll_drags => [include_str!("../swift/ScrollDrag.swift")]
+        else "@inline(__always) func monitorMacScrollDrag(_ host: SessionView, _ event: NSEvent) -> Bool { false }\n";
+        selected.scroll && !selected.archive_plan.scroll_drags => [include_str!("../swift/NoScrollDrag.swift")]);
     swift_sources!(swift; selected.scroll && selected.refresh => [include_str!("../swift/MacRefresh.swift")]);
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),

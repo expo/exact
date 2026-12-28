@@ -417,8 +417,8 @@ pub(crate) struct LayoutRow {
     parent: Option<SlotId>,
     first: CompactSlot,
     last: CompactSlot,
-    prev: Option<SlotId>,
-    next: Option<SlotId>,
+    prev: CompactSlot,
+    next: CompactSlot,
     subscribers: Subscribers,
     inherit_prev: CompactSlot,
     inherit_next: CompactSlot,
@@ -788,7 +788,7 @@ impl LayoutSeam {
             }
             if let Some(prev) = prev {
                 let row = self.edit(prev, j)?;
-                row.next = Some(id);
+                row.next = CompactSlot::some(id);
                 if row.site.last(&mut row.state, false)? {
                     self.restyle(prev, j, driver)?;
                 }
@@ -883,8 +883,8 @@ impl LayoutSeam {
             inherit_prev: CompactSlot::NONE,
             first: CompactSlot::NONE,
             last: CompactSlot::NONE,
-            prev,
-            next: None,
+            prev: CompactSlot::from_option(prev),
+            next: CompactSlot::NONE,
             space,
             #[cfg(exact_typography)]
             content_baseline: 0,

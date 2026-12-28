@@ -815,6 +815,11 @@ fn shown_rows_on_appkit() {
     let mut parts = appkit::sources();
     parts.push(include_str!("../../../../host/macos/swift/Scroll.swift"));
     parts.push(include_str!("../../../../host/macos/tests/ShownRows.swift"));
+    // The views draw this page themselves.
+    parts.push(
+        "let macosIsCanonical = false\n\
+         @MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: CGPoint) {}",
+    );
     // No reveal here names an action with `then=`.
     parts.push(
         "func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: UInt32?, \

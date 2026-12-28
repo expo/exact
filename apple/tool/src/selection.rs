@@ -615,7 +615,7 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, markdown_menu, secure_field_text, suggestions, DatePickers,
+    field_refuses, secure_field_text, suggestions, DatePickers,
 };
 
 pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {
@@ -1335,7 +1335,7 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
+    clear_bars, late_bar, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
     uikit_navigation_chrome,
 };
 pub use bars::{

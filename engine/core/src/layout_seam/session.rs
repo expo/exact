@@ -1019,7 +1019,7 @@ impl Turn<'_> {
                     if on.is_top_layer() && !enable {
                         let row = s.layout.row(id)?;
                         if let Some(parent) = row.parent {
-                            driver.place_before(id, parent, s.layout.in_flow(row.next))?;
+                            driver.place_before(id, parent, s.layout.in_flow(row.next.get()))?;
                         }
                     }
                 }
@@ -1244,7 +1244,7 @@ impl Turn<'_> {
         self.stage(|s| {
             let r = s.layout.edit(id, &mut s.scratch.journal)?;
             r.site = site;
-            let last = r.parent.is_some() && r.next.is_none();
+            let last = r.parent.is_some() && r.next.get().is_none();
             r.site.last(&mut r.state, last)?;
             s.layout
                 .restyle(id, &mut s.scratch.journal, &mut s.layout_links.driver)
@@ -1293,7 +1293,7 @@ impl Turn<'_> {
         let Some(parent) = row.parent else {
             return true;
         };
-        if row.prev.is_some() || row.next.is_some() {
+        if row.prev.get().is_some() || row.next.get().is_some() {
             return false;
         }
         self.session
