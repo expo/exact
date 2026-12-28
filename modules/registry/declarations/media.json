@@ -266,6 +266,9 @@
         }
       ],
       "linkUnit": "exact_pkg_media_camera",
+      "targetRefusals": {
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS or Android, or takePhoto alone on the web."
+      },
       "usageDescriptions": [
         "NSCameraUsageDescription"
       ]
@@ -274,7 +277,7 @@
       "grants": [],
       "linkUnit": "exact_pkg_media_playback",
       "targetRefusals": {
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app."
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS or Android, or takePhoto alone on the web."
       }
     },
     "video": {
@@ -294,7 +297,7 @@
       ],
       "linkUnit": "exact_pkg_media_video",
       "targetRefusals": {
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app.",
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS or Android, or takePhoto alone on the web.",
         "web": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app."
       },
       "usageDescriptions": [
@@ -362,34 +365,25 @@
     }
   },
   "targetRefusals": {
-    "linux": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web, iOS or Android app.",
-    "tvos": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web, iOS or Android app.",
-    "windows": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web, iOS or Android app."
+    "linux": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app.",
+    "tvos": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app.",
+    "windows": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app."
   },
   "version": "0.1.0",
   "views": {
     "Viewfinder": {
-      "commands": [
+      "commands": [],
+      "doc": "Live camera preview surface.",
+      "events": [
         {
-          "args": [
-            {
-              "doc": "Camera zoom factor.",
-              "name": "factor",
-              "optional": false,
-              "type": {
-                "kind": "float",
-                "max": 20.0,
-                "min": 1.0
-              }
-            }
-          ],
-          "doc": "Adjust live viewfinder zoom.",
-          "name": "setZoom",
-          "replay": "coalesce-latest"
+          "doc": "Camera access was denied, the camera is missing or it failed.",
+          "name": "unavailable",
+          "payload": {
+            "kind": "string",
+            "max_bytes": 32
+          }
         }
       ],
-      "doc": "Live camera preview surface.",
-      "events": [],
       "grants": [
         {
           "kind": "capability",
@@ -397,7 +391,34 @@
         }
       ],
       "name": "Viewfinder",
-      "props": [],
+      "props": [
+        {
+          "doc": "Run the camera while visible.",
+          "name": "active",
+          "optional": true,
+          "type": {
+            "kind": "bool"
+          }
+        },
+        {
+          "doc": "Use the back camera by default.",
+          "name": "facing",
+          "optional": true,
+          "type": {
+            "kind": "named",
+            "name": "VideoFacingMode"
+          }
+        },
+        {
+          "doc": "Show the last takePhoto result. Clear it to discard the still.",
+          "name": "src",
+          "optional": true,
+          "type": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        }
+      ],
       "slice": "camera"
     }
   }

@@ -10097,6 +10097,7 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
+Place a Viewfinder from @exact/media to call takePhoto on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
@@ -10106,6 +10107,7 @@ Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
+Viewfinder from @exact/media needs iOS or Android. On the web remove the view and call takePhoto directly.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -10177,7 +10179,7 @@ component A:
 ### `contract-source-root`
 
 ```text
-`source …` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are
+`source …` is declared outside the app's root file. Move it to `app.contract`. Every file can call it by name, without `use`
 ```
 
 ### `contract-style-literal`
@@ -10302,7 +10304,7 @@ no built-in module `…`; the built-ins are …
 ### `contract-use-cycle`
 
 ```text
-… returns to a file already being loaded
+… returns to a file already being loaded. Leave out sources and APIs: every file calls those of the app's root file by name, without `use`. Move any other shared declaration to a third file
 ```
 
 ### `contract-use-declaration`

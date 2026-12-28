@@ -1347,9 +1347,17 @@ final class SessionView: SessionViewBase {
             miss("Write key:<characters> or key:<characters>:<key code>.")
             continue
           }
+          var took = false
           _ = timed {
-            _ = dispatchMacKeyEvent(event)
+            took = dispatchMacKeyEvent(event)
             return true
+          }
+          let editor = macInputWindow(self)?.firstResponder as? NSTextView
+          if !took, editor?.isEditable == true {
+            miss(
+              "A field has the focus and the app took no key. A key step types nothing: write type:<testId>:<text>, submit:<testId> or tab."
+            )
+            continue
           }
         case "tab":
           let (owner, back) = (macInputWindow(self), parts.last == "back")
