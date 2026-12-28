@@ -2620,10 +2620,11 @@ because the router matches path segments. Use a path of at most 2048 bytes
 without dot segments, even when percent encoded.
 
 Enabling this setting requires routes and a call to `subscribePush()`.
-For [Android notification messages](#push-on-android), a repeated query
+For a [push on Android](#push-on-android), a repeated query
 key always keeps the alert. On iOS the values of a repeated key must
 match in order.
-Leave it off or set it to `false` on other hosts.
+Leave it off or set it to `false` on other hosts. macOS refuses `true` because
+this package does not register for push there.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
@@ -2722,8 +2723,13 @@ for the page underneath.
 Android reads `+` as a space in the query, treats `?flag` as `?flag=` and
 skips empty pairs. A repeated key, an invalid escape or invalid UTF-8 keeps
 the alert. So does a different alarm, a `notfound` page or a window that
-cannot confirm the route within one second. The setting leaves background
-delivery, data-only messages and `pushEvents` unchanged.
+cannot confirm the route within one second.
+
+The setting also covers a message that carries its `title` and `body` in
+`data`. It has no effect on a message with a `notification` that arrives while
+the app is in the background or closed: Android shows that one itself, and the
+app never sees it. `pushEvents` still gives an event for a message that the
+setting keeps quiet.
 
 `channel_id` names a channel that `app.json` declares. Without one, or with one
 that `app.json` lacks, the message shows on the channel `default`. A tap opens
@@ -3155,17 +3161,25 @@ On Android and the web, `path` is `none`. The web adapter supplies an
 `objectUrl` for the file.
 
 **Scan a photographed page on macOS or iOS.** Run `exact module install scanner`.
-In `app.json`, list both `"local/scanner"` and `"@exact/photos"` in `packages`
-and add `"fs.read app:/tmp"` to `grants`. Add these lines under `module:` in
-`modules/scanner/module.contract`.
+Add both packages and the grant to `app.json`.
+
+```json
+{
+  "app": {"name": "Reader", "id": "dev.exact.reader"},
+  "packages": ["local/scanner", "@exact/photos"],
+  "grants": ["fs.read app:/tmp"]
+}
+```
+
+Add these lines under `module:` in `modules/scanner/module.contract`.
 
 ```contract
   requires fs.read
   async recognizePage(path: string) -> string[]
 ```
 
-Append this operation to `modules/scanner/apple/Provider.swift` so it can
-use the same private decoder as `recognizeText`.
+Append this operation to `modules/scanner/apple/Provider.swift`. It reads the
+file and passes its bytes to `recognizeText`.
 
 ```swift
 extension ScannerModule {
@@ -3173,7 +3187,7 @@ extension ScannerModule {
     -> [String]
   {
     let bytes = try await context.readFile(args.path, for: call)
-    return try await Scan.text.read(Array(bytes))
+    return try await recognizeText(context: call, args: .init(image: Array(bytes)))
   }
 }
 ```

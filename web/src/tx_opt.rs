@@ -680,7 +680,7 @@ try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);even
 catch(error){{if(!event.signal.aborted)location.reload();}}}}\
 function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;\
 const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
-navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
+navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.formData||event.sourceElement?.formMethod==='post'||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
 {leave}event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\

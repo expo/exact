@@ -368,9 +368,16 @@ fn caption_window(output: &str, routes: &str, root: &str) {
             button press=toggle testId="largeMissing":
               image "symbol:sf/exact.unavailable" font-size=14
               text "Export High-Resolution Archive" font-size=22 font-weight=800
-          row:
+          row align-items="center":
             button press=toggle testId="largeBadge" aria-label="Mark complete":
               image "symbol:sf/checkmark.circle.fill" font-size=(open ? 14 : 44)
+            button testId="aligned" -exact-control-size="mini" press=toggle:
+              text "Aligned title" text-align="center" white-space="nowrap"
+            button testId="largest" buttonStyle="bordered-prominent" -exact-control-size="extra-large" press=toggle:
+              text "Continue" text-align="center" white-space="nowrap"
+            button testId="next" buttonStyle="bordered-prominent" -exact-control-size="extra-large" press=toggle:
+              image "symbol:sf/arrow.right"
+              text "Continue"
           ReviewPrompt()
 {prompt}
 "#),

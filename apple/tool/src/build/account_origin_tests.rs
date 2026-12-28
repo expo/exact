@@ -44,7 +44,7 @@ fn account_code(dir: &Path, select: Select) -> std::result::Result<Vec<String>, 
         &mut header,
         &mut swift,
         &mut sources,
-        false,
+        Options::release(false),
         false,
         None,
         account.as_ref().map(|a| (a.record.as_str(), false)),
@@ -110,7 +110,7 @@ fn an_account_app_that_signs_in_selects_the_account_unit_with_its_record() {
         &mut header,
         &mut swift,
         &mut sources,
-        true,
+        Options::release(true),
         false,
         None,
         Some((&record, false)),
@@ -1219,7 +1219,7 @@ fn admit(
     admit_origin(dir, manifest, action, options, false)
 }
 
-/// `qualify_origin` also takes a collection outside an account, for the maintainers' origin build.
+/// Qualification requires a collection even when the app has no account.
 pub(in crate::build) fn admit_origin(
     dir: &Path,
     manifest: &contract::Manifest,
