@@ -6,15 +6,16 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" "$vulkan_optional" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, drawn, cleartext, minimum, icon, playback = sys.argv[1:]
+source, output, package, label, drawn, cleartext, minimum, icon, playback, optional = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if drawn:
-    xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
+    required = 'false' if optional else 'true'
+    xml = xml.replace('<application', f'<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="{required}" />\n    <application', 1)
 if playback == '1':
     permissions = ''.join(f'<uses-permission android:name="android.permission.{name}" />\n    '
                           for name in ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK'])
@@ -147,7 +148,7 @@ fi
     if [ -d META-INF/services ]; then
         zip -q -0 -u unsigned.apk META-INF/services/*
     fi
-    zip -q -0 -u unsigned.apk lib/arm64-v8a/*.so
+    zip -q -0 -u unsigned.apk lib/*/*.so
 )
 
 host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
@@ -176,6 +177,7 @@ set -- \
     verify-hybrid "$stage/signed.apk" \
     --app-dir "$app_dir" \
     --unstripped-android "$stage/unstripped/libexact_android.so"
+set -- "$@" --abis "$abis"
 if [ -n "$pkg_override" ]; then
     set -- "$@" --package "$pkg_override"
 fi
@@ -216,4 +218,4 @@ fi
 if [ -f "$stage/dex-key" ] && ! host_dex save; then
     echo "Published $out_apk without updating the host DEX cache." >&2
 fi
-ls -lh "$out_apk" "$stage/lib/arm64-v8a/"*.so "$stage/dex/classes.dex"
+ls -lh "$out_apk" "$stage/lib/"*/*.so "$stage/dex/classes.dex"

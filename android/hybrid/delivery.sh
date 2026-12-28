@@ -57,7 +57,7 @@ delivery_assets() {
         # The least API and the module count follow from the module sources. The general engine
         # encodes the outlines of all plans.
         grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' -e '^bound_outlines=' \
-            -e '^viewport_scheme=' -e '^shared_streams=' "$stage/providers.meta"
+            -e '^viewport_scheme=' -e '^shared_streams=' -e '^lossless_changes=' "$stage/providers.meta"
     } > "$stage/delivery.facts"
     host_tool exact-android-tool stage-delivery "$app_dir" "$stage" \
         "$stage/delivery.facts" "$nv_stage/src"
@@ -65,9 +65,9 @@ delivery_assets() {
 
 strip_library() {
     if [ -x "$strip_bin" ]; then
-        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_$1.so" "$stage/unstripped/libexact_$1.so"
+        "$strip_bin" --strip-all -o "$stage/lib/${abi:-arm64-v8a}/libexact_$1.so" "$stage/unstripped/libexact_$1.so"
     else
-        cp "$stage/unstripped/libexact_$1.so" "$stage/lib/arm64-v8a/libexact_$1.so"
+        cp "$stage/unstripped/libexact_$1.so" "$stage/lib/${abi:-arm64-v8a}/libexact_$1.so"
     fi
 }
 
@@ -84,21 +84,18 @@ host_library() {
         mv "$library_map.$$" "$library_map"
     fi
     set -- --features "${4-}"
-    library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384 $library_options"
+    library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=${page_size:-16384} $library_options"
     if [ "$profile" = web ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
         set -- "$@" -Z build-std=std,panic_abort
         library_flags="$library_flags -Zunstable-options -C panic=immediate-abort"
         export RUSTC_BOOTSTRAP=1
     fi
     (
-        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-            CC_aarch64_linux_android="$clang" \
-            AR_aarch64_linux_android="$ar_bin" \
-            RUSTFLAGS="$library_flags"
+        export RUSTFLAGS="$library_flags"
         run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_$library.so" "" "$library_map" \
             cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
             --config "profile.${profile}.strip=false" -p "exact-android-$library" \
-            --target aarch64-linux-android --message-format=json-render-diagnostics "$@"
+            --target "${rust_target:-aarch64-linux-android}" --message-format=json-render-diagnostics "$@"
     )
     unset RUSTC_BOOTSTRAP
     strip_library "$library"

@@ -262,6 +262,7 @@ impl Selected {
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
+        self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.uikit.show_picker = super::sharing::uses_show_picker(plan);
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.show_picker =>
@@ -621,6 +622,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
+        self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
@@ -672,8 +674,8 @@ impl Selected {
         header.clear();
         if self.is_tier2() {
             header.push_str(swift_hooks::TIER2_TEXT_C_HEADER);
-            if self.config.canonical {
-                header.push_str("#include \"Canonical.h\"\n");
+            if self.config.uniform {
+                header.push_str("#include \"Uniform.h\"\n");
             }
             if self.has_tier2_stress_lab() {
                 header.push_str(swift_hooks::TIER2_STRESS_LAB_C_HEADER);
@@ -769,20 +771,20 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         }
     }
 
-    /// The canonical renderer's object, for an app that chooses it.
-    pub(super) fn canonical_archive(
+    /// The uniform renderer's object, for an app that chooses it.
+    pub(super) fn uniform_archive(
         &self,
         out: &Path,
         options: Options,
         (catalogue, target, piece): (&str, Option<&str>, &str),
         minimum_os: &str,
     ) -> Result<Option<PathBuf>> {
-        let Some(target) = target.filter(|_| self.config.canonical) else {
+        let Some(target) = target.filter(|_| self.config.uniform) else {
             return Ok(None);
         };
         let plan = self.ios_plan(options.development, (catalogue, target, piece), false);
         let release = !options.development;
-        super::canonical_archive(&plan, minimum_os, release, out).map(Some)
+        super::uniform_archive(&plan, minimum_os, release, out).map(Some)
     }
 
     /// The archive the product links: its own session archive, built in its directory, or

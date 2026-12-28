@@ -15,6 +15,7 @@ object ListPlacementTest {
         var extent = 800f
         var viewport = 200f
         var wrappers = emptyList<List<String>>()
+        var inside: Float? = null
         var spacer = 0
         var snap: String? = null
 
@@ -32,14 +33,14 @@ object ListPlacementTest {
             revision: Long = scene.revision + 1, incremental: Boolean = false,
             kind: Int = if (run == 0) 0 else 1, beforeCommit: () -> Unit = {},
         ) {
-            val buf = ByteBuffer.allocate(256 + 100 * wrappers.size).order(ByteOrder.LITTLE_ENDIAN)
+            val buf = ByteBuffer.allocate(256 + (if (inside == null) 100 else 256) * wrappers.size).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(revision).putInt(1).put((if (requestsOnly || incremental) 0 else 1).toByte())
             if (mounted) buf.putInt(1).putInt(7) else buf.putInt(0)
             buf.putInt(0)
             if (renewed) buf.putInt(1).putInt(7) else buf.putInt(0)
             if (mounted && !requestsOnly) {
                 val rows = wrappers.count { it[0].toInt() != spacer }
-                buf.putInt(1 + wrappers.size + rows)
+                buf.putInt(1 + wrappers.size + rows * if (inside == null) 1 else 4)
                 buf.putInt(7).put((MASK_GEOM or MASK_SCROLL or MASK_CHILDREN).toByte())
                 buf.putInt(generation).put(KIND_SCROLL.toByte()).put(0.toByte())
                 buf.putInt(FLAG_SCROLLS).putInt(0)
@@ -64,6 +65,18 @@ object ListPlacementTest {
                     } else {
                         val child = id.toInt() + 100000
                         buf.putInt(1).putInt(child)
+                        val row = inside
+                        if (row != null) {
+                            for (i in 0..3) {
+                                val mask = if (i == 3) MASK_GEOM else MASK_GEOM or MASK_CHILDREN
+                                buf.putInt(child + i).put(mask.toByte()).putInt(gen.toInt())
+                                buf.put(KIND_BOX.toByte()).put(0).putInt(0).putInt(if (i == 0) id.toInt() else child + i - 1)
+                                buf.putFloat(0f).putFloat(if (i == 2) row else 0f)
+                                buf.putFloat(320f).putFloat(if (i == 2) 40f else height.toFloat()).put(0)
+                                if (i != 3) buf.putInt(1).putInt(child + i + 1)
+                            }
+                            continue
+                        }
                         buf.putInt(child).put(MASK_GEOM.toByte()).putInt(gen.toInt())
                         buf.put(KIND_BOX.toByte()).put(0).putInt(0).putInt(id.toInt())
                         buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(height.toFloat())
@@ -117,6 +130,16 @@ object ListPlacementTest {
                 if (repeat) publish(2, 1, 100f, requestsOnly = true)
                 return scene.shownScrollY(node)
             }
+        }
+        with(Trace()) {
+            wrappers = listOf(listOf("10", "1", "0", "800"))
+            inside = 80f
+            publish(top = 0f)
+            begin(Any())
+            node.scrollY = 100f
+            inside = 160f
+            publish(1, 1, 0f, incremental = true, kind = 2)
+            check(scene.shownScrollY(node) == 180f) { "the row in the card lost its offset" }
         }
         val samples = listOf(
             sample(10, listOf(0f, 80f)),

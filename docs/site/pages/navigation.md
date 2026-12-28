@@ -104,6 +104,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | In the header | On iOS and macOS |
 | --- | --- |
 | The heading | The title. On iOS, `aria-level=1` is a large title and any other level a small one. macOS has one size. |
+| A group containing only an `image "assets/mark.png" alt=""` followed by an `h2 "Library"` | On iOS the image replaces the centered inline title. macOS keeps the heading. |
 | On a pushed screen, the control that [`navigationBack`](#going-back) names | The platform's Back button, which presses that control. With no such control, the platform adds its own. |
 | Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
@@ -112,6 +113,16 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
 | A menu or a `dialog`, and on macOS another `popover` | Nothing in the bar. It opens from its button, as it does elsewhere in the page. |
+
+For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. UIKit fits it at 24 points high, preserves its proportions and tints it with the system label color. The heading still names the page for VoiceOver and Back history. Keep the buttons outside the row and leave the title position free of tabs.
+
+```contract
+header:
+  row:
+    image "assets/mark.png" alt="" height=24
+    h2 "Library"
+  button "Edit" press=edit
+```
 
 The web, Android and Linux draw the header in the page as you wrote it. Before a [`scroll document`](#going-back), the web also keeps it at the top of the window. None of them adds a Back button, so write one in each pushed screen, as `Message` does above. Without it, a person on Android has only the system gesture. Beside the inbox in a wide window, the same control closes the message.
 
@@ -540,6 +551,18 @@ column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "me
 ```
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
+
+To let the sheet reach the top edge of the screen on Android, add `navigationFullSizeContent="true"` to the same outer element:
+
+```text
+column navigationKey=`${e.id}` navigationFullSizeContent="true" background-color="-exact-background" position="absolute" inset=0:
+```
+
+- At a stop as tall as the window, such as `large`, the sheet's background goes on behind the status bar and the camera cutout. The page, or its `header`, still starts below the status bar, so do not add padding for it. A lower stop looks the same as without the attribute.
+- The upper corners are square at the top of the screen and round again as the sheet is dragged down. A `border-radius` on the page keeps its own corners.
+- The status bar icons become light or dark to suit the sheet's background, and change back when the sheet moves down or closes. On a sheet narrower than the window they stay as they are.
+- The first page of the sheet decides for the pages pushed inside it. The value can be computed.
+- iOS, macOS and the web accept the attribute on a sheet, and it changes nothing there.
 
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On macOS, Android, Linux and Windows a page cannot set `navigationDetent`.
 

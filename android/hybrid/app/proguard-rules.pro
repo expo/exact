@@ -60,6 +60,9 @@
 -keep class exact.android.power.WakeNative {
     public static native <methods>;
 }
+-keep class exact.android.power.WindowNative {
+    public static native <methods>;
+}
 -keep class exact.android.WallClockNative {
     public static native <methods>;
 }
@@ -82,10 +85,10 @@
 -keep class exact.android.LiveUpdateNative {
     public static native <methods>;
 }
--keep class exact.android.CanonicalNative {
+-keep class exact.android.UniformNative {
     public static native <methods>;
 }
--keep class exact.android.CanonicalScenes {
+-keep class exact.android.UniformScenes {
     public static native <methods>;
 }
 -keep class exact.android.PageNative {

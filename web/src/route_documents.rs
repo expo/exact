@@ -430,6 +430,11 @@ pub(crate) fn project(
                     projection_plan.facts.undrawn_routes.clone_from(&undrawn);
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
+                projection_plan.facts.late_popovers = plan.popover_toggles() && {
+                    let mut shown = plan.selection();
+                    shown.facts.route_arms = Some(route_arms.clone()).into();
+                    !shown.popover_toggles()
+                };
                 projection_plan.facts.local_actions = local_actions;
                 if local_actions || own.is_some() {
                     out.local_sites.resize(plan.nodes.len(), false);

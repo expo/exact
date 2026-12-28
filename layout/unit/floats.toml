@@ -345,6 +345,7 @@ reason = "Independent children have a zero grow factor and zero margins, both re
 class = "distribution"
 reason = "The flex factors are tested against zero to decide which items a container sizes by; no share is computed from a float."
 "accumulate" = "comparison 2, constant 2, field 2"
+"bounded_item_widths" = "comparison 2, constant 2, field 2"
 "simple_flex_intrinsic" = "comparison 3, constant 3, field 3"
 
 ["layout/flex/src/item.rs"]
@@ -380,7 +381,7 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "EMPTY" = "constant 3"
 "SimpleItem" = "stored 3"
 "SimpleLine" = "stored 1"
-"child_is_simple" = "comparison 5, constant 5, field 5"
+"child_is_simple" = "comparison 4, constant 4, field 4"
 "default" = "call 1"
 "leaf_layout_space" = "comparison 1, constant 1, field 1"
 "nested_child_unsolvable" = "comparison 1, constant 1, field 1"

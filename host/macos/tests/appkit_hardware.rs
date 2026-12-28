@@ -714,20 +714,22 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if name == "Library" {
-        for file in [
-            "NativeCalls",
-            "NativeProviders",
-            "NativeMount",
-            "NativeViewHost",
-        ] {
+    if matches!(name, "Library" | "Forms") {
+        if name == "Library" {
+            compile.arg(ws.join("apple/native-views/NativeCalls.swift"));
+        }
+        for file in ["NativeProviders", "NativeMount", "NativeViewHost"] {
             compile.arg(ws.join(format!("apple/native-views/{file}.swift")));
         }
         compile
             .arg(work.join("AppModules.swift"))
             .arg("-L")
             .arg(&work)
-            .args(["-lLocalLibrary", "-lLocalProbe"])
+            .args(if name == "Forms" {
+                ["-lLocalDeckPopup", "-lLocalImportBar"]
+            } else {
+                ["-lLocalLibrary", "-lLocalProbe"]
+            })
             .args(["-lExactAppModules", "-lExactModules"]);
     }
     if selected.archive_plan.clipboard_writer {
@@ -747,13 +749,10 @@ private let macSendSplitWidth = ";
     if selected.vector_dashes {
         compile.arg(ws.join("apple/vectors/swift/VectorDashes.swift"));
     }
-    if selected.canonical {
-        compile.args([host.join("Canonical.swift"), host.join("DrawnTexts.swift")]);
-        compile.args([
-            ws.join("apple/canonical/Pages.swift"),
-            work.join("canonical.o"),
-        ]);
-        compile.arg("-I").arg(ws.join("canonical/apple/include"));
+    if selected.uniform {
+        compile.args([host.join("Uniform.swift"), host.join("DrawnTexts.swift")]);
+        compile.args([ws.join("apple/uniform/Pages.swift"), work.join("uniform.o")]);
+        compile.arg("-I").arg(ws.join("uniform/apple/include"));
         for framework in ["Metal", "MetalPerformanceShaders", "Accelerate"] {
             compile.args(["-framework", framework]);
         }

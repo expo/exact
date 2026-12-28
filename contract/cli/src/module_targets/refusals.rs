@@ -89,6 +89,18 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
     },
     AppleOnly {
+        hosts: IOS,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::MagicTap),
+        site: |sites| sites.magic_tap,
+        message: "cannot handle Magic Tap. Remove `-exact-accessibility-action=\"magic-tap\"` and keep the visible button",
+    },
+    AppleOnly {
+        hosts: APPLE,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::Escape),
+        site: |sites| sites.escape_action,
+        message: "cannot handle accessibility Escape. Remove `-exact-accessibility-action=\"escape\"` and keep the visible button",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::input_labels,
         site: |sites| sites.input_labels,
@@ -546,18 +558,22 @@ pub(crate) fn refusal_for_calls<'a>(
     package: &str,
     names: impl Iterator<Item = &'a str>,
     reason: &str,
+    target: &str,
 ) -> String {
-    use local::device::{EXIT_REASONS, PACKAGE_ID};
-    let (exits, others): (Vec<_>, Vec<_>) = names.partition(|name| *name == EXIT_REASONS);
-    if package != PACKAGE_ID || exits.is_empty() {
+    use local::device::{pin_refusal, EXIT_REASONS, PACKAGE_ID, REQUEST_PIN_WIDGET};
+    let names: BTreeSet<_> = names.collect();
+    let exits = "exitReasons works on Android; this platform keeps no such record for an app.";
+    let own = [
+        (EXIT_REASONS, exits.to_owned()),
+        (REQUEST_PIN_WIDGET, pin_refusal(target)),
+    ];
+    let own = own.into_iter().filter(|(name, _)| names.contains(name));
+    let own: Vec<_> = own.map(|(_, reason)| reason).collect();
+    if package != PACKAGE_ID || own.is_empty() {
         return reason.into();
     }
-    let exits = "exitReasons works on Android; this platform keeps no such record for an app.";
-    if others.is_empty() {
-        exits.into()
-    } else {
-        format!("{reason} {exits}")
-    }
+    let rest = (own.len() < names.len()).then(|| reason.to_owned());
+    rest.into_iter().chain(own).collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) fn browser_refusal(target: &str) -> String {

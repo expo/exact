@@ -4,7 +4,7 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 93] = [
+const SEEDS: [(&str, &str, &str); 113] = [
     ("mid_selection", "anchor = boundary(start)", "anchor = start"),
     ("mid_mark", "val high = boundary(maxOf(start, end))", "val high = maxOf(start, end)"),
     ("mid_replace", "commitRange(boundary(minOf(start, end)),", "commitRange(minOf(start, end),"),
@@ -109,10 +109,10 @@ const SEEDS: [(&str, &str, &str); 93] = [
     ("no_limit", "w > limit || h > limit", "false"),
     (
         "changed_args",
-        "current != null -> current.surface.setArgs(row.args)",
+        "current != null -> current.setArgs(row.args)",
         "current != null -> Unit",
     ),
-    ("first_args", "        next.surface.setArgs(row.args)\n", ""),
+    ("first_args", "        next.setArgs(row.args)\n", ""),
     (
         "mounts_again",
         "if (shown.none(current.row::isSame))",
@@ -168,12 +168,12 @@ const SEEDS: [(&str, &str, &str); 93] = [
     ("after_the_end", "        if (destroyed) return\n", ""),
     (
         "no_start",
-        "        if (started) next.surface.onStart()\n",
+        "        if (started) next.run(true)\n",
         "",
     ),
     (
         "no_stop",
-        "for (current in mounted) current.surface.onStop()",
+        "for (current in mounted) current.run(false)",
         "Unit",
     ),
     (
@@ -188,12 +188,12 @@ const SEEDS: [(&str, &str, &str); 93] = [
     ),
     (
         "never_ready",
-        "if (next in mounted) next.view.ready = true",
+        "next.view.ready = true",
         "Unit",
     ),
     (
         "old_picture",
-        "if (next in mounted) next.view.ready = true",
+        "if (next !in mounted || next.ending) return\n                next.view.ready = true",
         "page.surfaces.firstOrNull()?.ready = true",
     ),
     (
@@ -206,9 +206,32 @@ const SEEDS: [(&str, &str, &str); 93] = [
         "page.changeSurface(last.view, false)",
         "Unit",
     ),
+    ("shader_runs_hidden", "view.onShown(view.painted)", "Unit"),
+    ("shader_outlives_activity", "next.run(started && it)", "next.run(it)"),
+    ("hidden_shader_restarts", "!current.row.isShader || current.view.painted", "true"),
+    ("type_stops_hidden", "if (row.isShader) next.view.onShown", "next.view.onShown"),
+    ("full_scale", "?.let(surface::setRenderScale)", ""),
+    ("any_scale", ".takeIf { it > 0.0 && it <= 1.0 }?", ""),
+    ("vanishing_scale", "?.coerceAtLeast(1f / 8192)", ""),
+    ("text_as_scale", " || kind != \"number\"", " || value.size != 8"),
+    ("ready_revives", "if (next !in mounted || next.ending) return\n                next.view.ready", "if (next !in mounted) return\n                next.view.ready"),
+    ("covers_page", "texture.isOpaque = !ShaderView(row.args).premultiplied", "Unit"),
+    ("moves_anyway", "!ValueAnimator.areAnimatorsEnabled()", "false"),
+    ("late_motion", "DurationScaleChangeListener { followMotion() }", "DurationScaleChangeListener { }"),
+    ("missed_motion", "        started = true\n        followMotion()\n", "        started = true\n"),
+    ("motion_listener_stays", "ValueAnimator.unregisterDurationScaleChangeListener(motion)", "Unit"),
+    ("shader_takes_touch", "!row.isShader && isCanvasTargetLive", "isCanvasTargetLive"),
+    ("early_ready", "if (next.view.ready) record(row.name, json) else early = json", "record(row.name, json)"),
+    ("state_from_frame_thread", "if (!row.isShader) {", "if (!row.isShader || next.view.ready) {"),
+    ("ready_after_failure", "if (next !in mounted || next.ending) return@postOwnerResult", "if (next !in mounted) return@postOwnerResult"),
+    ("silent_shader", "if (row.isShader) fail(row, message)", "Unit"),
+    ("silent_fifth_shader", "if (row.isShader) fail(row, why)", "Unit"),
 ];
 
-/// Each seeded copy has a package of its own, so one compile holds them all.
+/// Each seeded copy has a package of its own, so one compile holds many. All of them at once need
+/// more than the compiler's 1 GB.
+const BATCH: usize = 38;
+
 #[test]
 #[ignore = "compiles the host of an app's own surfaces with kotlinc and runs SurfaceHostTest on the JVM"]
 fn an_app_surface_and_its_page_hear_each_other_in_order() {
@@ -219,17 +242,21 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
     let stage = TempDir(std::env::temp_dir().join(format!("exact-surface-{}", std::process::id())));
     fs::create_dir(&stage.0).unwrap();
     let doubles = hybrid.join("tests/jvm/surface");
-    let mut compile = kotlinc();
-    compile
-        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-        .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
-        .args(
-            [
-                "Access", "Android", "Clock", "Context", "Graphics", "Keyboard", "Layout", "Log",
-                "Surface", "View",
-            ]
-            .map(|n| doubles.join(format!("{n}.kt"))),
-        );
+    let shared = [
+        "Access",
+        "Animation",
+        "Android",
+        "Clock",
+        "Context",
+        "Graphics",
+        "Json",
+        "Keyboard",
+        "Layout",
+        "Log",
+        "Surface",
+        "View",
+    ]
+    .map(|n| doubles.join(format!("{n}.kt")));
     let sources = [
         hybrid.join(HOST),
         hybrid.join("app/src/main/java/exact/android/world/SurfaceKeyboard.kt"),
@@ -239,7 +266,6 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
     ]
     .map(|path| {
         let source = fs::read_to_string(&path).unwrap();
-        compile.arg(&path);
         (path, source)
     });
     // Run the host without its editor too. A field can still open the keyboard beside it.
@@ -248,53 +274,60 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
     )
     .unwrap();
     let without_editor = ("stub", sources[1].1.as_str(), stub.as_str());
-    for (name, from, to) in SEEDS.into_iter().chain([without_editor]) {
-        assert_eq!(
-            sources[..3]
-                .iter()
-                .map(|(_, s)| s.matches(from).count())
-                .sum::<usize>(),
-            1,
-            "{name}"
-        );
-        // Kotlin names the class of `main` after its file.
-        let copies = stage.0.join(name);
-        fs::create_dir(&copies).unwrap();
-        for (index, (path, source)) in sources.iter().enumerate() {
-            let package = format!("package exact.android.{name}\n");
-            let seeded = if index < 3 {
-                source.replacen(from, to, 1)
-            } else {
-                source.clone()
-            };
-            let staged = copies.join(path.file_name().unwrap());
-            fs::write(
-                &staged,
-                seeded.replacen("package exact.android\n", &package, 1),
-            )
-            .unwrap();
-            compile.arg(staged);
+    let copied = [&SEEDS[..], &[without_editor]].concat();
+    for (batch, seeds) in copied.chunks(BATCH).enumerate() {
+        let mut compile = kotlinc();
+        compile
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
+            .args(&shared)
+            .args(sources.iter().map(|(path, _)| path));
+        for &(name, from, to) in seeds {
+            assert_eq!(
+                sources[..3]
+                    .iter()
+                    .map(|(_, s)| s.matches(from).count())
+                    .sum::<usize>(),
+                1,
+                "{name}"
+            );
+            // Kotlin names the class of `main` after its file.
+            let copies = stage.0.join(name);
+            fs::create_dir(&copies).unwrap();
+            for (index, (path, source)) in sources.iter().enumerate() {
+                let package = format!("package exact.android.{name}\n");
+                let to = if index < 3 { to } else { from };
+                let seeded = source.replacen(from, to, 1);
+                let staged = copies.join(path.file_name().unwrap());
+                let seeded = seeded.replacen("package exact.android\n", &package, 1);
+                fs::write(&staged, seeded).unwrap();
+                compile.arg(staged);
+            }
         }
-    }
-    let jar = stage.0.join("surface.jar");
-    run_checked(compile.arg("-d").arg(&jar), "kotlinc SurfaceHostTest");
-    let run = |package: &str| {
-        let mut java = jdk.command("java");
-        java.arg("-cp")
-            .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
-            .arg(format!("{package}.SurfaceHostTestKt"));
-        java
-    };
-    for package in ["exact.android", "exact.android.stub"] {
-        let output = run_checked(&mut run(package), "java SurfaceHostTest");
+        let jar = stage.0.join(format!("surface-{batch}.jar"));
+        run_checked(compile.arg("-d").arg(&jar), "kotlinc SurfaceHostTest");
+        let run = |package: &str| {
+            let mut java = jdk.command("java");
+            java.arg("-cp")
+                .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
+                .arg(format!("{package}.SurfaceHostTestKt"));
+            java
+        };
+        let output = run_checked(&mut run("exact.android"), "java SurfaceHostTest");
         assert!(output.contains("SurfaceHostTest passed"), "{output}");
-    }
-    for (name, ..) in SEEDS {
-        let output = run(&format!("exact.android.{name}")).output().unwrap();
-        let why = tools::diagnostic(&output.stderr);
-        // The stack of a refusal goes through the test's `main`.
-        let refused = !output.status.success() && why.contains("SurfaceHostTestKt.main");
-        assert!(refused, "{name} was not refused\n{why}");
+        for (name, ..) in seeds {
+            let mut copy = run(&format!("exact.android.{name}"));
+            if *name == without_editor.0 {
+                let output = run_checked(&mut copy, "java SurfaceHostTest");
+                assert!(output.contains("SurfaceHostTest passed"), "{output}");
+                continue;
+            }
+            let output = copy.output().unwrap();
+            let why = tools::diagnostic(&output.stderr);
+            // The stack of a refusal goes through the test's `main`.
+            let refused = !output.status.success() && why.contains("SurfaceHostTestKt.main");
+            assert!(refused, "{name} was not refused\n{why}");
+        }
     }
 }
 

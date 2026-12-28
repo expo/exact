@@ -249,6 +249,7 @@ mod tests {
             source: "watch.contract".into(),
             component: "A".into(),
             sync: Vec::new(),
+            independent: true,
             watch_state: Vec::new(),
         };
         let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
@@ -292,6 +293,7 @@ component A:
             source: "watch.contract".into(),
             component: "A".into(),
             sync: vec![],
+            independent: true,
             watch_state: vec![],
         };
         let plan = compile_drawn(&app.0, &entry).unwrap();
@@ -306,6 +308,7 @@ component A:
             source: "watch.contract".into(),
             component: "A".into(),
             sync: Vec::new(),
+            independent: true,
             watch_state: Vec::new(),
         };
         for (name, declaration) in [
@@ -352,6 +355,7 @@ component A:
                 source: "watch.contract".into(),
                 component: "A".into(),
                 sync: Vec::new(),
+                independent: true,
                 watch_state: Vec::new(),
             };
             let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();

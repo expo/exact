@@ -60,6 +60,13 @@ pub enum FrameCommand {
     Find,
 }
 
+#[cfg(any(exact_show_picker, not(exact_core_product)))]
+pub(super) struct PickerActivation {
+    opener: [u32; 2],
+    time: f64,
+    received: std::time::Instant,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     SetScheme(u8),
@@ -68,7 +75,11 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     Frame(Id, FrameCommand),
     SelectText(Id),
     #[cfg(any(exact_show_picker, not(exact_core_product)))]
-    ShowPicker(Id),
+    ShowPicker {
+        id: Id,
+        opener: [u32; 2],
+        file_only: bool,
+    },
     ReplaceText(Id, Box<TextReplacement>),
     /// A Markdown command and its argument, for the selection of the named editor.
     Format(Id, Box<[String; 2]>),
@@ -99,6 +110,7 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     /// Named scroll view and signed x/y distances as finite float bits. An empty name is the
     /// document scroller of the page in front.
     ScrollBy(Id, [u32; 2]),
+    FlashScrollIndicators(Id),
     /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
     SeekMedia(Id, u64),
@@ -320,6 +332,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         )),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         ("requestPictureInPicture", []) => Some(FloatVideo(Some(id))),
+        ("flashScrollIndicators", []) => Some(FlashScrollIndicators(id)),
         ("scrollBy", delta) => Some(ScrollBy(id, scroll_delta(delta)?)),
         _ => None,
     }
@@ -571,8 +584,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         input: Option<(exact_core::SlotId, exact_plan::EventKind)>,
     ) {
         let origin = input.map(|(id, _)| id);
-        #[cfg(any(exact_show_picker, not(exact_core_product)))]
-        let mut activation = matches!(input, Some((_, exact_plan::EventKind::Press)));
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
             return;
         }
@@ -584,6 +595,41 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let appkit = cfg!(exact_host_appkit);
         let apple = appkit || self.admitted.links().uikit_scene();
+        #[cfg(any(
+            exact_show_picker,
+            all(not(exact_core_product), any(test, target_os = "ios"))
+        ))]
+        let picker = &mut self.window.picker;
+        // Other hosts exercise command dispatch without keeping activation between turns.
+        #[cfg(all(
+            not(exact_core_product),
+            not(any(exact_show_picker, test, target_os = "ios"))
+        ))]
+        let picker = &mut None;
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
+        if let Some((
+            slot,
+            exact_plan::EventKind::Press
+            | exact_plan::EventKind::Key
+            | exact_plan::EventKind::Keycapture,
+        )) = input
+        {
+            if self.admitted.used().contains_key("command.showPicker") {
+                let scene = self.view.scene.snapshot();
+                let opener = self
+                    .view
+                    .numbers
+                    .held(slot)
+                    .or_else(|| session.reader().number(slot))
+                    .and_then(|id| Some([id, scene.item(id)?.node.generation]))
+                    .unwrap_or_default();
+                *picker = Some(Box::new(PickerActivation {
+                    opener,
+                    time: session.now(),
+                    received: std::time::Instant::now(),
+                }));
+            }
+        }
         let hostless_lists = reveal_targets && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| match name {
             #[cfg(any(exact_modal_blur, not(exact_core_product)))]
@@ -605,6 +651,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
+            "flashScrollIndicators" => apple && n == 1,
             "scrollBy" => Self::HOST_REVEALS && (n == 3 || !apple),
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
@@ -680,13 +727,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let command = match (name.as_str(), args.as_slice()) {
                 #[cfg(any(exact_show_picker, not(exact_core_product)))]
                 ("showPicker", [id]) => {
-                    let Some(id) = id.as_str().filter(|s| !s.is_empty()) else {
+                    let Some(id) = id.as_str() else { continue };
+                    // A timer advances session time. Idle turns may leave that clock stopped.
+                    let Some(activation) = picker.as_ref().filter(|a| {
+                        session.now() - a.time < 5000.
+                            && a.received.elapsed() < std::time::Duration::from_secs(5)
+                    }) else {
+                        #[cfg(any(
+                            exact_ios_development,
+                            all(target_vendor = "apple", exact_core_dynamic)
+                        ))]
+                        eprintln!("showPicker({id:?}) needs an unused press, key or menu choice in the last five seconds.");
                         continue;
                     };
-                    if !core::mem::take(&mut activation) {
-                        continue;
+                    ShowPicker {
+                        id: id.to_owned(),
+                        opener: activation.opener,
+                        file_only: !matches!(input, Some((_, exact_plan::EventKind::Press))),
                     }
-                    ShowPicker(id.to_owned())
                 }
                 #[cfg(exact_motion_results)]
                 (name, [ticket, id]) if name.starts_with(exact_plan::MOTION_THEN) => {
@@ -1070,6 +1128,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let targets = std::cell::OnceCell::new();
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut ticket = None;
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
+        let mut opened_picker = false;
         for cmd in pending {
             let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
             let node = |id: &str| target(id).map(|t| t.node);
@@ -1093,7 +1153,57 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
                 #[cfg(any(exact_show_picker, not(exact_core_product)))]
-                ShowPicker(id) => node(&id).map(ShowPicker),
+                ShowPicker {
+                    id,
+                    opener,
+                    file_only,
+                } => {
+                    use exact_scene::Kind;
+                    if opened_picker {
+                        continue;
+                    }
+                    let found = node(&id).filter(|&n| {
+                        let scene = self.view.scene.snapshot();
+                        let Some(item) = scene.item(n) else {
+                            return false;
+                        };
+                        if scene.inert(n) || item.node.flags & exact_scene::flag::DISABLED != 0 {
+                            return false;
+                        }
+                        let kind = item.node.kind;
+                        kind == Kind::File as u32
+                            || !file_only
+                                && [
+                                    Kind::Date,
+                                    Kind::Time,
+                                    Kind::DateTimeLocal,
+                                    Kind::Color,
+                                    Kind::Select,
+                                ]
+                                .iter()
+                                .any(|k| kind == *k as u32)
+                    });
+                    #[cfg(any(
+                        exact_ios_development,
+                        all(target_vendor = "apple", exact_core_dynamic)
+                    ))]
+                    if found.is_none() {
+                        eprintln!("showPicker({id:?}) found no eligible picker with that id.");
+                    }
+                    // A computed id can miss. Spend the activation only after projection.
+                    let Some(id) = found else { continue };
+                    opened_picker = true;
+                    #[cfg(any(
+                        exact_show_picker,
+                        all(not(exact_core_product), any(test, target_os = "ios"))
+                    ))]
+                    self.window.picker.take_if(|a| a.opener == opener);
+                    Some(ShowPicker {
+                        id,
+                        opener,
+                        file_only,
+                    })
+                }
                 RemoveAllRanges => Some(RemoveAllRanges),
                 TextRange(id, mut range) => {
                     let scene = self.view.scene.snapshot();
@@ -1121,6 +1231,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     page.map(|n| ScrollBy(n, delta))
                 }
+                FlashScrollIndicators(id) => node(&id).map(FlashScrollIndicators),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),

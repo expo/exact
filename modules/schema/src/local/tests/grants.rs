@@ -406,6 +406,30 @@ fn background_bluetooth_needs_the_foreground_grant_in_the_module_and_the_app() {
 }
 
 #[test]
+fn private_cloud_compute_needs_ios_and_approval() {
+    let app = App::new();
+    let grant = "device.private-cloud-compute";
+    let mut doc = serde_json::json!({"packages": ["local/scanner"], "grants": [grant]});
+    let other = serde_json::json!({"packages": ["local/scanner"], "grants": ["device.login-item"]});
+    let plain = provider_release(&app, "device.login-item", &other).unwrap();
+    let linked = provider_release(&app, grant, &doc).unwrap();
+    assert!(plain.check(&linked).is_err());
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Ios) {
+        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        assert!(
+            error.contains(grant) && error.contains(target.as_str()),
+            "{error}"
+        );
+    }
+    doc["grants"] = serde_json::json!([]);
+    let error = provider_release(&app, grant, &doc).unwrap_err();
+    assert!(
+        error.contains("Add device.private-cloud-compute"),
+        "{error}"
+    );
+}
+
+#[test]
 fn background_health_needs_the_read_grant_and_is_for_ios() {
     let app = App::new();
     let mut doc = serde_json::json!({
@@ -773,4 +797,37 @@ fn gallery_requires_a_press_and_only_add_access() {
         error.contains("NSPhotoLibraryAddUsageDescription"),
         "{error}"
     );
+}
+
+#[test]
+fn system_audio_needs_only_its_mac_purpose() {
+    let app = App::new();
+    let name = "device.system-audio-recording";
+    let key = "NSAudioCaptureUsageDescription";
+    let required = [GrantSpec::Capability { name: name.into() }];
+    let access = || apple_access(&app.0, "local/system-audio", Target::Macos, &required);
+    let mut doc = serde_json::json!({
+        "packages":["local/system-audio"], "grants":[name],
+        "apple":{"permissions":{(key):" "}}
+    });
+    app.file("app.json", &doc.to_string());
+    assert_eq!(access().err().unwrap().missing_purpose, Some(key));
+    doc["apple"]["permissions"][key] = "Record the meeting.".into();
+    app.file("app.json", &doc.to_string());
+    let approved = access().unwrap();
+    assert_eq!(approved.purposes.len(), 1);
+    assert_eq!(approved.purposes[key], "Record the meeting.");
+    assert!(approved.entitlements.is_empty());
+    for (path, source) in install::files("system-audio").unwrap() {
+        app.file(&format!("modules/system-audio/{path}"), &source);
+    }
+    let release = || release_for(&app.0, Target::Macos, "meeting", &["local/system-audio"]);
+    release().unwrap();
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
+        let error = load(&app.0, "local/system-audio", target).unwrap_err();
+        assert!(error.contains(name) && error.contains("macOS"), "{error}");
+    }
+    doc["grants"] = serde_json::json!(["media.microphone"]);
+    app.file("app.json", &doc.to_string());
+    assert!(release().unwrap_err().contains(name));
 }

@@ -5,21 +5,22 @@
 //! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
 //! signed APK before atomic publication: ZIP32 layout (at most 16 core entries plus verified
 //! SDK resources and allowlisted app assets, `4..=8192` total), stored uncompressed
-//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs for the host's own,
+//! Arm libraries with ABI-specific `PT_LOAD` alignment, platform-only `NEEDED` libs for the host's own,
 //! approved digests for those of Android archives, zero WGSL payload
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod assets;
-pub(crate) mod canonical;
 mod collection;
 pub(crate) mod delivery;
 mod identity;
 pub(crate) mod jni;
 mod manifest;
 pub(crate) mod native;
+mod options;
 pub(crate) mod sounds;
 mod symbols;
+pub(crate) mod uniform;
 mod version;
 pub(crate) mod widgets;
 pub use identity::{check_secret_owner, SECRET_OWNER};
@@ -30,17 +31,16 @@ use crate::game::{self, check_platform_needed};
 use crate::native_views::{self, library, protocol};
 use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
-use crate::world_table::{
-    parse_worlds_value, resolve_world, surfaces, world_stem, Baker, WorldPackage, WorldSpec,
-};
+use crate::world_table::{surfaces, Baker, WorldPackage};
 use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
-use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
+    check_cleartext, check_vulkan, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
     PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
+pub(crate) use options::{app_config, app_manifest, resolve_expectations, HybridExpectation};
+pub use options::{minimum_sdk, parse_verify_hybrid_args, HybridVerifyOptions};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
 pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
 pub(crate) use version::adaptive_icon;
-pub use version::{draws_canonically, hybrid_settings, record_icons, stage_icon};
+pub use version::{draws_uniformly, hybrid_settings, record_icons, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -120,45 +120,6 @@ const BUILT_IN_WORLDS: [&str; 5] = [
     "exact-game-greybox",
 ];
 
-/// Options for [`verify_hybrid_apk`].
-#[derive(Clone, Debug, Default)]
-pub struct HybridVerifyOptions {
-    pub apk: PathBuf,
-    pub host_dev: bool,
-    /// The host also has features that the plan does not use.
-    pub all_features: bool,
-    #[cfg(any(windows, test))]
-    pub expected_plan: Option<Vec<u8>>,
-    #[cfg(any(windows, test))]
-    pub from_host_jars: bool,
-    #[cfg(any(windows, test))]
-    pub precompiled_host: bool,
-    pub app_dir: Option<PathBuf>,
-    pub package_override: Option<String>,
-    pub version_override: Option<String>,
-    pub build_number_override: Option<String>,
-    pub world_override: Option<Option<String>>,
-    pub unstripped_android: Option<PathBuf>,
-    pub unstripped_surface: Option<PathBuf>,
-    pub allow_cleartext: bool,
-    pub expect_dynamic_colours: bool,
-    pub expect_native_views: Option<bool>,
-    pub expect_delivery: bool,
-}
-
-#[cfg(any(windows, test))]
-impl HybridVerifyOptions {
-    pub(crate) fn for_host_pack(plan: Option<&exact_plan::Plan>) -> Self {
-        Self {
-            precompiled_host: true,
-            expected_plan: plan.map(exact_plan::Plan::encode),
-            expect_dynamic_colours: plan.is_some_and(exact_core_link::plan_uses_android_palette),
-            expect_native_views: Some(false),
-            ..Self::default()
-        }
-    }
-}
-
 /// Verified byte breakdown of a signed hybrid or embedded-world APK.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HybridSizes {
@@ -173,18 +134,6 @@ pub struct HybridSizes {
     pub shaders: u64,
     pub signature: u64,
     pub zip_overhead: u64,
-}
-
-/// Resolved package and world expectations derived independently from `app.json` and overrides.
-#[derive(Clone, Debug)]
-pub(crate) struct HybridExpectation {
-    pub manifest: Option<contract::Manifest>,
-    pub package: String,
-    pub world: Option<WorldPackage>,
-    /// Whether the app draws canvases with its own Rust types.
-    pub surfaces: bool,
-    pub min_sdk: u32,
-    pub allow_cleartext: bool,
 }
 
 /// External tool interface for Stage 1 & Stage 2 verification (mocked in hostless W1 tests).
@@ -430,39 +379,6 @@ pub(crate) fn build_package() -> Result<String> {
     normalize_package(&raw)
 }
 
-fn app_json(app: &Path) -> Result<Option<PathBuf>> {
-    reject_if!(!app.is_dir() => "--app-dir {} does not exist or is not a directory", app.display());
-    let path = app.join("app.json");
-    if matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-        return Ok(None);
-    }
-    reject_if!(!path.is_file() => "read {}: expected a regular file", path.display());
-    Ok(Some(path))
-}
-
-pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
-    match app_json(app)? {
-        Some(path) => crate::world_table::read_app_json(&path),
-        None => Ok(serde_json::Value::Null),
-    }
-}
-
-pub(crate) fn app_manifest(app: &Path) -> Result<contract::Manifest> {
-    app_json(app)?;
-    contract::Manifest::read(app)
-}
-
-pub fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
-    let maximum = || {
-        let ndk = android_sdk::hybrid_ndk(&android_sdk::root()?);
-        let bytes = fs::read(ndk.join("meta/platforms.json")).ok()?;
-        let levels: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        u32::try_from(levels["max"].as_u64()?).ok()
-    };
-    let limit = maximum();
-    contract::Manifest::android_minimum(config, world, limit)
-}
-
 pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     include_str!("../../hybrid/app/src/main/AndroidManifest.xml").replace(
         r#"android:minSdkVersion="29""#,
@@ -476,45 +392,6 @@ pub(crate) fn with_rtl(manifest: &str) -> String {
         r#"<application android:supportsRtl="true""#,
         1,
     )
-}
-
-/// A package override changes only the package, leaving the declared world intact.
-pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
-    let manifest = options.app_dir.as_deref().map(app_manifest).transpose()?;
-    let value = manifest
-        .as_ref()
-        .map_or(&serde_json::Value::Null, |m| &m.json);
-    let mut package = hybrid_package(value)?;
-    let app_world = parse_worlds_value(value)?;
-    if let Some(raw) = &options.package_override {
-        package = normalize_package(raw)?;
-    }
-    let world = match &options.world_override {
-        Some(None) => None,
-        Some(Some(stem)) if app_world.as_ref().map(|w| &w.stem) != Some(stem) => {
-            let package = BUILT_IN_WORLDS
-                .into_iter()
-                .find(|name| world_stem(name).is_ok_and(|s| s == *stem))
-                .ok_or_else(|| format!("declare world {stem:?} in app.json and pass --app-dir"))?;
-            Some(WorldSpec {
-                package: package.to_owned(),
-                stem: stem.clone(),
-                multi_touch: false,
-            })
-        }
-        _ => app_world,
-    }
-    .map(|spec| resolve_world(&crate::workspace()?, options.app_dir.as_deref(), spec))
-    .transpose()?;
-    let surfaces = !surfaces::declared(value)?.is_empty();
-    Ok(HybridExpectation {
-        package,
-        min_sdk: minimum_sdk(value, world.is_some() || surfaces)?,
-        manifest,
-        world,
-        surfaces,
-        allow_cleartext: options.allow_cleartext,
-    })
 }
 
 /// Delivery-mode refusal guards in `exact_game_core::development` (LLP 1183.012 V12) that
@@ -563,58 +440,6 @@ pub(crate) fn dex_entry_index(name: &str) -> Option<usize> {
     }
     let idx = digits.parse::<usize>().ok()?;
     (idx >= 2).then_some(idx)
-}
-
-/// Parse `exact-android-tool verify-hybrid` CLI arguments, rejecting conflicting flags.
-pub fn parse_verify_hybrid_args(
-    rest: &[std::ffi::OsString],
-    usage: &str,
-) -> Result<HybridVerifyOptions> {
-    let Some(apk) = rest.first() else {
-        bail!("missing APK path for verify-hybrid; {usage}");
-    };
-    let mut opts = HybridVerifyOptions {
-        apk: PathBuf::from(apk),
-        ..Default::default()
-    };
-    let mut args = rest[1..].iter();
-    while let Some(arg) = args.next() {
-        let flag = arg.to_str().unwrap_or("");
-        let path = |arg: Option<&std::ffi::OsString>| {
-            arg.map(PathBuf::from)
-                .ok_or_else(|| format!("missing path after {flag}"))
-        };
-        let mut text = |kind| {
-            args.next()
-                .and_then(|arg| arg.to_str())
-                .map(str::to_owned)
-                .ok_or_else(|| format!("missing {kind} after {flag}"))
-        };
-        match flag {
-            "--app-dir" => opts.app_dir = Some(path(args.next())?),
-            "--unstripped-android" => opts.unstripped_android = Some(path(args.next())?),
-            "--unstripped-surface" => opts.unstripped_surface = Some(path(args.next())?),
-            "--package" => opts.package_override = Some(text("package")?),
-            "--expect-world" => opts.world_override = Some(Some(text("world name")?)),
-            "--no-world" => opts.world_override = Some(None),
-            "--expect-native-views" | "--no-native-views" => {
-                let expected = flag == "--expect-native-views";
-                let prior = opts.expect_native_views.replace(expected);
-                reject_if!(prior.is_some_and(|prior| prior != expected) =>
-                    "conflicting verify-hybrid flags: --expect-native-views and --no-native-views");
-            }
-            "--host-dev" => opts.host_dev = true,
-            "--all-features" => opts.all_features = true,
-            "--allow-cleartext" => opts.allow_cleartext = true,
-            "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
-            "--expect-delivery" => opts.expect_delivery = true,
-            other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
-        }
-    }
-    if opts.app_dir.is_some() {
-        opts = opts.with_version_env()?;
-    }
-    Ok(opts)
 }
 
 #[cfg(any(windows, test))]
@@ -687,12 +512,31 @@ pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
     verify_hybrid_with(&bytes, options, &expected, &tools)
 }
 
-/// Core Stage 1 + Stage 2 verifier decoupled from filesystem/SDK for hostless W1 tests.
-pub(crate) fn verify_hybrid_with(
+#[path = "abis.rs"]
+pub(crate) mod abis;
+pub(crate) use abis::verify_hybrid_with;
+pub use abis::{android_abis, validate_abis};
+
+const DESCRIPTOR: &str =
+    "hybrid APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline";
+
+/// The first shader canvas of the packed plan. The checks of the package refuse a damaged plan.
+fn first_shader(apk: &[u8]) -> Option<String> {
+    let plan = verify::zip_directory(Cursor::new(apk)).and_then(|dir| {
+        let mut entries = dir.entries(apk, None, INVALID_ZIP).flatten();
+        let plan = entries.find(|item| item.name == HYBRID_PLAN && item.method == 0)?;
+        exact_plan::Plan::decode(plan.data).ok()
+    })?;
+    surfaces::first_shader(&plan).map(Into::into)
+}
+
+fn verify_folder(
     bytes: &[u8],
     options: &HybridVerifyOptions,
     expected: &HybridExpectation,
     tools: &dyn HybridTools,
+    arm32: bool,
+    inspection: &std::cell::OnceCell<Result<(String, String)>>,
 ) -> Result<HybridSizes> {
     // Stage 1: pre-strip symbol audit on private unstripped .so copies.
     let mut unstripped_has_views = None;
@@ -702,7 +546,12 @@ pub(crate) fn verify_hybrid_with(
         check_dynamic_colour_symbols(options.expect_dynamic_colours, &symbols)?;
         unstripped_has_views = Some(symbols.contains("exact_android::native_views::"));
     }
-    let draws = expected.world.is_some() || expected.surfaces;
+    let shader = first_shader(bytes);
+    if let (Some(_), Some(name)) = (&expected.world, &shader) {
+        return Err(surfaces::world_and_shader(name));
+    }
+    let surfaces = expected.surfaces || shader.is_some();
+    let draws = expected.world.is_some() || surfaces;
     if draws {
         if let Some(unstripped_surface) = &options.unstripped_surface {
             let symbols = tools.unstripped_symbols(SURFACE_LIB, unstripped_surface)?;
@@ -754,15 +603,18 @@ pub(crate) fn verify_hybrid_with(
     let mut library_assets = BTreeMap::new();
     let mut shader_entry = None;
     let mut asset_entry = None;
-    let descriptor =
-        "hybrid APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline";
-    for item in dir.entries(bytes, Some((block, descriptor)), INVALID_ZIP) {
-        let item = item?;
-        reject_if!(entries.insert(item.name, item.data).is_some() =>
-            "duplicate hybrid APK entry {}", item.name);
+    // Keep real paths in the signed content index. The host checks use one set of keys per ABI.
+    for item in dir.entries(bytes, Some((block, DESCRIPTOR)), INVALID_ZIP) {
+        let mut item = item?;
         if options.expect_delivery {
             contents.insert(item.name, delivery::content(&item)?);
         }
+        let Some(name) = abis::entry_name(item.name, arm32)? else {
+            continue;
+        };
+        item.name = name;
+        reject_if!(entries.insert(item.name, item.data).is_some() =>
+            "duplicate hybrid APK entry {}", item.name);
         let len = item.data.len() as u64;
         match item.name {
             "AndroidManifest.xml" => sizes.resources += len,
@@ -874,17 +726,17 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            name if [canonical::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+            name if [uniform::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
                 || library::is_library(name) =>
             {
                 item.require_stored("zip -0")?;
-                elf(item.data)?;
+                verify::arm_elf(item.data, arm32)?;
                 sizes.android_library += len;
                 continue;
             }
             HYBRID_LIB | SURFACE_LIB => {
                 item.require_stored("zip -0")?;
-                let _headers = elf(item.data)?;
+                let _headers = verify::arm_elf(item.data, arm32)?;
                 #[cfg(any(windows, test))]
                 if options.precompiled_host && item.name == HYBRID_LIB {
                     crate::windows_host::check_native_api(item.data, _headers, expected.min_sdk)?;
@@ -1300,12 +1152,7 @@ pub(crate) fn verify_hybrid_with(
         reject_if!(!dex_classes.contains(WORLD_SURFACE_CLASS) =>
             "{}: DEX is missing {WORLD_SURFACE_CLASS}", expected.package);
     }
-    jni::surfaces(
-        expected.surfaces,
-        &decoded_plan,
-        &dex_classes,
-        &android_dynsym,
-    )?;
+    jni::surfaces(surfaces, &decoded_plan, &dex_classes, &android_dynsym)?;
     if let Some(source) = &expected.world {
         let world = &source.spec.stem;
         let package = &source.spec.package;
@@ -1329,13 +1176,13 @@ pub(crate) fn verify_hybrid_with(
             .map_err(|e| format!("{package}: {e}"))?;
     } else if let Some(leaked) = [WORLD_SURFACE_CLASS, WORLD_GLYPHS_CLASS]
         .into_iter()
-        .find(|class| !expected.surfaces && defined(class))
+        .find(|class| !surfaces && defined(class))
     {
         bail!("non-world APK DEX leaked {leaked} (violates P9 zero-world isolation)");
     }
 
     // Cryptographic signature, alignment, badging, extractNativeLibs, and cleartext policy.
-    let (badge, tree) = tools.inspect()?;
+    let (badge, tree) = inspection.get_or_init(|| tools.inspect()).clone()?;
     let icons = match (&expected.manifest, &options.app_dir) {
         (Some(manifest), Some(app)) => Some(manifest.launcher_icons(app)?),
         _ => None,
@@ -1355,6 +1202,10 @@ pub(crate) fn verify_hybrid_with(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    if draws {
+        // An app whose library draws only shaders runs without Vulkan too.
+        check_vulkan(&tree, expected.world.is_some() || expected.surfaces)?;
+    }
     manifest::check_languages(
         &decoded_plan,
         &tree,
@@ -1391,7 +1242,7 @@ pub(crate) fn verify_hybrid_with(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
-    canonical::check(expected.manifest.as_ref(), &entries, tools)?;
+    uniform::check(expected.manifest.as_ref(), &entries, tools)?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }
