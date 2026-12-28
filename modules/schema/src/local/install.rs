@@ -82,6 +82,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ));
             files
         }
+        "window-resize" => apple!("window-resize"),
         "contacts" => apple!("contacts"),
         "desktop-accessibility" => vec![
             (
@@ -206,7 +207,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage or window-capture."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage, window-capture or window-resize."
                     .into(),
             )
         }

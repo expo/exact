@@ -481,7 +481,7 @@ component App:
     for &host in contract::MODULE_TARGETS {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "ios" | "macos" | "android" | "linux") {
+        if host != "tvos" {
             built.unwrap();
             checked.unwrap();
             continue;
@@ -493,7 +493,7 @@ component App:
             "`{host}` cannot paint a dialog's `::backdrop` yet"
         )));
         assert!(
-            message.contains("target web, iOS, macOS, Android or Linux"),
+            message.contains("target web, iOS, macOS, Android, Linux or Windows"),
             "{message}"
         );
         let checked = checked
@@ -540,7 +540,7 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
         }
         contract::check_plan_target(&plan, host, Some(&map), path).err()
     };
-    for host in ["ios", "macos", "android", "linux"] {
+    for host in ["ios", "macos", "android", "linux", "windows"] {
         for color in ["veil", "#0006", "rgb(0 0 0 / 40%)", "light-dark(red, blue)"] {
             assert_eq!(refused(color, host), None, "{host} {color}");
         }
@@ -657,13 +657,13 @@ component Panel(shown: bool)
 
     let dialog = source.replace(
         r#"input type="range" aria-label="Volume""#,
-        "dialog aria-label=\"Edit\":\n        ::backdrop:\n          background-color=\"red\"\n        text \"Edit\"",
+        "dialog aria-label=\"Edit\":\n        ::backdrop:\n          background-color=\"Canvas\"\n        text \"Edit\"",
     );
     session.set_contract_overlay(path, dialog);
     let errors = session
         .check_target(path, Some("windows"), &mut Default::default())
         .err()
-        .expect("Windows cannot paint a dialog backdrop");
+        .expect("Windows cannot read Canvas as a backdrop colour");
     assert_eq!(errors[0].span.line, 10);
     assert!(errors[0].message.contains("::backdrop"));
 }

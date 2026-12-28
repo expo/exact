@@ -327,9 +327,10 @@ fn the_first_frame_reads_one_window_of_a_thousand_records() {
 
 /// The process that the next test ends in the middle of a write.
 #[test]
-#[ignore = "a_change_is_there_whole_or_not_at_all_after_a_kill runs it"]
 fn writer() {
-    let files = std::env::var_os("EXACT_KILLED_FILES").expect("the folder of the caller");
+    let Some(files) = std::env::var_os("EXACT_KILLED_FILES") else {
+        return;
+    };
     let mut window = open(&app(SHELVES, files.as_ref()), 1).unwrap();
     println!("writing");
     window.press("Fill");
@@ -348,7 +349,7 @@ fn a_change_is_there_whole_or_not_at_all_after_a_kill() {
     let killed = |after: &str, delay: u64| {
         let files = tempfile::tempdir().unwrap();
         let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "writer", "--nocapture"])
+            .args(["--exact", "writer", "--nocapture"])
             .env("EXACT_KILLED_FILES", files.path())
             .stdout(std::process::Stdio::piped())
             .spawn()

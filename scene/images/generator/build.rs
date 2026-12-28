@@ -1266,6 +1266,10 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
             w!(rust, "impl BorderPattern {{ pub const ACCENT_SHIFT: u32 = {bit}; }}\n");
             w!(swift, "extension ExactSceneBorderPattern {{\n    var accentMask: UInt32 {{ styles >> {bit} }}\n    var patterns: UInt32 {{ styles & ((1 << {bit}) - 1) }}\n}}\n");
         }
+        if let Some(bit) = r["color_flags"]["alpha"].as_u64() {
+            w!(rust, "impl FormControl {{ pub const COLOR_ALPHA: u32 = 1 << {bit}; }}\n");
+            w!(swift, "extension ExactSceneFormControl {{\n    var colorAlpha: Bool {{ flags & (1 << {bit}) != 0 }}\n}}\n");
+        }
         codegen_entry::order(r, &mut rust, &mut swift, &mut c);
     }
     let access = access(table, &mut rust);
