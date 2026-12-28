@@ -597,6 +597,7 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
     let mut build = swift();
     if name == "photos" {
         build
+            .arg(sdk.join("ExactFileSnapshot.swift"))
             .arg(sdk.join("ExactPickedFiles.swift"))
             .arg(sdk.join("ExactTemporaryFiles.swift"))
             .arg(modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"));

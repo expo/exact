@@ -24,6 +24,13 @@ pub use frame_executor::{MetalFrameBinding, MetalFrameExecutor};
 mod host;
 pub use host::HostLayer;
 mod indirect;
+mod planner;
+mod submission;
+pub use submission::MetalSubmission;
+mod mesh;
+mod tile;
+pub use mesh::{MeshBuffer, MeshProgram};
+pub use tile::{TileBuffer, TileProgram, TileSource};
 #[cfg(debug_assertions)]
 mod memory;
 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -75,7 +82,11 @@ pub use window::{Session, ShownAs, UNSEEN_CAUSES, WINDOW_FORMAT, WindowLayer};
 type Obj<T> = Retained<ProtocolObject<T>>;
 type Encoder = ProtocolObject<dyn MTLRenderCommandEncoder>;
 /// Each registered entry with one library for each of its stages, in the stages' order.
-type Libraries = BTreeMap<(ShaderKey, [u8; 32]), (BakedMetalVariant, Vec<Obj<dyn MTLLibrary>>)>;
+struct StageLibraries {
+    raw: Vec<Obj<dyn MTLLibrary>>,
+    constants: PipelineConstants,
+}
+type Libraries = BTreeMap<(ShaderKey, [u8; 32]), (BakedMetalVariant, StageLibraries)>;
 const SOURCE_SHADER_REFUSAL: &str =
     "WGSL shader refused on native executor; fix: run exact-gpu-bake";
 
@@ -102,6 +113,7 @@ counters!(
     command_buffers_committed,
     encoders_opened,
     draws,
+    tile_dispatches,
     bind_group_lookups,
     pipeline_sets,
     resource_binds,
@@ -165,6 +177,11 @@ pub struct MetalDevice {
     raw: Obj<dyn MTLDevice>,
     adapter: AdapterIdentity,
     queue: Obj<dyn MTLCommandQueue>,
+    async_compute: Option<fn(&str) -> bool>,
+    tile_programs: &'static [TileProgram],
+    mesh_programs: &'static [MeshProgram],
+    completion: Option<fn(SubmissionId, u64)>,
+    auxiliary_queue: Option<Obj<dyn MTLCommandQueue>>,
     event: Obj<dyn MTLSharedEvent>,
     zeros: Obj<dyn MTLBuffer>,
     /// What a pipeline without depth sets: compare always, no writes. An
@@ -182,6 +199,8 @@ pub struct MetalDevice {
     scaler: Option<Retained<objc2_metal_performance_shaders::MPSImageBilinearScale>>,
     /// The submission being encoded, which a presented handler records.
     submitting: SubmissionId,
+    measure_elapsed: bool,
+    measurements: VecDeque<MetalSubmission>,
     feedback: feedback::Feedback,
     serial: u64,
     flight: VecDeque<InFlight>,
@@ -283,6 +302,11 @@ impl MetalDevice {
             let adapter = identity(&raw);
             let table = ResourceTable::new(1, requested).with_adapter(adapter.clone());
             Ok(Self {
+                auxiliary_queue: None,
+                async_compute: None,
+                tile_programs: &[],
+                mesh_programs: &[],
+                completion: None,
                 raw,
                 adapter,
                 queue,
@@ -302,6 +326,8 @@ impl MetalDevice {
                 conversion: None,
                 scaler: None,
                 submitting: SubmissionId(0),
+                measure_elapsed: false,
+                measurements: VecDeque::new(),
                 feedback: Default::default(),
                 serial: 0,
                 flight: VecDeque::new(),
@@ -347,10 +373,39 @@ impl MetalDevice {
             .map(|(_, (variant, _))| &variant.reflection)
     }
     pub fn register_shaders(&mut self, variants: Vec<BakedMetalVariant>) -> Result<(), String> {
+        self.install(variants, PipelineConstants::default())
+    }
+
+    /// Register another pipeline configuration of a validated native bake.
+    /// Use constants.key(original_key) in the frame.
+    pub fn register_specialized(
+        &mut self,
+        variants: Vec<BakedMetalVariant>,
+        constants: PipelineConstants,
+    ) -> Result<(), String> {
+        let variants = variants
+            .into_iter()
+            .map(|v| v.specialized(&constants))
+            .collect::<Result<_, _>>()?;
+        self.install(variants, constants)
+    }
+
+    fn install(
+        &mut self,
+        variants: Vec<BakedMetalVariant>,
+        constants: PipelineConstants,
+    ) -> Result<(), String> {
         let registered = ffi::native("register shaders", || -> Result<_, String> {
             let mut reflections = BTreeMap::new();
             for v in &variants {
                 v.verify(target(), BUFFER_LIMIT, TEXTURE_LIMIT, SAMPLER_LIMIT)?;
+                if v.requires_compute_subgroups
+                    && !self
+                        .capabilities()
+                        .contains(Capabilities::COMPUTE_SUBGROUPS)
+                {
+                    return Err("Metal shader requires ComputeSubgroups; request it or select a portable shader".into());
+                }
                 if v.stages.iter().any(|s| s.sizes_buffer_fields.len() > 1024) {
                     return Err("Metal stage sizes exceed inline bytes limit".into());
                 }
@@ -374,7 +429,13 @@ impl MetalDevice {
                             .map_err(|e| ffi::error_text(Some(&e)))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                registered.push((v, libraries));
+                registered.push((
+                    v,
+                    StageLibraries {
+                        raw: libraries,
+                        constants: constants.clone(),
+                    },
+                ));
             }
             Ok(registered)
         })??;
@@ -419,6 +480,19 @@ impl MetalDevice {
         }
         self.table.detach(surface);
     }
+    /// Nominate compute entries for overlap. The planner checks all pipelines
+    /// in a pass and joins before the first conflicting use. None selects one queue.
+    pub fn set_async_compute(&mut self, select: Option<fn(&str) -> bool>) {
+        self.async_compute = select;
+        self.auxiliary_queue = select.and_then(|_| self.raw.newCommandQueue());
+    }
+
+    /// Wait for final timestamps at retirement and report each duration in nanoseconds.
+    /// Use only for offline measurements.
+    pub fn set_completion_observer(&mut self, observer: fn(SubmissionId, u64)) {
+        self.completion = Some(observer);
+    }
+
     /// The two identity words preserve Metal's complete 64-bit registry ID.
     pub fn adapter_identity(&self) -> AdapterIdentity {
         self.adapter.clone()
@@ -580,7 +654,14 @@ impl MetalDevice {
                 self.thread.clone(),
                 self.thread.host.then(|| self.raw.clone()),
             )?;
-            next.register_shaders(self.shaders.values().map(|(v, _)| v.clone()).collect())?;
+            next.set_async_compute(self.async_compute);
+            next.tile_programs = self.tile_programs;
+            next.mesh_programs = self.mesh_programs;
+            next.completion = self.completion;
+            next.measure_elapsed = self.measure_elapsed;
+            for (v, libraries) in self.shaders.values() {
+                next.install(vec![v.clone()], libraries.constants.clone())?;
+            }
             self.table.reset(generation);
             let identity = next.adapter_identity();
             next.table = std::mem::replace(&mut self.table, next.table).with_adapter(identity);
@@ -627,7 +708,7 @@ impl MetalDevice {
         frame: &'a Frame,
     ) -> validate::Checks<'a, impl Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>>
     {
-        validate::Checks::new(frame, &self.resources, move |key, layouts| {
+        let checks = validate::Checks::new(frame, &self.resources, move |key, layouts| {
             match layouts {
                 Some(layouts) => self.shaders.get(&(key, *layouts)),
                 None => self
@@ -638,7 +719,10 @@ impl MetalDevice {
             }
             .map(|(variant, _)| variant)
         })
-        .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads)
+        .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads);
+        #[cfg(target_os = "macos")]
+        let checks = checks.with_mesh_programs(self.mesh_programs);
+        checks
     }
     fn preflight(&self, frame: &Frame) -> Result<FrameScan, Refusal> {
         let refuse = |i: usize, reason: &str| Refusal {
@@ -672,7 +756,12 @@ impl MetalDevice {
                     scan.has_create = true;
                 }
                 Command::CreateTexture(h, d) | Command::CreateMipTexture(h, d, _) => {
-                    if d.size.width.max(d.size.height) > self.max_dimension || d.layers > 2048 {
+                    let limit = if d.shape() == TextureShape::Volume {
+                        2048
+                    } else {
+                        self.max_dimension
+                    };
+                    if d.size.width.max(d.size.height) > limit || d.layers > 2048 {
                         return Err(refuse(
                             i,
                             "Metal texture limit exceeded; fix: reduce dimensions or layers",
@@ -695,6 +784,16 @@ impl MetalDevice {
                     scan.has_create = true;
                 }
                 Command::CreateBindGroup(_, _, entries) => {
+                    if entries
+                        .iter()
+                        .any(|e| matches!(e.resource, BindingResource::TextureHeap(_)))
+                        && self.raw.argumentBuffersSupport() != MTLArgumentBuffersTier::Tier2
+                    {
+                        return Err(refuse(
+                            i,
+                            "texture heaps require Metal Tier 2 argument buffers",
+                        ));
+                    }
                     if entries.iter().any(|entry| {
                         matches!(entry.resource, BindingResource::Buffer(_, offset, _) if offset % 256 != 0)
                     }) {
@@ -759,6 +858,7 @@ impl MetalDevice {
                 Command::WriteTexture(..)
                 | Command::WriteTextureMip(..)
                 | Command::ReadTexture { .. }
+                | Command::CopyBlocks { .. }
                 | Command::CopyTexture { .. } => {
                     scan.has_gpu_work = true;
                 }
@@ -842,7 +942,7 @@ impl MetalDevice {
                         .event
                         .waitUntilSignaledValue_timeoutMS(oldest.serial, 20)
                 {
-                    if oldest.cmd.status() == MTLCommandBufferStatus::Error {
+                    if oldest.failed().is_some() {
                         break;
                     }
                     if std::time::Instant::now() >= limit {
@@ -854,6 +954,16 @@ impl MetalDevice {
                         break;
                     }
                 }
+            }
+            // The completion event can precede the final command-buffer
+            // timestamps. Do not refuse a fourth measured frame in that gap.
+            if (self.measure_elapsed || self.completion.is_some())
+                && self.flight.len() >= 3
+                && let Some(oldest) = self.flight.front()
+                && self.event.signaledValue() >= oldest.serial
+                && oldest.failed().is_none()
+            {
+                oldest.wait_for_timestamps();
             }
             self.reap(inspection).map_err(fail)?;
             if self.lost {
@@ -890,6 +1000,11 @@ impl MetalDevice {
                 .map_err(fail)?;
             cmd.encodeSignalEvent_value(ProtocolObject::from_ref(&*self.event), serial);
             self.count.events_signaled(1);
+            // No auxiliary submission can escape a failed frame encode.
+            if let Some(auxiliary) = &transfers.auxiliary {
+                auxiliary.commit();
+                self.count.command_buffers_committed(1);
+            }
             cmd.commit();
             ticket = transfers.ticket.take();
             self.count.command_buffers_committed(1);
@@ -1023,14 +1138,15 @@ impl MetalDevice {
             );
             #[cfg(not(debug_assertions))]
             let (forced_background, forced) = (false, false);
-            if forced_background || forced || f.cmd.status() == MTLCommandBufferStatus::Error {
+            let failed = f.failed();
+            if forced_background || forced || failed.is_some() {
                 // A seeded background refusal is the error Metal gives, read by the same classifier.
                 let failure = ffi::native("describe command buffer failure", || {
                     #[cfg(debug_assertions)]
                     if forced_background {
                         return ffi::command_buffer_error(Some(&ffi::background_refusal()));
                     }
-                    ffi::command_buffer_error(f.cmd.error().as_deref())
+                    ffi::command_buffer_error(failed.unwrap_or(&f.cmd).error().as_deref())
                 });
                 match failure {
                     Ok(ffi::CommandBufferFailure::BackgroundNotPermitted(detail)) => {
@@ -1049,6 +1165,10 @@ impl MetalDevice {
                 break;
             }
             if f.serial > completed {
+                break;
+            }
+            let measuring = self.measure_elapsed || self.completion.is_some();
+            if measuring && !f.complete() {
                 break;
             }
             let base = self.replies.len();
@@ -1071,6 +1191,9 @@ impl MetalDevice {
                 snap.finish();
             }
             let mut flight = self.flight.pop_front().unwrap();
+            if measuring {
+                self.record(&flight);
+            }
             if let (Some(ts), Some(sub)) =
                 (&mut self.timestamps, flight.transfers.timestamps.take())
             {
@@ -1194,7 +1317,18 @@ fn probe_capabilities(raw: &ProtocolObject<dyn MTLDevice>) -> Capabilities {
     let apple = raw.supportsFamily(MTLGPUFamily::Apple1);
     let base = raw.supportsFamily(MTLGPUFamily::Apple3) || raw.supportsFamily(MTLGPUFamily::Mac2);
     let mut supported = Capabilities::default();
+    if !cfg!(target_env = "sim")
+        && (raw.supportsFamily(MTLGPUFamily::Apple7)
+            || raw.supportsFamily(MTLGPUFamily::Mac2)
+            || raw.supportsFamily(MTLGPUFamily::Metal3))
+    {
+        supported = supported | Capabilities::COMPUTE_SUBGROUPS;
+    }
     for (caps, available) in [
+        (
+            Capabilities::MULTI_DRAW_INDIRECT_COUNT,
+            raw.supportsFamily(MTLGPUFamily::Apple9) && !cfg!(target_env = "sim"),
+        ),
         (
             Capabilities::BASE_INSTANCE | Capabilities::INDIRECT_FIRST_INSTANCE,
             base,

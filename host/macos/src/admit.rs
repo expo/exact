@@ -13,6 +13,9 @@ use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+pub const VIEWER_STANDALONE: &str =
+    "Use file_handlers in a standalone Mac app or remove the handlers.";
+
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
     let inspect = macos_checker(
@@ -174,6 +177,59 @@ fn audio_level_refusal(plan: &Plan, is_origin: bool) -> Option<MacosAdmissionRef
         )),
         _ => None,
     }
+}
+
+// A computed id can resolve only at presentation. It admits a literal that names no other
+// element, because the file input could have that id.
+fn file_picker_targets(plan: &Plan) -> bool {
+    use exact_apple_tool::admit::{inactive_site, last_prop};
+    use exact_core_plan::BindingKey;
+    use exact_plan::{NodesId, Opcode, StrId};
+    let files: BTreeSet<_> = exact_core_plan::file_inputs(plan).map(|id| id.0).collect();
+    let (mut ids, mut others, mut computed) = (BTreeSet::new(), BTreeSet::new(), false);
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = NodesId(i as u32);
+        let Some(binding) = last_prop(plan, &node, exact_schema::PropId::Id) else {
+            continue;
+        };
+        if inactive_site(plan, id) {
+            continue;
+        }
+        match (files.contains(&id.0), binding.direct_text(plan)) {
+            (true, Some(name)) => _ = ids.insert(name),
+            (true, None) => computed = true,
+            (false, Some(name)) => _ = others.insert(name),
+            (false, None) => {}
+        }
+    }
+    if ids.is_empty() && !computed {
+        return false;
+    }
+    let mut supported = true;
+    plan.each_code(&mut |code| {
+        let mut joins = BTreeSet::new();
+        let mut literal = None;
+        for ins in exact_plan::bytecode::instructions(&plan.code_at(code)) {
+            let ins = ins.expect("validated instruction");
+            if matches!(
+                ins.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                joins.insert(ins.args[0] as usize);
+            }
+            if ins.op == Opcode::Command
+                && !joins.contains(&ins.pc)
+                && plan.str(StrId(ins.args[0] as u32)) == "showPicker"
+                && literal.is_some_and(|name: &str| {
+                    !ids.contains(name) && (!computed || others.contains(name))
+                })
+            {
+                supported = false;
+            }
+            literal = (ins.op == Opcode::Str).then(|| plan.str(StrId(ins.args[0] as u32)));
+        }
+    });
+    supported
 }
 
 pub(super) fn plan_refusals(
@@ -421,6 +477,14 @@ pub(super) fn plan_refusals(
             });
         }
     }
+    if exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+        && (is_origin || !file_picker_targets(plan))
+    {
+        out.push(keyed(
+            "command.showPicker",
+            "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
+        ));
+    }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(
             format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND),
@@ -649,11 +713,11 @@ fn macos_checker<'a>(
             ..Default::default()
         };
         let general = |message| vec![refusal(message, None)];
-        let config = config
-            .as_ref()
-            .map_err(|e| vec![keyed("host.macos.manifest", e.clone())])?;
+        let config = config.as_ref().map_err(|r| vec![r.clone()])?;
         config.workspace_columns(plan).map_err(|r| vec![r])?;
-        config.admit_document(plan).map_err(|r| vec![r])?;
+        config
+            .admit_document(plan, !is_origin)
+            .map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {
@@ -760,11 +824,14 @@ pub(super) fn link_refusal(
 pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_diag::Range> {
     match key {
         "host.macos.collection" => exact_apple_tool::build::collection_declaration_range(map),
-        "host.macos.workspace" | "host.macos.workspace.rows" | "host.macos.manifest" => {
+        "file_handlers"
+        | "host.macos.workspace"
+        | "host.macos.workspace.rows"
+        | "host.macos.manifest" => {
             let (_, bytes) = map.admitted_manifest()?;
             let file = map.compiled_app_root().join("app.json");
             let text = std::str::from_utf8(bytes).ok()?;
-            crate::workspace::workspace_range(&file.to_string_lossy(), text, key)
+            crate::workspace::manifest_range(&file.to_string_lossy(), text, key)
         }
         _ => None,
     }

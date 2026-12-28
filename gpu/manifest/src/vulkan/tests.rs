@@ -211,3 +211,14 @@ fn compute_spirv_glcompute_and_empty_layouts_are_verified() {
             .contains("LocalSize")
     );
 }
+
+#[test]
+fn compute_subgroup_grants_do_not_cover_vertex_modules() {
+    for cap in SUBGROUP_CAPABILITIES {
+        let mut artifact = base();
+        artifact.modules[0].extend([2 << 16 | 17, cap]);
+        artifact.manifest_sha256 = artifact.digest();
+        assert!(spirv_uses_subgroups(&artifact.modules[0]));
+        assert!(artifact.verify().unwrap_err().contains("capability"));
+    }
+}

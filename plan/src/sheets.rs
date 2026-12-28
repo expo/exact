@@ -71,6 +71,21 @@ impl Plan {
         (!stops.any(|s| s == word)).then_some(declared)
     }
 
+    /// The stops of `route` that `words` names, a bit for each in declaration order. Zero stands
+    /// for every stop, also when the route has none of the words.
+    pub fn sheet_stop_set(&self, route: &crate::RoutesRow, words: &str) -> u32 {
+        let named = words
+            .split_ascii_whitespace()
+            .filter_map(|word| self.sheet_stop(route, word))
+            .fold(0, |set, i| set | 1u32.checked_shl(i as u32).unwrap_or(0));
+        let every = named.count_ones() as usize == self.sheet_stops(route).count();
+        if every {
+            0
+        } else {
+            named
+        }
+    }
+
     /// Presentations and their optional widths in route order.
     pub fn sheet_sizes(&self) -> impl Iterator<Item = (crate::RoutesId, bool, Option<f64>)> + '_ {
         let mut widths = self.route_form_widths.iter().peekable();
