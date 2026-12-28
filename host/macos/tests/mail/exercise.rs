@@ -27,6 +27,19 @@ pub(in super::super) fn exercise_list_fixture(
         )
         .unwrap();
     }
+    if case == "Audio" {
+        // A 500 Hz tone, sampled at 8 kHz. The player is muted.
+        let size = 30 * 16_000_u32;
+        let mut tone = b"RIFF".to_vec();
+        tone.extend((size + 36).to_le_bytes());
+        tone.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data");
+        tone.extend(size.to_le_bytes());
+        for i in 0..size / 2 {
+            tone.extend(if i % 16 < 8 { 100_i16 } else { -100 }.to_le_bytes());
+        }
+        fs::create_dir(dir.join("assets")).unwrap();
+        fs::write(dir.join("assets/tone.wav"), tone).unwrap();
+    }
     if case.starts_with("Video") {
         fs::create_dir(dir.join("assets")).unwrap();
         for name in ["clip.mp4", "clip.mov"] {

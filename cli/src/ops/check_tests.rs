@@ -30,9 +30,7 @@ fn a_buffering_handler_gets_one_repair_on_each_unsupported_target() {
     for (host, element, event, key) in [
         ("ios", "video", "waiting", "handlers.audio-target"),
         ("android", "column", "waiting", "handlers.event.waiting"),
-        ("macos", "video", "waiting", "handlers.event.waiting"),
-        ("macos", "audio", "waiting", "node.Audio"),
-        ("macos", "audio", "playing", "node.Audio"),
+        ("macos", "video", "waiting", "handlers.audio-target"),
         ("macos", "column", "playing", "handlers.player-target"),
     ] {
         let source = format!(
@@ -45,7 +43,7 @@ fn a_buffering_handler_gets_one_repair_on_each_unsupported_target() {
         };
         assert_eq!(issue.actual.as_deref(), Some(key), "{issue:?}");
         assert_eq!(issue.range.as_ref().unwrap().line, 6);
-        if event == "waiting" && key != "node.Audio" {
+        if event == "waiting" {
             assert_eq!(issue.expected.as_deref(), Some(ios::AUDIO_BUFFER_HINT));
         }
     }

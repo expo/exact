@@ -1037,11 +1037,12 @@ fn macos_window_dimensions_are_manifest_findings() {
 }
 
 #[test]
-fn check_admits_video_controls_and_refuses_audio() {
+fn check_admits_audio_and_video_but_only_video_controls() {
     let app = br#"component App:
   state shown = false
   view:
     column:
+      audio src="https://example.org/chapter.mp3" paused=shown playbackRate=1.25
       video src="https://media.example/clip.mp4" controls=shown width=320 height=180
       video src="https://media.example/clip.mp4" controls=false width=320 height=180
 "#;

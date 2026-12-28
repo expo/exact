@@ -423,14 +423,19 @@ fn build_window_fixture(
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     let shipped = product.bundle.join("Contents");
     let bundle_id = package::window_plist(&shipped, &contents, &root, name, mode);
-    if name == "ListVideo" {
+    if matches!(name, "ListVideo" | "ListAudio") {
         // Offscreen windows can mount the first row before exerciseWindow runs.
         let data = root
             .join("Library/Application Support")
             .join(bundle_id)
             .join("data");
         fs::create_dir_all(&data).unwrap();
-        fs::copy(app.join("assets/clip.mp4"), data.join("saved.mp4")).unwrap();
+        let (source, saved) = if name == "ListAudio" {
+            ("tone.wav", "next.wav")
+        } else {
+            ("clip.mp4", "saved.mp4")
+        };
+        fs::copy(app.join("assets").join(source), data.join(saved)).unwrap();
     }
     assert!(Command::new("/bin/cp")
         .arg("-R")
@@ -667,7 +672,10 @@ private let macSendSplitWidth = ";
         compile.args(["-D", "TEST_WORKER_ENGINE"]);
         compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
     }
-    if selected.archive_plan.images || selected.video {
+    if selected.audio {
+        compile.arg(ws.join("apple/video/AudioPlayer.swift"));
+    }
+    if selected.archive_plan.images || selected.video || selected.audio {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
     }
     if selected.video_part {

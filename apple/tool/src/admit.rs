@@ -62,7 +62,7 @@ const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
-pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS app or on the web. Remove it from other native elements.";
+pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS or macOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
@@ -487,6 +487,34 @@ pub struct Playback {
 }
 
 impl Playback {
+    /// Both Apple hosts use the same audio player and optional observers.
+    pub fn foreground_audio(plan: &Plan, seeks: bool) -> Self {
+        use exact_core_plan::native_tables::{buffer_event, is_audio, uses_audio};
+        if !uses_audio(plan) {
+            return Self::default();
+        }
+        let players = || plan.nodes.iter().filter(|n| is_audio(plan, n));
+        let audio_part = exact_core_plan::native_tables::media_parts(plan, true)
+            .next()
+            .is_some();
+        let ticks = |n: &_| exact_core_plan::handles(plan, n, exact_plan::EventKind::Timeupdate);
+        Self {
+            audio: true,
+            audio_part,
+            audio_reports: audio_part
+                || seeks
+                || players().any(|n| {
+                    !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
+                }),
+            audio_ticks: players().any(|n| ticks(&n)),
+            audio_buffering: players()
+                .flat_map(|n| n.handlers.iter())
+                .map(|id| plan.handler(id))
+                .any(|h| buffer_event(h.event) || h.event == exact_plan::EventKind::Playing),
+            ..Self::default()
+        }
+    }
+
     /// Whether an action moves a video or hears of its playback.
     pub(crate) fn drives_video(self) -> bool {
         self.video_seek || self.video_reports
@@ -551,9 +579,6 @@ pub(crate) fn playback(
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let part = unlinked_video_part(plan);
-    let audio_part = exact_core_plan::native_tables::media_parts(plan, true)
-        .next()
-        .is_some();
     let picture = unlinked_video_picture(plan);
     let button = mode && exact_core_plan::native_tables::picture_button(plan, false);
     let reason = policy
@@ -588,20 +613,7 @@ pub(crate) fn playback(
     if background && !(mode && matches!(session, Some("playback" | "playback-mix"))) {
         return Err((reason.0, "For background audio or audiovisualBackgroundPlaybackPolicy set to continuesIfPossible, set audio_session to playback or playback-mix and include audio in host.ios.backgroundModes."));
     }
-    let ticks = |n: &_| exact_core_plan::handles(plan, n, exact_plan::EventKind::Timeupdate);
     Ok(Playback {
-        audio: audio.is_some(),
-        audio_part,
-        audio_reports: audio_part
-            || seeks && audio.is_some()
-            || players().any(|n| {
-                !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
-            }),
-        audio_ticks: players().any(|n| ticks(&n)),
-        audio_buffering: players()
-            .flat_map(|n| n.handlers.iter())
-            .map(|id| plan.handler(id))
-            .any(|h| buffering(h) || h.event == exact_plan::EventKind::Playing),
         remote_seek: background
             && session == Some("playback")
             && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
@@ -616,6 +628,7 @@ pub(crate) fn playback(
         background,
         exclusive: mode && session == Some("playback"),
         artwork: link::plan_uses_media_artwork(plan),
+        ..Playback::foreground_audio(plan, seeks)
     })
 }
 

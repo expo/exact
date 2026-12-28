@@ -221,6 +221,7 @@ final class SessionView: SessionViewBase {
     freeTestIdentifierCursor(identifierCursor)
     identifierCursor = nil
     if let s = session {
+      closeMacAudio(self)
       closeMacVideos(self)
       closeMacReaders(self)
       disposeAllNativeViews()

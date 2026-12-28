@@ -1274,7 +1274,7 @@ impl Links {
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
-                        || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
+                        || apple && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
                 .or_else(|| metadata(players && apple
                     && (key == native_tables::SPEED_EVENT.1 || key == native_tables::SEEK_EVENT.1)))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE

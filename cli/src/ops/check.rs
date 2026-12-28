@@ -1209,10 +1209,12 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        if host != "ios" {
+        if !matches!(host, "ios" | "macos") {
             for (id, key) in exact_core_plan::native_tables::media_parts(&plan, true) {
                 let name = key.trim_start_matches("prop.");
-                let hint = format!("Remove `{name}` from the audio or build a standalone iOS app.");
+                let hint = format!(
+                    "Remove `{name}` from the audio or build a standalone iOS or macOS app."
+                );
                 refuse(
                     format!("The `{host}` host cannot play part of an audio file. {hint}"),
                     Some(key.into()),
