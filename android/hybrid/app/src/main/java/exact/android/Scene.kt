@@ -522,7 +522,7 @@ class SceneState : CanvasOwner() {
             for (id in removedIds) {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
-                if (LIST_PLACEMENT && old != null) placements.remember(old, old.y, old.height, retiring = true)
+                if (LIST_PLACEMENT && old != null) placements.remember(this, old, old.y, old.height, retiring = true)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
@@ -650,7 +650,7 @@ class SceneState : CanvasOwner() {
             if ((mask and MASK_GEOM) != 0) {
                 val nextGeneration = buf.int
                 if (isNew || node.generation != nextGeneration) {
-                    if (LIST_PLACEMENT && !isNew) placements.remember(node, oldY, oldH, retiring = true)
+                    if (LIST_PLACEMENT && !isNew) placements.remember(this, node, oldY, oldH, retiring = true)
                     val previous = savedMounts?.get(id)?.takeIf { it.generation == nextGeneration }
                     node.mountedAt = previous?.mountedAt ?: revision
                     node.inputToken = previous?.token
@@ -671,7 +671,7 @@ class SceneState : CanvasOwner() {
                 node.width = buf.float
                 node.height = buf.float
                 if (LIST_PLACEMENT && !isNew && oldGen == nextGeneration && (oldY != node.y || oldH != node.height)) {
-                    placements.remember(node, oldY, oldH)
+                    placements.remember(this, node, oldY, oldH)
                 }
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
