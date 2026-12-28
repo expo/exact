@@ -234,7 +234,7 @@ pub(crate) fn share_send(
             if name == "preview" {
                 return err(
                     "type-share-argument",
-                    "only the web answers a `share`, and its sheet takes no `preview=`: call `share(…)` without `send`, or leave `preview=` out",
+                    "a `share` sent to a mutation takes no `preview=`. Call `share(…)` without `send`, or leave `preview=` out",
                     *at,
                 );
             }

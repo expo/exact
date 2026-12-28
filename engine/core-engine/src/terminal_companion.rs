@@ -220,6 +220,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    #[cfg(any(windows, test))]
+    fn caption_facts(
+        &self,
+        core: &exact_core::CoreSession,
+        row: &TextNode,
+        kind: exact_scene::Kind,
+        style: &exact_core::style_ir::ComputedStyle,
+    ) -> CaptionFacts {
+        use exact_scene::Kind;
+        let facts = CaptionFacts::read(kind, style);
+        if kind == Kind::Text && facts != CaptionFacts::default() {
+            let parent = row.layout.and_then(|l| l.parent);
+            let mut ancestors =
+                core::iter::successors(parent, |&id| core.layout_output(id)?.parent);
+            if !ancestors.any(|id| {
+                self.view
+                    .sites
+                    .site(core, id)
+                    .is_some_and(|(k, _)| k == Kind::Button)
+            }) {
+                return CaptionFacts::default();
+            }
+        }
+        facts
+    }
+
     fn has_terminal_metadata_change<const SPARSE: bool>(
         &self,
         previous: &TerminalCompanion,
@@ -295,7 +321,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
                 || tint(row, paint.as_ref(), prev.image_source.as_deref())
                     != (prev.tint, prev.tint_role)
-                || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
+                || paint.as_ref().and_then(|p| p.colour_scope()) != previous.colour_scope(node_num)
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
                 || button_style(row) != prev.button_style
@@ -304,6 +330,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let mut opacity = 1.0;
             if let Some(style) = reader.computed_style(row.id) {
+                #[cfg(any(windows, test))]
+                if self.caption_facts(session.core(), row, kind, &style)
+                    != previous.caption(node_num)
+                {
+                    return true;
+                }
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
                 let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
@@ -350,12 +382,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
             use crate::HostCommand::*;
 
+            // A timer or an answer leaves its commands in the session. One can use the last press.
+            #[cfg(exact_show_picker)]
+            if self.window.picker.is_some() {
+                self.collect_host_commands(None);
+            }
             let text = |s: &str| alloc::vec![Value::str(s)];
             for cmd in core::mem::take(&mut self.window.pending_host_commands) {
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+                    // It resolves against the next scene, for `take_host_commands`.
+                    #[cfg(exact_show_picker)]
+                    ShowPicker { .. } => {
+                        self.window.pending_host_commands.push(cmd);
+                        continue;
+                    }
+                    #[cfg(not(any(exact_show_picker, exact_core_product)))]
                     ShowPicker { .. } => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,
@@ -375,6 +418,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     RevealTicket(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_text_ranges))]
                     CommitRange(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_share_results))]
+                    ShareTicket(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_)
                     | SetPageZoom(_)
@@ -1224,6 +1269,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             if let Some(style) = reader.computed_style(slot_id) {
+                #[cfg(any(windows, test))]
+                if let Some(kind) = Kind::of(item.node.kind) {
+                    let caption = self.caption_facts(session.core(), row, kind, &style);
+                    if caption != CaptionFacts::default() {
+                        companion
+                            .captions
+                            .get_or_insert_with(Default::default)
+                            .insert(node_num, caption);
+                    }
+                }
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
                 let run = Kind::of(item.node.kind) == Some(Kind::Text)
@@ -1242,7 +1297,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
             if let Some(scope) = paint.as_ref().and_then(|p| p.colour_scope()) {
-                companion.scopes.insert(node_num, scope);
+                companion
+                    .scopes
+                    .get_or_insert_with(Default::default)
+                    .insert(node_num, scope);
             }
             meta.navigation = navigation(row);
             if meta.has_gesture {

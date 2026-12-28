@@ -151,6 +151,8 @@ pub(super) struct Frame {
     #[cfg(feature = "commands")]
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
+    pub unshown: Vec<forms::files::Unshown>,
+    #[cfg(feature = "commands")]
     pub epoch: u64,
     /// Such a frame carries nothing else.
     #[cfg(feature = "commands")]
@@ -704,7 +706,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 let (background, next) = next_ground(&shown, &staged.frame, &surface, fills);
-                let frame = Frame {
+                #[cfg_attr(not(feature = "commands"), allow(unused_mut))]
+                let mut frame = Frame {
                     #[cfg(feature = "origin")]
                     refusal: None,
                     #[cfg(feature = "signed-live")]
@@ -721,6 +724,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     epoch,
                     #[cfg(feature = "commands")]
                     ranges: None,
+                    #[cfg(feature = "commands")]
+                    unshown: Vec::new(),
                     #[cfg(feature = "tray")]
                     status,
                     #[cfg(feature = "tray")]
@@ -767,6 +772,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "providers")]
                     view_commands: host.view_commands(),
                 };
+                #[cfg(feature = "commands")]
+                {
+                    let (surface, aim) = (host.surface(), &mut frame.aim);
+                    frame.unshown = pickers.follow_unshown(&surface, active, aim, &frame.controls);
+                }
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());
                 }
@@ -1015,7 +1025,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
-                if shown(job.target) == Some(Kind::File)
+                let unshown = live(job.target) && pickers.unshown(&surface, job.target);
+                if (unshown || shown(job.target) == Some(Kind::File))
                     && pickers.current(job.target, &job.field)
                     && surface.engine.picker(job.target.node).as_ref() == Some(&job.field)
                 {

@@ -47,6 +47,8 @@ FieldCommandsStubKt.class
 FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
+FilePickerStubKt.class
+MarkdownFieldStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
 FrameCountsStubKt.class
@@ -57,6 +59,7 @@ HitSlopStubKt.class
 HoverLookStubKt.class
 ImageBlurStubKt.class
 ImageEventsStubKt.class
+ImageFadeStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
 InterestStubKt.class
@@ -116,6 +119,7 @@ SharedElementsStub.class
 SharedElementsStubKt.class
 ShortcutsStubKt.class
 ShowFileStubKt.class
+ShowPickerStubKt.class
 SliderStubKt.class
 SnapChangesStubKt.class
 SocketStreamStubKt.class

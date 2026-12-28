@@ -244,6 +244,8 @@ component App:
             link href="/" contextmenu=aim(item) contextPopover=`card-${e.id}` testId=item:
               text item
           column id=`card-${e.id}` popover="auto" role="menu" testId="root":
+            button appearance="none" contextPreview=true press=save testId="preview":
+              text aimed
             button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
               image "symbol:heart"
               text "Save"
@@ -253,7 +255,26 @@ component App:
               button role="menuitemcheckbox" aria-checked=(saved == aimed) press=save popovertarget=`inner-${e.id}` popovertargetaction="hide" testId="Trip":
                 text "Trip"
 "#;
+    let preview_row = "            button appearance";
     for mutation in [
+        source.replace("testId=\"preview\"", "popovertargetaction=\"hide\""),
+        source.replace(
+            "button popovertarget=`inner-",
+            "button contextPreview=true popovertarget=`inner-",
+        ),
+        source.replace("testId=\"preview\"", "popovertarget=`card-${e.id}`"),
+        source
+            .replace(
+                preview_row,
+                "            column role=\"group\":\n              button appearance",
+            )
+            .replace("              text aimed", "                text aimed"),
+        source.replace(
+            preview_row,
+            r#"            button appearance="none" contextPreview=true press=save:
+              text aimed
+            button appearance"#,
+        ),
         source.replace(
             "contextPopover=`card-${e.id}`",
             "contextPopover=`other-${e.id}`",
@@ -267,7 +288,10 @@ component App:
         let plan = contract::compile(&mutation).unwrap();
         let mut h = Host::new(&plan);
         h.apply(&Op::Open("/"));
-        assert!(h.apply(&Op::Present).contains("UIKit requires"));
+        assert!(
+            h.apply(&Op::Present).contains("UIKit requires"),
+            "{mutation}"
+        );
     }
     let plan = contract::compile(source).unwrap();
     let mut h = Host::new(&plan);
@@ -277,6 +301,9 @@ component App:
     let root = h.node("root");
     let opener = h.node("opener");
     let inner = h.node("inner");
+    let button = h.node("preview");
+    let preview = h.scene.row::<exact_scene::DialogPart>(button).unwrap().0;
+    assert_eq!((preview.owner, preview.preferred), (root, 1));
     let trip = h.node("Trip");
     for (card, saved) in [
         ("Lake", false),
@@ -471,6 +498,11 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
               text a
       text picked testId="picked"
 "#;
+    page_menu_routes_the_choice(
+        &source
+            .replace(r#"popovertarget="picker" popovertargetaction="hide" "#, "")
+            .replace("menuitemradio", "menuitemcheckbox"),
+    );
     for shared in [
         source.replace(
             "        button popovertarget=",
@@ -532,6 +564,14 @@ fn page_menu_routes_the_choice(source: &str) {
     };
     assert!(h.scene.accepts_target(&target(open)));
     assert_eq!(h.scene.row::<DialogPart>(second).unwrap().0.owner, menu);
+    assert_eq!(
+        h.scene.row::<DialogPart>(second).unwrap().0.part,
+        if source.contains("menuitemcheckbox") {
+            6
+        } else {
+            4
+        }
+    );
     let checked = |h: &Host| {
         h.scene.row::<Authored>(second).unwrap().0.state & exact_scene::state::CHECKED != 0
     };
@@ -941,7 +981,7 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
     column:
       button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : picked == "date" ? "priority" : "automatic") testId="open"
       column id="m" role="menu" popover="auto" aria-label=`Sorting by ${picked}` testId="menu":
-        column role="group" aria-label="Library" testId="library":
+        row role="group" aria-label="Library" testId="library":
           button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide" testId="title"
           hr testId="rule"
           button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date"
@@ -970,6 +1010,11 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
         let group = h.node(group);
         assert_eq!(h.scene.role(group), Some(Role::Group));
         assert_eq!(h.scene.parent(group), Some(menu));
+        let state = h.scene.row::<exact_scene::Authored>(group).unwrap().0.state;
+        assert_eq!(
+            state & exact_scene::state::HORIZONTALGROUP != 0,
+            group == h.node("library")
+        );
         assert_eq!(
             h.scene
                 .row::<exact_scene::Label>(group)

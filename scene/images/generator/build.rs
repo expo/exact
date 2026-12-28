@@ -408,6 +408,15 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
     });
     let size = lines(&arrays, |a| format!("+ self.{}.len() * size_of::<{}>()", a.field, a.rust));
     let filled = lines(&arrays, |a| format!("{}: from.fill(Array::{}),", a.field, camel(a.field)));
+    // Local presentation policy travels with the borrowed revision, outside the wire tables.
+    let (fields, filled) = if env::var_os("CARGO_CFG_EXACT_APPLE_MOTION").is_some() {
+        (
+            format!("#[serde(skip)] pub still_transitions: bool,\n{fields}"),
+            format!("still_transitions: false,\n{filled}"),
+        )
+    } else {
+        (fields, filled)
+    };
     let (few, common): (Vec<_>, Vec<_>) =
         sides.iter().copied().partition(|t| t["sparse_extension"] == true);
     let field = |t: &&Value| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t));
@@ -578,7 +587,7 @@ fn access(table: &Value, rust: &mut String) -> String {
          struct SceneAccess {{ let element: Bool; let traits: UIAccessibilityTraits; let container: UIAccessibilityContainerType; let named: Bool; let modal: Bool; let percent: Bool }}\n\
          extension SceneRole {{\n    /// The accessibility source's presentation, or nil for a role the core applier presents.\n    var access: SceneAccess? {{\n        switch self {{\n{access}        default: return nil\n        }}\n    }}\n    \
          /// A role a person operates: its content names it and is not read apart.\n    var control: Bool {{ {control_body} }}\n}}\n\
-         /// The traits a node's state adds to its role's.\nfunc stateTraits(_ state: UInt32) -> UIAccessibilityTraits {{ state & ({selected}) != 0 ? .selected : [] }}\n"
+         /// The traits a node's state adds to its role's.\nfunc stateTraits(_ state: UInt32) -> UIAccessibilityTraits {{\n    var traits: UIAccessibilityTraits = state & ({selected}) != 0 ? .selected : []\n    if state & SceneState.ariaDisabled != 0 {{ traits.insert(.notEnabled) }}\n    return traits\n}}\n"
     );
     swift
 }
@@ -624,6 +633,7 @@ fn main() {
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
+        "image_fade",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -765,6 +775,7 @@ fn main() {
             "scroll_zoom",
             "text_size_limit",
             "text_line_ink",
+            "image_fade",
         ] {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);

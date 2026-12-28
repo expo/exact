@@ -177,9 +177,9 @@ pub use queries::{
     lossless_stream, modal_back_required, needs_dialogs, never_wakes, open_url_required,
     opens_find, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_preview_required, share_required,
-    shares_stream, shares_streams, show_file_required, shows_time, sounds_required,
-    surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
-    uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    share_results_required, shares_stream, shares_streams, show_file_required, shows_time,
+    sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
+    uses_motion_transaction, uses_range_frame, uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -214,7 +214,9 @@ pub use sites::{
     button_symbol, computes_translate, implicit_control_size, measured_button_style,
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{color_alpha, needs_color_well, needs_slider, needs_stepper, pushes_select};
+pub use sites::{
+    color_alpha, needs_color_well, needs_file_picker, needs_slider, needs_stepper, pushes_select,
+};
 pub use sites::{editor_sizing, literal_text};
 pub mod visibility;
 
@@ -731,6 +733,12 @@ pub fn window_requests_required(plan: &Plan) -> bool {
     binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
 }
 
+/// Whether an `image` has a stand-in or fades its picture in.
+pub fn image_fade(plan: &Plan) -> bool {
+    use crate::vocab::PropId::{FadeDuration, ImagePlaceholder};
+    binds_property(plan, ImagePlaceholder) || binds_property(plan, FadeDuration)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     binds_column(plan, prop as u16)
 }
@@ -1174,23 +1182,27 @@ impl Links {
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
-                    "command.motion" => support::MOTION_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion.then" => support::MOTION_RESULTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
-                    // A test answers it. No native host can yet.
-                    "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
+                    "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.setRangeText" => apple,
+                    "command.format" => apple || host == AdmissionHost::AndroidCanvas,
+                    "command.setRangeText" => apple,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
-                    "command.showPicker" => uikit,
+                    "command.showPicker" => {
+                        uikit
+                            || host == AdmissionHost::Gtk
+                            || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
+                    }
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

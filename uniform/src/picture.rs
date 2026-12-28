@@ -47,8 +47,9 @@ impl Pictures {
         picture
     }
 
-    pub fn remove(&mut self, source: &str) {
-        self.sizes.remove(source);
+    /// Forgets a picture, and gives its number.
+    pub fn remove(&mut self, source: &str) -> Option<u32> {
+        self.sizes.remove(source).map(|(picture, _)| picture)
     }
 
     /// Adds what a glyph of one of the platform's fonts draws.

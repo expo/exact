@@ -6,7 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 internal const val PULL_REFRESH = false
 internal const val FLAG_REFRESH = 0
-typealias PullRefreshHost = SelectHost
+typealias PullRefreshHost = FileInputHost
 internal fun SceneState.canPull(node: SceneNode) = false
 
 internal fun SceneState.pullTarget(hit: CanvasHitResult, dx: Float, dy: Float): SceneNode? = null

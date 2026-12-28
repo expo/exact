@@ -131,7 +131,12 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
 pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<local::Release>> {
     let mut linked = Vec::new();
     let model = language_model::provider(plan);
-    let project_files = model.map(|_| language_model::project(plan));
+    let lock = if model.is_some() {
+        language_model::shared_lock(app, plan)?
+    } else {
+        None
+    };
+    let project_files = model.map(|_| language_model::project(plan, lock.as_ref()));
     let shared = project_files.as_ref().map(|files| files.as_slice());
     if used(plan) || waits(plan) {
         let id = format!("local/{}", notifications::PACKAGE_ID);

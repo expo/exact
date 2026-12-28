@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 // Keep the same first baseline as the native paragraph. Only the first and last
@@ -23,6 +24,12 @@ private struct TextBoxCuts {
     top = t == .trimstart || t == .trimboth ? baseline - over : 0
     bottom = t == .trimend || t == .trimboth ? (height ?? font.lineHeight) - baseline - under : 0
   }
+}
+
+func trimWorkerMetrics(
+  _ p: ExactSceneMeasureParagraph, _ metrics: ExactSceneMetrics, _ font: @autoclosure () -> CTFont
+) -> ExactSceneMetrics {
+  trimMetrics(p, metrics, font() as UIFont)
 }
 
 func trimMetrics(

@@ -170,10 +170,11 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
-            // The record of a date or time button needs the ISO value and bounds to rename it in a new language.
-            #[cfg(all(exact_native, exact_date_input))]
+            // The host names a date or time button from its ISO value and bounds, also in a new
+            // language, and a file input's button in place of its `accept`.
+            #[cfg(all(exact_native, any(exact_date_input, exact_file_input)))]
             if bit & (MASK_TEXT_STR | MASK_META_STR | MASK_TEXT_STYLE) != 0
-                && crate::fields::date_or_time(snapshot, id).is_some()
+                && crate::fields::named_by_host(snapshot, id)
             {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
             }
@@ -328,6 +329,11 @@ impl Session {
                 not(any(target_os = "android", exact_no_scene_colours))
             ))]
             mark_rows!(scroll_zooms, MASK_GEOM | MASK_SCROLL);
+            #[cfg(any(
+                exact_image_fade,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(image_stand_ins, MASK_META_STR);
             #[cfg(exact_native)]
             mark_rows!(effects, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -438,9 +444,9 @@ impl Session {
             }
             #[cfg(exact_canvas_images)]
             mark_rows!(images, MASK_META_STR | MASK_TEXT_STYLE);
-            #[cfg(all(exact_native, exact_date_input))]
+            #[cfg(all(exact_native, any(exact_date_input, exact_file_input)))]
             for row in &rev.form_controls {
-                if crate::fields::date_or_time(snapshot, row.node).is_some() {
+                if crate::fields::named_by_host(snapshot, row.node) {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
@@ -584,6 +590,11 @@ impl Session {
                         not(any(target_os = "android", exact_no_scene_colours))
                     ))]
                     Some(Table::ScrollZoom) => MASK_GEOM | MASK_SCROLL,
+                    #[cfg(any(
+                        exact_image_fade,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::ImageStandIn) => MASK_META_STR,
                     #[cfg(exact_native)]
                     Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
@@ -606,7 +617,7 @@ impl Session {
                     Some(Table::FieldHints) => MASK_META_STR,
                     #[cfg(exact_native)]
                     Some(Table::FieldInsets) if uses_insets(snapshot, id) => MASK_META_STR,
-                    #[cfg(all(exact_native, exact_date_input))]
+                    #[cfg(all(exact_native, any(exact_date_input, exact_file_input)))]
                     Some(Table::FormControl) => MASK_META_STR,
                     #[cfg(exact_canvas_images)]
                     Some(Table::ImageSource) => MASK_META_STR | MASK_TEXT_STYLE,
@@ -1036,6 +1047,7 @@ impl Session {
                 }
                 #[cfg(exact_native)]
                 self.encode_box_paint(&mut buf, id, shade);
+                sparse::push_stand_in(&mut buf, &self.snapshot, id);
                 #[cfg(all(exact_native, any(feature = "hit-slop", not(target_os = "android"))))]
                 if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {
                     buf.push(0x20);
@@ -1212,6 +1224,8 @@ impl Session {
         self.encode_picture(&mut buf);
         #[cfg(all(exact_native, exact_canvas_capture))]
         self.encode_captures(&mut buf);
+        #[cfg(exact_show_picker)]
+        self.encode_pickers(&mut buf);
         #[cfg(all(exact_native, exact_android_frames))]
         self.encode_frames(&mut buf, node_entries);
         #[cfg(exact_vectors)]

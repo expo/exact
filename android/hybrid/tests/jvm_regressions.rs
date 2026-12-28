@@ -222,6 +222,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/LayoutPanTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AtomsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FieldDecorationsTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/MarkdownFieldTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
         kotlinc()
@@ -306,6 +307,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/LineRoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ImageFadeTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PixelGridTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/MediaEdgesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FrameFitTest.java"));
@@ -480,6 +482,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.ImageFitTest"),
         "java ImageFitTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.ImageFadeTest"),
+        "java ImageFadeTest",
     );
     run_checked(
         jdk.command("java")
@@ -852,6 +861,7 @@ object PlainStubParityTest {
         "FieldCommandsStubKt.class",
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
+        "FilePickerStubKt.class",
         "FocusPairsStubKt.class",
         "FocusStopsStubKt.class",
         "FrameCountsStubKt.class",
@@ -860,6 +870,7 @@ object PlainStubParityTest {
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
         "ImageBlurStubKt.class",
+        "ImageFadeStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
         "LaunchQueueStubKt.class",
@@ -867,6 +878,7 @@ object PlainStubParityTest {
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "LiveUpdateStubKt.class",
+        "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
@@ -894,6 +906,7 @@ object PlainStubParityTest {
         "SharedElementsStubKt.class",
         "ShortcutsStubKt.class",
         "ShowFileStubKt.class",
+        "ShowPickerStubKt.class",
         "SliderStubKt.class",
         "SnapChangesStubKt.class",
         "PinchesStubKt.class",
@@ -982,6 +995,7 @@ object PlainStubParityTest {
                 "getRoundedCorner",
                 "BorderPatternStubKt",
                 "ImageBlurStubKt",
+                "ImageFadeStubKt",
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",
@@ -1004,6 +1018,9 @@ object PlainStubParityTest {
                 "SnapChangesStubKt",
                 "PinchesStubKt",
                 "FieldCommandsStubKt",
+                "MarkdownFieldStubKt",
+                "MARKDOWN_BIT",
+                "formatField",
                 "CompositionStubKt",
                 "CompositionNative",
                 "sampleComposition",

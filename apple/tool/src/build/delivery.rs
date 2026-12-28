@@ -664,6 +664,7 @@ pub(super) struct AccountArchive<'a> {
     pub access_options: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub access_disabled: bool,
     pub press_detail: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
@@ -706,6 +707,10 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (
+            account.is_some_and(|a| a.access_disabled),
+            "-access-disabled",
+        ),
+        (
             account.is_some_and(|a| a.accessibility_actions),
             "-access-actions",
         ),
@@ -737,6 +742,10 @@ pub(super) fn archive_command(
         (
             account.is_some_and(|a| a.archive.slider_limits),
             "-slider-limits",
+        ),
+        (
+            account.is_some_and(|a| a.archive.keyboard_context),
+            "-keyboard-context",
         ),
         (
             account.is_some_and(|a| a.archive.suggestions),
@@ -799,6 +808,7 @@ pub(super) fn archive_command(
             (account.access_options, "exact_access_options"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
+            (account.access_disabled, "exact_access_disabled"),
             (account.press_detail, "exact_press_detail"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
@@ -823,6 +833,7 @@ pub(super) fn archive_command(
                 "exact_layout_pan",
             ),
             (account.archive.slider_limits, "exact_slider_limits"),
+            (account.archive.keyboard_context, "exact_keyboard_context"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (

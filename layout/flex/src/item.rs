@@ -268,19 +268,21 @@ impl Item {
         m.ratio(s, 0, m.clamp(1, m.size[1]?))
     }
 
-    /// Whether an item of the row `c` is a wrapping column that breaks its lines at a height by its
-    /// ratio. It keeps them where it is already as high as the row stretches it, unless the row has
-    /// that height by itself, or a definite height and the item no width in pixels, as in browsers.
-    pub fn keeps_ratio_lines(&self, s: &BoxStyle, c: &Container, tree: &dyn LayoutTree) -> bool {
+    /// Whether an item of the row `c` reads a height by its ratio inside: a wrapping column breaks its
+    /// lines there, and a ratio in it can take its width from it. It keeps that layout where it is
+    /// already as high as the row stretches it, unless the row has that height by itself, or a
+    /// definite height and the item no width in pixels, as in browsers.
+    pub fn keeps_ratio_layout(&self, s: &BoxStyle, c: &Container, ctx: &StepContext<'_>) -> bool {
+        let tree = ctx.tree;
         c.main == 0
             && self.stretch
-            && wraps_as_column(s)
             && self.metrics.has_ratio()
             && self.metrics.size[1].is_none()
             && c.metrics.size[1].is_none()
             && (!c.definite[1] || s.size[0].is_nonneg_finite_px())
             && !(tree.children(self.node).iter())
                 .any(|&child| tree.deps(child).reads_basis(1, false))
+            && (wraps_as_column(s) || stretches_a_ratio(tree, ctx.arena, self.node, false))
     }
 
     /// The height and ratio of a row's item give it one width, which its content can raise to
@@ -805,6 +807,7 @@ impl Item {
         if self.axis == 0 || intrinsic && !column {
             let transferred = self
                 .cross_size_suggestion
+                .or_else(|| self.table_height(s))
                 .filter(|_| self.axis == 0)
                 .and_then(|cross| m.ratio(s, 0, cross));
             sizes = match transferred {
@@ -981,6 +984,10 @@ impl Item {
                 if a == 1 && !s.leaf_sizing.is_replaced() {
                     // The item was measured without the height its ratio gives.
                     let transferred = self.metrics.ratio(s, 1, border[0]);
+                    // In browsers it does not raise a table's own height at the width asked for.
+                    let asked = self.metrics.size[0].filter(|_| !s.size[0].is_intrinsic_keyword());
+                    let own = self.table_height(s).filter(|_| asked == Some(border[0]));
+                    let transferred = transferred.min(own.or(transferred));
                     measured = measured.max(transferred.unwrap_or(ZERO));
                 }
                 let mut size = measured;
@@ -1159,7 +1166,8 @@ impl Item {
                 false,
             );
             Some((width.min(max).max(min), definite))
-        } else if cross.is_some() || ratio_content_floor {
+        } else if cross.is_some() || ratio_content_floor || b == 1 && self.table_height(s).is_some()
+        {
             // A ratio-dependent auto size can grow to its content floor.
             cross
         } else {
@@ -1199,6 +1207,14 @@ impl Item {
             && !self.transfers_flexed_height(s)
             && s.size[cross].is_auto_or_intrinsic()
             && s.automatic_content_minimum(cross)
+    }
+
+    /// The height of its own that a table has, within its limits, which its rows and caption can raise, but not its
+    /// ratio.
+    fn table_height(&self, style: &BoxStyle) -> Option<U> {
+        let m = &self.metrics;
+        let height = m.size[1].filter(|_| style.display == Display::Table)?;
+        Some(m.clamp(1, height))
     }
 
     fn transfers_inline_minimum(&self, style: &BoxStyle) -> bool {
