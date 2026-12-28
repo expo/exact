@@ -1408,3 +1408,16 @@ fn exercise_pans(worker: bool) {
         include_str!("PanClauses.swift"),
     );
 }
+
+#[test]
+#[ignore = "drives nested scroll views in an AppKit window"]
+fn scroll_drag_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ScrollDrag",
+            include_str!("scroll-drag.contract"),
+            include_str!("ScrollDrag.swift"),
+        );
+    }
+}

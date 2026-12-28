@@ -200,7 +200,7 @@ fn hello_plan(app: &Path, body: &str) -> Plan {
 
 const CARD: &str = r##"column display="flex" padding=8:
       text "Card" color="#123456"
-      image "assets/sample.png" width=96 height=48"##;
+      image "assets/sample.png" width=96 height=48 alt="""##;
 
 const TITLE: &str = r#"text "Title" font="-exact-title1""#;
 const ROLE: &str = r#"text "Role" color="CanvasText""#;
@@ -236,6 +236,7 @@ fn seeded_source_build_admits_static_views_and_refuses_optional_features() {
     check(r#"text "Edited""#).unwrap();
     check(r#"text "Edited" width=80"#).unwrap();
     check(CARD).unwrap();
+    check(&CARD.replace(r#"alt="""#, r#"alt="A harbour""#)).unwrap();
     check(THEME).unwrap();
     check(PARAGRAPH).unwrap();
     for run in [
@@ -243,7 +244,7 @@ fn seeded_source_build_admits_static_views_and_refuses_optional_features() {
         r#"text "Padded" padding=18"#,
         r#"text "Wide" width=120"#,
         r#"text "Tall" line-height="80px""#,
-        r#"image "assets/sample.png" width=20 height=20"#,
+        r#"image "assets/sample.png" width=20 height=20 alt="""#,
     ] {
         let body = format!("text:\n      text \"Normal \"\n      {run}");
         assert!(
@@ -271,7 +272,7 @@ fn seeded_source_build_admits_static_views_and_refuses_optional_features() {
         r#"column:
       if true:
         text "Conditional""#,
-        r#"image "https://example.com/card.png" width=96 height=48"#,
+        r#"image "https://example.com/card.png" width=96 height=48 alt="""#,
         r#"text line-height=80:
       text "One "
       text "Two""#,
@@ -894,7 +895,7 @@ fn seeded_source_and_relink_require_exact_nonempty_paths_at_staging() {
     fs::write(input.join("other.png"), b"unused").unwrap();
     fs::write(input.join(".hidden.png"), b"hidden").unwrap();
     let compile = |name: &str| {
-        let body = format!(r#"image "assets/icons/{name}" width=96 height=48"#);
+        let body = format!(r#"image "assets/icons/{name}" width=96 height=48 alt="""#);
         let plan = hello_plan(app, &body);
         let pack = build_zip(&[(HYBRID_PLAN, &plan.encode(), 0)], false);
         fs::write(app.join("unsigned.apk"), pack).unwrap();

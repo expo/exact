@@ -392,7 +392,12 @@ impl Motion {
         !self.exits.is_empty()
     }
 
-    pub(crate) fn wire_exits(&self, plan: &Plan, dom: &mut String) -> Result<(), String> {
+    pub(crate) fn wire_exits(
+        &self,
+        plan: &Plan,
+        lazy_lists: bool,
+        dom: &mut String,
+    ) -> Result<(), String> {
         use crate::events::Template;
         // A transactional session can load a sibling's template after opening.
         let sibling = plan.facts.tx_split && self.leaves_copies();
@@ -403,6 +408,7 @@ impl Motion {
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
+            ("lazy", lazy_lists),
             ("ends", crate::commands::selected(plan).motion_end),
             ("fields", self.exit_fields),
             ("windows", crate::list_window::enabled(plan)),
@@ -836,6 +842,12 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 /// Runtime helper guarding dynamic motion CSS values against declaration/URL/escape injection
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
 pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
+
+/// The address of the module that a page with a gesture program imports as it starts.
+pub(crate) fn address(plan: &Plan) -> Option<String> {
+    let motion = &plan.facts.motion;
+    motion.wasm.then(|| format!("/{}", motion.module))
+}
 
 /// Load the program engine only for documents that run a gesture program.
 pub(crate) fn runtime(plan: &Plan) -> String {

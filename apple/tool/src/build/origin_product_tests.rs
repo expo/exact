@@ -116,7 +116,9 @@ fn origin_archive_matches_the_swift_readers() {
         };
         let native = press_detail || context_events || access_focus || apple_backdrop;
         let catalogue = if native { "rust-native" } else { "rust" };
-        let mut command = |list_selection, images, box_edges| {
+        let mut command = |list_selection, images, box_edges, modes, dials| {
+            selected.code.theme_modes = modes;
+            selected.code.dials = dials;
             selected.list_selection = list_selection;
             selected.box_edges = box_edges;
             hooks.images = images;
@@ -129,16 +131,29 @@ fn origin_archive_matches_the_swift_readers() {
             .unwrap();
             args
         };
-        let args = command(false, false, false);
-        assert_eq!(args, command(false, true, false));
-        let extended = command(false, false, true);
+        let paths =
+            [(false, false), (true, false), (false, true), (true, true)].map(|(modes, dials)| {
+                let args = command(false, false, false, modes, dials);
+                args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone()
+            });
+        assert_eq!(
+            paths
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            4,
+            "{paths:?}"
+        );
+        let args = command(false, false, false, false, false);
+        assert_eq!(args, command(false, true, false, false, false));
+        let extended = command(false, false, true, false, false);
         for flag in ["exact_box_edges", "-box-edges"] {
             assert!(!args.iter().any(|arg| arg.contains(flag)));
             assert!(extended.iter().any(|arg| arg.contains(flag)));
         }
         if native {
             let mut directory = |images| {
-                let args = command(true, images, false);
+                let args = command(true, images, false, false, false);
                 assert_eq!(
                     args.iter().any(|arg| arg.contains("exact_canvas_images")),
                     images

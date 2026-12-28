@@ -295,6 +295,7 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
 #[test]
 fn controller_holds_end_only_for_their_scene_or_controller() {
     run_appkit(&[
+        include_str!("../../../apple/keyboard/PadInputs.swift"),
         include_str!("../../../apple/keyboard/PadKeys.swift"),
         include_str!("../../../apple/keyboard/PadHolds.swift"),
         include_str!("PadRelease.swift"),

@@ -193,10 +193,7 @@ fn scroll_drag_listeners_select_the_delegate_and_shown_input() {
         assert_eq!(links.contains(".scrolldragend"), releases);
         assert_eq!(links.contains("func scrollViewWillEndDragging("), releases);
         assert!(!links.contains("typealias PlatformScroll = CompletionScroll"));
-        assert_eq!(
-            exact_core_link::emit_appkit(&plan, false, false, true, true).is_err(),
-            releases
-        );
+        exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
     }
     let column = contract::compile(&source.replace("scroll height", "column height")).unwrap();
     let refusals = crate::admit::admit_ios_plan(&column, &crate::root(), false).unwrap_err();
