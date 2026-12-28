@@ -52,6 +52,7 @@ impl StyleSite {
         )>,
         borders: Option<BorderGrid>,
     ) -> Result<ComputedStyle, CoreFault> {
+        let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let safe_area = environment.map(|(e, _)| e.values);
         let reader = body;
         let outer = reader.limited(parent.map_or(0, ComputedStyle::text_limit));
@@ -67,11 +68,21 @@ impl StyleSite {
             style.font_size = p.font_size;
             style.system_line = p.system_line;
         }
-        let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
         let mut declared = 0u128;
         let mut implied = 0u64;
-        if rules.is_empty() && inline.is_empty() {
+        // Translation gives even an unstyled label the initial content box.
+        // Keep the body font and safe area without linking the cascade.
+        if cfg!(exact_text_root) || (rules.is_empty() && inline.is_empty()) {
+            if cfg!(exact_text_root) {
+                if parent.is_some() || !inline.is_empty() {
+                    return Err(CoreFault::InvalidPlan);
+                }
+                if !rules.is_empty() {
+                    style.border_box = false;
+                    implied |= 1 << (StylePropId::BOX_SIZING.0 - 1);
+                }
+            }
             if let Some(p) = parent.filter(|p| p.has_custom_tokens()) {
                 style.tokens = tokens::resolve_tokens(Vec::new(), Some(p), work)?;
             }

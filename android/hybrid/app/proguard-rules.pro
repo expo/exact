@@ -35,6 +35,9 @@
 -keep class exact.android.PlaybackService { public <init>(); }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
 -keep class exact.modules.exact_app_icon.LauncherActivity { public <init>(); }
+-keep class exact.android.QuietPush {
+    private static native <methods>;
+}
 -keep class exact.android.HapticNative {
     public static native <methods>;
 }

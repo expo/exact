@@ -19,8 +19,8 @@ cargo test -p caltrain -p caltrain-data
 authored tests. The Rust tests in `tests/` cover compilation, baking, plan
 round trips and runner behavior. The Rust data source lives in `data/`,
 and `logic/src/lib.rs` exports the module. The manifest in `app.json`
-declares the widgets and live activities. `watch.contract` is not declared:
-a watch app cannot call an app's Rust crate yet.
+declares the widgets, live activities and watch app. The watch uses the
+same seeded schedule in its own session. Tap Change station to pick a stop.
 
 ## Build for Linux
 

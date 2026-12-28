@@ -2440,8 +2440,10 @@ because the router matches path segments. Use a path of at most 2048 bytes
 without dot segments, even when percent encoded.
 
 Enabling this setting requires routes and a call to `subscribePush()`.
-Leave it off or set it to `false` on other hosts. Android still shows
-Firebase notifications in front. macOS lacks push registration.
+For [Android notification messages](#push-on-android), a repeated query
+key always keeps the alert. On iOS the values of a repeated key must
+match in order.
+Leave it off or set it to `false` on other hosts.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
@@ -2530,7 +2532,19 @@ Send messages with the [HTTP v1 API](https://firebase.google.com/docs/cloud-mess
 }
 ```
 
-The message shows whether the app is open, in the background or closed.
+By default the message shows whether the app is open, in the background or closed.
+With `"quiet_push_when_shown": true` in `app.json`, the example stays quiet
+when the focused launcher activity shows `/alarms/12`. The path and query in
+`data.navigate` must match the displayed route. A routed sheet shows its
+own route. A dialog, a popover or a sheet without a route keeps the alert
+for the page underneath.
+
+Android reads `+` as a space in the query, treats `?flag` as `?flag=` and
+skips empty pairs. A repeated key, an invalid escape or invalid UTF-8 keeps
+the alert. So does a different alarm, a `notfound` page or a window that
+cannot confirm the route within one second. The setting leaves background
+delivery, data-only messages and `pushEvents` unchanged.
+
 `channel_id` names a channel that `app.json` declares. Without one, or with one
 that `app.json` lacks, the message shows on the channel `default`. A tap opens
 the route in `navigate`, as `tapUrl` does for a reminder. A message replaces an

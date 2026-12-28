@@ -16,6 +16,7 @@ import { componentPercent, functionIcons, imageAlternatives, symbolTests, templa
 import { numericStyles } from './support/numeric-styles.mjs';
 import { registerPublications } from './support/publications.mjs';
 import { pageMotion } from './routes/page-motion.mjs';
+import { sharedElements } from './routes/shared.mjs';
 import { routeSlides } from './routes/slide.mjs';
 import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
@@ -242,6 +243,7 @@ registerPressRoles(publish, visit, build);
 registerChildLooks(publish, visit);
 routeSlides(build, visit, cli);
 pageMotion(build, visit);
+sharedElements(build, visit, cli);
 registerSiblingPaths(build, visit, cli);
 unmatchedLinks(build, visit, read);
 registerTileReorder(build, visit, cli);

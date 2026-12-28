@@ -61,7 +61,8 @@ const KEPT: usize = 32 * 1024 * 1024;
 pub(super) struct Outcome {
     pub row: ImageNodeRow,
     pub generation: u32,
-    pub loaded: Result<(), String>,
+    /// The natural size of the picture, or why there is none.
+    pub loaded: Result<(f32, f32), String>,
 }
 
 pub(super) fn deliver(
@@ -69,7 +70,11 @@ pub(super) fn deliver(
     results: Vec<Outcome>,
 ) -> Result<(), String> {
     for event in results {
-        let loaded = event.loaded.as_ref().map(|_| ()).map_err(String::as_str);
+        let loaded = event
+            .loaded
+            .as_ref()
+            .map(|size| *size)
+            .map_err(String::as_str);
         engine.terminal_image_result(&event.row, event.generation, loaded)?;
     }
     Ok(())
@@ -289,6 +294,7 @@ impl Cache {
         scene: &exact_scene::Snapshot,
         rows: &[ImageNodeRow],
         drawings: &HashMap<u32, vector::Graphic>,
+        symbol: f32,
     ) -> Vec<Outcome> {
         let mut next = HashMap::new();
         let mut changes = Vec::new();
@@ -299,13 +305,13 @@ impl Cache {
             let generation = item.node.generation;
             let loaded = if row.kind == 2 {
                 match drawings.contains_key(&row.node) {
-                    true => Ok(()),
+                    true => Ok((symbol, symbol)),
                     false => Err(UNREAD.to_owned()),
                 }
             } else {
                 let source = self.opening.source(row);
                 match self.current.get(raster_key(&self.opening.aliases, &source)) {
-                    Some(State::Ready(_)) => Ok(()),
+                    Some(State::Ready(image)) => Ok(image.dimensions()),
                     Some(State::Failed(e) | State::Undecoded(e)) => Err(e.clone()),
                     _ => continue,
                 }

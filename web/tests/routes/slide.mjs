@@ -324,9 +324,7 @@ component Move(visit: action()):
     const check = host => Bun.spawnSync([cli,'check',host,join(out,'../app.contract'),'--json']);
     if (!dev) {
       expect(check('web').exitCode).toBe(0);
-      const native = check('android');
-      expect(native.exitCode).toBe(1);
-      expect(native.stdout.toString()).toContain('web_routes.transition');
+      expect(check('android').exitCode).toBe(0);
     }
     await run(out, async (page,url) => {
       const errors = [];

@@ -237,6 +237,109 @@ fn a_module_and_its_shared_folder_give_the_app_one_shader_library() {
     assert!(!module.path().join("default.metallib").exists());
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "links Swift runtime dependencies against the Mac and iOS SDKs"]
+fn span_dependency_launches_from_the_product() {
+    use crate::{run, strings};
+    let cwd = std::env::current_dir().unwrap();
+    let temp = tempfile::tempdir_in(&cwd).unwrap();
+    let root = temp.path();
+    let main = root.join("main.swift");
+    let dependency = root.join("Dependency.swift");
+    fs::write(&dependency, "func report() { print(Span<Int>.self) }").unwrap();
+    for (sdk, target) in [
+        ("macosx", "arm64-apple-macos15.0"),
+        ("iphonesimulator", "arm64-apple-ios17.4-simulator"),
+        ("iphoneos", "arm64-apple-ios17.4"),
+    ] {
+        let base = root.join(sdk);
+        let mac = sdk == "macosx";
+        let bin = if mac {
+            base.join("MacOS")
+        } else {
+            base.clone()
+        };
+        fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("Read");
+        let path = exe.to_str().unwrap();
+        let link = |span| {
+            fs::write(&main, if span { "report()" } else { "print(42)" }).unwrap();
+            let relative = exe.strip_prefix(&cwd).unwrap();
+            let mut args = strings(&[
+                "--sdk",
+                sdk,
+                "swiftc",
+                "-target",
+                target,
+                "-no-stdlib-rpath",
+                "-o",
+                relative.to_str().unwrap(),
+                main.to_str().unwrap(),
+            ]);
+            if span {
+                args.push(dependency.display().to_string());
+            }
+            if sdk == "iphonesimulator" && span {
+                let start = args.len() - 2;
+                exact_native_cache::swift::incremental_jobs(
+                    &base,
+                    &base,
+                    start..args.len(),
+                    &mut args,
+                )
+                .unwrap();
+            }
+            if sdk == "iphoneos" {
+                args.push("-gline-tables-only".into());
+            }
+            if mac {
+                // A symbol with this spelling does not supply a run path.
+                args.extend(strings(&[
+                    "-Xlinker",
+                    "-U",
+                    "-Xlinker",
+                    "@executable_path/../Frameworks",
+                ]));
+            }
+            link_with_runtime(&mut args, relative, |args| {
+                crate::run_in(root, "xcrun", args)
+            })
+            .unwrap();
+            run("xcrun", &strings(&["otool", "-l", path])).unwrap()
+        };
+        assert!(!link(false).contains("LC_RPATH"));
+        assert!(!base.join("Frameworks").exists());
+        let commands = link(true);
+        assert!(commands.contains("@rpath/libswiftCompatibilitySpan.dylib"));
+        if mac {
+            run("xcrun", &strings(&["strip", "-S", "-x", path])).unwrap();
+            assert_eq!(run(path, &[]).unwrap(), "Span<Int>");
+        }
+        let rpath = if mac {
+            "@executable_path/../Frameworks"
+        } else {
+            "@executable_path/Frameworks"
+        };
+        assert!(commands.contains(rpath));
+        let library = base.join("Frameworks/libswiftCompatibilitySpan.dylib");
+        assert!(library.is_file());
+        if sdk == "iphoneos" {
+            assert!(exact_toolchain::payload::unsigned_ios_file(&library, true));
+            let uuid = |file: &str| {
+                run("xcrun", &strings(&["dwarfdump", "--uuid", file]))
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .to_owned()
+            };
+            assert_eq!(uuid(path), uuid(&format!("{path}.dSYM")));
+        }
+        sign_frameworks(&base, "-", false).unwrap();
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_dependencies_can_use_either_checked_alias() -> crate::Result<()> {
