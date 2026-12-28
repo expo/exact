@@ -5130,6 +5130,40 @@ granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
 
+### Present an AppKit or SwiftUI sheet from a provider
+
+On macOS 26 or later, import `prepareTranslation` from `"@exact/translation"`
+and call `send setup = prepareTranslation(source="ja", target="fr")` from a
+press. Declare `mutation setup as shape string`. The [reader example](packages/translation/tests/reader/app.contract)
+checks the language pair first.
+
+For a provider of your own, use the window that `context.present` passes
+to the closure. The [translation provider](packages/translation/swift/Prepare.swift)
+hosts its SwiftUI view in a panel. For an AppKit view controller, pass that
+controller directly to `NSPanel(contentViewController:)`.
+
+```swift
+let _: Void = try await context.present(call) { window, reply in
+  let owner = Preparation(reply)
+  let view = Setup(pair: pair, owner: owner)
+  let sheet = NSPanel(contentViewController: NSHostingController(rootView: view))
+  sheet.styleMask = [.titled]
+  owner.dismiss = { [weak sheet, weak window] done in
+    if let sheet { window?.endSheet(sheet) }
+    done()
+  }
+  window.beginSheet(sheet) { _ in owner.finish(.failure(CancellationError())) }
+  return { owner.finish(.failure(CancellationError())) }
+}
+```
+
+The panel keeps the view and its `translationTask` alive. The task calls
+`try await session.prepareTranslation()` and passes success or failure
+to `owner.finish`. The Cancel button and the cleanup closure returned to
+`present` use the same owner. It takes the reply once, clears it before
+ending the sheet and ignores late completions. Switching windows leaves
+the sheet in place. Closing the requesting window revokes the call.
+
 ### Cover the page with a transparent Android view
 
 Android draws a native view behind the page and clears the page above it,
