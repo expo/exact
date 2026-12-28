@@ -520,7 +520,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Whether a mounted node is the page's own scroller now, as `scroll document` declares.
-    #[cfg(any(exact_list_reveals, not(exact_core_product)))]
+    #[cfg(any(exact_page_scroll, not(exact_core_product)))]
     pub fn scrolls_document(&self, slot: SlotId) -> bool {
         self.mounted_binding(slot, |b| b.is_prop(crate::vocab::PropId::ScrollDocument))
             == Some(Value::Bool(true))

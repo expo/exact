@@ -409,6 +409,8 @@ component App
     scrollBy(0, 40)
   action named
     scrollBy("feed", 0, 5)
+  action unnamed(id: string)
+    scrollBy(id, 0, 5)
   view
     main navigationKey=`${top(nav).id}` width="100%" height="100%"
       for e in stack(nav) key=e.id
@@ -421,7 +423,9 @@ component App
     .unwrap();
     let mut host = actions_host(plan);
     let mut act = |name: &str| {
-        host.engine.act_by_name(name, &[]).unwrap();
+        let empty = [Value::from("")];
+        let args = if name == "unnamed" { &empty[..] } else { &[] };
+        host.engine.act_by_name(name, args).unwrap();
         host.settle().unwrap();
         host.frame().unwrap();
         let nodes = host.companion.nodes.iter();
@@ -433,6 +437,8 @@ component App
         feeds.into_iter().map(|(_, at)| at).collect::<Vec<_>>()
     };
     assert_eq!(act("down"), [40.]);
+    // An empty id names nothing.
+    assert_eq!(act("unnamed"), [40.]);
     assert_eq!(act("deeper"), [40., 0.]);
     assert_eq!(act("down"), [40., 40.]);
     assert_eq!(act("named"), [40., 45.]);

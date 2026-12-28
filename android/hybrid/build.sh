@@ -549,6 +549,7 @@ for option in \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
+    "$has_page_scroll:--cfg exact_page_scroll" \
     "$has_interest:--cfg exact_interest" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_key_routes:--cfg exact_key_routes" \

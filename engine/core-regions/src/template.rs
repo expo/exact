@@ -716,14 +716,19 @@ fn reads_later(p: &Plan, node: &exact_plan::NodesRow) -> bool {
     !node.handlers.is_empty() || node.surface.is_some() || binds_document(p, node)
 }
 
-#[cfg(any(exact_list_reveals, not(exact_core_product)))]
+#[cfg(any(exact_page_scroll, not(exact_core_product)))]
 fn binds_document(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_schema::NodeType::{List, ScrollView};
     let document = exact_schema::PropId::ScrollDocument as u16;
+    // Every row asks this of each of its nodes.
+    if node.node_type != ScrollView as u8 && node.node_type != List as u8 {
+        return false;
+    }
     let mut bindings = node.bindings.iter().map(|id| p.binding(id));
     bindings.any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == document)
 }
 
-#[cfg(not(any(exact_list_reveals, not(exact_core_product))))]
+#[cfg(not(any(exact_page_scroll, not(exact_core_product))))]
 fn binds_document(_: &Plan, _: &exact_plan::NodesRow) -> bool {
     false
 }

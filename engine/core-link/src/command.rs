@@ -101,6 +101,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
+    ("--has-page-scroll", |plan| {
+        exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
+    }),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),

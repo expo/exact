@@ -112,6 +112,9 @@ private fun testScrollBy(commands: (Array<out IntArray>) -> ByteBuffer) {
     requireHybridEquals(325f, inner.scrollY, "scrollBy adds to the reveal before it")
     outer.flags = FLAG_SCROLLS or FLAG_COVERED
     requireHybridEquals(emptyList<Int>(), by(inner, 0f, 40f), "a covered page stays")
+    outer.flags = FLAG_SCROLLS
+    inner.inert = true
+    requireHybridEquals(emptyList<Int>(), by(inner, 0f, 40f), "an inert scroller stays")
 }
 
 private fun testTranslatedReveal(commands: (Array<out IntArray>) -> ByteBuffer) {

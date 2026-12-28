@@ -210,6 +210,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_list_reveals)',
   'cfg(exact_reveal_results)',
   'cfg(exact_scroll_metrics)',
+  'cfg(exact_page_scroll)',
   'cfg(exact_android_placement)',
   'cfg(exact_android_child_order)',
   'cfg(exact_no_gestures)',

@@ -239,7 +239,7 @@ pub fn scroll_delta(args: &[Value]) -> Option<[u32; 2]> {
 }
 
 fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
-    #[cfg(exact_list_reveals)]
+    #[cfg(any(exact_page_scroll, not(exact_core_product)))]
     if name == "scrollBy" && args.len() == 2 {
         return Some(ScrollBy(String::new(), scroll_delta(args)?));
     }
@@ -935,7 +935,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The mounted scrollers of the scene that are `scroll document`, in the order of the page.
-    #[cfg(any(exact_list_reveals, not(exact_core_product)))]
+    #[cfg(any(exact_page_scroll, not(exact_core_product)))]
     pub fn document_scrollers(&self) -> Vec<u32> {
         let Some(session) = &self.session else {
             return Vec::new();
@@ -1049,7 +1049,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 CommitRange(commit) => Some(CommitRange(commit)),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 Format(id, words) => node(&id).map(|n| Format(n, words)),
-                #[cfg(exact_list_reveals)]
+                #[cfg(any(exact_page_scroll, not(exact_core_product)))]
                 ScrollBy(id, delta) if id.is_empty() => {
                     let scene = self.view.scene.snapshot();
                     let mut pages = self.document_scrollers().into_iter();

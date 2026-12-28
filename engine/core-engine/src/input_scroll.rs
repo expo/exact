@@ -348,19 +348,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .or_else(|| Self::swipe_toggle(session, id))
     }
 
-    /// Whether `node` moves across, when only `scrollMetrics` asks for its place.
+    /// Whether a host sends the offset of this scroller along the side that its content
+    /// overflows. Otherwise the style alone chooses the axis.
     #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-    fn overflows_across(&self, node: u32) -> Option<bool> {
-        if !self.reads_scroll_metrics() || self.holds_window(node) {
-            return None;
+    fn follows_content(&self, session: &Session<DATA, SELECT>, id: SlotId) -> bool {
+        // An authored test drags along the axis of the style.
+        if self.authored_test()
+            || SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some()
+        {
+            return false;
         }
-        let (session, id) = self.mounted_node(node)?;
-        if Self::scroll_listener(session, id).is_some() {
-            return None;
+        match Self::scroll_listener(session, id) {
+            // UIKit and AppKit send what a listener hears along `ScrollExtent::report_axis`.
+            Some(_) => !cfg!(any(exact_host_appkit, target_os = "ios")),
+            None => self.reads_scroll_metrics(),
         }
-        let core = session.core();
-        let (style, port) = core.computed_style(id).zip(core.scroll_port(id))?;
-        Some(Self::scrolls_across(&style, &port))
     }
 
     /// The axis of a scalar host observation (LLP 1172.002 E7). A measured
@@ -381,8 +383,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .then(|| session.core().computed_style(id))?
         };
         #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-        if let Some(across) = self.overflows_across(node) {
-            return across;
+        if let Some((session, id)) = self.mounted_node(node) {
+            if self.follows_content(session, id) {
+                let core = session.core();
+                let seen = core.computed_style(id).zip(core.scroll_port(id));
+                return seen.is_some_and(|(style, port)| Self::scrolls_across(&style, &port));
+            }
         }
         SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && listener().is_some_and(|s| s.horizontal_scroll())
@@ -679,11 +685,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let extended = core.layout_extended(id);
         let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        let row = style.horizontal_scroll();
+        #[allow(unused_mut)]
+        let mut horizontal = style.horizontal_scroll();
         #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-        let horizontal = self.overflows_across(node).unwrap_or(row);
-        #[cfg(not(any(exact_scroll_metrics, not(exact_core_product))))]
-        let horizontal = row;
+        if self.follows_content(session, id) {
+            horizontal = Self::scrolls_across(&style, &port);
+        }
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {
@@ -709,7 +716,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // Hosts count from the left edge of the content. The engine keeps the distance from the
         // start, which is the right edge where the content continues to the left.
-        let left = horizontal && row && style.scrolls_left();
+        let left = horizontal && style.scrolls_left();
         drop(style);
         let flip = |at: f64| if left { maximum - at } else { at };
         let (previous, last_reported) = self.view.numbers.scroll_offsets(id);

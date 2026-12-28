@@ -157,6 +157,23 @@ fn a_press_moves_a_named_scroller_and_the_page_in_front() {
     assert_eq!(act("named"), [[inner, 17, bits(16.), bits(-200.5), 0, 0]]);
     assert_eq!(act("page"), [[outer, 17, 0, bits(200.), 0, 0]]);
 
+    // In a loop, `document` can depend on the row.
+    let looped = r#"component App:
+  action page:
+    scrollBy(0, 200)
+  view:
+    column width=320 height=300:
+      button "Page" press=page testId="page"
+      for n in [1, 2] key=n:
+        scroll document=(n == 1) testId=`outer-${n}` height=100:
+          column height=900
+"#;
+    let (mut session, mut scene) = mount(looped);
+    let first = scene.by_test_id("outer-1").unwrap();
+    press(&mut session, &scene, "page");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.reveals, [[first, 17, 0, bits(200.), 0, 0]]);
+
     // A page without a document scroller moves nothing.
     let (mut session, scene) = mount(&app(""));
     press(&mut session, &scene, "page");

@@ -399,8 +399,8 @@ impl<
             ("scrollIntoView", Some(_)) if arguments.len() == 7 && self.native_aim.is_none() => {
                 self.aimed.push(Aim::Row(arguments.to_vec(), None));
             }
-            // An empty id stands for the page's own scroller.
-            ("scrollBy", id) => {
+            // `apply_aims` reads an empty name as the page's own scroller, so an empty id stops here.
+            ("scrollBy", id) if id != Some("") => {
                 let distances = &arguments[arguments.len().min(usize::from(id.is_some()))..];
                 if let Some(delta) = exact_core_engine::scroll_delta(distances) {
                     let id = id.unwrap_or_default().to_string();
