@@ -694,7 +694,11 @@ fn uikit_links_the_picker_command_only_on_demand() {
                 .admit_on(host, &plan, |_, _| {})
                 .unwrap()
                 .missing;
-            assert!(gaps.contains_key("command.showPicker"), "{gaps:?}");
+            assert_eq!(
+                gaps.contains_key("command.showPicker"),
+                host == AdmissionHost::Portable,
+                "{gaps:?}"
+            );
         }
         let mut seed = Selected::of(&BuildAction::LinkOwn(Own::Seed));
         let error = seed

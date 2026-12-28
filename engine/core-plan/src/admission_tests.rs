@@ -364,7 +364,11 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
                 "command.scrollBy.page" => page,
-                "command.showPicker" => apple || host == AdmissionHost::Gtk,
+                "command.showPicker" => {
+                    apple
+                        || host == AdmissionHost::Gtk
+                        || (host == AdmissionHost::AndroidCanvas && support::PICKER_ROWS)
+                }
                 _ => apple || page,
             };
             assert_eq!(missing.contains_key(key), !reads, "{missing:?}");

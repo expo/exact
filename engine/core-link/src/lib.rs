@@ -752,7 +752,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || apple && has("command.showPicker")
+            || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
                 && (plan_uses_element_scroll(p)

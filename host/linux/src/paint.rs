@@ -586,14 +586,18 @@ impl Effect {
 mod paint_scene;
 pub(crate) use paint_scene::*;
 
+/// The dialog with this `id`. Another element can have the same text as its `testId`.
+pub(crate) fn dialog(companion: &TerminalCompanion, id: &str) -> Option<u32> {
+    companion.nodes.iter().find_map(|(&node, m)| {
+        let dialog = m.semantic_tag.as_deref() == Some("dialog");
+        (dialog && m.id.as_deref() == Some(id)).then_some(node)
+    })
+}
+
 /// The open dialogs' nodes, in the order they were opened.
 pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
-    companion.open_modals.iter().filter_map(|id| {
-        companion
-            .nodes
-            .iter()
-            .find_map(|(&node, m)| (m.id.as_ref() == Some(id)).then_some(node))
-    })
+    let open = companion.open_modals.iter();
+    open.filter_map(|id| dialog(companion, id))
 }
 
 #[allow(clippy::too_many_arguments)]
