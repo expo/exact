@@ -46,8 +46,12 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 | Written as | Use it for |
 | --- | --- |
 | `openWindow(location)` in an action | A button or a shortcut. It works on the web, iOS, macOS, Android and Linux. |
+| `link href=... window="tab" aria-keyshortcuts="Meta+T"` | On macOS, opens a native tab in the window that issued the command. The tab keeps its history when detached. |
+| `link href=... window="separate" aria-keyshortcuts="Meta+N"` | On macOS, opens a separate window even when the user prefers tabs. On other hosts use `window="new"`. |
 | `link href=... window="new"` | A link that opens its own window. `window="reuse"` brings back a window that already shows the location. |
 | `link href=... target="compose"` | One window with a name of its own, on the Mac |
+
+In a shared app, put links with `window="tab"` or `window="separate"` under `if page.platform == "macos":` where `page` reads `exactPage()`. In a Mac app with an [account collection](#share-an-account-between-windows), use `target="_blank"` instead.
 
 Linux and Windows refuse `window` on a link, and `target` on a link into the app, so use `openWindow` in an app that ships there. They accept `target="_blank"` on a link whose `href` starts with `https://`. It opens in the person's browser, and the app stays where it is. `openWindow` itself does not run in the Windows preview.
 
@@ -249,7 +253,19 @@ component Reader:
 
 Set the first Mac window's size with [`host.macos.window`](platforms/macos.md#window-and-system-version) in `app.json`. Its default content size is 900 by 640 points and its default minimum is 320 by 240. A new window normally starts at the size of the window that opened it.
 
-A Mac app relaunches with one window. When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Settings remembers the last pane only until the app quits.
+To give Settings its own content size, add this object under `host.macos.window` and open it with `link href="/settings" target="settings"`.
+
+```json
+{
+  "named": {
+    "settings": { "width": 540, "height": 560, "minWidth": 540, "minHeight": 520 }
+  }
+}
+```
+
+Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+
+A Mac app relaunches with one window. When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Closing a named window as a tab preserves its last separate frame. Settings remembers the last pane only until the app quits.
 
 With [`host.macos.workspace`](platforms/macos.md#lay-out-a-window-with-panes-and-a-table), the main window and each named window also remember their own divider positions and table columns. For example, `link href="/library" target="reading"` opens a window whose pane widths are saved separately from the main window's. Shrinking the window leaves its preferred widths intact. An unnamed window starts with the main window’s pane widths and table visibility. It uses the default table columns and saves no changes.
 

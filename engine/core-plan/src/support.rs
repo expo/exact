@@ -94,6 +94,7 @@ pub(crate) const FIND_ROWS: bool = cfg!(any(not(exact_core_product), exact_docum
 pub(crate) const LOST_ROWS: bool = cfg!(any(not(exact_core_product), exact_reader_lost));
 pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
 pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
+pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
 /// No native host answers `motion("id", then=action)` yet, so no host tool admits it.
 pub(crate) const MOTION_RESULTS: bool = cfg!(exact_motion_results);

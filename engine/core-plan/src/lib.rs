@@ -179,7 +179,7 @@ pub use queries::{
     secret_header_names, share_html_required, share_preview_required, share_required,
     share_results_required, shares_stream, shares_streams, shows_time, sounds_required,
     surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
-    uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    uses_motion_transaction, uses_range_frame, uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -214,7 +214,9 @@ pub use sites::{
     button_symbol, computes_translate, implicit_control_size, measured_button_style,
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{color_alpha, needs_color_well, needs_slider, needs_stepper, pushes_select};
+pub use sites::{
+    color_alpha, needs_color_well, needs_file_picker, needs_slider, needs_stepper, pushes_select,
+};
 pub use sites::{editor_sizing, literal_text};
 pub mod visibility;
 
@@ -1195,7 +1197,11 @@ impl Links {
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
-                    "command.showPicker" => uikit || host == AdmissionHost::Gtk,
+                    "command.showPicker" => {
+                        uikit
+                            || host == AdmissionHost::Gtk
+                            || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
+                    }
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

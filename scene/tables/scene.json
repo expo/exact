@@ -1009,7 +1009,7 @@
     {
       "name": "boundList",
       "uikit": "",
-      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4)."
+      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4). On AppKit it is also `selected` while one of its rows is, if a menu or `delete` takes them."
     },
     {
       "name": "selectionMode",
@@ -3717,7 +3717,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 disabled, bit 1 checked; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
+        "flags": "bit 0 disabled, bit 1 checked, bit 2 list selection command; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
       }
     },
     {
