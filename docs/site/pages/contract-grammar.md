@@ -2170,6 +2170,8 @@ component App
     iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" navigate=follow
 ```
 
+A link inside the document, such as `<a href="#note">`, scrolls to the element with that `id`, and `<a href="#">` goes to the top. This needs no `navigate=` and no scripts. The document does not load again, and no event runs. On iOS, give the frame a `height`: a frame as high as its document does not move the page around it.
+
 #### Search in a document
 
 On iOS and macOS, `openFind(id)` opens the system's Find bar for a local document. The scripts of the document can stay off.

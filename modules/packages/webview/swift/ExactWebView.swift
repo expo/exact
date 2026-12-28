@@ -148,13 +148,60 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction
   ) async -> WKNavigationActionPolicy {
-    guard let url = navigationAction.request.url else {
-      return .cancel
-    }
-    return await decision(
-      url, navigationAction.navigationType,
-      mainFrame: navigationAction.targetFrame?.isMainFrame == true)
+    let url = navigationAction.request.url
+    let policy = await decision(
+      url, navigationAction.navigationType, fromMain: navigationAction.sourceFrame.isMainFrame,
+      toMain: navigationAction.targetFrame?.isMainFrame, current: webView.url)
+    #if os(macOS)
+      if policy == .allow, navigationAction.navigationType == .linkActivated,
+        let place = Self.fragment(url)?.dropFirst()
+      {
+        reveal(place.removingPercentEncoding ?? "", in: webView)
+      }
+    #endif
+    return policy
   }
+
+  /// `#note` for `about:blank#note`, empty for the document without scripts itself, and nil for
+  /// any other address. `URL` parses no fragment here.
+  static func fragment(_ url: URL?) -> Substring? {
+    let blank = "about:blank"
+    guard let text = url?.absoluteString, text.hasPrefix(blank) else { return nil }
+    let rest = text.dropFirst(blank.count)
+    return rest.isEmpty || rest.first == "#" ? rest : nil
+  }
+
+  func decision(
+    _ url: URL?, _ type: WKNavigationType, fromMain: Bool, toMain: Bool?, current: URL?
+  ) async -> WKNavigationActionPolicy {
+    guard let url, !detached else { return .cancel }
+    // WebKit scrolls to a fragment. The same address without one would load an empty page.
+    if local, type == .linkActivated, fromMain, toMain == true,
+      Self.fragment(current) != nil, Self.fragment(url)?.isEmpty == false
+    {
+      return .allow
+    }
+    return await decision(url, type, mainFrame: toMain == true)
+  }
+
+  #if os(macOS)
+    /// A frame as high as its document has nothing to scroll, so the page around it scrolls.
+    private func reveal(_ place: String, in webView: WKWebView) {
+      webView.callAsyncJavaScript(
+        """
+        if (document.scrollingElement.scrollHeight > innerHeight) return null;
+        const target = document.getElementById(place) ?? document.getElementsByName(place)[0];
+        if (target) return target.getBoundingClientRect().top;
+        return /^(top)?$/i.test(place) ? 0 : null;
+        """, arguments: ["place": place], in: nil, in: .world(name: "exact.webview.measure")
+      ) { [weak webView] result in
+        guard let webView, case .success(let value) = result, let top = value as? Double,
+          let page = webView.enclosingScrollView?.documentVisibleRect
+        else { return }
+        webView.scrollToVisible(NSRect(x: 0, y: top, width: 1, height: page.height))
+      }
+    }
+  #endif
 
   func decision(_ url: URL, _ type: WKNavigationType, mainFrame: Bool) async
     -> WKNavigationActionPolicy

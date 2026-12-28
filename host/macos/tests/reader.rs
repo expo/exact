@@ -419,6 +419,28 @@ fn seeded_local_policy_is_single_use_and_drops_stale_decisions() {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "compiles and follows the links of a document"]
+fn seeded_a_link_scrolls_to_its_place_and_loads_nothing() {
+    let program = "tests/reader/Links.swift";
+    let others = ["../../apple/reader/ReaderLinkGate.swift"];
+    assert!(run_reader(program, &others, ("", "")));
+    for fault in [
+        // A citation after the first note is still a link of this document.
+        ("rest.isEmpty || rest.first == \"#\" ? rest : nil", "rest.isEmpty ? rest : nil"),
+        // A link to the empty page itself replaces the document.
+        ("Self.fragment(url)?.isEmpty == false", "Self.fragment(url) != nil"),
+        (
+            "webView.scrollToVisible(NSRect(x: 0, y: top, width: 1, height: page.height))",
+            "_ = (top, page)",
+        ),
+        ("place.removingPercentEncoding", "String(place)"),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "compiles and runs documents that hear the app"]
 fn seeded_a_document_hears_the_app_in_order_from_its_start() {
     let program = "tests/ReaderPosts.swift";

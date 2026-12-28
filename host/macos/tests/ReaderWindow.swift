@@ -55,8 +55,12 @@ extension ExactMacAppDelegate {
       "document.querySelector('a').click(); true", in: nil, in: .defaultClient
     ) { reply in clicked = (try? reply.get() as? Bool) == true }
     waitFor("link activation") { clicked }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-    precondition(web.url?.fragment == nil, "guest was allowed to navigate")
+    waitFor("link inside the message") { web.url?.absoluteString == "about:blank#jump" }
+    text = nil
+    web.evaluateJavaScript("document.body.innerText", in: nil, in: .defaultClient) { reply in
+      text = try? reply.get() as? String
+    }
+    waitFor("the link replaced the message") { text == "Local message" }
     let inlineID = host.testIds.first(where: { $0.value == "inline" })!.key
     // Each size changes the layout of the same guest without replacing its document.
     for (width, height): (CGFloat, Float) in [

@@ -159,6 +159,17 @@ final class Observe: XCTestCase {
     height("whole", 2000)
     XCTAssertEqual(element("loads").label, "7 loads")
 
+    // A link inside the document scrolls it, and loads nothing.
+    let start = fixed.links["To the start"]
+    waits("the link is out of reach") {
+      if start.exists, fixed.frame.contains(start.frame) { return true }
+      fixed.swipeUp(velocity: .slow)
+      return false
+    }
+    start.tap()
+    waits("the link did not scroll") { sees(fixed, "Chapter one") && place == 0 }
+    XCTAssertEqual(element("loads").label, "7 loads")
+
     // The system searches the document, which stays at the second match when Find closes.
     app.buttons["find"].tap()
     let field = app.searchFields.firstMatch
@@ -178,9 +189,9 @@ final class Observe: XCTestCase {
 
     // A frame that fits its document leaves the drag to the page.
     let whole = element("whole")
-    let start = whole.frame.minY
+    let edge = whole.frame.minY
     whole.swipeUp(velocity: .slow)
-    waits("the page did not scroll") { whole.frame.minY < start - 50 }
+    waits("the page did not scroll") { whole.frame.minY < edge - 50 }
     // Its text stays in place where the frame passes the edges of the screen.
     let text = whole.staticTexts["Line 20"]
     waits("Line 20 moved in its frame") {
