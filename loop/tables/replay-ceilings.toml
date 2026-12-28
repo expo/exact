@@ -282,7 +282,7 @@ grow = [
   [1, "The canonical renderer's Metal pages build in their own workspace."],
   [1, "The surface bake test compiles its shader baker beside the crate of a temporary app."],
   [1, "The shader canvas row builds the web compiler and the Android build tool in the shared build directory."],
-  [2, "The script game tests and the game API lookup tests are two blocking units."],
+  [3, "The script game tests, the browser test of a script game's page and the game API lookup tests are three rows."],
 ]
 
 [measured_seconds]
