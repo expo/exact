@@ -1261,13 +1261,14 @@ fn check_sheet(
         Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
         _ => return,
     };
-    use crate::AdmissionHost::{Portable, UIKit};
+    use crate::AdmissionHost::{AndroidCanvas, Portable, UIKit};
     // A portable document keeps its popover and validates the optional sheet metadata.
     let panel = (sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable))
         && adaptive_panel(plan, node);
     if binding.is_prop(PropId::NavigationDetent)
         && !panel
-        && (sheet_host == UIKit || cfg!(exact_native) && sheet_host == Portable)
+        && (matches!(sheet_host, UIKit | AndroidCanvas)
+            || cfg!(exact_native) && sheet_host == Portable)
     {
         let routes = limited_routes(plan, node);
         if !routes.is_empty() {

@@ -564,7 +564,7 @@ In a stack that you write with `for e in stack(nav)`, a sheet can change its hei
 column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "medium") navigationGrabber="hidden":
 ```
 
-On iOS, a page can also change which heights its sheet offers while it is open. List every height on the route line, then bind `navigationDetent` on the page's outer element to the ones available now. This sheet has no 120-point stop while its text is being edited:
+On iOS, Android and the web, a page can also change which heights its sheet offers while it is open. List every height on the route line, then bind `navigationDetent` on the page's outer element to the ones available now. This sheet has no 120-point stop while its text is being edited:
 
 ```text
 lookup "/lookup" modal detents="120 medium large" undimmed="120"
@@ -577,10 +577,11 @@ column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120
 - Name heights from the route's `detents`, spelled the same way and each once. Every possible value must be written out in the app, and none can be empty. In a conditional, either branch can list the heights in any order. The route sets their order.
 - In a tab, put the same binding on the keyed page inside `for e in t.stack key=e.id:` under `for t in nav.tabs key=t.name:`. If a page serves several sheet routes, each needs `detents` for a computed list. Use a test such as `if e.name == "lookup" || e.name == "notes":` to limit the binding to those routes.
 - For a single literal, write the heights from shortest to tallest, as in `navigationDetent="medium large"`. In that literal, keep point heights separate from `medium` and percentages.
-- If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back, also bind `navigationSelectedDetent`.
-- While the `undimmed` height is not offered, the page behind is dimmed and takes no touches.
+- If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back on iOS and Android, also bind `navigationSelectedDetent`.
+- On iOS, while the `undimmed` height is not offered, the page behind is dimmed and takes no touches. On Android and the web it never takes them.
 - A `navigationSelectedDetent` that is not offered is ignored.
 - The page stays open and keeps its text and scroll position.
+- In a browser at least 840 pixels wide the sheet is a centered card, and the list changes nothing.
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 
@@ -596,7 +597,7 @@ column navigationKey=`${e.id}` navigationFullSizeContent="true" background-color
 - The first page of the sheet decides for the pages pushed inside it. The value can be computed.
 - iOS, macOS and the web accept the attribute on a sheet, and it changes nothing there.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On macOS, Android, Linux and Windows a page cannot set `navigationDetent`.
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On Android a page’s `navigationDetent` can only choose among the `detents` of its route. On macOS, Linux and Windows a page cannot set it.
 
 Three other route options change the presentation.
 
