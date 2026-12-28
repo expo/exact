@@ -715,12 +715,10 @@ private let macSendSplitWidth = ";
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
     if matches!(name, "Library" | "Forms") {
-        for file in [
-            "NativeCalls",
-            "NativeProviders",
-            "NativeMount",
-            "NativeViewHost",
-        ] {
+        if name == "Library" {
+            compile.arg(ws.join("apple/native-views/NativeCalls.swift"));
+        }
+        for file in ["NativeProviders", "NativeMount", "NativeViewHost"] {
             compile.arg(ws.join(format!("apple/native-views/{file}.swift")));
         }
         compile

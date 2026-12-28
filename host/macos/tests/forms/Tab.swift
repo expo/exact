@@ -3,7 +3,7 @@ extension ExactMacAppDelegate {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("Missing form") }
     window.layoutIfNeeded()
-    window.makeFirstResponder(host)
+    _ = window.makeFirstResponder(host)
     guard host.traverseContent(from: host, forward: true),
       let deck = window.firstResponder as? NSPopUpButton
     else { fatalError("Tab skipped the deck picker") }
