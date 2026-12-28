@@ -799,7 +799,7 @@ fn compile_for(
             "Android resource linking requires a plain Contract app with text or images.".into(),
         );
     }
-    crate::native_views::stage_or_check(&plan, app, None, None)?;
+    crate::native_views::stage_or_check(&plan, app, None, None, false)?;
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
     Ok((plan, pack))

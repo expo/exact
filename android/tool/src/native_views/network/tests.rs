@@ -83,6 +83,37 @@ fn dump(more: &str) -> String {
 }
 
 #[test]
+fn offline_sources_must_be_local_even_when_they_are_conditional() {
+    let image = |expr: &str| {
+        let source = format!(
+            r#"component App:
+  state large = false
+  view:
+    image {expr} width=96 height=48 alt=""
+"#
+        );
+        contract::compile(&source).unwrap()
+    };
+    let local = image(r#"(large ? "assets/large.png" : "assets/small.png")"#);
+    check_offline(&local, None).unwrap();
+    let remote = image(r#"(large ? "https://cdn.invalid/large.png" : "assets/small.png")"#);
+    assert!(check_offline(&remote, None).unwrap_err().contains("image"));
+    let data = contract::compile(
+        r#"source feed() -> string:
+  url "https://cdn.invalid/feed"
+component App:
+  resource event = feed() as shape string else empty()
+  view:
+    text event
+"#,
+    )
+    .unwrap();
+    assert!(check_offline(&data, None).unwrap_err().contains("fetches"));
+    let error = check_offline(&local, Some(&module(&PLAIN))).unwrap_err();
+    assert!(error.contains("app.ts"), "{error}");
+}
+
+#[test]
 fn an_app_that_calls_nothing_in_its_script_keeps_plain_http_closed() {
     let module = module(&PLAIN);
     let folder = tempfile::tempdir().unwrap();

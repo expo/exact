@@ -1,4 +1,4 @@
-//! Plain HTTP from `app.ts` (LLP 1133.036 D5). Android refuses it to every host that the network
+//! Offline builds and plain HTTP from `app.ts` (LLP 1133.036 D5). Android refuses it to every host that the network
 //! security configuration does not name, and a configuration cannot name a range of addresses. So
 //! the host sends these requests under one name that no server can have, through its own relay,
 //! to the address that the worker checked. Everything else in the app stays closed.
@@ -11,6 +11,95 @@ use std::path::Path;
 const NAME: &str = "plain-http.exact.invalid";
 const RESOURCE: &str = "@xml/exact_network";
 pub(super) const FILE: &str = "res/xml/exact_network.xml";
+
+pub(super) fn check_offline(plan: &exact_plan::Plan, module: Option<&[u8]>) -> Result<()> {
+    use exact_core_plan::{binding_closed_values, vocab::PropId, BindingKey};
+
+    let refuse = |feature: &str| Err(format!("Remove {feature} or omit --offline."));
+    if !plan.fetches.is_empty() {
+        return refuse("remote data fetches");
+    }
+    if let Some(bytes) = module {
+        if !exact_js_ibex::fetch_grants(bytes)
+            .map_err(|e| e.to_string())?
+            .is_empty()
+        {
+            return refuse("app.ts network requests");
+        }
+    }
+    if super::push::used(plan) {
+        return refuse("push notifications");
+    }
+    if super::maps::used(plan) {
+        return refuse("network maps");
+    }
+    if plan.account_call().is_some() {
+        return refuse("account calls");
+    }
+    for binding in plan.bindings.iter() {
+        if [
+            PropId::ImageSource,
+            PropId::Src,
+            PropId::Poster,
+            PropId::MediaArtwork,
+        ]
+        .iter()
+        .any(|&id| binding.is_prop(id))
+        {
+            let local = |value: exact_plan::Value| {
+                let source = value.as_str()?.trim();
+                (!source.starts_with("//")
+                    && (!source.contains(':')
+                        || ["symbol:", "app:/", "data:", "file:", "content:"]
+                            .iter()
+                            .any(|prefix| source.starts_with(prefix))))
+                .then_some(())
+            };
+            if binding_closed_values(plan, &binding, local).is_none() {
+                return Err(
+                    "Use a bundled image, media file or frame with a known local source, or omit --offline.".into(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+// Check contributions before assembly folds a module's request into the host's declaration.
+pub(super) fn omit_permissions(
+    base: &mut String,
+    contributions: &[super::BundleContribution],
+) -> Result<()> {
+    const NETWORK: [&str; 2] = [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+    ];
+    for item in contributions {
+        if let super::BundleContribution::AndroidPermission { name } = item {
+            if NETWORK.contains(&name.as_str()) {
+                return Err(format!(
+                    "Remove the module request for {name} or omit --offline."
+                ));
+            }
+        }
+    }
+    let xml = roxmltree::Document::parse(base).map_err(|e| e.to_string())?;
+    let android = "http://schemas.android.com/apk/res/android";
+    let declarations: Vec<_> = xml
+        .root_element()
+        .children()
+        .filter(|node| node.has_tag_name("uses-permission"))
+        .filter(|node| {
+            node.attribute((android, "name"))
+                .is_some_and(|name| NETWORK.contains(&name))
+        })
+        .map(|node| node.range())
+        .collect();
+    for range in declarations.into_iter().rev() {
+        base.replace_range(range, "");
+    }
+    Ok(())
+}
 
 /// Put the configuration beside the app's other small resources and name it in `manifest`.
 pub(super) fn stage(resources: &Path, manifest: &str) -> Result<String> {

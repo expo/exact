@@ -981,3 +981,53 @@ fn viewport_scheme_selection_matches_the_plan_and_the_packaged_bridge() {
         assert!(plan::check_scene_wire(&plan, &stub, "").is_err());
     }
 }
+
+#[test]
+#[ignore = "requires the Android SDK, NDK, Kotlin and JDK"]
+fn hourly_hybrid_offline_permissions() {
+    let root = workspace().unwrap();
+    let sdk = sdk::Sdk::resolve(&root, false).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(root.join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    let apk = scratch.path().join("app.apk");
+    let build = |offline: bool| {
+        let mut cmd = std::process::Command::new(root.join("android/hybrid/build.sh"));
+        cmd.arg(&app)
+            .args(["--profile", "release", "--out"])
+            .arg(&apk);
+        if offline {
+            cmd.arg("--offline");
+        }
+        sdk::run(&mut cmd, "build hybrid APK")
+    };
+    let check = |network: bool| {
+        let permissions = sdk::run(
+            sdk.command(&sdk.aapt2)
+                .args(["dump", "permissions"])
+                .arg(&apk),
+            "read packaged permissions",
+        )
+        .unwrap();
+        for name in ["INTERNET", "ACCESS_NETWORK_STATE"] {
+            assert_eq!(
+                permissions.contains(&format!("android.permission.{name}")),
+                network,
+                "{permissions}"
+            );
+        }
+    };
+    let source = app.join("app.contract");
+    fs::copy(root.join("apps/hello/app.contract"), &source).unwrap();
+    build(true).unwrap();
+    check(false);
+    fs::write(source, "component App:\n  view:\n    image \"https://cdn.invalid/card.png\" width=96 height=48 alt=\"\"\n").unwrap();
+    let error = build(true).unwrap_err();
+    assert!(
+        error.contains("--offline") && error.contains("image"),
+        "{error}"
+    );
+    build(false).unwrap();
+    check(true);
+}
