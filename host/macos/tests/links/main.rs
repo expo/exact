@@ -44,6 +44,30 @@ fn only_bound_lists_link_selection_and_mouse_modifiers() {
 }
 
 #[test]
+fn a_release_reads_the_back_control_that_a_page_names() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let config = exact_macos::MacosAppConfig::defaults_for("Back");
+    for (back, read) in [(r#" navigationBack="back""#, true), ("", false)] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  list "/":
+    note "/note"
+component App:
+  action back:
+    nav = back(nav)
+  view:
+    main navigationKey=`${{top(nav).id}}`{back}:
+      button "Back" id="back" press=back
+"#
+        ))
+        .unwrap();
+        let (selected, _) = preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, _) = emit_links(&selected);
+        assert_eq!(header.contains("_back_guards("), read);
+    }
+}
+
+#[test]
 fn a_context_menu_measures_its_event_only_for_an_action_that_takes_it() {
     use exact_macos::build::{emit_links, preview_recipe_args};
     let config = exact_macos::MacosAppConfig::defaults_for("Menu");

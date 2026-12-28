@@ -128,6 +128,14 @@ pub fn keeps_item_full(s: &BoxStyle) -> bool {
 /// Whether `s`'s own block-axis properties read its parent's block percentage/calc basis,
 /// attributing `flex_basis` to the parent's main axis rather than `s.flex_direction`.
 pub fn own_reads_block_basis(s: &BoxStyle, parent_col_flex: bool, calc: &CalcTable) -> bool {
+    length_reads_block(s.size[1], calc)
+        || parent_col_flex && length_reads_block(s.flex_basis, calc)
+        || reads_block_basis_beside_height(s, calc)
+}
+
+/// The same without the height and the flex basis of `s`, for an item whose basis stands in for its
+/// height ([`fills_column`]).
+pub fn reads_block_basis_beside_height(s: &BoxStyle, calc: &CalcTable) -> bool {
     if s.resolved_deps.percentage[1] != 0 || s.resolved_deps.calc[1] != 0 {
         return true;
     }
@@ -136,13 +144,11 @@ pub fn own_reads_block_basis(s: &BoxStyle, parent_col_flex: bool, calc: &CalcTab
     } else {
         [s.inset[1], s.inset[3]]
     };
-    if length_reads_block(s.size[1], calc)
-        || length_reads_block(s.min_size[1], calc)
+    if length_reads_block(s.min_size[1], calc)
         || length_reads_block(s.max_size[1], calc)
         || length_reads_block(s.gap[1], calc)
         || length_reads_block(i0, calc)
         || length_reads_block(i1, calc)
-        || (parent_col_flex && length_reads_block(s.flex_basis, calc))
     {
         return true;
     }
@@ -668,15 +674,11 @@ pub fn stretches_a_ratio(
     }
     // The rows of a grid give a ratio its width at either height. Only a row or a grid can ask for
     // the content width of `node` at its height.
-    if laid_out
-        && s.display == Display::Grid
-        && !s.size[0].is_auto()
-        && !s.uses_intrinsic_keyword(0)
-        && !s.has_intrinsic_bounds(0)
-        && !shares_minimum(s)
-    {
+    if laid_out && s.display == Display::Grid && !shares_minimum(s) {
         let parent = tree.parent(node).map(|parent| tree.style(parent));
-        if parent.is_some_and(|p| p.display == Display::Flex && p.flex_direction.is_column()) {
+        if parent.is_some_and(|p| {
+            p.display == Display::Flex && p.flex_direction.is_column() && s.keeps_width_in_column(p)
+        }) {
             return false;
         }
     }

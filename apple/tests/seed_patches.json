@@ -1781,8 +1781,8 @@
         "image-cache-over-budget"
       ],
       "infrastructure": false,
-      "find": "  private(set) var decodedLimit: Int\n  private func remember(_ image: LoadedImage, _ key: NSString) {\n",
-      "replace": "  private(set) var decodedLimit: Int\n  private var unboundedSeed: Bool {\n    #if DEVELOPMENT\n      return seed == \"image-cache-over-budget\"\n    #else\n      return false\n    #endif\n  }\n  private func remember(_ image: LoadedImage, _ key: NSString) {\n"
+      "find": "  private(set) var decodedLimit: Int\n",
+      "replace": "  private(set) var decodedLimit: Int\n  private var unboundedSeed: Bool {\n    #if DEVELOPMENT\n      return seed == \"image-cache-over-budget\"\n    #else\n      return false\n    #endif\n  }\n"
     },
     {
       "file": "ImageLoader.swift",

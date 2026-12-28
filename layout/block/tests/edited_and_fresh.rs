@@ -24,6 +24,8 @@ mod fitted_boxes;
 mod grid_tracks;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
+#[path = "edited_and_fresh/heights_in_rows.rs"]
+mod heights_in_rows;
 #[path = "edited_and_fresh/held_items.rs"]
 mod held_items;
 #[path = "edited_and_fresh/images.rs"]

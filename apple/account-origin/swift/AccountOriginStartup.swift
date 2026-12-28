@@ -38,7 +38,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
         if let session { exact_session_free(session) }
         return
       }
-      self.mount(session)
+      self.mount(session, pictures: self.host?.entries.showPictures)
     }
     host.onUpdate = { [weak self] in self?.mounted?.take() }
     host.onRefusal = { [weak self] why in self?.show(why) }
@@ -77,8 +77,11 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
       becameActive: UIApplication.didBecomeActiveNotification)
   }
 
-  func mount(_ session: UnsafeMutableRawPointer?, at url: String = "exact3:///") {
-    remount { session.flatMap(self.shown) }
+  func mount(
+    _ session: UnsafeMutableRawPointer?, at url: String = "exact3:///",
+    pictures: ((AnyObject) -> Void)? = nil
+  ) {
+    remount { session.flatMap { self.shown($0, pictures: pictures) } }
     mounted?.open(url, launching: true)
   }
 
@@ -93,7 +96,9 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     sessions = next.map { [$0] } ?? []
   }
 
-  private func shown(_ session: UnsafeMutableRawPointer) -> SessionView? {
+  private func shown(
+    _ session: UnsafeMutableRawPointer, pictures: ((AnyObject) -> Void)?
+  ) -> SessionView? {
     #if DEVELOPMENT
       do {
         try SessionView.installDevelopmentSites(session)
@@ -106,6 +111,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     let area = view.safeAreaLayoutGuide.layoutFrame
     let shown = SessionView(frame: area, identity: 1, openAtCreation: false)
     shown.session = session
+    pictures?(shown)
     attachRangeReader(shown, session)
     shown.font = bodyFont
     view.addSubview(shown)
