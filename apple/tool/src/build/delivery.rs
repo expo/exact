@@ -766,6 +766,10 @@ pub(super) fn archive_command(
             "-scroll-clip",
         ),
         (
+            account.is_some_and(|a| a.archive.scroll_zoom),
+            "-scroll-zoom",
+        ),
+        (
             account.is_some_and(|a| a.archive.text_language),
             "-language",
         ),
@@ -842,6 +846,7 @@ pub(super) fn archive_command(
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
+            (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
             (

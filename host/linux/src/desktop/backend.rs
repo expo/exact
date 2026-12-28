@@ -454,6 +454,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.engine.terminal_selected(ticket, &outcome);
                 self.settle()
             }
+            #[cfg(feature = "commands")]
+            Action::Formats(t, selection) => {
+                self.engine.terminal_select(t.node, &selection)?;
+                self.settle()
+            }
             Action::Submit(t, _) => self.submit(t.node),
             Action::Editor(t, serial, entered, other) => self.editor_focus(
                 crate::host::Editor {

@@ -24,6 +24,8 @@ mod edges;
 mod empty_containers;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
 mod fitted_boxes;
+#[path = "edited_and_fresh/fitted_positioned.rs"]
+mod fitted_positioned;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
 #[path = "edited_and_fresh/grids_in_rows.rs"]

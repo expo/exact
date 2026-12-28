@@ -911,7 +911,7 @@ impl LayoutJob {
         }
         // The page's height can have changed while the box was hidden.
         if shown {
-            self.mark_page_readers(key);
+            self.mark_all_page_readers(key);
         }
     }
 
@@ -1094,7 +1094,7 @@ impl LayoutJob {
         }
         // The new page can have another height.
         if old_parent != Some(parent) {
-            self.mark_page_readers(key);
+            self.mark_all_page_readers(key);
         }
     }
 
@@ -1196,12 +1196,20 @@ impl LayoutJob {
     }
 
     /// Marks what reads the height of the page in `root`.
+    fn mark_all_page_readers(&mut self, root: NodeKey) {
+        let mut walk = self.tree.page_walk(root);
+        while self.mark_page_readers(&mut walk) {}
+    }
+
+    /// Marks more of what `walk` finds. Returns whether some can be left.
     #[cold]
     #[inline(never)]
-    fn mark_page_readers(&mut self, root: NodeKey) {
-        for node in self.tree.page_readers(root) {
+    fn mark_page_readers(&mut self, walk: &mut PageWalk) -> bool {
+        let mut room = 256;
+        while let Some(node) = walk.next(&self.tree, &mut room) {
             self.mark_dirty_unchecked(node);
         }
+        room == 0
     }
 
     fn touch_local_with_undo(&mut self, key: NodeKey) {
