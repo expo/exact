@@ -1582,7 +1582,8 @@ Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 das
 Where an `svg` takes an `if` or a `for` depends on the host. The web has none of the limits below.
 
 - **`if` on iOS, macOS, Android, Linux and Windows:** an `svg` takes one `if` that follows state, with its `elif` and `else`. Put it directly in the `svg`, with only plain shapes and groups in it and beside it. Put the `svg` in a container such as a `column`.
-- **A second `if` beside the first, or one in a `g` or a `for`:** on those hosts, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
+- **Inside a `g` or a keyed `for` on iOS and macOS**, an `if` can show and hide shapes for each item. On iOS, a loop or branch can also define a static `clipPath`, `mask` or gradient. A reference uses the nearest enclosing branch or loop that defines the id, then the enclosing `svg`.
+- **For a second `if` directly in the `svg`, or a nested condition on Android, Linux and Windows**, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
 - **`for` on iOS, macOS, Android, Linux and Windows:** it works directly in the `svg` or in a `g`. On iOS, `exact check` refuses it in a `clipPath`, `mask` or gradient.
 
 Items that share one style can also be one shape, which is less for a host to draw. This drawing follows a list and a state without a `for` or an `if`:
@@ -2658,7 +2659,8 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
-| `openURL(url, id)` | The same, with an ID for the reply. | None yet |
+| `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS |
+| `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if iOS accepted the handoff or `"failed"` otherwise. | Standalone iOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `showFile(path, title=)` | Shows a file of the app in another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |

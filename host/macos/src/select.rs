@@ -371,6 +371,8 @@ selection_flags! {
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
             || has_style(plan, StyleId::FontFamily)),
+        popover_movement: true derived(base.archive_plan.popover_side
+            || selection::native_property(plan, &[PropId::Popover])),
         native_hints: true,
         native_events: true,
         scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")
@@ -586,6 +588,7 @@ selection_flags! {
         file_drops: true [shown] from plan.bindings.iter()
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
+        module_launch: false,
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
