@@ -38,6 +38,7 @@ fn panes_bar_and_margins_follow_the_fold() -> Result<()> {
 }
 
 #[test]
+<<<<<<< HEAD
 #[ignore = "turns a page on an owned iPhone Duo simulator"]
 fn hinge_moves_the_page_within_one_posture() -> Result<()> {
     let app = root().join("modules/packages/sensors/tests/page/app.contract");
@@ -52,5 +53,42 @@ fn hinge_moves_the_page_within_one_posture() -> Result<()> {
     assert!(log
         .lines()
         .any(|line| line.contains(" testAngle]") && line.contains("passed")));
+=======
+#[ignore = "launches on the outer display of an owned iPhone Duo simulator"]
+fn unavailable_scene_leaves_the_route_in_place() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.cards","name":"Cards"},"packages":["local/scenes"]}"#,
+    )?;
+    for (path, contents) in exact_module_schema::local::install::files("scenes")? {
+        let file = app.join("modules/scenes").join(path);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, contents)?;
+    }
+    let source = app.join("app.contract");
+    let cards =
+        fs::read_to_string(root().join("modules/schema/src/local/install/scenes/cards.contract"))?;
+    // A press can already be on its way when the display changes.
+    fs::write(
+        &source,
+        cards.replace("text \"Deck\"", "button \"Ask anyway\" press=compare"),
+    )?;
+    let product = build::build_simulator_app("scene-cards", &source)?;
+    let out = build::product_directory("ui-tests").join("scene-cards");
+    let phone = own_simulator::acquire_duo_or_ios_simulator().ok_or("no iOS runtime")?;
+    observer::install(&phone.udid, &product.bundle)?;
+    let source = fs::read_to_string(root().join("apple/tool/tests/duo_panes/Scenes.swift"))?;
+    let log = observer::observe(
+        &phone.udid,
+        &out,
+        &source.replace("BUNDLE_ID", &product.identifier),
+        "DUO",
+    )?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains(" testScenes]") && line.contains("passed")));
+>>>>>>> origin/main
     Ok(())
 }

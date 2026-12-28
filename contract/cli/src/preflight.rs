@@ -792,10 +792,27 @@ impl ModuleRequirements {
                         name,
                         package.operations.keys().copied(),
                     );
+                    let reason = crate::module_targets::refusal_for_calls(
+                        name,
+                        package.operations.keys().copied(),
+                        reason,
+                    );
                     let reason = reason.trim_end_matches('.');
                     format!("Remove {usage} for `{target}` or choose a supported target. {reason}.")
                 };
-                let refused = |target: &str| self.target_refusals.contains_key(target);
+                // A platform that has the package can still refuse the calls of this app.
+                let slices: Vec<_> = self
+                    .operations
+                    .iter()
+                    .filter(|op| package.operations.contains_key(op.operation.name.as_str()))
+                    .filter_map(|op| self.slices.get(&op.slice))
+                    .collect();
+                let refused = |target: &str| {
+                    self.target_refusals.contains_key(target)
+                        || slices
+                            .iter()
+                            .any(|slice| slice.target_refusals.contains_key(target))
+                };
                 remedy += &Self::on_other_platforms(manifest, refused);
                 let call = package.operations.values().find_map(|call| *call);
                 issues.diagnostics.push(PreflightDiagnostic {

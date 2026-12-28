@@ -39,6 +39,8 @@ mod app_http;
 mod app_surface;
 #[path = "jvm/event_streams.rs"]
 mod event_streams;
+#[path = "jvm/frame_counts.rs"]
+mod frame_counts;
 #[path = "jvm/kept_secrets.rs"]
 mod kept_secrets;
 #[cfg(exact_orientationlock)]
@@ -194,7 +196,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &mut full_kt,
     );
     // tests/updates.rs compiles the host with updates.
-    full_kt.retain(|path| !path.parent().is_some_and(|dir| dir.ends_with("delivery")));
+    full_kt.retain(|path| !path.to_str().unwrap().contains("android/delivery/"));
     full_kt.retain(|p| !p.ends_with("RustSources.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {
@@ -326,6 +328,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             "android/os/Handler",
             "android/os/LocaleList",
             "android/os/Looper",
+            "android/view/Display",
             "android/widget/OverScroller",
             "org/json/JSONArray",
         ]
@@ -377,6 +380,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ScreenTurnTest.java"));
+    gestures.push(
+        root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ScreenTurnNative.java"),
+    );
     gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
@@ -797,6 +804,7 @@ object PlainStubParityTest {
         "DialogBackdropStubKt.class",
         "DisclosureStubKt.class",
         "DisplayCornerStubKt.class",
+        "ScreenTurnStubKt.class",
         "ElementActionsStubKt.class",
         "EventFactsStubKt.class",
         "EventStreamsStubKt.class",
@@ -813,6 +821,7 @@ object PlainStubParityTest {
         "FieldSchemeStubKt.class",
         "FocusPairsStubKt.class",
         "FocusStopsStubKt.class",
+        "FrameCountsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
@@ -926,6 +935,7 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
                 "CornerNative",
+                "ScreenTurnNative",
                 "getRoundedCorner",
                 "BorderPatternStubKt",
                 "ImageBlurStubKt",
@@ -971,6 +981,7 @@ object PlainStubParityTest {
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
+                "\0\u{1e}exact/android/ScreenTurnStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
                 "\0\u{1e}exact/android/EventFactsStubKt",
                 // An inlined call leaves its name inside a longer one.

@@ -296,6 +296,8 @@ fn windows_converge_on_the_last_save_and_keep_what_the_store_cannot_give() {
     }
 }
 
+// AppKit refuses `forget` by name.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn a_forgotten_value_is_the_initial_one_in_every_window_and_stays_out_of_the_store() {
     let source = APP.replace("    draft = \"\"\n", "    forget draft\n");

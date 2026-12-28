@@ -892,6 +892,13 @@ impl Parser<'_> {
                             span: kspan,
                         });
                     }
+                    if line.key == SourceForm::Readonly.word() {
+                        return Err(SyntaxError {
+                            id: "syntax-source-line",
+                            message: "Move `readonly` from the `api` to each source that is safe to repeat and asks for no change.".into(),
+                            span: kspan,
+                        });
+                    }
                     shared_lines.push(line);
                 }
             }
