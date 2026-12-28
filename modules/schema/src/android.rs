@@ -5,6 +5,8 @@ use crate::BundleContribution;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const BLUETOOTH_SCAN: &str = "android.permission.BLUETOOTH_SCAN";
+
 /// A validated library component. Filters contain only the canonical XML of
 /// admitted actions, categories and URI data.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -63,6 +65,7 @@ pub fn assemble_android_manifest<'a>(
         .rfind("</application>")
         .ok_or("the base manifest's <application> element has no closing tag")?;
     let mut permissions = BTreeSet::new();
+    let mut never_for_location = false;
     let mut merged = BTreeSet::new();
     let mut components = String::new();
     let mut application = String::from("<application");
@@ -75,6 +78,7 @@ pub fn assemble_android_manifest<'a>(
             {
                 permissions.insert(name.as_str());
             }
+            BundleContribution::AndroidBluetoothScanNeverForLocation => never_for_location = true,
             BundleContribution::AndroidFeature { name, required } => {
                 features.push_str(&format!(
                     r#"<uses-feature android:name="{name}" android:required="{required}"/>"#
@@ -131,8 +135,13 @@ pub fn assemble_android_manifest<'a>(
     let mut out = String::with_capacity(base.len() + components.len());
     out.push_str(&base[..open]);
     for name in permissions {
+        let flags = if name == BLUETOOTH_SCAN && never_for_location {
+            r#" android:usesPermissionFlags="neverForLocation""#
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "<uses-permission android:name=\"{name}\" />\n    "
+            "<uses-permission android:name=\"{name}\"{flags} />\n    "
         ));
     }
     out.push_str(&features);
