@@ -604,6 +604,7 @@ final class SessionView: SessionViewBase {
     window?.appearance = next
     appearance = next
     refreshAllAppearances()
+    applyEmbeddedScheme(self, scheme)
   }
 
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).

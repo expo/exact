@@ -7,6 +7,7 @@ import ObjectiveC
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
   weak var parent: SessionView?
   weak var context: ExactModuleContext?
+  var requestedPath: String?
   var epoch: UInt64 = 0
   var children: [ObjectIdentifier: SessionView] = [:]
 
@@ -20,8 +21,8 @@ import ObjectiveC
 
   func remove(_ id: ObjectIdentifier) {
     guard let child = children.removeValue(forKey: id) else { return }
-    child.removeFromSuperview()
     child.retireWindow()
+    child.removeFromSuperview()
   }
 }
 
@@ -36,6 +37,20 @@ import ObjectiveC
     }
   }
   return !view.retired
+}
+
+@MainActor func closeEmbeddedRoute(_ child: SessionView) -> Bool {
+  guard let parent = EmbeddedRoutes.attached(child)?.parent,
+    let routes = EmbeddedRoutes.attached(parent),
+    let id = routes.children.first(where: { $0.value === child })?.key
+  else { return false }
+  routes.remove(id)
+  return true
+}
+
+@MainActor func applyEmbeddedScheme(_ host: SessionView, _ scheme: UInt32) {
+  guard let routes = EmbeddedRoutes.attached(host) else { return }
+  for child in routes.children.values { child.applyWindowScheme(scheme) }
 }
 
 extension SessionView: ExactRouteHost {
@@ -76,13 +91,17 @@ extension SessionView: ExactRouteHost {
     else { throw CocoaError(.fileReadInvalidFileName) }
 
     if let child = routes.children[id] {
-      guard let session = child.session else { throw CocoaError(.userCancelled) }
-      if stringBytes({ exact_session_url(session, $0) }) == path { return }
+      guard let session = child.session, let mount = EmbeddedRoutes.attached(child) else {
+        throw CocoaError(.userCancelled)
+      }
+      // The worker can still be publishing an earlier request.
+      if mount.requestedPath == path { return }
       guard
         bytes.withUnsafeBufferPointer({
           exact_session_open(session, $0.baseAddress, $0.count)
         })
       else { throw CocoaError(.userCancelled) }
+      mount.requestedPath = path
       child.take()
       return
     }
@@ -91,10 +110,12 @@ extension SessionView: ExactRouteHost {
       planData: app.planData, startURL: path, frame: container.bounds,
       appHandle: appHandle, sessionId: registry.allocateSessionId(), isPrimary: false, rooted: true)
     let mount = EmbeddedRoutes(child)
+    mount.requestedPath = path
     mount.parent = self
     mount.context = context
     mount.epoch = epoch
     routes.children[id] = child
+    child.appearance = appearance
     child.autoresizingMask = [.width, .height]
     container.addSubview(child)
     child.bootIfNeeded()

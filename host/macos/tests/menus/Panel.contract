@@ -8,10 +8,12 @@ component App:
   state held = false
   state phase = "one"
   state notice = false
+  action finish:
+    close()
   action hold(key: string):
     held = true
   action change:
-    phase = "two"
+    phase = phase == "two" ? "one" : "two"
   action release(key: string):
     held = false
   action dismiss:
@@ -23,7 +25,8 @@ component App:
   view:
     main:
       if top(nav).name == "hud":
-        box width=200 height=48 background-color="#3050ff" border-radius=24
+        box width=200 height=48 background-color="#3050ff" border-radius=24:
+          button "Close" width=60 height=24 press=finish testId="finish"
       else:
         column keydown=hold keyup=release:
           button "Change" press=change testId="change"

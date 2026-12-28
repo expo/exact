@@ -111,6 +111,14 @@ fn route_panels() {
     for file in ["module.contract", "macos/DesktopWindow.swift"] {
         std::fs::copy(src.join(file), dest.join(file)).unwrap();
     }
+    let (plan, _) = exact_macos::build::compile_app_plan(app.path()).unwrap();
+    let origin = exact_macos::admit_plan(&plan, app.path(), true).unwrap_err();
+    let refusal = origin
+        .iter()
+        .find(|r| r.key.as_deref() == Some("host.macos.route-panel"))
+        .unwrap();
+    assert_eq!(refusal.sites.len(), 2);
+    assert!(refusal.guidance.as_deref().unwrap().contains("standalone"));
     exercise_window(
         app.path(),
         &ws.join("target/macos-meter"),

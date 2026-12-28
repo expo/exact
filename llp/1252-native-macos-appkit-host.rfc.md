@@ -122,18 +122,25 @@ its own links even when the initial view is a single label.
 On macOS the desktop window provider can call
 `try context.setRoute(path, in: container)` with an empty view it owns.
 The host validates the destination and opens a rooted session under the
-owning window's `ExactApp`. Route guards apply on every open. A new path
-updates that session. Passing `nil`, closing the module or changing accounts
-retires it. A child cannot embed another route. The module owns presentation
-and the host never registers the container as a document window.
+owning window's `ExactApp`. Route guards apply on every open.
+The host compares each request with the last requested path because
+the worker may still be publishing an earlier one. The child inherits
+the app's appearance and follows scheme changes. Passing `nil`, closing
+the module, changing accounts or calling `close()` inside the child
+retires the session and removes its view. A child cannot embed another
+route. The module owns presentation and the host never registers the
+container as a document window.
 `native_panel_sessions` checks the session identity, guard redirect,
 recursive mount refusal and a reply after unmount.
 
-The macOS example in `host/macos/tests/package/modules/desktop-window`
+The desktop window provider in `host/macos/tests/package/modules/desktop-window`
 owns one nonactivating panel per name in a session. Copy the folder to
 `modules/desktop-window`, list `local/desktop-window` in the app's
 `packages` and import `use route-panel from "local/desktop-window"`.
 A conditional mount shows the panel and leaving the branch dismisses it.
+The provider hides the panel when AppKit removes the child view.
+A later route update can show it again. Origin apps lack the shared
+`ExactApp` this provider requires.
 
 ```contract
 if held:

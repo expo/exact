@@ -157,16 +157,6 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
-    if is_origin && crate::select::embeds_routes(plan) {
-        let key = "host.macos.route-panel".to_owned();
-        refusals.insert(
-            key.clone(),
-            keyed(
-                key,
-                "route-panel requires a shared ExactApp. Remove route-panel from this Origin app.",
-            ),
-        );
-    }
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
         if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
@@ -188,6 +178,22 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
+        if is_origin
+            && exact_core_plan::literal_text(plan, &node, PropId::NativeViewModuleName).is_some_and(
+                |tag| {
+                    tag == "route-panel"
+                        || plan
+                            .view_named(tag)
+                            .is_some_and(|view| plan.str(view.package) == "local/desktop-window")
+                },
+            )
+        {
+            refuse(
+                "host.macos.route-panel".into(),
+                "route-panel requires a shared ExactApp.".into(),
+                "Remove route-panel from this Origin app or build a standalone macOS app.",
+            );
+        }
         if node
             .handlers
             .iter()

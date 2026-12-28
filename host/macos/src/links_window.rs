@@ -249,7 +249,9 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
       registry.openWindow(
         askedBy: host, planData: app.planData, url: url, target: target ?? "", reuse: flag, epoch: epoch)
     } else if kind == 2 && !host.isPrimaryWindow {
-      if flag { host.window?.close() } else { host.window?.performClose(nil) }
+"#,
+            if selected.embedded_routes { "      if closeEmbeddedRoute(host) { return }\n" } else { "" },
+            r#"      if flag { host.window?.close() } else { host.window?.performClose(nil) }
       return
     }
   }

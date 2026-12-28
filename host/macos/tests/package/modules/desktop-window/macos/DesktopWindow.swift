@@ -9,10 +9,17 @@ final class DesktopWindowModule: ExactModule {
   fileprivate var names = Set<String>()
 }
 
+private final class RouteContainer: NSView {
+  override func willRemoveSubview(_ subview: NSView) {
+    window?.orderOut(nil)
+    super.willRemoveSubview(subview)
+  }
+}
+
 private final class RoutePanel: LocalDesktopWindow_RoutePanel {
   let owner: DesktopWindowModule
   let mount = NSView()
-  let container = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 48))
+  let container = RouteContainer(frame: NSRect(x: 0, y: 0, width: 200, height: 48))
   var name: String?
   var panel: NSPanel?
   override var view: NSView { mount }
@@ -60,8 +67,8 @@ private final class RoutePanel: LocalDesktopWindow_RoutePanel {
       window.isReleasedWhenClosed = false
       window.contentView = container
       window.center()
-      window.orderFrontRegardless()
     }
+    if !window.isVisible { window.orderFrontRegardless() }
   }
 
   override func destroy() {
