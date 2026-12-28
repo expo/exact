@@ -360,6 +360,7 @@ impl Model {
                 leftward: false,
                 joins_press: false,
                 quiet: None,
+                across: false,
                 rows: None,
                 program: None,
                 snap: Default::default(),
@@ -382,6 +383,13 @@ impl Model {
                 continue;
             };
             let (target, takes_focus) = (c.target, c.enabled && c.interactive());
+            // Pages scroll down only.
+            if let Aimed::ScrollBy([_, y]) = aim {
+                self.fling = None;
+                let to = self.offsets.get(&target).copied().unwrap_or(0.);
+                self.scroll_to(target, to + f64::from(f32::from_bits(y)));
+                continue;
+            }
             if takes_focus && matches!(aim, Aimed::Focus) {
                 self.focus(Some(Hit::Control(target)));
             }

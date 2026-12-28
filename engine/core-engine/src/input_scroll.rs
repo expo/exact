@@ -358,6 +358,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             (session.moves_visible_rows(id) && !self.holds_window(node))
                 .then(|| session.core().computed_style(id))?
         };
+        // An action can ask for the place of a scroller that has no listener.
+        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+        if self.reads_scroll_metrics() && listener().is_none() && !self.holds_window(node) {
+            return self.mounted_node(node).is_some_and(|(session, id)| {
+                let core = session.core();
+                let laid = core.computed_style(id).zip(core.scroll_port(id));
+                laid.is_some_and(|(style, port)| Self::scrolls_across(&style, &port))
+            });
+        }
         SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && listener().is_some_and(|s| s.horizontal_scroll())
             || moves().is_some_and(|s| s.horizontal_scroll())

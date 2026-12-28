@@ -342,3 +342,101 @@ component App:
     assert!(!holds("page"), "the page is inert");
     assert!(!host.inert(host.find("edit").unwrap()));
 }
+
+fn actions_host(plan: exact_plan::Plan) -> Host {
+    let links = exact_linux_api::desktop_links();
+    let mut host = Host::boot_product(plan, "/", (), (), (300, 300), links).unwrap();
+    host.frame().unwrap();
+    host
+}
+
+#[test]
+fn actions_move_a_scroller_and_read_where_it_is() {
+    let source = include_str!("../../tests/desktop/scroll.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut host = actions_host(plan);
+    let press = |host: &mut Host, name: &str| {
+        let controls = &host.presented().unwrap().controls;
+        let named = |node: &u32| host.snapshot().content_name(*node).as_deref() == Some(name);
+        let node = controls.iter().map(|c| c.node).find(named).unwrap();
+        host.press(node).unwrap();
+        host.frame().unwrap();
+    };
+    let shows = |host: &Host, text: &str| {
+        let id = if text.starts_with("Saw") {
+            "seen"
+        } else {
+            "heard"
+        };
+        assert_eq!(host.text(id).as_deref(), Some(text));
+    };
+    press(&mut host, "Look outer");
+    shows(&host, "Saw 0,0 200x550 200x100");
+    press(&mut host, "Grow");
+    press(&mut host, "Look outer");
+    shows(&host, "Saw 0,0 200x1050 200x100");
+    press(&mut host, "Page");
+    shows(&host, "Heard 0,120 200x1050 200x100");
+    press(&mut host, "Look outer");
+    shows(&host, "Saw 0,120 200x1050 200x100");
+    press(&mut host, "Down");
+    shows(&host, "Heard 0,320 200x1050 200x100");
+    press(&mut host, "Page end");
+    shows(&host, "Heard 0,950 200x1050 200x100");
+    press(&mut host, "Up");
+    shows(&host, "Heard 0,0 200x1050 200x100");
+    press(&mut host, "Look inner");
+    shows(&host, "Saw 0,0 200x400 200x50");
+}
+
+/// A screen under the open one stays mounted with the same ids.
+#[test]
+fn scroll_by_moves_the_page_in_front() {
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/"
+    bare "/bare"
+    item "/i/:id"
+  notfound
+component App
+  state document = true
+  action deeper
+    nav = push(nav, path("item", "1"))
+  action bare
+    nav = push(nav, path("bare"))
+  action down
+    scrollBy(0, 40)
+  action named
+    scrollBy("feed", 0, 5)
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          button "Deeper" press=deeper testId=`deeper-${e.id}`
+          scroll document=(e.name != "bare") id="feed" testId=`feed-${e.id}` height=100
+            column height=500
+"#,
+    )
+    .unwrap();
+    let mut host = actions_host(plan);
+    let mut act = |name: &str| {
+        host.engine.act_by_name(name, &[]).unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        let nodes = host.companion.nodes.iter();
+        let mut feeds: Vec<_> = nodes
+            .filter(|(_, m)| m.id.as_deref() == Some("feed"))
+            .map(|(&node, m)| (m.test_id.clone().unwrap(), host.offset(node)))
+            .collect();
+        feeds.sort_by(|a, b| a.0.cmp(&b.0));
+        feeds.into_iter().map(|(_, at)| at).collect::<Vec<_>>()
+    };
+    assert_eq!(act("down"), [40.]);
+    assert_eq!(act("deeper"), [40., 0.]);
+    assert_eq!(act("down"), [40., 40.]);
+    assert_eq!(act("named"), [40., 45.]);
+    // This page has a scroller, but not one that is its own scroll.
+    assert_eq!(act("bare"), [40., 45., 0.]);
+    assert_eq!(act("down"), [40., 45., 0.]);
+}

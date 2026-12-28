@@ -93,7 +93,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     RevealTicket(u32, TicketTarget),
     /// A refused request still occupies its place in the ordered drain.
     Share(Option<Box<ShareRequest<Id>>>),
-    /// Named scroll view and signed x/y distances as finite float bits.
+    /// Named scroll view and signed x/y distances as finite float bits. An empty name is the
+    /// document scroller of the page in front.
     ScrollBy(Id, [u32; 2]),
     /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
@@ -224,7 +225,24 @@ impl EditorCommand {
     }
 }
 
+/// What a host logs for a `scrollBy(x, y)` that finds nothing to scroll.
+pub const NO_DOCUMENT_SCROLLER: &str = "scrollBy(x, y) moved nothing, because the page in front has no `scroll document`. Write `scroll document` on its scroller, or name a scroller with scrollBy(id, x, y).";
+
+/// The distances of a `scrollBy`, as float bits.
+pub fn scroll_delta(args: &[Value]) -> Option<[u32; 2]> {
+    let [Value::Number(x), Value::Number(y)] = args else {
+        return None;
+    };
+    let delta = [*x as f32, *y as f32];
+    let finite = delta.iter().all(|v| v.is_finite());
+    finite.then(|| delta.map(f32::to_bits))
+}
+
 fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
+    #[cfg(exact_list_reveals)]
+    if name == "scrollBy" && args.len() == 2 {
+        return Some(ScrollBy(String::new(), scroll_delta(args)?));
+    }
     let (id, args) = args.split_first()?;
     let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
     match (name, args) {
@@ -284,13 +302,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         )),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         ("requestPictureInPicture", []) => Some(FloatVideo(Some(id))),
-        ("scrollBy", [Value::Number(x), Value::Number(y)]) => {
-            let delta = [*x as f32, *y as f32];
-            delta
-                .iter()
-                .all(|v| v.is_finite())
-                .then(|| ScrollBy(id, delta.map(f32::to_bits)))
-        }
+        ("scrollBy", delta) => Some(ScrollBy(id, scroll_delta(delta)?)),
         _ => None,
     }
 }
@@ -506,6 +518,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
+                    ScrollBy(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
                     _ => false,
@@ -562,7 +575,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
-            "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
+            "scrollBy" => Self::HOST_REVEALS && (n == 3 || !apple),
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(exact_canvas_capture)]
@@ -921,6 +934,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         targets
     }
 
+    /// The mounted scrollers of the scene that are `scroll document`, in the order of the page.
+    #[cfg(any(exact_list_reveals, not(exact_core_product)))]
+    pub fn document_scrollers(&self) -> Vec<u32> {
+        let Some(session) = &self.session else {
+            return Vec::new();
+        };
+        let (reader, scene) = (session.reader(), self.view.scene.snapshot());
+        self.mounted_slots(&reader)
+            .filter_map(|slot| {
+                let node = self
+                    .view
+                    .numbers
+                    .held(slot)
+                    .or_else(|| reader.number(slot))?;
+                let scrolls = scene.item(node)?.node.flags & exact_scene::flag::SCROLLS != 0;
+                (scrolls && session.scrolls_document(slot)).then_some(node)
+            })
+            .collect()
+    }
+
     /// The id of a mounted element, for a host that keeps it beside its own copy of the element.
     #[cfg(any(not(exact_core_product), exact_audio_level))]
     pub fn element_id(&self, node: u32, generation: u32) -> Option<exact_core::scene_delta::Text> {
@@ -1016,6 +1049,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 CommitRange(commit) => Some(CommitRange(commit)),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 Format(id, words) => node(&id).map(|n| Format(n, words)),
+                #[cfg(exact_list_reveals)]
+                ScrollBy(id, delta) if id.is_empty() => {
+                    let scene = self.view.scene.snapshot();
+                    let mut pages = self.document_scrollers().into_iter();
+                    let page = pages.rfind(|&n| !scene.inert(n));
+                    #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+                    if page.is_none() {
+                        self.log.no_page = true;
+                    }
+                    page.map(|n| ScrollBy(n, delta))
+                }
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),

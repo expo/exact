@@ -706,9 +706,21 @@ impl Template {
 }
 
 /// Whether an expression of `node` runs after its row rendered: the arguments of a handler or
-/// of a surface.
-fn reads_later(node: &exact_plan::NodesRow) -> bool {
-    !node.handlers.is_empty() || node.surface.is_some()
+/// of a surface, or whether a scroller is the page's own, which `scrollBy(x, y)` asks.
+fn reads_later(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    !node.handlers.is_empty() || node.surface.is_some() || binds_document(p, node)
+}
+
+#[cfg(any(exact_list_reveals, not(exact_core_product)))]
+fn binds_document(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let document = exact_schema::PropId::ScrollDocument as u16;
+    let mut bindings = node.bindings.iter().map(|id| p.binding(id));
+    bindings.any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == document)
+}
+
+#[cfg(not(any(exact_list_reveals, not(exact_core_product))))]
+fn binds_document(_: &Plan, _: &exact_plan::NodesRow) -> bool {
+    false
 }
 
 // Arms that own local slots, enclose such a node, pass a slot fill, or curry an action prop
@@ -727,7 +739,7 @@ fn arm_flags(
     let roots = p
         .nodes
         .iter()
-        .filter(|n| reads_later(n))
+        .filter(|n| reads_later(p, n))
         .filter_map(|n| n.arm)
         .chain(
             p.component_uses

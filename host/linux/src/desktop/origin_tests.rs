@@ -11,6 +11,8 @@ mod pickers;
 #[cfg(feature = "script-http")]
 #[path = "origin_tests/requests.rs"]
 mod requests;
+#[path = "origin_tests/scroll.rs"]
+mod scroll;
 
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 

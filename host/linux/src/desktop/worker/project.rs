@@ -596,6 +596,7 @@ pub(super) fn project<const MOTION: bool>(
                     } else {
                         host.engine.scroll_quiet_interval(node)
                     },
+                    across: host.engine.reports_scroll_x(node),
                     joins_press: host.joins_press,
                     program,
                     rows: list.and_then(|_| {

@@ -141,6 +141,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scene-overflow", link::plan_uses_android_overflow),
     ("--has-scroll-clip", features::scroll_clip_margin),
     ("--has-scroll-drags", features::scroll_drags),
+    ("--has-scroll-metrics", exact_core_plan::uses_scroll_metrics),
     ("--has-scroll-snap", native_tables::uses_scroll_snap),
     ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),

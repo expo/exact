@@ -351,16 +351,20 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
         AdmissionHost::Gtk,
         AdmissionHost::Portable,
     ] {
-        let page = missing(host, "scrollBy(0, 200)");
-        assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+        let page = matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas);
         for (key, call) in [
             ("command.scrollBy", "scrollBy(\"feed\", 0, 200)"),
+            ("command.scrollBy.page", "scrollBy(0, 200)"),
             ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
             ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
         ] {
             let missing = missing(host, call);
-            let reads = apple || host == AdmissionHost::Gtk && key == "stdlib.rangeFrame";
+            let reads = match key {
+                "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
+                "command.scrollBy.page" => page,
+                _ => apple || page,
+            };
             assert_eq!(missing.contains_key(key), !reads, "{missing:?}");
         }
     }
