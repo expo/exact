@@ -23,6 +23,8 @@ pub struct Selection {
     pub route_results: bool,
     pub send_keys: bool,
     pub dials: bool,
+    /// No archive has it: a prebuilt session serves Apple, which refuses these colours.
+    pub surface_colors: bool,
 }
 
 impl Selection {
@@ -50,6 +52,7 @@ impl Selection {
             route_results: links.contains(code_links::ROUTE_RESULTS),
             send_keys: links.contains(code_links::SEND_KEYS),
             dials: links.contains(code_links::DIALS),
+            surface_colors: links.contains(code_links::SURFACE_COLORS),
         }
     }
 }
@@ -105,6 +108,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.dials {
         println!("cargo:rustc-cfg=exact_dials");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_surface_colors)");
+    if selection.surface_colors {
+        println!("cargo:rustc-cfg=exact_surface_colors");
+    }
     selection
 }
 
@@ -129,6 +136,7 @@ fn readers(plan: &str) -> Selection {
         route_results: code.route_results,
         send_keys: code.send_keys,
         dials: code.dials,
+        surface_colors: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -176,7 +184,10 @@ fn readers(plan: &str) -> Selection {
             theme_modes: true,
             dials: general,
         };
-        return whole(code, general);
+        return Selection {
+            surface_colors: general,
+            ..whole(code, general)
+        };
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

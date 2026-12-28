@@ -362,10 +362,10 @@ fn validate(schema: &Schema) {
                 i > base_len
                     && !matches!(
                         t.name.as_str(),
-                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials"
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials" | "surface_colors"
                     )
             ),
-            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys and dials extend the base decoder"
+            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys, dials and surface_colors extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -547,6 +547,7 @@ fn main() {
         route_results,
         send_keys,
         dials,
+        surface_colors,
         ..
     } = product::selected(".");
     if flat {
@@ -617,6 +618,9 @@ fn main() {
     }
     if !dials {
         schema.tables.retain(|t| t.name != "dials");
+    }
+    if !surface_colors {
+        schema.tables.retain(|t| t.name != "surface_colors");
     }
     schema.opcodes.retain(|op| {
         op.format_extension

@@ -948,6 +948,28 @@ component App:
 }
 
 #[test]
+fn a_colour_that_a_surface_gets_links_the_palette_only_for_a_role() {
+    for (theme, colour, device) in [
+        ("", "AccentColor", true),
+        ("", "-exact-label", true),
+        ("", "light-dark(#fff, #000)", false),
+        ("theme:\n  board = \"-exact-label\"\n\n", "board", true),
+        ("theme:\n  board = \"#abc\"\n\n", "board", false),
+        ("theme:\n  Canvas = \"#abc\"\n\n", "Canvas", false),
+    ] {
+        let source = format!("{theme}component App:\n  view:\n    canvas surface=board(a=color(\"{colour}\")) width=9 height=9\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_android_palette(&plan),
+            device,
+            "{source}"
+        );
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        assert!(links.contains(exact_plan::code_links::SURFACE_COLORS));
+    }
+}
+
+#[test]
 fn android_open_colour_skips_unreadable_action_arguments() {
     for word in ["gap", "-exact-platform-color(unknown)"] {
         let source = format!(

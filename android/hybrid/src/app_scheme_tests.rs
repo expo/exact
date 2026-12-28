@@ -284,3 +284,78 @@ fn a_new_palette_repaints_the_scene_and_does_not_repeat_the_scheme() {
     assert_eq!(session.take_scheme(), None);
     assert!(!session.has_pending_revision());
 }
+
+/// Two canvases that pass a token, a CSS pair and a role. The second is in a dark box.
+#[cfg(all(exact_native, exact_scene_admission))]
+const BOARDS: &str = r##"
+component App
+  state on = false
+  action dark
+    setScheme("dark")
+  action flip
+    on = !on
+  view
+    column
+      button press=dark
+        text "Dark"
+      button press=flip
+        text "Flip"
+      canvas surface=board(a=color("surface.board"), on=on, b=color("light-dark(#ffffff, #00000080)")) width=20 height=20
+      column color-scheme="dark"
+        canvas surface=board(a=color("surface.board"), on=on, b=color("-exact-label")) width=20 height=20
+"##;
+
+/// The colours in the arguments of each canvas, in the order of the page.
+#[cfg(all(exact_native, exact_scene_admission))]
+fn passed(rows: &[u8]) -> Vec<[u8; 4]> {
+    let kind = [&5u32.to_le_bytes()[..], b"color", &4u32.to_le_bytes()].concat();
+    let found = rows
+        .windows(kind.len() + 4)
+        .filter(|w| w.starts_with(&kind));
+    found.map(|w| w[kind.len()..].try_into().unwrap()).collect()
+}
+
+#[test]
+#[cfg(all(exact_native, exact_scene_admission))]
+fn a_surface_gets_the_colours_of_its_place_and_each_change_once() {
+    let dir = std::env::temp_dir().join(format!("exact-surface-colours-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let theme = "forma t\n\ntheme\n  surface.board = light-dark(#fafafa, #102030)\n";
+    std::fs::write(dir.join("app.forma"), theme).unwrap();
+    std::fs::write(dir.join("app.contract"), BOARDS).unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let app = AndroidApp::from_bytes(&plan.encode()).unwrap();
+    let mut session = open(&app, 1, || {});
+
+    // A canvas has no place, and so no colour, before the host has the scene.
+    assert_eq!(session.take_shown_surfaces(), None);
+    session.take_and_acknowledge_delta().unwrap();
+    let light = passed(&session.take_shown_surfaces().unwrap());
+    let night = [0x10, 0x20, 0x30, 255];
+    assert_eq!(light[..3], [[250, 250, 250, 255], [255; 4], night]);
+    assert_eq!(session.take_shown_surfaces(), None);
+
+    press(&mut session, 0);
+    session.take_and_acknowledge_delta().unwrap();
+    let dark = passed(&session.take_shown_surfaces().unwrap());
+    assert_eq!(dark[..2], [night, [0, 0, 0, 128]]);
+    assert_eq!(dark[2..], light[2..], "the dark box keeps its scheme");
+    assert_eq!(session.take_shown_surfaces(), None);
+
+    // Another argument keeps the colours.
+    press(&mut session, 1);
+    session.take_and_acknowledge_delta();
+    assert_eq!(passed(&session.take_shown_surfaces().unwrap()), dark);
+
+    // The role is the palette's, as in the text and the boxes beside it.
+    #[cfg(exact_dynamic_colours)]
+    {
+        let words = [0xff12_3456_u32 as i32; 24];
+        assert!(session.set_dynamic_palette(&words).unwrap());
+        session.take_and_acknowledge_delta();
+        let palette = passed(&session.take_shown_surfaces().unwrap());
+        assert_eq!(palette[3], [0x12, 0x34, 0x56, 255]);
+        assert_eq!(palette[..3], dark[..3]);
+    }
+}

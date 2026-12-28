@@ -16,7 +16,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
         let shown = session.evaluate_canvas_surfaces(&[slot], &self.surface_names());
         let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
-        Some(Self::surface_fields(&names, &values))
+        self.surface_fields(slot, &names, &values, &mut |_| None)
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -29,6 +29,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// name, and what [`surface_args`](Self::surface_args) answers for it.
     #[cfg(not(exact_core_no_std))]
     pub fn shown_surfaces(&self) -> Vec<(u32, u32, String, Vec<u8>)> {
+        self.shown_surfaces_with(|_, _| None)
+    }
+
+    /// [`shown_surfaces`](Self::shown_surfaces) for a plan that passes colours. `colour` answers
+    /// the sRGB red, green, blue and alpha of a text at a node. A canvas is left out while one of
+    /// its colours has no answer.
+    #[cfg(not(exact_core_no_std))]
+    pub fn shown_surfaces_with(
+        &self,
+        mut colour: impl FnMut(u32, &str) -> Option<[u8; 4]>,
+    ) -> Vec<(u32, u32, String, Vec<u8>)> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
         };
@@ -39,22 +50,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let held = self.view.numbers.held(slot);
             let node = held.or_else(|| reader.number(slot))?;
             let generation = self.node_generation(node)?;
-            Some((
-                node,
-                generation,
-                name,
-                Self::surface_fields(&names, &values),
-            ))
+            let args =
+                self.surface_fields(slot, &names, &values, &mut |text| colour(node, text))?;
+            Some((node, generation, name, args))
         });
         rows.collect()
     }
 
     #[cfg(not(exact_core_no_std))]
-    fn surface_fields(names: &[String], values: &[Value]) -> Vec<u8> {
+    fn surface_fields(
+        &self,
+        slot: SlotId,
+        names: &[String],
+        values: &[Value],
+        colour: &mut dyn FnMut(&str) -> Option<[u8; 4]>,
+    ) -> Option<Vec<u8>> {
+        let site = self.session.as_ref()?.node_site(slot)?;
+        let args = self.plan.surface(self.plan.node(site).surface?).args;
         let mut out = Vec::new();
-        for (name, value) in names.iter().zip(values) {
-            let number;
+        for ((arg, name), value) in args.iter().zip(names).zip(values) {
+            let (number, rgba);
             let (kind, value): (&str, &[u8]) = match value {
+                value if self.plan.is_surface_color(arg) => {
+                    rgba = colour(value.as_str()?)?;
+                    ("color", &rgba)
+                }
                 Value::Number(n) => {
                     number = n.to_le_bytes();
                     ("number", &number)
@@ -73,7 +93,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 out.extend(field);
             }
         }
-        out
+        Some(out)
     }
 
     /// The name that a mounted canvas gives its surface.

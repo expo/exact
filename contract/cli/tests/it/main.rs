@@ -218,6 +218,7 @@ mod style_snapshot;
 mod styles;
 mod styles_rows;
 mod suggestions;
+mod surface_colors;
 mod svg;
 mod svg_use_foreign_object;
 mod symbol_data;

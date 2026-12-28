@@ -1,9 +1,11 @@
 //! Checked surface argument types for a host's build.
 
-use crate::{LowerError, Lowerer};
+use crate::{edits, LowerError, Lowerer};
 use contract_syntax::{Expr, Span};
 use contract_types::{Scope, Shapes, Ty};
-use exact_plan::SurfacesId;
+use exact_kernel_style::style::theme;
+use exact_kernel_style::{Color, ColorValue, COLOR_ROLES};
+use exact_plan::{SurfaceArgsId, SurfacesId};
 
 /// A surface argument's checked type at the drawing boundary.
 /// Record fields are expanded in declaration order where the boundary admits them.
@@ -15,6 +17,8 @@ pub enum SurfaceType {
     String,
     /// A finite vocabulary of strings.
     Enum(Vec<String>),
+    /// A colour that `color(…)` names.
+    Color,
     /// A boolean.
     Bool,
     /// The result of a procedure.
@@ -48,6 +52,7 @@ impl SurfaceType {
         match self {
             Self::Number => "number",
             Self::String | Self::Enum(_) => "string",
+            Self::Color => "color",
             Self::Bool => "boolean",
             Self::Option => "value that may be absent",
             Self::List(_) | Self::NestedList => "list",
@@ -120,21 +125,41 @@ impl Lowerer<'_> {
                 span,
             });
         }
-        let signature = checked.map(|checked| {
+        let mut signature: Option<Vec<_>> = checked.map(|checked| {
             checked
                 .iter()
                 .map(|ty| SurfaceType::checked(ty, &self.types.shapes, Position::Argument))
                 .collect()
         });
         let mut codes = Vec::with_capacity(args.len());
-        for arg in args {
+        let mut colours = Vec::new();
+        for (index, arg) in args.iter().enumerate() {
             let (name, value) = match arg {
                 Expr::NamedArg(name, value, _) => (name.as_str(), value.as_ref()),
                 _ => ("", arg),
             };
-            codes.push((name, self.expr_code(value, scope, locals)?));
+            let colour = contract_types::surface_color(value, &self.types.shapes);
+            let code = if let Some(colour) = colour {
+                let (text, span) = colour.map_err(|e| LowerError {
+                    id: e.id,
+                    message: e.message,
+                    span: e.span,
+                })?;
+                if let Some(signature) = &mut signature {
+                    signature[index] = SurfaceType::Color;
+                }
+                colours.push(index as u32);
+                self.expr_code(&Expr::Str(canonical(text, span)?, span), scope, locals)?
+            } else {
+                self.expr_code(value, scope, locals)?
+            };
+            codes.push((name, code));
         }
         let id = self.b.surface(name, &codes);
+        let start = self.b.plan().surface(id).args.start;
+        for index in colours {
+            self.b.surface_color(SurfaceArgsId(start + index));
+        }
         if let Some(signature) = signature {
             self.sites
                 .as_mut()
@@ -145,5 +170,40 @@ impl Lowerer<'_> {
                 .insert(id.0, signature);
         }
         Ok(id)
+    }
+}
+
+/// The text that the plan holds for `color("text")`: a token's name or a role's as it is declared,
+/// and any other colour as sRGB hex, one or a `light-dark()` pair.
+fn canonical(text: &str, span: Span) -> Result<String, LowerError> {
+    let text = text.trim();
+    let (value, read) = theme::recorded(|| {
+        ColorValue::parse_light_dark(text).or_else(|| Color::parse(text).map(ColorValue::Fixed))
+    });
+    if theme::names(text) && value.is_some() {
+        return Ok(read[0].to_string());
+    }
+    let hex = |c: Color| format!("#{:08x}", c.0);
+    match value {
+        Some(ColorValue::Role(id)) => Ok(edits::spelled(&COLOR_ROLES[usize::from(id)])),
+        Some(value @ (ColorValue::Fixed(_) | ColorValue::LightDark(..) | ColorValue::Wide(_))) => {
+            Ok(match value.fallback() {
+                ColorValue::LightDark(a, b) => format!("light-dark({}, {})", hex(a), hex(b)),
+                one => hex(one.resolve(false)),
+            })
+        }
+        _ => {
+            let mut names = theme::colours();
+            names.extend(COLOR_ROLES.iter().map(edits::spelled));
+            let near = contract_syntax::suggestion(text, names.iter().map(String::as_str));
+            let near = near.map_or(String::new(), |near| format!(". Did you mean `{near}`?"));
+            Err(LowerError {
+                id: "forma-unknown-token",
+                message: format!(
+                    "`color(\"{text}\")`: `{text}` is no colour token of this app's design, no role and no fixed CSS colour{near}"
+                ),
+                span,
+            })
+        }
     }
 }

@@ -60,7 +60,12 @@ fn a_canvas_needs_a_declared_drawer_and_only_a_surface_raises_errors() {
     assert_eq!(refusals("meter(level=1) error=failed", &meter()), [""; 0]);
     let worlds = BTreeMap::from([("garden".into(), "exact-game-greybox".into())]);
     assert_eq!(refusals("terminal()", &worlds), [""; 0]);
+    assert_eq!(refusals("meter(a=color(\"red\"))", &meter()), [""; 0]);
     for name in ["garden", "terminal"] {
+        assert_eq!(
+            refusals(&format!("{name}(a=color(\"red\"))"), &worlds),
+            [contract::surfaces::takes_no_colour(name)]
+        );
         assert_eq!(
             refusals(&format!("{name}() error=failed"), &worlds),
             [format!(

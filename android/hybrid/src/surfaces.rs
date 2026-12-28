@@ -9,7 +9,8 @@ impl Session {
     /// and of its arguments, then the axes the page can scroll. Every number is a little-endian `u32`.
     pub fn take_shown_surfaces(&mut self) -> Option<Vec<u8>> {
         let mut rows = Vec::new();
-        for (node, generation, name, args) in self.engine.shown_surfaces() {
+        let colour = |node, text: &str| self.surface_colour(node, text);
+        for (node, generation, name, args) in self.engine.shown_surfaces_with(colour) {
             rows.extend(node.to_le_bytes());
             rows.extend(generation.to_le_bytes());
             for field in [name.as_bytes(), &args] {
@@ -28,6 +29,27 @@ impl Session {
         }
         self.shown_surfaces.clone_from(&rows);
         Some(rows)
+    }
+
+    /// A colour that a canvas passes, as a box at the same place shows it. A canvas that the host's
+    /// scene does not have yet has no place.
+    fn surface_colour(&self, node: u32, text: &str) -> Option<[u8; 4]> {
+        self.snapshot.item(node)?;
+        let dark = crate::material::effective_dark(&self.snapshot, node, self.dark, false);
+        let value = exact_core_plan::surface_colour_value(self.engine.plan(), text)?;
+        let fixed = exact_core_plan::scheme_colour(value, dark);
+        #[cfg(exact_dynamic_colours)]
+        let fixed = fixed.or_else(|| {
+            let name = value.strip_prefix("-exact-").unwrap_or(value);
+            let mut roles = (0..=u8::MAX).map_while(exact_schema::metrics::role_of);
+            let role = roles.position(|role| role.name.eq_ignore_ascii_case(name))?;
+            let role = exact_scene::ColourRole::of(role as u32 + 1)?;
+            let palette = self.dynamic_colours.palette.as_ref();
+            let snapshot = &self.snapshot;
+            crate::dynamic_colours::resolve_ink(snapshot, node, role, dark, self.dark, palette)
+                .map(crate::dynamic_colours::argb_to_rgba)
+        });
+        fixed.map(u32::to_be_bytes)
     }
 
     /// Gives the page a surface's message, or the reason that it failed. It answers false, and

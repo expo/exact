@@ -856,6 +856,9 @@ component App:
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
         assert!(expected.insert("table.dials".into()));
+        if host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("table.surface_colors".into()));
+        }
         if host == AdmissionHost::Portable {
             for edge in ["top", "right", "bottom", "left"] {
                 assert!(expected.remove(&format!("style.scroll_margin_{edge}")));

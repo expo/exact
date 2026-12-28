@@ -42,6 +42,8 @@ pub(crate) struct Worlds {
     live: BTreeMap<u32, Vec<(String, exact_plan::Code)>>,
     /// The nodes whose own `touch-action` their canvas takes.
     touch: BTreeSet<usize>,
+    /// The declarations of the colours that a canvas passes its surface, by its node.
+    colours: BTreeMap<usize, String>,
     /// Whether a canvas is drawn from a worker of the page's origin.
     workers: bool,
 }
@@ -195,6 +197,13 @@ impl Worlds {
 }
 
 fn canvas_style(plan: &Plan, name: &str, site: usize) -> String {
+    let colours = plan.facts.worlds.colours.get(&site);
+    let mut style = canvas_box(plan, name, site);
+    style.push_str(colours.map_or("", String::as_str));
+    style
+}
+
+fn canvas_box(plan: &Plan, name: &str, site: usize) -> String {
     if shader::is(name) {
         shader::STYLE.into()
     } else if plan.facts.worlds.touch.contains(&site) {

@@ -89,7 +89,15 @@ pub fn canvas_refusals(plan: &exact_plan::Plan, rows: &Rows) -> Vec<String> {
         .filter_map(|(node, n)| Some((node, n.surface?)))
     {
         let name = plan.str(plan.surface(id).name);
+        let coloured = plan
+            .surface(id)
+            .args
+            .iter()
+            .any(|arg| plan.is_surface_color(arg));
         match rows.get(name).map(|row| drawer(row)) {
+            None | Some(None) if coloured => {
+                refusals.insert(contract::surfaces::takes_no_colour(name))
+            }
             None if any => refusals.insert(contract::surfaces::undrawn(name)),
             None | Some(None) if fails.contains(&node) => refusals.insert(format!(
                 "surface {name:?} raises no error. Remove error= from its canvas."

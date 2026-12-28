@@ -2,8 +2,10 @@
 //! One module holds every surface of the app, and a canvas's options say which one it is.
 use super::{bundle::Delivery, shader};
 use crate::diagnostic::{input_error, refusal, INPUT, STATIC};
+use crate::projection::styles::{self, Printer};
 use crate::{plan::Plan, ResolveInput};
 use exact_kernel_style::StyleId;
+use exact_plan::{BindingKind, BindingsRow, Code, Value as PlanValue};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -60,10 +62,22 @@ impl super::Worlds {
         static_only: bool,
         resolve: &mut ResolveInput,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
-        if manifest.get("surfaces").is_none() {
+        let input = |why: String| input_error("Correct \"surfaces\" in app.json")(why);
+        let declared = &manifest["surfaces"];
+        let coloured = |id: exact_plan::SurfacesId| {
+            let mut args = plan.surface(id).args.iter();
+            args.any(|arg| plan.is_surface_color(arg))
+        };
+        let mut surfaces = plan.nodes.iter().filter_map(|node| node.surface);
+        if let Some(id) = surfaces
+            .find(|&id| coloured(id) && declared.get(plan.str(plan.surface(id).name)).is_none())
+        {
+            let name = plan.str(plan.surface(id).name);
+            return Err(input(contract::surfaces::takes_no_colour(name)));
+        }
+        if declared.is_null() {
             return Ok(());
         }
-        let input = |why: String| input_error("Correct \"surfaces\" in app.json")(why);
         let games = manifest["worlds"].as_object().into_iter().flatten();
         let mut rows = games
             .filter_map(|(name, row)| Some((name.clone(), row.as_str()?.to_owned())))
@@ -133,11 +147,19 @@ impl super::Worlds {
             let types = map.surface_signature(id).unwrap_or_default();
             let mut args = Vec::new();
             let mut live = Vec::new();
+            let mut colours = Vec::new();
             for (index, arg) in plan.surface(id).args.iter().enumerate() {
+                let colour_text = exact_core_plan::surface_colour(plan, arg);
                 let arg = plan.surface_arg(arg);
                 let name = plan.str(arg.name).to_owned();
                 args.push(json!([name, types.get(index).map_or("", |ty| ty.word())]));
-                live.push((name, arg.expr));
+                match colour_text {
+                    Some(text) => colours.push((index, colour(plan, text).map_err(input)?)),
+                    None => live.push((name, arg.expr)),
+                }
+            }
+            if !colours.is_empty() {
+                worlds.colours.insert(site, declarations(&colours));
             }
             let options = json!({ "row": row, "args": args, "fonts": fonts });
             worlds.options.insert(site, options.to_string());
@@ -186,6 +208,33 @@ impl Compiler {
             .get_or_insert_with(|| Rc::new(compile()))
             .clone()
     }
+}
+
+/// A colour of the canvas's place as CSS, in sRGB.
+fn colour(plan: &Plan, text: &str) -> Result<String, String> {
+    let binding = BindingsRow {
+        kind: BindingKind::Style,
+        id: StyleId::BackgroundColor as u16,
+        expr: Code { offset: 0, len: 0 },
+        written: true,
+    };
+    let (style, _) = crate::mode::read(plan, &binding, &PlanValue::str(text), 0)?;
+    let css = styles::value(&style, StyleId::BackgroundColor, Printer::Color, plan)?;
+    Ok(format!("color(from {css} srgb r g b / alpha)"))
+}
+
+/// Custom properties that the browser resolves for the canvas, by the index of the argument. Their
+/// transitions tell `embed.mjs` when one changes, whatever changed it.
+fn declarations(colours: &[(usize, String)]) -> String {
+    let property = |index: &usize| format!("--exact-surface-{index}");
+    let values = colours
+        .iter()
+        .map(|(i, css)| format!("{}:{css};", property(i)));
+    let changes = colours
+        .iter()
+        .map(|(i, _)| format!("{} 1ms step-start", property(i)));
+    let (values, changes) = (values.collect::<String>(), changes.collect::<Vec<_>>());
+    format!("{values}transition:{};", changes.join(","))
 }
 
 /// The faces that the Contract declares, for the worker, which does not see the page's.

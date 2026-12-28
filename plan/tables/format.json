@@ -1407,6 +1407,13 @@
         {"name": "value", "codec": "idx:derives"},
         {"name": "initial", "codec": "f64"}
       ]
+    },
+    {
+      "name": "surface_colors", "format_extension": true,
+      "_comment": "LLP 1009 D3. One row per surface argument that `color(…)` gives, in the order of `surface_args`. The argument's expression is a constant string: a token's name, a role's, or a colour as hex or `light-dark(#hex, #hex)`.",
+      "fields": [
+        {"name": "arg", "codec": "idx:surface_args"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

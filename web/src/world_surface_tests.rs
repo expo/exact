@@ -111,6 +111,22 @@ fn a_canvas_keeps_every_gesture_unless_its_node_leaves_some_to_the_page() {
 }
 
 #[test]
+fn a_colour_is_in_the_style_of_its_canvas_and_not_among_the_live_values() {
+    let paints = APP.replace("name=\"a\"", "ink=color(\"light-dark(#fff, #0008)\")");
+    let (page, _) = build(MANIFEST, &paints, compile).unwrap();
+    let style = "--exact-surface-1:color(from light-dark(#ffffffff, #00000088) srgb r g b / alpha);transition:--exact-surface-1 1ms step-start;";
+    assert!(page.contains(style), "{page}");
+    assert!(page.contains(r#"[\"ink\",\"color\"]"#), "{page}");
+    assert!(!page.contains("#0008"), "{page}");
+    let (plain, _) = build(MANIFEST, APP, compile).unwrap();
+    assert!(!plain.contains("--exact-surface-"), "{plain}");
+
+    let game = r#"{"app":{"id":"dev.exact.meter","name":"Meter"}}"#;
+    let why = build(game, &paints, compile).unwrap_err();
+    assert!(why.contains("surface \"meter\" takes no color(…)"), "{why}");
+}
+
+#[test]
 fn an_app_that_mounts_no_surface_compiles_none_and_keeps_its_page() {
     let plain = "component App:\n  view:\n    text \"Hello\"\n";
     let without = r#"{"app":{"id":"dev.exact.meter","name":"Meter"}}"#;
