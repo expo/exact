@@ -95,12 +95,17 @@ import UIKit
       }
       return false
     }
-    func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
+    func accessReachable(
+      _ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?, within root: UInt32? = nil
+    ) -> Bool {
       var at = Int64(id)
       while let node = UInt32(exactly: at) {
         guard covered?.contains(node) != true, accessExposed(node, in: scene),
-          !nativeDialogOwnsAccessibility(node), node == id || !scene.role(node).hidesChildren
+          node == id || !scene.role(node).hidesChildren
         else { return false }
+        // A presented sheet publishes its own children, even when its presenter is inert.
+        if node == root { return !accessPathHidden(node, in: scene, covered: covered) }
+        if nativeDialogOwnsAccessibility(node) { return false }
         at = scene.parent(node)
       }
       return true
@@ -142,7 +147,7 @@ import UIKit
       let previous = presentedStates.updateValue(state, forKey: id) ?? 0
       var traits = role.access?.traits ?? role.traits(for: n.kind)
       traits.formUnion(stateTraits(state))
-      if n.flags & SceneFlag.disabled != 0 {
+      if n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view) {
         traits.insert(.notEnabled)
       }
       if role == .option,
@@ -830,6 +835,7 @@ private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { fal
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
+@inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
 @MainActor private func authoredValue(_: some UIView, _: UInt32) -> String? { nil }
 private func refreshAccessDetails(_: some UIView) {}

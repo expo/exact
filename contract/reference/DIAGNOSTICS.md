@@ -1590,6 +1590,12 @@ expected `-> <targetRoute>` after redirect pattern
 unknown field `…` on `redirect`
 ```
 
+### `syntax-route-restore`
+
+```text
+`restore=` on route `…` …, so name one unconditional local lookup with `restore=position`.
+```
+
 ### `syntax-sizing-default`
 
 ```text
@@ -6763,7 +6769,7 @@ this target cannot open the origin collection `…`
 ### `lower-collection-reorder`
 
 ```text
-a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on Android or web
+a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on iOS, Android or web
 reordering is not built for a virtualized list in another's row
 ```
 
@@ -8119,6 +8125,7 @@ component App:
 ```text
 A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
+Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
 `-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
@@ -8556,7 +8563,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or, on iOS, Android and web, a `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-reorder-group`

@@ -1872,10 +1872,10 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
-- On the web, Android and Linux, a command can answer its caller. Declare the
-  type of the answer before `once`, as in `command undo() -> UndoResult once`,
-  and [send it to a mutation](#get-the-answer-of-a-view-command). iOS, macOS
-  and tvOS refuse the declaration. There, send the value in an event.
+- On iOS, macOS, Android, Linux and the web, a command can answer its caller.
+  Declare the type before `once`, as in `command undo() -> UndoResult once`,
+  and [send it to a mutation](#get-the-answer-of-a-view-command). On tvOS, send
+  the value in an event instead.
 - Declare the action in the component that places the view. Place the view there
   once, outside any `for`, and give no other element of the component its `id`.
   The command then goes to the view of the same component instance, so the
@@ -2252,9 +2252,9 @@ Then [send the file](https://exact.expo.dev/docs/learn/typescript#send-an-app-fi
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in
 Contract and TypeScript. The safe range is **−9007199254740991 through
-9007199254740991**, inclusive. On iOS and macOS, an operation rejects
-the whole result if any `int` falls outside that range, even inside a
-record or list. In `app.ts`, the promise rejects before the caller sees
+9007199254740991**, inclusive. On iOS and macOS, an operation or a view
+command rejects the whole result if any `int` falls outside that range, even
+inside a record or list. In `app.ts`, the promise rejects before the caller sees
 a rounded value.
 
 If a SQLite row ID or revision counter can use all 64 bits, declare it
@@ -4193,7 +4193,7 @@ override fun setColors(dark: Boolean, accent: Int?) {
 }
 ```
 
-For a command, implement `command(name, args)` on web,
+For a command without an answer, implement `command(name, args)` on the web,
 `override fun command(name: String, arguments: Map<String, Any?>)` on
 Android, `override func perform(_ command: Command) throws` on Apple and
 `fn command(&mut self, command: Command)` on Linux. Switch on the
@@ -4526,7 +4526,7 @@ component App:
       button "Undo" press=undo
       match undone:
         some(done):
-          text `${done.remaining} strokes left`
+          text `Strokes left ${done.remaining}`
         none:
           text ""
 ```
@@ -4535,7 +4535,25 @@ component App:
 or when that view left before it answered. The command did not reach another
 view. On the web, a view can take time to answer. New props or a hidden view do
 not end the wait. An answer of the wrong type, or an error in the view, gives `refused` on
-the web and `error` on Android and Linux.
+the web and `error` on iOS, macOS, Android and Linux.
+
+On iOS and macOS, override the generated method on the view. It runs on the
+main actor. For example, if the view keeps its strokes in an array, it can
+remove the last stroke and return the count in one call.
+
+```swift
+override func undo() throws -> UndoResult {
+  let changed = strokes.popLast() != nil
+  return UndoResult(changed: changed, remaining: Double(strokes.count))
+}
+```
+
+An empty canvas returns `changed: false` and `remaining: 0`. A command with
+arguments uses their declared labels, as in
+`override func undo(count: Double) throws -> UndoResult`. Only commands
+without an answer go to `perform(_:)`. If the method conflicts with a
+Swift view member, `exact check` names the command to rename. For example,
+use `clear()` to erase a drawing. The host calls `destroy()` to retire the view.
 
 - On the web, return the value from `command(name, args)`, or a promise of it.
 - On Android, return it from `command(name, arguments)`, as the class that the
@@ -5671,6 +5689,38 @@ display of a fully open iPhone Duo. Start the rear camera, press
 the prompt disappears when availability ends, on **Stop** and on leaving
 the screen.
 
+### Show a quiz on an external display
+
+On iOS and iPadOS 27 or later, keep the answer and grading buttons on
+the device and show the question on a projector. Copy `modules/projector`
+from the [quiz fixture](../apple/tool/tests/native_views/projector/) into
+your app. In `app.json`, add `"local/projector"` to `packages` and set
+`host.ios.minimumOS` to `"27.0"`. Mount the view beside your controls.
+
+```contract
+use quiz-projector from "local/projector"
+
+component App:
+  state revealed = false
+  action reveal:
+    revealed = true
+  view:
+    column:
+      button "Reveal" press=reveal
+      quiz-projector question="Two plus three?" answer=(revealed ? "Five" : "") width=1 height=1
+```
+
+The provider registers a [scene accessory](https://developer.apple.com/documentation/uikit/presenting-content-on-a-connected-display)
+and passes it only these two properties. Pass an empty answer until it
+may be seen. After a reconnect, the display shows the current values.
+
+An app with one window needs no scene setting. To let people open several
+quiz windows on iPad, [mark a route `window=new`](https://exact.expo.dev/docs/learn/windows),
+which makes the build declare support for multiple scenes. Each window
+registers its own accessory and UIKit chooses which one to present.
+Until UIKit presents it, the display can mirror the device. Check the
+projector before you show private material.
+
 ## Ask for access
 
 Add a line such as `requires media.camera` inside the module section.
@@ -6506,12 +6556,22 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
-For **Spotlight results** in a standalone iOS or macOS app, let one
-Swift provider map the selected item to a route. Add
-`requires app.spotlight` to its `module.contract` and include
-`"app.spotlight"` in the app's `grants`. Use the module in Contract as
-you would for indexing. On the module class, implement the following
-method for an app with routes `/` and `/article/:id`.
+For **Spotlight results** in a standalone iOS or macOS app without
+collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
+or `worlds`), let one Swift provider map the selected item to a route.
+Add `requires app.spotlight` to its `module.contract` and include
+`"app.spotlight"` in the app's `grants`. Only one module in the app can
+require this grant.
+
+Other hosts refuse a module that requires `app.spotlight`. In an app
+that also runs there, call it under
+`if page.platform == "ios" || page.platform == "macos":` with `page`
+from [`exactPage()`](BUILTINS.md).
+
+Use the module in Contract, for example by calling an operation that
+indexes an article. On iOS and macOS, `exact check` refuses the grant
+if the app does not use the module. Then implement the following method
+on the module class, here for an app with routes `/` and `/article/:id`.
 
 ```swift
 static func spotlightRoute(for identifier: String) -> String {

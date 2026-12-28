@@ -311,7 +311,11 @@ extension SessionView: UITextFieldDelegate {
     input.textInputResetRecycled()
     if !composing { input.textInputText = "" }
   }
+  @inline(__always) func endEditorActions<T>(_ input: T) {}
+  @inline(__always) private func retireScan<T>(_ input: T) {}
   func retireField(_ id: UInt32, _ input: TextInputView) {
+    retireScan(input)
+    endEditorActions(input as UIView)
     forgetMarkedRange(input)
     retireDecorations(input)
     if let field = input as? UITextField {
@@ -496,7 +500,8 @@ extension SessionView: UITextFieldDelegate {
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {
-    guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
+    guard let view = views[id], view is UITextField || view is UITextView,
+      let snapshot, let node = snapshot.node(id), let input = view as? TextInputView
     else { return }
     applyControlHint(input, node, snapshot)
     syncFieldPaste(input, node.flags)

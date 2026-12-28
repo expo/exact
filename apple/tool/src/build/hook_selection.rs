@@ -21,6 +21,11 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.restoration_lookup = navigation
+            && !self.account_view
+            && exact_core_plan::native_tables::restoration_resources(plan)
+                .next()
+                .is_some();
         self.back_history = navigation
             && (reloadable || selection::native_property(plan, &[PropId::NavigationKey]));
         let material_container =
@@ -44,6 +49,7 @@ impl SwiftHooks {
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
+        self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
         self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
@@ -79,6 +85,67 @@ impl SwiftHooks {
         self.route_sheet_sizes = plan.sheet_sizes().collect();
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
+    }
+
+    pub(crate) fn resizable_split(&self) -> bool {
+        self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
+    }
+
+    pub(crate) fn hides_panes(&self) -> bool {
+        self.window_host && self.route_split && self.pane_choice
+    }
+
+    pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
+        let root = crate::root();
+        if self.window_host {
+            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
+            sources.swift(self.back_history, "swift/HistoryPop");
+            sources.swift(!self.account_view, "swift/WindowHost");
+            if self.restoration_lookup {
+                sources.group(
+                    "restoration",
+                    &["RestorationInterval", "RestoringWindowHost"],
+                );
+            }
+            sources.swift(self.route_split, "panes/SplitHost");
+        }
+        sources.swift(
+            self.window_split_acceptance,
+            "tests/swift/WindowSplitChecks",
+        );
+        if self.resident
+            || self.navigation_acceptance
+            || self.tabs_acceptance
+            || self.notes_acceptance
+        {
+            sources.push(root.join("apple/development/Visibility.swift"));
+        }
+        if self.resident {
+            sources.group("development", &["Input", "Listener", "FrameSpan"]);
+        }
+        sources.swift(self.tabs_acceptance, "development/Input");
+        if self.notes_acceptance {
+            let patterns = root.join(window_hooks::BORDER_PATTERNS);
+            if !sources.contains(&patterns) {
+                sources.push(patterns);
+            }
+            sources.push(root.join("apple/development/Input.swift"));
+            sources.group(
+                "tests/swift",
+                &[
+                    "Notes",
+                    "Comparison",
+                    "Fixtures",
+                    "Drawing",
+                    "SceneChecks",
+                    "Buttons",
+                    "Fields",
+                    "Timing",
+                    "Back",
+                    "WireNotes",
+                ],
+            );
+        }
     }
 
     pub(in super::super) fn paint_layer(&self) -> &'static str {
@@ -138,6 +205,7 @@ impl SwiftHooks {
         contexts: bool,
     ) {
         self.menu_interactions |= menus && contexts;
+        self.button_menus |= menus;
         if chrome && menus {
             sources.group("swift", &["BarMenu", "BarSelection"]);
         }
@@ -291,6 +359,8 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "collection-items"
                 | "system-actions"
+                | "a-rotor"
+                | "a-rotor-pages"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"
