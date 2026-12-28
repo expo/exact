@@ -342,6 +342,9 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| !path.ends_with("RustSources.kt"));
     // An app without inline atoms has this file in place of `atoms/Atoms.kt`.
     kt.retain(|path| !path.ends_with("atoms/MarkdownLabels.kt"));
+    // The build writes the list of an app's widgets that these files read.
+    kt.retain(|path| !path.parent().unwrap().ends_with("android/widget"));
+    kt.push(Path::new(HOST).join("WidgetValuesStub.kt"));
     kt.retain(|path| {
         !path.ends_with("world/ExactSurfaceHost.kt") && !path.ends_with("world/SurfaceNative.kt")
     });
