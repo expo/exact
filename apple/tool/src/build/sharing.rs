@@ -65,6 +65,10 @@ pub(super) fn select(
         "handlers.event.scrolldragend",
         SCROLL_DRAG_END_REFUSAL,
     ));
+    reject_if!(limited && exact_core_plan::geometry_scroll_phase(plan) => (
+        "resource.exactGeometry.scroll.phase",
+        "Use a standalone iOS app for `scroll.phase` or omit the field.",
+    ));
     reject_if!(limited && exact_core_plan::scroll_drags(plan) => (
         "handlers.event.scrolldragstart",
         "scrolldragstart requires a standalone UIKit app. Use scroll to follow movement.",

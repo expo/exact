@@ -169,10 +169,12 @@ extension SessionView: UIScrollViewDelegate {
     beginListGestureHook(self, scroll)
     let axis = mainAxis(scroll)
     if axis.valid { reports.lastOffset[id] = axis.origins }
+    phaseChanged(scroll)
     scrollDragStartHook(self, id)
   }
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    phaseChanged(scroll)
     boundListDragHook(self, scroll)
     scrollTimelineMotionHook(self, id, scroll)
     moveIntersections(self, id)
@@ -210,6 +212,7 @@ extension SessionView: UIScrollViewDelegate {
     guard views[id] === scroll else { return }
     let cancelled = scroll.panGestureRecognizer.state == .cancelled
     if cancelled { reports.moved.removeValue(forKey: id) }
+    phaseChanged(scroll)
     scrollDragEndHook(self, scroll, id, cancelled, decelerate)
     if !decelerate { endScroll(scroll, id) }
   }
@@ -218,6 +221,7 @@ extension SessionView: UIScrollViewDelegate {
     endScroll(scroll, UInt32(clamping: scroll.tag))
   }
   private func endScroll(_ scroll: UIScrollView, _ id: UInt32) {
+    phaseChanged(scroll)
     setRowRasterScrollerActive(self, id, false)
     flushSkipped(scroll)
   }
@@ -449,6 +453,7 @@ extension SessionView: UIScrollViewDelegate {
     #endif
   }
 }
+@inline(__always) private func phaseChanged(_: some UIScrollView) {}
 private func setRowRasterScrollerActive(_: some UIView, _: UInt32, _: Bool) {}
 private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}

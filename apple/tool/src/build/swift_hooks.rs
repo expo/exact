@@ -770,6 +770,10 @@ impl SwiftHooks {
         if self.scroll && !self.canvas && self.owner.scroll_geometry {
             let _ = writeln!(out, "typealias GeometryScrollBase = {scroll}");
             out.push_str(include_str!("../../../swift/ScrollGeometry.swift"));
+            out.when(
+                self.owner.scroll_phase,
+                include_str!("../../../scroll/ScrollPhase.swift"),
+            );
             scroll = "GeometryScroll";
         }
         if self.snap {
@@ -814,7 +818,9 @@ impl SwiftHooks {
             scroll = "DragScroll";
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
-        if self.row_recycle && (self.owner.scroll_completion || universal) {
+        if self.row_recycle
+            && (self.owner.scroll_completion || self.owner.scroll_phase || universal)
+        {
             scroll = "CompletionScroll";
         } else if self.row_recycle && self.owner.scroll_changes {
             scroll = "ReportingScroll";
