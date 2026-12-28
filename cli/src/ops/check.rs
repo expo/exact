@@ -1012,6 +1012,7 @@ fn check_report(
                     (true, _, "command.openURL.reply") => Some(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
+                    (true, _, "command.canOpenURL") => ios::format_refusal_guidance(k).1,
                     (true, _, _) => None,
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
