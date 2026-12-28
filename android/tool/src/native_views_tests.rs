@@ -11,6 +11,7 @@ use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
 
+mod car_tests;
 mod provider_dex_tests;
 
 fn compile_app(

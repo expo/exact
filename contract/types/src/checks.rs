@@ -576,6 +576,10 @@ pub(super) fn check_command(
     component: &str,
     span: Span,
 ) -> Result<(), TypeError> {
+    // Expansion made this command from a `forget` it accepted.
+    if name == contract_syntax::inline::forget::FORGET {
+        return Ok(());
+    }
     if !HOST_COMMANDS.contains(&name) {
         // A name some component declares as an action is told where it is
         // (LLP 1089 D10): this component's own and its action props and

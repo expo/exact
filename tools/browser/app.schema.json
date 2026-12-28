@@ -2338,6 +2338,31 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "carAppService": {
+              "type": "object",
+              "required": ["name", "category", "minCarApiLevel"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.ChargeCarService.",
+                  "description": "The class in one of the app's modules that extends dev.exact.car.PoiCarAppService."
+                },
+                "category": {
+                  "enum": ["POI", "NAVIGATION", "WEATHER", "IOT", "MEDIA"],
+                  "x-hint": "Android deprecates CHARGING and PARKING. Write POI for both.",
+                  "description": "What the car app does. POI covers charging, parking and other places."
+                },
+                "minCarApiLevel": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8,
+                  "description": "The lowest Car App API level that the screens need."
+                }
+              },
+              "description": "Declare a Kotlin service that draws screens for Android Auto with the Car App Library."
+            },
             "television": {
               "type": "object",
               "required": ["banner"],
