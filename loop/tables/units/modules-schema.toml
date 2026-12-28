@@ -8,6 +8,8 @@ gate = true
 package = "exact-module-schema"
 
 paths = [
+  "apple/keyboard/PadInputs.swift",
+  "web/src/pad-names.js",
   "apps/form-check/app.json",
   "apps/form-check/modules",
   "apps/reading-room/app.json",
@@ -30,6 +32,7 @@ paths = [
   "modules/packages/media/src/identity.rs",
   "modules/packages/notifications/src/test_permission.rs",
   "modules/packages/passkeys/src/identity.rs",
+  "modules/packages/pencil",
   "modules/packages/shader",
   "modules/packages/translation",
   "modules/packages/webview/browser.contract",
@@ -48,6 +51,7 @@ paths = [
   "modules/registry/declarations/media.json",
   "modules/registry/declarations/notifications.json",
   "modules/registry/declarations/passkeys.json",
+  "modules/registry/declarations/pencil.json",
   "modules/registry/declarations/shader.json",
   "modules/registry/declarations/translation.json",
   "modules/registry/declarations/webview.json",

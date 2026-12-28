@@ -754,8 +754,13 @@ fn draws_look(plan: &Plan, held: u8) -> bool {
     })
 }
 
-/// Whether an element declares the language of the texts in it.
+/// Whether a catalog or a lang attribute sets the language of the text.
 pub fn text_language(plan: &Plan) -> bool {
+    plan.locale.is_some() || declares_text_language(plan)
+}
+
+/// Only an authored lang attribute requires a host that can typeset each run in its language.
+pub fn declares_text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 
@@ -1134,7 +1139,7 @@ impl Links {
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
-                return metadata(!apple && !preview || authored);
+                return Some(Lower::Metadata);
             }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {
@@ -1165,8 +1170,8 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
@@ -1342,6 +1347,10 @@ impl Links {
         admission.require_supported()
     }
 }
+#[cfg(exact_fixed_boxes)]
+mod fixed;
+#[cfg(exact_fixed_boxes)]
+pub use tags::contains_fixed;
 pub mod lists;
 mod rows;
 mod support;
@@ -1353,7 +1362,7 @@ use rows::Sources;
 #[cfg(not(exact_core_no_std))]
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
-pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
+pub use translate::{fixed_position, href, mount_order, uses_fixed, valid_href_scheme};
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;

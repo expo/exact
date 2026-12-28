@@ -14,7 +14,9 @@ struct ExactSceneTextColour {
 enum SceneFlag {
   static let disabled: UInt32 = 1
   static let authoredInert: UInt32 = 2
+  static let layoutRtl: UInt32 = 4
 }
+func languageTag(_ scene: Snapshot, _ id: UInt32) -> String? { scene.language }
 enum SceneKind: UInt32 { case box }
 func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {
   scene.history != nil && (id == 7 || id == 11) ? "days" : ""
@@ -40,6 +42,7 @@ final class Snapshot {
   var authority = NSObject()
   var generation: UInt32 = 1
   var day = ""
+  var language: String?
   var blocked = false
   var limits: ExactSceneFormControl?
   var history: [String]?
@@ -205,6 +208,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.day = day
     picker.apply(host, 7)
   }
+  func checkArabic(_ view: UIView, _ locale: Locale?) {
+    if locale?.language.languageCode?.identifier != "ar" { report("Wrong picker language") }
+    if view.effectiveUserInterfaceLayoutDirection != .rightToLeft {
+      report("Wrong picker direction")
+    }
+    if #available(iOS 17, *), view.traitCollection.layoutDirection != .rightToLeft {
+      report("Wrong picker direction")
+    }
+  }
   func checkTime() async {
     let time = SceneTimePicker()
     time.frame = picker.frame
@@ -286,9 +298,14 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
     precondition(time.titleLabel?.text == time.configuration?.title)
     precondition(time.accessibilityValue == time.titleLabel?.text)
+    scene.language = "ar"
+    scene.flags = SceneFlag.layoutRtl
     update("13:30")
     precondition(time.titleLabel?.text != nil && time.accessibilityValue == time.titleLabel?.text)
-    let (_, _, saved) = await openTime()
+    let (arabic, _, saved) = await openTime()
+    checkArabic(arabic, arabic.locale)
+    scene.language = nil
+    scene.flags = 0
     update("")
     await wait { self.owner.presentedViewController == nil }
     empty()
@@ -700,6 +717,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     await cancel()
     picker.dateSelection(first, didSelectDate: today)
     precondition(host.events.isEmpty)
+    scene.language = "ar"
+    scene.flags = SceneFlag.layoutRtl
+    update("2024-02-29")
+    _ = await open()
+    let calendar = owner.presentedViewController!.view as! UICalendarView
+    checkArabic(calendar, calendar.locale)
+    await cancel()
+    scene.language = nil
+    scene.flags = 0
     update("2024-02-29")
     precondition(picker.configuration?.image == nil && picker.configuration?.title != nil)
     precondition(picker.accessibilityValue == picker.configuration?.title)

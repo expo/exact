@@ -54,7 +54,7 @@ fn images_select_natural_size_reporting_only_when_layout_needs_it() {
         (r#"width=" min-content " height=36"#, true),
         (r#"height=36 aspect-ratio="Auto 2 / 1""#, true),
     ] {
-        let body = format!("column:\n      image \"assets/logo.png\" {dimensions}");
+        let body = format!("column:\n      image \"assets/logo.png\" alt=\"\" {dimensions}");
         let plan = hello_plan(dir.path(), &body);
         let features = Features::for_plan(&plan);
         let root = crate::workspace().unwrap().join(android::KOTLIN);

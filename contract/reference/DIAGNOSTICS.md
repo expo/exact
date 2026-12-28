@@ -4666,7 +4666,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -6812,6 +6812,27 @@ component Card:
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
+### `lower-component-style`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1:
+        text "Price"
+component Card:
+  slot
+  state tone = "red"
+  view:
+    column:
+      with style(color=tone):
+        children
+```
+
+```text
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+```
+
 ### `lower-count`
 
 ```text
@@ -8466,6 +8487,22 @@ component App:
 7:25 [lower-reorder-key] `reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `number`
 ```
 
+### `lower-repeated-id`
+
+```contract
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
+```
+
+```text
+4:7 warning [lower-repeated-id] Several elements on the page have this `id`, so a control that refers to it can get the wrong name or none. Give each its own, as in id=`title-${name}`, and refer to that
+```
+
 ### `lower-replace-root`
 
 ```contract
@@ -8514,6 +8551,7 @@ component A:
 ### `lower-resource-keep`
 
 ```text
+Remove `keep` from `…`. Exact does not write the pictures of `…` to disk.
 `keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`
 ```
 
@@ -9009,6 +9047,20 @@ component App:
 
 ```text
 19:8 warning [lower-shared-then] `answered` runs after an answer to `reserved` and after one to `cancelled`, and each keeps its last answer. Once this is true for `reserved`, a later answer to `cancelled` takes this branch too. Write an action for each after `then`, and put what they share in a third action that both call
+```
+
+### `lower-shared-twice`
+
+```contract
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+```
+
+```text
+4:33 warning [lower-shared-twice] `sharedElement="label"` is also on the element at line 5, and they show together. A name moves only while one element on the screen has it, so none of them moves. Give each its own name, or show one at a time
 ```
 
 ### `lower-signed-out-answer`
@@ -10044,7 +10096,7 @@ Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only iOS, Android and Linux open reminder paths.
+Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
@@ -10053,7 +10105,7 @@ Use … from … on … in a standalone app without ….
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
-iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
@@ -11234,7 +11286,7 @@ a … dial has a closed range: `in low..high`
 ### `forma-dial-target`
 
 ```text
-`…` changes while the app runs, which … does not show yet. Target the web, or remove `runtime` and `setDial`
+`…` changes while the app runs, which … does not show yet. Remove `runtime` and `setDial`
 ```
 
 ### `forma-duplicate`
@@ -12031,6 +12083,12 @@ unterminated escape in JSON string
 `…` is … source; a declared source takes a name of its own
 ```
 
+### `source-image-target`
+
+```text
+`…` cannot show the picture that `…` answers yet. Only the web takes `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
+```
+
 ### `source-line`
 
 ```contract
@@ -12090,6 +12148,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 ### `snapshot-color`
 
 ```text
+`…` on `…`: `…` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.
 `…`: use an sRGB colour, a system colour role or a named colour asset
 ```
 
@@ -12197,7 +12256,9 @@ keep at most one link when declaring a small or accessory family, or declare onl
 
 ### `snapshot-manifest`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: on Android a `kind` has at most 100 letters
+```
 
 ### `snapshot-native`
 

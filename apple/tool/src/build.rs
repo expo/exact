@@ -11,23 +11,6 @@ use std::{
 };
 use swift_hooks::swift;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Options {
-    pub simulator: bool,
-    pub development: bool,
-    pub reference: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Product {
-    pub bundle: PathBuf,
-    pub executable: PathBuf,
-    pub identifier: String,
-    pub executable_bytes: u64,
-    pub bundle_bytes: u64,
-    pub ledger: BTreeMap<String, u64>,
-}
-
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -35,6 +18,7 @@ pub fn prebuild(simulator: bool) -> Result<()> {
 pub(crate) use catalogue::prepare as prepare_catalogue;
 pub use catalogue::{prepare_host as prebuild_host, HostInputs};
 pub use exact_apple_stamp::plist::xml_escape;
+pub use exact_module_schema::codegen::pascal_slug;
 pub use session_archive::prebuild_ibex_carrier;
 #[cfg(test)]
 mod tier2_plan_check;
@@ -136,7 +120,7 @@ pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
-    compile_app, compile_app_from, product_directory,
+    compile_app, compile_app_from, product_directory, Options, Product,
 };
 mod paths;
 use paths::{cargo_home, list_fixtures, source_paths, SwiftFiles};
@@ -448,7 +432,8 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
-        sources.swift(own.config.canonical, "swift/Canonical");
+        sources.swift(own.config.canonical, "canonical/UIKitPages");
+        sources.swift(own.config.canonical, "canonical/Pages");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -462,7 +447,8 @@ fn build_at(
         let mut owner = swift_hooks::owner_policy(&plan);
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
-        owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
+        owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
+        owner.scroll_drag_start |= owner.scroll_drag_end;
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         hooks.viewport =
             is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
@@ -668,6 +654,8 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        let late_bar = navigation && (reloadable || selection::late_bar(&plan));
+        sources.swift(late_bar, "system-bars/FirstBar");
         sources.swift(
             hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
             "tabs/TabFade",
@@ -796,7 +784,13 @@ fn build_at(
             &mut registry,
         )?;
         let moves = reloadable || crate::selection::block_moves(&plan);
-        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        swift_hooks::link_markdown(
+            markdown,
+            hooks.field_atoms,
+            moves,
+            &mut sources,
+            &mut header,
+        );
         sources.swift(
             textarea && (markdown || hooks.selection_actions),
             "selection/EditMenu",

@@ -111,7 +111,11 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         &stamp,
         &revision,
         include_str!("host-edit.js"),
-        include_str!("host-dev.js"),
+        &select_template(
+            include_str!("host-dev.js"),
+            "lazy",
+            census.list_windows.lazy,
+        ),
         selection,
     ] {
         runtime.push_str(part);

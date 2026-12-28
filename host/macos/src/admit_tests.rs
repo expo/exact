@@ -101,6 +101,30 @@ fn macos_accepts_a_pan_event_after_bound_arguments() {
 }
 
 #[test]
+fn macos_links_scroll_drags_for_either_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::MacosAppConfig::defaults_for("drag");
+    for binding in ["", "scrolldragstart=tick", "scrolldragend=tick"] {
+        let plan = contract::compile(&format!(
+            "component App\n  state n = 0\n  action tick\n    n = n + 1\n  view\n    scroll height=120 {binding}\n      text `${{n}}` height=300\n"
+        )).unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::build::emit_links(&selected);
+        let hears = !binding.is_empty();
+        assert_eq!(selected.native_events, hears);
+        assert_eq!(args.join(" ").contains("exact_scroll_drags"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrolldragstart"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrolldragend"), hears);
+        let mask = links
+            .lines()
+            .find(|line| line.starts_with("let macInputEvents:"))
+            .unwrap();
+        assert_eq!(mask.contains(".scrollWheel"), hears);
+    }
+}
+
+#[test]
 fn macos_presents_refresh_with_and_without_other_native_hints() {
     let source = r#"component App
   state count = 0

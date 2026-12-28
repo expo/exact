@@ -5,7 +5,7 @@ use exact_core_plan::{native_tables::NativeTables, StyleColumn};
 use exact_engine_api::{ScrollMeasurement, ScrollMotion};
 use exact_scene::Snapshot;
 
-fn open(source: &str) -> Host {
+pub(crate) fn open(source: &str) -> Host {
     let viewport = Viewport {
         width: 320.,
         height: 640.,

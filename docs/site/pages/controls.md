@@ -248,7 +248,24 @@ For text that has line breaks of its own, use a `textarea`.
 
 ### Choose the keyboard type
 
-Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. The value stays text, as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+
+To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`. For a numeric field such as `bind=settings.speed`, initialize the record with its constructor or declare its type, as in `state settings: Settings = makeSettings()`.
+
+```contract
+component App:
+  state speed = 1.25
+  view:
+    input bind=speed inputmode="decimal" aria-label="Playback speed"
+```
+
+The field keeps `1,` as typed while `speed` holds `1`. Empty or invalid text leaves the last valid number in place. Each field shows its own draft while the number matches the value at the last edit. Changing the number elsewhere shows the new value immediately. Assigning the same number leaves the draft in place, even when it is invalid.
+
+The field accepts the selected locale’s digits and decimal separator, ASCII digits, a comma and a point. It reads no grouping marks. For example, `1,250` means `1.25`, and `1,234,5` is invalid. An exponent works as in `parseNumber`, so `1e2` means `100`.
+
+On blur or submit, the field shows ASCII digits with the locale’s decimal separator (a comma for French and a point for English). It omits grouping and trailing fractional zeros and shows `-0` as `0`. If the number would print with an exponent, the field keeps the digits of the last valid edit instead. As with `formatNumber`, `{}` in `strings/fr.json` supplies French formats.
+
+For your own `blur` or `submit` action, use an explicit `value` and `input` handler. Inside a `for` loop use those attributes with a separate string draft per row. Windows cannot report `blur`, so it refuses numeric `bind`. There, bind a string and call `parseNumber` when the user presses an Apply button.
 
 ### Read an amount of money
 
@@ -707,7 +724,7 @@ A `keydown`, `keycapture` or `keyup` action on the group or on an element inside
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 

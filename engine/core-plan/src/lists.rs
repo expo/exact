@@ -961,6 +961,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),
+        #[cfg(not(exact_core_product))]
+        ("list.window-fixed", "A virtualized row moves with its window. Put the fixed box outside the `list`."),
         ("list.nested-window", "Use an eager list inside a windowed row"),
         ("list.intrinsic-row-height", "Give the measured text or its enclosing row a definite row height"),
         ("list.grouped-cells", "Use an ungrouped list or select the grouped-cell host"),

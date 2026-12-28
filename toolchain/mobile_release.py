@@ -21,6 +21,7 @@ BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
 UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
+WIDGET = "lib/arm64-v8a/libexact_widget.so"
 SERVICES = "root/META-INF/services/"
 MODULE = r"lib/arm64-v8a/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -164,6 +165,13 @@ def android_surfaces(app):
     return bool(surfaces)
 
 
+def android_widgets(app):
+    """Whether the app has the library of the home screen. An APK with signed updates leaves it out."""
+    widgets = json.loads((app / "app.json").read_bytes()).get("widgets") or []
+    return not takes_updates(app) and any(
+        family.startswith("system") for widget in widgets for family in widget.get("families", []))
+
+
 def draws(meta):
     """Whether the app has the library that draws a world or its own surfaces."""
     return bool(meta.get("world") or meta.get("surfaces"))
@@ -297,9 +305,9 @@ def check_debug_metadata(source, metadata):
           and functions(original) == functions(extracted), "native debug metadata mismatch")
 
 
-def android_libraries(drawn, updates, names=()):
+def android_libraries(drawn, updates, widgets, names=()):
     """Each module in Rust has a library of its own, which `names` can hold."""
-    optional = [("surface", SURFACE, drawn), ("updates", UPDATES, updates)]
+    optional = [("surface", SURFACE, drawn), ("updates", UPDATES, updates), ("widgets", WIDGET, widgets)]
     modules = [re.fullmatch(MODULE, name) for name in sorted(names)]
     return ({"native": LIB} | {key: lib for key, lib, used in optional if used}
             | {module[1]: module[0] for module in modules if module})
@@ -307,7 +315,7 @@ def android_libraries(drawn, updates, names=()):
 
 def product_libraries(meta):
     names = [f"lib/arm64-v8a/{key}.so" for key in meta]
-    return android_libraries(draws(meta), "updates" in meta, names)
+    return android_libraries(draws(meta), "updates" in meta, "widgets" in meta, names)
 
 
 def symbol_path(lib):
@@ -346,7 +354,8 @@ def archive_libraries(base, names):
 def android_input(root, world, drawn):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(drawn, "assets/delivery.json" in names, names)
+    widgets = any(re.fullmatch(r"assets/widgets/[0-9a-f]+\.plan", name) for name in names)
+    libraries = android_libraries(drawn, "assets/delivery.json" in names, widgets, names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -464,7 +473,7 @@ def android_product(root, meta):
     reject_extra_files(files - required - set(debug.values()) - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
     measured = android_input(root, meta.get("world"), draws(meta))
-    claimed = {key: meta[key] for key in {"plan", "surface", "updates", *libraries} if key in meta}
+    claimed = {key: meta[key] for key in {"plan", "surface", "updates", "widgets", *libraries} if key in meta}
     check(claimed == measured, "worker plan or native mismatch")
     if "updates" in meta:
         check_updates(root / "base.zip", meta["delivery"])
@@ -1053,6 +1062,8 @@ def approve(app, root, approval, platform, version, build):
             fields.update({"world" if world else "surfaces", "surface"})
         if takes_updates(app):
             fields.add("updates")
+        if android_widgets(app):
+            fields.add("widgets")
         # The app itself says whether it has the other libraries.
         fields.update(key for key in product_libraries(meta) if key.startswith("libexact_module_"))
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])

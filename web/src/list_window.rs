@@ -1210,6 +1210,7 @@ pub(crate) fn runtime(
     let source = select(
         &source,
         &[
+            ("lazy-items", selection.lazy),
             ("widgets", selection.widgets),
             ("section-gaps", selection.section_gaps),
             ("sections", selection.sections),
