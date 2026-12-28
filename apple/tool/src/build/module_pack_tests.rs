@@ -276,9 +276,11 @@ fn a_standard_package_keeps_the_link_while_its_files_stay_the_same() {
 #[test]
 fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let app = tempfile::tempdir().unwrap();
+    let intents = Path::new("Metadata.appintents/extract.actionsdata");
     let privacy = Path::new("Records_Records.bundle/PrivacyInfo.xcprivacy");
     let nested = Path::new("Words_Words.bundle/en.lproj/Localizable.strings");
     for (path, text) in [
+        (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),
         (Path::new("Assets/Info.plist"), "the app's own"),
@@ -292,7 +294,10 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     fs::write(own.join("version.txt"), "1").unwrap();
     let own = BTreeSet::from([OsStr::new("Ink.bundle")]);
     let resources = package_resources(app.path(), &own).unwrap();
-    assert_eq!(resources.keys().collect::<Vec<_>>(), [privacy, nested]);
+    assert_eq!(
+        resources.keys().collect::<Vec<_>>(),
+        [intents, privacy, nested]
+    );
 
     let key = |lock: &str| vec![("modules/Package.resolved".to_owned(), lock.to_owned())];
     let link = SimulatorLink::default();
@@ -308,6 +313,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     assert!(link.restore(&key("a1"), next.path(), "Meter").unwrap());
     for (path, text) in [
         (Path::new("Meter"), "linked"),
+        (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),
     ] {

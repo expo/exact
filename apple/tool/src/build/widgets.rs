@@ -54,14 +54,17 @@ fn placed(ctx: &SwiftLinkInputs<'_>) -> PathBuf {
 const INTENTS: &str = r#"["AnyResolverProviding", "AppEntity", "AppEnum", "AppIntent", "AppIntentsPackage", "AppShortcutProviding", "AppShortcutsProvider", "DynamicOptionsProvider", "EntityQuery", "IntentValueQuery", "Resolver", "TransientEntity"]"#;
 
 fn collect(ctx: &SwiftLinkInputs<'_>, args: &mut Vec<String>, target: &str) {
+    collect_values(ctx.out, args, target, "protocols.json");
+}
+
+fn collect_values(out: &Path, args: &mut Vec<String>, target: &str, protocols: &str) {
     args.extend(strings(&[
         "-Xfrontend",
         "-const-gather-protocols-file",
         "-Xfrontend",
-        &ctx.out.join("protocols.json").display().to_string(),
+        &out.join(protocols).display().to_string(),
         "-emit-const-values-path",
-        &ctx.out
-            .join(format!("{target}.swiftconstvalues"))
+        &out.join(format!("{target}.swiftconstvalues"))
             .display()
             .to_string(),
     ]));
@@ -143,32 +146,54 @@ fn extract(
     target: &str,
     files: &[PathBuf],
 ) -> Result<()> {
-    let compiler = run("xcrun", &strings(&["--find", "swiftc"]))?;
-    let toolchain = Path::new(&compiler)
-        .ancestors()
-        .nth(3)
-        .ok_or("missing toolchain directory")?;
-    let version = run("xcodebuild", &strings(&["-version"]))?;
-    let sources = ctx.out.join("intent-sources");
-    let values = ctx.out.join("intent-values");
-    let files: String = files.iter().map(|f| format!("{}\n", f.display())).collect();
-    fs::write(&sources, files)?;
-    fs::write(
-        &values,
-        format!(
-            "{}\n",
-            ctx.out.join(format!("{target}.swiftconstvalues")).display()
-        ),
-    )?;
-    run(
-        "xcrun",
-        &strings(&[
+    IntentTarget {
+        out: ctx.out,
+        sdk: ctx.sdk,
+        minimum_os,
+        triple,
+        bundle,
+        executable: None,
+    }
+    .write(module, target, files)
+}
+
+struct IntentTarget<'a> {
+    out: &'a Path,
+    sdk: &'a str,
+    minimum_os: &'a str,
+    triple: &'a str,
+    bundle: &'a Path,
+    executable: Option<&'a Path>,
+}
+
+impl IntentTarget<'_> {
+    fn write(&self, module: &str, target: &str, files: &[PathBuf]) -> Result<()> {
+        let compiler = run("xcrun", &strings(&["--find", "swiftc"]))?;
+        let toolchain = Path::new(&compiler)
+            .ancestors()
+            .nth(3)
+            .ok_or("missing toolchain directory")?;
+        let version = run("xcodebuild", &strings(&["-version"]))?;
+        let sources = self.out.join("intent-sources");
+        let values = self.out.join("intent-values");
+        let files: String = files.iter().map(|f| format!("{}\n", f.display())).collect();
+        fs::write(&sources, files)?;
+        fs::write(
+            &values,
+            format!(
+                "{}\n",
+                self.out
+                    .join(format!("{target}.swiftconstvalues"))
+                    .display()
+            ),
+        )?;
+        let mut args = strings(&[
             "appintentsmetadataprocessor",
             "--force",
             "--module-name",
             module,
             "--output",
-            &bundle.display().to_string(),
+            &self.bundle.display().to_string(),
             "--toolchain-dir",
             &toolchain.display().to_string(),
             "--xcode-version",
@@ -177,19 +202,99 @@ fn extract(
                 .last()
                 .ok_or("missing Xcode build number")?,
             "--sdk-root",
-            ctx.sdk,
+            self.sdk,
             "--platform-family",
             "iOS",
             "--deployment-target",
-            minimum_os,
+            self.minimum_os,
             "--target-triple",
-            triple,
+            self.triple,
             "--source-file-list",
             &sources.display().to_string(),
             "--swift-const-vals-list",
             &values.display().to_string(),
-        ]),
-    )?;
+        ]);
+        if let Some(path) = self.executable {
+            args.extend(strings(&["--binary-file", &path.display().to_string()]));
+        }
+        run("xcrun", &args)?;
+        Ok(())
+    }
+}
+
+pub(super) fn collect_shortcuts(
+    out: &Path,
+    module: &str,
+    sources: &[PathBuf],
+    args: &mut Vec<String>,
+) -> std::io::Result<()> {
+    // A mention only selects the compiler pass. Swift decides which declarations conform.
+    for source in sources {
+        if fs::read_to_string(source)?.contains("AppShortcutsProvider") {
+            fs::write(out.join("shortcut-protocols.json"), INTENTS)?;
+            collect_values(out, args, module, "shortcut-protocols.json");
+            return Ok(());
+        }
+    }
+    let values = out.join(format!("{module}.swiftconstvalues"));
+    if values.try_exists()? {
+        fs::remove_file(values)?;
+    }
+    Ok(())
+}
+
+type SwiftSources<'a> = (&'a str, &'a [PathBuf]);
+
+fn shortcut_provider<'a>(
+    out: &Path,
+    providers: impl IntoIterator<Item = SwiftSources<'a>>,
+) -> Result<Option<SwiftSources<'a>>> {
+    let mut selected = None;
+    for (name, sources) in providers {
+        let values = out.join(format!("{name}.swiftconstvalues"));
+        if !values.try_exists()? {
+            continue;
+        }
+        let types: Vec<Value> = serde_json::from_slice(&fs::read(values)?)?;
+        for row in types {
+            if row["conformances"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|p| p == "AppIntents.AppShortcutsProvider"))
+            {
+                if let Some((other, _)) = selected {
+                    return Err(format!("Multiple AppShortcutsProvider declarations in {other} and {name}. Combine the shortcuts in one provider.").into());
+                }
+                selected = Some((name, sources));
+            }
+        }
+    }
+    Ok(selected)
+}
+
+pub(super) fn shortcuts(
+    packages: &native_views::local::Packages,
+    build: &native_views::local::Build<'_>,
+    minimum_os: &str,
+    executable: &Path,
+) -> Result<()> {
+    let Some((module, sources)) = shortcut_provider(build.out, packages.local_swift())? else {
+        return Ok(());
+    };
+    let metadata = build.resources.join("Metadata.appintents");
+    reject_if!(metadata.try_exists()? =>
+        "AppShortcutsProvider in {module} needs the app's intent metadata. Remove the conflicting app intents or the provider.");
+    IntentTarget {
+        out: build.out,
+        sdk: build.sdk,
+        minimum_os,
+        triple: build.triple,
+        bundle: build.resources,
+        executable: Some(executable),
+    }
+    .write(module, module, sources)?;
+    let actions: Value = serde_json::from_slice(&fs::read(metadata.join("extract.actionsdata"))?)?;
+    reject_if!(actions["autoShortcuts"].get(0).is_none() =>
+        "No App Shortcuts extracted for {module}. Check the AppShortcutsProvider and its phrases.");
     Ok(())
 }
 
@@ -252,3 +357,6 @@ pub(super) fn link_arguments(
     )?;
     Ok((args, sections))
 }
+
+#[cfg(test)]
+mod shortcuts_tests;

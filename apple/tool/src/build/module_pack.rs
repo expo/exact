@@ -131,8 +131,7 @@ fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
     longer.get(common).map(|(name, _)| name.as_str())
 }
 
-/// The files of each resource bundle that a Swift package added to the app, by path. The others
-/// are the providers' `own`.
+/// Restore App Shortcuts and Swift package resources with the linked executable.
 fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
     let mut pending = vec![app.to_owned()];
@@ -140,7 +139,10 @@ fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<Path
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
             let own = path.file_name().is_some_and(|name| own.contains(name));
-            if dir == app && (own || path.extension().is_none_or(|e| e != "bundle")) {
+            if dir == app
+                && !path.ends_with("Metadata.appintents")
+                && (own || path.extension().is_none_or(|e| e != "bundle"))
+            {
                 continue;
             }
             if path.is_dir() {
@@ -368,6 +370,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     args.extend(["-o".into(), executable.display().to_string()]);
     run_in(app, "xcrun", &args)?;
     sections.remove()?;
+    widgets::shortcuts(&packages, &ctx, &plist.minimum_os, &executable)?;
     if !simulator && !exact_apple_stamp::icons::has_alternates(&manifest.json) {
         compile_icon(manifest, app, sdk_name, bundle, plist, false)?;
     }
