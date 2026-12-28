@@ -579,6 +579,7 @@ selection_flags! {
         file_drops: true [shown] from plan.bindings.iter()
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
+        module_launch: false,
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)

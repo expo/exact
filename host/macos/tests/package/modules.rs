@@ -2,6 +2,90 @@
 use super::*;
 
 #[test]
+#[ignore = "opens two AppKit windows with and without a module launch grant"]
+fn only_the_first_window_receives_the_launched_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/one");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use status from "local/one"
+routes nav:
+  home "/"
+component App:
+  resource stateText = status() as shape string
+  action another:
+    openWindow("/", reuse=false)
+  view:
+    column:
+      if stateText == "ready":
+        button "Another" press=another testId="another"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        module.join("macos/Provider.swift"),
+        r#"import AppKit
+import ExactAppModules
+import struct ExactModules.CallContext
+
+final class OneModule: ExactModule {
+  private var started = false
+
+  func launch() {
+    precondition(context.displayView?.window == nil)
+    print("launch")
+    started = true
+  }
+
+  func status(context: CallContext, args: LocalOne_StatusArgs) async throws -> String {
+    precondition(self.context.displayView?.window != nil)
+    print("page", context.sessionId, started)
+    if context.sessionId != 1 { exit(0) }
+    return "ready"
+  }
+}
+"#,
+    )
+    .unwrap();
+    for granted in [true, false] {
+        let (grants, requires, expected) = if granted {
+            (
+                vec!["app.launch"],
+                "  requires app.launch\n",
+                "launch\npage 1 true\npage 2 false\n",
+            )
+        } else {
+            (vec![], "", "page 1 false\npage 2 false\n")
+        };
+        let manifest = serde_json::json!({
+            "app":{"id":"test.exact.launch","name":"Launch"},
+            "packages":["local/one"], "grants":grants
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            format!("module:\n{requires}  read status() -> string\n"),
+        )
+        .unwrap();
+        let product = build_app(app, &MacosBuildOptions::default()).unwrap();
+        let log = app.join("events");
+        let mut cmd = Command::new(&product.executable);
+        cmd.args([
+            "--exact-background",
+            "--exact-script",
+            "wait-for:another:5000;press:another",
+            "--exact-probe",
+        ])
+        .arg(app.join("probe.json"))
+        .stdout(fs::File::create(&log).unwrap());
+        assert!(run_probe_command(&product.executable, &mut cmd).success());
+        assert_eq!(fs::read_to_string(log).unwrap(), expected);
+    }
+}
+
+#[test]
 #[ignore = "links and launches a routed AppKit release without native chrome"]
 fn routed_home_links_with_the_minimal_session() {
     let ws = workspace_root();

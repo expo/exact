@@ -119,11 +119,7 @@ pub(super) fn check_provider_requirements(
                 .into(),
         );
     }
-    for (capability, base) in [
-        (RECORDING, Some("geolocation")),
-        (CALLS, Some("media.microphone")),
-        (LAUNCH, None),
-    ] {
+    for (capability, base) in [(RECORDING, "geolocation"), (CALLS, "media.microphone")] {
         if !requires(capability) {
             continue;
         }
@@ -139,11 +135,17 @@ pub(super) fn check_provider_requirements(
                 target.as_str()
             ));
         }
-        if let Some(base) = base.filter(|base| !requires(base)) {
+        if !requires(base) {
             return Err(format!(
                 "Declare requires {base} alongside requires {capability} in module.contract."
             ));
         }
+    }
+    if requires(LAUNCH) && !matches!(target, Target::Ios | Target::Macos | Target::Android) {
+        return Err(format!(
+            "{LAUNCH} requires iOS, macOS or Android. On {}, select a module without {LAUNCH}.",
+            target.as_str()
+        ));
     }
     if requires(SPOTLIGHT) && !matches!(target, Target::Ios | Target::Macos) {
         return Err(format!(

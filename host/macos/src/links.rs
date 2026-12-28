@@ -201,7 +201,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#);
     }
-    crate::launch::emit(&selected.launch, &mut swift);
+    crate::launch::emit(&selected.launch, selected.module_launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();
     if selected.menu_titles && selected.menu_languages {
         let choice = settings && selected.menu_language_choice;
