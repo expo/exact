@@ -5,7 +5,16 @@ import UIKit
 @MainActor private func openFilePicker<T>(_: T) -> UIViewController? { nil }
 
 func hiddenPicker(_ scene: Snapshot, _ id: UInt32) -> Bool {
-  scene.node(id)?.kind == SceneKind.file.rawValue && scene.displayNone(id)
+  scene.node(id)?.kind == SceneKind.file.rawValue && pickerHidden(scene, id)
+}
+
+private func pickerHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  var current: UInt32? = id
+  while let key = current {
+    if scene.displayNone(key) { return true }
+    current = UInt32(exactly: scene.parent(key))
+  }
+  return false
 }
 
 extension SessionView {
@@ -19,19 +28,19 @@ extension SessionView {
     else { return }
     // A select needs a rendered menu anchor. Inputs can use a separate button.
     if node.kind == SceneKind.select.rawValue {
-      guard !button.isHidden else { return }
-      var current: UInt32? = id
-      while let key = current {
-        if snapshot.displayNone(key) { return }
-        current = UInt32(exactly: snapshot.parent(key))
-      }
+      guard !button.isHidden, !pickerHidden(snapshot, id) else { return }
     }
     if node.kind == SceneKind.file.rawValue {
       guard let picker = openFilePicker(button) else { return }
-      let opener = batch[batch.startIndex + 1].1
-      let generation = batch[batch.startIndex + 2].1
-      let focus = PickerFocus(self, opener, generation)
-      objc_setAssociatedObject(picker, PickerFocus.key, focus, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      var opener = (batch[batch.startIndex + 1].1, batch[batch.startIndex + 2].1)
+      if let menu = objc_getAssociatedObject(self, PickerMenu.key) as? PickerMenu,
+        menu.item == opener
+      {
+        opener = menu.button
+      }
+      let focus = PickerFocus()
+      focus.restore = { [weak self] in self?.restorePickerFocus(opener.0, opener.1) }
+      picker.view.addSubview(focus)
       return
     }
     if #available(iOS 17.4, *) {
@@ -42,25 +51,14 @@ extension SessionView {
       button.sendActions(for: .primaryActionTriggered)
     }
   }
-}
 
-@MainActor private final class PickerFocus {
-  static let key = unsafeBitCast(PickerFocus.self, to: UnsafeRawPointer.self)
-  private weak var host: SessionView?
-  private let id: UInt32
-  private let generation: UInt32
-
-  init(_ host: SessionView, _ id: UInt32, _ generation: UInt32) {
-    self.host = host
-    self.id = id
-    self.generation = generation
-  }
-
-  func restore() {
-    guard let host, let snapshot = host.snapshot, !snapshot.inert(id),
+  private func restorePickerFocus(_ id: UInt32, _ generation: UInt32) {
+    guard let snapshot, !snapshot.inert(id), !pickerHidden(snapshot, id),
       snapshot.acceptsTarget(id, generation: generation),
-      let button = host.views[id], button.window != nil, !button.isHidden,
-      button.isUserInteractionEnabled, (button as? UIControl)?.isEnabled != false
+      let button = views[id], button.window != nil, (button as? UIControl)?.isEnabled != false,
+      sequence(first: button, next: \.superview).allSatisfy({
+        !$0.isHidden && $0.isUserInteractionEnabled
+      })
     else { return }
     if button.canBecomeFocused, let system = UIFocusSystem.focusSystem(for: button) {
       system.requestFocusUpdate(to: button)
@@ -70,17 +68,31 @@ extension SessionView {
   }
 }
 
-@MainActor func restorePickerFocus(_ picker: UIViewController) {
-  guard let focus = objc_getAssociatedObject(picker, PickerFocus.key) as? PickerFocus else {
-    return
-  }
-  // The delegate can run before UIKit starts dismissing Files.
-  DispatchQueue.main.async {
-    if let transition = picker.transitionCoordinator,
-      transition.animate(alongsideTransition: nil, completion: { _ in focus.restore() })
-    {
-      return
+// A menu item has no view. Keep the button that presented this particular menu.
+@MainActor private struct PickerMenu {
+  static let key = unsafeBitCast(PickerFocus.self, to: UnsafeRawPointer.self)
+  let item: (UInt32, UInt32)
+  let button: (UInt32, UInt32)
+}
+
+@MainActor func rememberPickerMenu(_ host: SessionView, _ item: UInt32, _ button: UInt32) {
+  guard let scene = host.snapshot, let choice = scene.node(item), let opener = scene.node(button)
+  else { return }
+  let menu = PickerMenu(item: (item, choice.generation), button: (button, opener.generation))
+  objc_setAssociatedObject(host, PickerMenu.key, menu, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
+
+// Files can call its delegate before dismissal starts, or leave without a callback.
+private final class PickerFocus: UIView {
+  var restore: (() -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard window == nil else { return }
+    DispatchQueue.main.async { [self] in
+      guard window == nil else { return }
+      restore?()
+      restore = nil
     }
-    focus.restore()
   }
 }

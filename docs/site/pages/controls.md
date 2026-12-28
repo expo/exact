@@ -52,7 +52,7 @@ component App:
       text status
 ```
 
-Call `showPicker` within five seconds of a press, key or menu choice. Each can open one picker. On a choice, `input` and then `change` receive the selected files. On Cancel, only `cancel` runs. Focus returns to the button. A disabled or inert input opens nothing.
+For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. Focus returns to the button if it’s still visible and enabled. For other iOS pickers, call `showPicker` directly in the press handler.
 
 On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again. macOS, Linux, Windows and Android refuse `showPicker`.
 

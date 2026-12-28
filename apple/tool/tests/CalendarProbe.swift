@@ -48,7 +48,8 @@ final class Snapshot {
   var history: [String]?
   var listInert = false
   var kind = SceneKind.box.rawValue
-  func displayNone(_ id: UInt32) -> Bool { id == 8 }
+  var hidden: UInt32 = 8
+  func displayNone(_ id: UInt32) -> Bool { id == hidden }
   func node(_ id: UInt32) -> Snapshot? {
     (7...10).contains(id) || (history != nil && id >= 11) ? self : nil
   }
@@ -423,23 +424,29 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
   func checkFiles() async throws {
     scene.day = ".zip"
     let opener = UIButton()
-    owner.view.addSubview(opener)
+    let wrapper = UIView()
+    owner.view.addSubview(wrapper)
+    wrapper.addSubview(opener)
     host.views[7] = opener
     scene.kind = SceneKind.file.rawValue
+    if !hiddenPicker(scene, 8) { report("Hidden picker exposed") }
+    scene.hidden = 0
+    if !hiddenPicker(scene, 7) { report("Picker in hidden group exposed") }
+    scene.hidden = 8
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file
     owner.view.addSubview(file)
     file.frame = picker.frame
     host.events.removeAll()
-    func openFile(from presenter: UIViewController, custom: Bool = false) async
+    func openFile(from presenter: UIViewController, custom: Bool = false, origin: UInt32 = 7) async
       -> UIDocumentPickerViewController
     {
       await wait { presenter.presentedViewController == nil }
       file.apply(host, 8)
       host.focus = nil
       if custom {
-        host.showPicker([(106, 8), (107, 7), (108, scene.generation)])
+        host.showPicker([(106, 8), (107, origin), (108, scene.generation)])
       } else if #available(iOS 17.4, *) {
         file.performPrimaryAction()
       } else {
@@ -452,12 +459,42 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     let before = host.turns
     scene.limits = .init(flags: 32, min: 0, max: 0)
     let plain = await openFile(from: owner, custom: true)
-    plain.dismiss(animated: false)
+    func nextTurn() async {
+      await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+      }
+    }
     file.documentPickerWasCancelled(plain)
+    await nextTurn()
+    if host.focus != nil { report("Focused before dismissal") }
+    plain.dismiss(animated: false)
     await wait { self.host.focus === opener }
     precondition(
       host.events.isEmpty && host.turns == before,
       "Engine turns without a cancel handler = \(host.turns - before)")
+    for reason in ["replaced", "removed", "hidden group", "hidden view"] {
+      let presented = await openFile(from: owner, custom: true)
+      switch reason {
+      case "replaced": scene.generation += 1
+      case "removed": host.views[7] = nil
+      case "hidden group": scene.hidden = 0
+      default: wrapper.isHidden = true
+      }
+      file.documentPickerWasCancelled(presented)
+      await withCheckedContinuation { done in
+        presented.dismiss(animated: false) { done.resume() }
+      }
+      await nextTurn()
+      if host.focus != nil { report("Focused \(reason) opener") }
+      host.views[7] = opener
+      wrapper.isHidden = false
+      scene.hidden = 8
+    }
+    rememberPickerMenu(host, 9, 7)
+    let menu = await openFile(from: owner, custom: true, origin: 9)
+    menu.dismiss(animated: false)
+    file.documentPickerWasCancelled(menu)
+    await wait { self.host.focus === opener }
     scene.generation += 1
     scene.limits = .init(flags: 64, min: 0, max: 0)
     let covered = await openFile(from: owner)

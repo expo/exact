@@ -726,8 +726,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ("showPicker", [id]) => {
                     let Some(id) = id.as_str() else { continue };
                     // A timer advances session time. Idle turns may leave that clock stopped.
-                    let Some(activation) = picker.take().filter(|a| {
-                        session.now() - a.time < 5000. && a.received.elapsed().as_secs() < 5
+                    let Some(activation) = picker.as_ref().filter(|a| {
+                        session.now() - a.time < 5000.
+                            && a.received.elapsed() < std::time::Duration::from_secs(5)
                     }) else {
                         #[cfg(any(
                             exact_ios_development,
@@ -1124,6 +1125,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let targets = std::cell::OnceCell::new();
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut ticket = None;
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
+        let mut opened_picker = false;
         for cmd in pending {
             let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
             let node = |id: &str| target(id).map(|t| t.node);
@@ -1153,11 +1156,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     file_only,
                 } => {
                     use exact_scene::Kind;
+                    if opened_picker {
+                        continue;
+                    }
                     let found = node(&id).filter(|&n| {
                         let scene = self.view.scene.snapshot();
                         let Some(item) = scene.item(n) else {
                             return false;
                         };
+                        if scene.inert(n) || item.node.flags & exact_scene::flag::DISABLED != 0 {
+                            return false;
+                        }
                         let kind = item.node.kind;
                         kind == Kind::File as u32
                             || !file_only
@@ -1178,7 +1187,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     if found.is_none() {
                         eprintln!("showPicker({id:?}) found no eligible picker with that id.");
                     }
-                    found.map(|id| ShowPicker {
+                    // A computed id can miss. Spend the activation only after projection.
+                    let Some(id) = found else { continue };
+                    opened_picker = true;
+                    #[cfg(any(
+                        exact_show_picker,
+                        all(not(exact_core_product), any(test, target_os = "ios"))
+                    ))]
+                    self.window.picker.take_if(|a| a.opener == opener);
+                    Some(ShowPicker {
                         id,
                         opener,
                         file_only,

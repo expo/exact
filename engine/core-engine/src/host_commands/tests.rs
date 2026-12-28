@@ -170,7 +170,7 @@ mod modal_blur {
 
     #[test]
     fn a_file_picker_needs_an_unspent_activation_within_five_seconds() {
-        for delay in [4999, 10000] {
+        for delay in [4999, 5000, 10000] {
             let mut host = open_after(r#"showPicker("files")"#, delay);
             let target = host.node("files");
             let opener = host.node("prime");
@@ -194,6 +194,52 @@ mod modal_blur {
             } else {
                 assert!(commands.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn a_captured_key_expires_even_when_the_session_clock_stops() {
+        for idle in [false, true] {
+            let mut host = open(r#"showPicker("files")"#);
+            let query = host.engine.command_targets()["query"].slot;
+            host.engine
+                .collect_host_commands(Some((query, exact_plan::EventKind::Keycapture)));
+            if idle {
+                host.engine.window.picker.as_mut().unwrap().received -=
+                    std::time::Duration::from_secs(5);
+            }
+            assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
+            let commands = host.engine.take_host_commands();
+            assert_eq!(
+                matches!(
+                    &commands[..],
+                    [ShowPicker {
+                        file_only: true,
+                        ..
+                    }]
+                ),
+                !idle
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_eligible_picker_spends_the_activation() {
+        for (button, first) in [("open", "missing"), ("open", "locked"), ("prime", "clock")] {
+            let mut host = open(&format!(
+                "showPicker(requested ? \"files\" : \"{first}\")\n    showPicker(\"files\")"
+            ));
+            let file = host.node("files");
+            host.apply(&Op::Press(button));
+            if button == "prime" {
+                assert_eq!(host.engine.take_host_commands(), [Blur]);
+                assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
+            }
+            let commands = host.engine.take_host_commands();
+            assert!(
+                matches!(&commands[..], [ShowPicker { id, .. }] if *id == file),
+                "{first}: {commands:?}"
+            );
         }
     }
 
@@ -225,6 +271,7 @@ component App:
   view:
     column:
       button "Prime" testId="prime" press=prime
+      input id="locked" type="file" disabled=true aria-label="Locked"
       input id="files" type="file" display="none" aria-label="Documents" testId="files"
       input id="query" aria-label="Query" testId="query"
       input type="time" id="clock" testId="clock" aria-label="Time"

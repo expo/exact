@@ -227,8 +227,13 @@ fn empty_day_is_unselected_until_chosen() {
         .replace("UIAccessibility.post", "self.host!.post");
     let commands = fs::read_to_string(apple.join("controls/ShowPicker.swift"))
         .unwrap()
-        .replace("UIAccessibility.post", "host.post");
-    fs::write(dir.path().join("ShowPicker.swift"), commands).unwrap();
+        .replace("UIAccessibility.post", "self.post");
+    let stale_focus = commands.replace(
+        "generation: generation)",
+        "generation: snapshot.node(id)!.generation)",
+    );
+    let exposed_picker =
+        commands.replace("scene.node(id)?.kind == SceneKind.file.rawValue", "false");
     let history = fs::read_to_string(apple.join("calendar/DateSuggestions.swift")).unwrap();
     // Both pickers of a time share one file here.
     let time = ["swift/TimePicker.swift", "swift/DateTimePicker.swift"]
@@ -292,7 +297,15 @@ fn empty_day_is_unselected_until_chosen() {
     let clock = ("TimePicker.swift", time, None);
     let suggestions = ("DateSuggestions.swift", history, Some("--history-only"));
     let multiple = ("MultipleDates.swift", multiple, Some("--multiple-only"));
-    let sources = [&calendar, &files, &clock, &suggestions, &multiple];
+    let commands = ("ShowPicker.swift", commands, Some("--files-only"));
+    let sources = [
+        &calendar,
+        &files,
+        &clock,
+        &suggestions,
+        &multiple,
+        &commands,
+    ];
     for (name, source, _) in sources {
         fs::write(dir.path().join(name), source).unwrap();
     }
@@ -309,7 +322,6 @@ fn empty_day_is_unselected_until_chosen() {
             .arg(apple.join("scene/PickedFiles.swift"))
             .arg(apple.join("scene/Suggestions.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
-            .arg(dir.path().join("ShowPicker.swift"))
             .args(sources.map(|(name, ..)| dir.path().join(name)))
             .arg(&main)
             .arg("-o")
@@ -348,6 +360,8 @@ fn empty_day_is_unselected_until_chosen() {
         (&calendar, grey, "Transparent date painted its button"),
         (&calendar, sheet, "The calendar covers the page"),
         (&calendar, stale_date, "Stale date revision"),
+        (&commands, stale_focus, "Focused replaced opener"),
+        (&commands, exposed_picker, "Hidden picker exposed"),
         (&files, covered, "Covered picker stayed open"),
         (&files, retained, "Removed input received cancel"),
         (&files, stale_cancel, "Stale cancel revision"),
@@ -438,7 +452,8 @@ fn show_picker_only_opens_a_live_enabled_control() {
   view:
     column padding=60 gap=14:
       button "Choose" press=choose
-      input type="file" display="none" id="attachment" accept=".epub,.txt" multiple input=preview change=picked cancel=cancelled aria-label="Attachment"
+      column display="none":
+        input type="file" id="attachment" accept=".epub,.txt" multiple input=preview change=picked cancel=cancelled aria-label="Attachment"
       button "Again" press=again
       button "Later" press=schedule
       text log

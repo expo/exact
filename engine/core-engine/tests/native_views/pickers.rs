@@ -569,6 +569,7 @@ fn a_press_or_key_opens_one_picker_and_only_its_mount_gets_the_result() {
   action remove:
     shown = false
   action key(k: string):
+    showPicker("time")
     showPicker("file")
   action files(items: Picked[]):
     blur()
@@ -580,53 +581,44 @@ fn a_press_or_key_opens_one_picker_and_only_its_mount_gets_the_result() {
     column:
       button "Choose" press=choose keydown=key testId="choose"
       button "Remove" press=remove testId="remove"
+      button "Menu" popovertarget="choices"
+      column id="choices" popover="auto" role="menu":
+        button "Import" press=choose testId="item" popovertarget="choices" popovertargetaction="hide"
       if shown:
         input type="file" id="file" display="none" change=files cancel=choose aria-label="Attachment" testId="attachment"
       input type="time" id="time" aria-label="Time"
 "#,
     )
     .unwrap();
-    let (mut engine, mut scene, nodes) = mount(plan, &["choose", "attachment", "remove"]);
+    let (mut engine, mut scene, nodes) = mount(plan, &["choose", "attachment", "remove", "item"]);
     engine.install_key_receiver();
     let file = nodes[1];
-    let opener = [nodes[0], scene.item(nodes[0]).unwrap().node.generation];
-    let cancel = Event::Native {
+    let native = |node, kind, value: &str| Event::Native {
         target: Target::new(
             scene.header.revision,
-            file,
-            scene.item(file).unwrap().node.generation,
+            node,
+            scene.item(node).unwrap().node.generation,
         ),
-        kind: NativeEvent::FileCancel,
+        kind,
         request: 0,
-        value: String::new(),
+        value: value.into(),
     };
-    let key = Event::Native {
-        target: Target::new(scene.header.revision, opener[0], opener[1]),
-        kind: NativeEvent::Key,
-        request: 0,
-        value: "Enter\nEnter\nfalse\nfalse".into(),
+    let key = |node| native(node, NativeEvent::Key, "Enter\nEnter\nfalse\nfalse");
+    let picker = |node, file_only| ShowPicker {
+        id: file,
+        opener: [node, scene.item(node).unwrap().node.generation],
+        file_only,
     };
-    let press = Event::Press { node: nodes[0] };
     for (event, expected) in [
+        (key(nodes[0]), vec![picker(nodes[0], true)]),
+        (native(file, NativeEvent::FileCancel, ""), vec![Blur]),
         (
-            key,
-            vec![ShowPicker {
-                id: file,
-                opener,
-                file_only: true,
-            }],
+            native(nodes[3], NativeEvent::Activate, ""),
+            vec![picker(nodes[3], false), Blur],
         ),
-        (cancel, vec![Blur]),
         (
-            press,
-            vec![
-                ShowPicker {
-                    id: file,
-                    opener,
-                    file_only: false,
-                },
-                Blur,
-            ],
+            Event::Press { node: nodes[0] },
+            vec![picker(nodes[0], false), Blur],
         ),
     ] {
         assert_eq!(engine.post(event), Verdict::Queued);
