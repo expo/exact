@@ -2,6 +2,7 @@ use super::*;
 
 const APP: &str = r#"use { AddressEntry, findContacts } from "local/contacts"
 use listFiles from "local/storage"
+use gamepadShortcuts from "local/gamepad"
 use addReminder from "local/reminders"
 use { requestCamera, camera-preview } from "local/camera"
 use { startListening, stopListening } from "local/speech"
@@ -16,6 +17,8 @@ component App:
   mutation words as shape string
   mutation reading as shape SpeechUtteranceInfo
   resource word = speechSynthesisState() as shape SpeechSynthesisState
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  state phase = "starting"
   state message = ""
   action search:
     send names = listFiles(cache=false)
@@ -24,6 +27,12 @@ component App:
     send reminder = addReminder(title="Read", timeZone="America/Los_Angeles", year=2028, month=2, day=29, hour=16, minute=30)
   action enable:
     send allowed = requestCamera()
+  action update(value: string):
+    phase = value
+  action shoot:
+    camera-preview.shutter(target="finder")
+  action again:
+    camera-preview.retake(target="finder")
   action listen:
     send listening = startListening(locale="en-US")
   action finish:
@@ -44,7 +53,10 @@ component App:
       button "Read" press=read
       button "Stop" press=stop
       text word.utterance
-      camera-preview(width="100%", height=160, unavailable=unavailable)
+      text shortcuts.length.toString()
+      camera-preview(id="finder", front=true, phase=update, width="100%", height=160, unavailable=unavailable)
+      button "Shoot" press=shoot disabled=(phase != "live")
+      button "Retake" press=again disabled=(phase != "review")
       text message
 "#;
 
@@ -53,6 +65,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let app = dir.path();
     for name in [
         "contacts",
+        "gamepad",
         "reminders",
         "camera",
         "speech",
@@ -68,7 +81,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     }
     let manifest = serde_json::json!({
         "app":{"name":"Device","id":"dev.exact.device"},
-        "packages":["local/contacts", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
+        "packages":["local/contacts","local/gamepad", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
         "grants":["contacts.read","reminders.write","media.camera","speech.recognize","media.microphone","storage.files"],
         "apple":{"permissions":{
             "NSContactsUsageDescription":"Find a delivery contact.",
@@ -93,7 +106,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
             macos(&plan, app)
         }
         .unwrap();
-        assert_eq!(selected.providers.len(), 6);
+        assert_eq!(selected.providers.len(), 7);
         assert_eq!(selected.purposes.len(), 5);
         assert!(selected.calls && selected.views);
         check(host, &selected);
@@ -635,6 +648,13 @@ fn speech_stop_waits_for_the_last_words() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn gamepad_shortcuts_follow_the_connected_profiles() {
+    let provider = provider_source("gamepad").replace("GCController.controllers()", "[initial]");
+    run_provider(include_str!("../../../tests/GamepadTest.swift"), &provider);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn midi_notes_keep_the_time_of_their_virtual_source() {
     run_installed("midi", include_str!("../../../tests/MidiTest.swift"));
 }
@@ -1005,5 +1025,16 @@ extension CaptionLabel {
             "{}\nextension CaptionLabel{fit}",
             fs::read_to_string(provider.join("macos/FitCaption.swift")).unwrap()
         ),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the installed camera state with a stand-in lens"]
+fn camera_review_keeps_the_shot_until_retake() {
+    run_provider(
+        include_str!("../../../tests/CameraPreview.swift"),
+        &fs::read_to_string(root().join("modules/schema/src/local/install/camera/Preview.swift"))
+            .unwrap(),
     );
 }

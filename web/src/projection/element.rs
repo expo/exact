@@ -805,7 +805,9 @@ pub(super) fn open(
         record_region_link(&mut page.region_links, &href);
     }
     if hero_visible {
-        props::record_hero_preload(plan, site.0 as usize, tag, &node, &mut page.hero_preloads);
+        let fixed = !census.answered;
+        let preloads = &mut page.hero_preloads;
+        props::record_hero_preload(plan, site.0 as usize, tag, &node, fixed, preloads);
     }
     if world {
         page.html.push_str(&crate::world::cold_canvas_html(
