@@ -837,6 +837,28 @@ fn seeded_a_window_reads_an_extension_in_any_case() {
     assert!(matches!(state, State::Ready(Asset::Illustration(..))));
 }
 
+#[test]
+fn seeded_an_svg_without_a_size_has_its_view_box_or_300_by_150() {
+    for (root, size) in [
+        ("", (300., 150.)),
+        (r#"viewBox="0 0 24 12""#, (24., 12.)),
+        (r#"width="40" viewBox="0 0 24 12""#, (40., 20.)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("assets")).unwrap();
+        let svg = format!(r##"<svg {root}><path d="M0 0H8V8Z" fill="#f00"/></svg>"##);
+        std::fs::write(dir.path().join("assets/a.svg"), svg).unwrap();
+        let plan = "component App:\n  view:\n    image \"assets/a.svg\"\n";
+        let app = api::describe(dir.path(), &contract::compile(plan).unwrap(), false).unwrap();
+        let mut cache = Cache::new(app.images, mpsc::channel().0);
+        cache.start(&(), "assets/a.svg", (8, 8), &mut None);
+        let State::Ready(image) = &cache.current["assets/a.svg"] else {
+            panic!("{root} is not ready");
+        };
+        assert_eq!(image.dimensions(), size, "{root}");
+    }
+}
+
 #[cfg(feature = "commands")]
 #[test]
 fn seeded_collection_files_ignore_retired_decodes_even_for_reused_handles() {
