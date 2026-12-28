@@ -234,7 +234,7 @@ fn build_at(
         haptics,
         app_bytecode,
         share_code,
-        standalone_drawers,
+        app_canvas,
     } = admission::admit(
         &mut own,
         &action,
@@ -274,7 +274,7 @@ fn build_at(
     own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
-        origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
+        origin.is_some() || resident.is_some() || !app_canvas.drawers.is_empty(),
         ibex_carrier,
         development.then_some(app_dir),
     );
@@ -354,9 +354,9 @@ fn build_at(
     let mut catalogue = String::new();
     let mut piece = "session";
     let mut selected_inputs = None;
-    let mut native_hints = is_resident || !standalone_drawers.is_empty();
+    let mut native_hints = is_resident || !app_canvas.drawers.is_empty();
     let mut keyboard_host = false;
-    let standalone_canvas = if standalone_drawers.is_empty() {
+    let standalone_canvas = if app_canvas.drawers.is_empty() {
         None
     } else {
         let ((plan, _), _, _) = compiled.as_ref().expect("Canvas plan");
@@ -364,7 +364,7 @@ fn build_at(
             app_dir,
             &out,
             options,
-            standalone_drawers,
+            app_canvas,
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
@@ -373,8 +373,8 @@ fn build_at(
                 app_download,
                 app_secrets: own.config.app_secrets,
             },
-            false,
             plan,
+            own.config.queries.as_deref(),
         )?)
     };
     let canvas_product = selected_canvas.or(standalone_canvas.as_ref());
@@ -890,7 +890,8 @@ fn build_at(
             let buttons = button_metrics::content(&plan);
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
-        own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        let archives = (session_archive, canvas_config);
+        own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
         let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
         let page = account_page
             || is_resident

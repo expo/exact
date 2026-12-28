@@ -114,11 +114,15 @@ impl ActiveEngine {
         }
     }
 
-    /// A plan with a collection has no request whose answer the app could have kept.
     pub(crate) fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
+        self.settle();
         match self {
             Self::Core(engine) => engine.open_kept(url, kept),
-            Self::Kept(_) => self.open(url),
+            Self::Kept(device) => {
+                let opened = device.started.engine.0.open_kept(url, kept);
+                device.settled();
+                opened
+            }
         }
     }
 

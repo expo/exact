@@ -995,6 +995,8 @@ class GestureController : CanvasGestureState() {
     fun performReorderAction(id: Int, kind: Int, target: Long): Boolean = false
 }
 internal const val APP_SURFACES = false
+internal const val SURFACE_KEYBOARD = false
+internal fun SurfaceCanvas.blurSurface(id: Int) {}
 internal typealias CanvasOwner = MotionOwner
 internal fun SceneState.isSurface(node: SceneNode) = false
 typealias SurfaceCanvas = android.view.View

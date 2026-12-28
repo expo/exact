@@ -146,7 +146,7 @@ pub(crate) fn compile_in(
         LoweredPlan::Ordinary(plan) => Ok((plan, map)),
         LoweredPlan::Collection(opened, _) => {
             let source = map.as_ref().expect("a publication captures its source map");
-            if let Err(message) = crate::check_android_collection(&opened, source) {
+            if let Err(message) = crate::check_android_collection(&opened) {
                 let place = source.collection_source();
                 return Err(vec![CompileError {
                     pass: "lower",

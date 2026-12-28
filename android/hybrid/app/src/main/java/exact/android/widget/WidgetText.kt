@@ -31,7 +31,7 @@ internal class WidgetText(private val metrics: DisplayMetrics) {
         textSize = size * metrics.density
         typeface = Typeface.create(Typeface.create(family(family), Typeface.NORMAL), hundreds(weight), flags and 1 != 0)
         letterSpacing = spacing / size
-        if (flags and 2 != 0) fontFeatureSettings = "tnum"
+        fontFeatureSettings = letterFeatures(flags and 2 != 0, spacing != 0f)
     }
 
     /** The library calls this. Gives the width, the height and the first baseline. */

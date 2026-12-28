@@ -145,7 +145,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.retain(|p| !p.ends_with("RustSources.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {
-        !p.ends_with("world/ExactSurfaceHost.kt") && !p.ends_with("world/SurfaceNative.kt")
+        !p.ends_with("world/SurfaceKeyboard.kt")
+            && !p.ends_with("world/ExactSurfaceHost.kt")
+            && !p.ends_with("world/SurfaceNative.kt")
     });
     // An app without inline atoms has the first of these two files.
     full_kt.retain(|p| !p.ends_with("atoms/MarkdownLabels.kt"));
@@ -232,6 +234,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     surfaces.extend([
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
+        host.join("world/SurfaceKeyboard.kt"),
         host.join("atoms/MarkdownLabels.kt"),
         host.join("TextDecorationStub.kt"),
         root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
@@ -513,6 +516,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                             "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
+                                | "SurfaceKeyboardStub.kt"
                                 // It needs the page of an iframe.
                                 | "FrameTabsStub.kt"
                                 // It stands in for a part of EventStreams.kt.
@@ -1497,6 +1501,7 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
     let widget = hybrid.join("app/src/main/java/exact/android/widget");
     let mut sources = vec![
         widget.join("../CornerRadii.kt"),
+        widget.join("../LetterFeatures.kt"),
         widget.join("WidgetViews.kt"),
         widget.join("WidgetValues.kt"),
         widget.join("WidgetChoices.kt"),

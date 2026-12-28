@@ -190,11 +190,12 @@ fn digest(bytes: &[u8]) -> String {
 #[test]
 fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
     let staged = Staged::new();
+    std::fs::write(staged.dir.path().join("assets/app.collection"), b"records").unwrap();
     staged.stage(FACTS).unwrap();
     let embedded: std::collections::BTreeMap<String, exact_delivery::Blob> =
         serde_json::from_slice(&staged.read("delivery-assets.json")).unwrap();
     let names: Vec<_> = embedded.keys().collect();
-    assert_eq!(names, ["app.ibc", "app.plan"]);
+    assert_eq!(names, ["app.collection", "app.ibc", "app.plan"]);
     let plan = &embedded["app.plan"];
     assert_eq!(exact_delivery::encode_hex(plan.sha256), digest(b"plan"));
     assert_eq!(plan.bytes, 4);
@@ -206,6 +207,7 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
     let calls = format!("calls.kt {}\n", short(b"calls"));
     let expected = [
         "host.android.v1".into(),
+        "host.android.v1.collection".into(),
         format!(
             "host.android.v1.file:assets/art/logo.png#{}",
             short(b"logo")
@@ -215,6 +217,7 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         "host.android.v1.material-sp:14,16".into(),
         format!("host.android.v1.modules:{}", short(calls.as_bytes())),
         format!("host.android.v1.plan:{}", digest(b"plan")),
+        format!("host.android.v1.plan:app.collection#{}", digest(b"records")),
         format!("host.android.v1.plan:app.ibc#{}", digest(b"code")),
         format!(
             "host.android.v1.schema:{:016x}{:016x}",
@@ -253,9 +256,22 @@ fn the_device_reads_every_file_that_an_update_replaces() {
     let host =
         include_str!("../../hybrid/app/src/main/java/exact/android/delivery/ReleaseWindows.kt");
     let files = crate::delivery::feature_host().files.iter();
-    let names: Vec<_> = files.map(|file| format!("{:?}", file.asset)).collect();
+    let names: Vec<_> = files
+        .filter(|file| file.asset != exact_delivery::ANDROID_COLLECTION.asset)
+        .map(|file| format!("{:?}", file.asset))
+        .collect();
     let list = format!("val PLAN_FILES = listOf({})", names.join(", "));
     assert!(host.contains(&list), "{list}");
+    let records =
+        include_str!("../../hybrid/app/src/main/java/exact/android/collection/Collection.kt");
+    let file = format!(
+        "const val COLLECTION_FILE = {:?}",
+        exact_delivery::ANDROID_COLLECTION.asset
+    );
+    assert!(records.contains(&file), "{file}");
+    let client =
+        include_str!("../../hybrid/app/src/main/java/exact/android/delivery/ExactDelivery.kt");
+    assert!(client.contains("if (COLLECTION) PLAN_FILES + COLLECTION_FILE else PLAN_FILES"));
 }
 
 #[test]

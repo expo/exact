@@ -116,6 +116,8 @@ pub(crate) fn compile_mapped(
                 reject_if!(has_actor =>
                     "Remove dataActor for rust.module.package queries, or implement the actor in app.ts.");
                 let selected = queries::select(dir, package, plan, origin)?;
+                reject_if!(selected.drawing =>
+                    "rust.module.package `{package}` exports a Canvas drawer, and a Mac window cannot show its canvas. Build the app for iOS, Android or Linux, or remove the canvas and `export_draw!`.");
                 return Ok(Provider {
                     queries: Some(Box::new(selected)),
                     ..Default::default()
