@@ -33,6 +33,9 @@ pub use game::Spirv;
 #[cfg(feature = "vulkan")]
 pub use vulkan::{SpirvValidator, bake_vulkan};
 
+mod gles;
+pub use gles::Gles;
+
 // The translator's HLSL back end is built for Windows targets only, where the compiler and
 // the validator that signs its output are installed (LLP 1187 §6, question 3).
 #[cfg(target_os = "windows")]
