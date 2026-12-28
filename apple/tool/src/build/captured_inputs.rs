@@ -39,6 +39,7 @@ impl CapturedInputs {
     ) -> Option<Self> {
         use exact_plan::EventKind::*;
         let shown = host_shown
+            || exact_core_plan::snap_changes(plan)
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
@@ -301,6 +302,7 @@ pub(super) fn add_event_sources(
     let native = observe
         || other_native
         || exact_core_plan::scroll_drags(plan)
+        || exact_core_plan::snap_changes(plan)
         || crate::selection::accessibility_focus(plan);
     sources.swift(native, "swift/NativeInput");
     native
@@ -340,6 +342,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "scene/SearchOptions");
         sources.swift(scopes && self.header_search, "controls/HeaderScopes");
         sources.swift(scopes, "controls/SearchSegments");
+        if scopes && (self.owner.search_tokens || self.owner.reloadable) {
+            sources.swift(true, "scene/SearchFilters");
+            sources.swift(true, "search/SearchTokens");
+        }
         sources.swift(detail, "search/SearchResults");
         sources.swift(keyboard, "keyboard/KeyboardHost");
         self.layout_sources(keyboard, sources);

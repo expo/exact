@@ -108,6 +108,7 @@ pub fn check_ios_product(
     }
     if canvas || has_world {
         check(selection::canvas_size_classes(plan).filter(|_| canvas));
+        check(classify::unlinked_list_pins(plan));
         check(classify::unlinked_list_selection(plan));
         check(classify::unlinked_geometry(plan));
     }

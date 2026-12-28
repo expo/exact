@@ -155,6 +155,37 @@ export async function platformShortcuts(build, visit) {
   }
 }
 
+export async function fieldShortcuts(build, visit) {
+  const chords = ['Mod+Enter', 'Shift+Mod+K', 'Mod+A', 'Shift+Mod+Z', 'Mod+ArrowLeft', 'B', 'Alt+J'];
+  const {result,out} = build('field-keys', `component App:
+  state heard = ""
+  action hear(name: string):
+    heard = heard + name + " "
+  view:
+    column:
+      input aria-label="Title"
+      textarea aria-label="Body"
+${chords.map((chord, i) => `      button "B${i}" aria-keyshortcuts="${chord}" press=hear("${chord}")`).join('\n')}
+      text heard testId="heard"
+`, false, {'app.json':'{"name":"Keys","app":{"id":"dev.exact.keys","name":"Keys"},"web_shortcuts":{}}'});
+  expect(result.exitCode, result.stdout.toString()+result.stderr.toString()).toBe(0);
+  await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+    await page.goto(url.href);
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    const heard = page.getByTestId('heard');
+    const before = [];
+    for (const name of ['Title', 'Body']) {
+      await page.getByRole('textbox',{name}).focus();
+      for (const chord of chords) await page.keyboard.press(chord.replace('Mod', mod));
+      before.push('Mod+Enter Shift+Mod+K ');
+      expect(await heard.textContent()).toBe(before.join(''));
+    }
+    await page.evaluate(() => document.activeElement.blur());
+    for (const chord of chords) await page.keyboard.press(chord.replace('Mod', mod));
+    expect(await heard.textContent()).toBe(before.join('') + chords.join(' ') + ' ');
+  });
+}
+
 export async function explicitLink(build, visit) {
   const {result,out} = build('literal-link', 'component App:\n  view:\n    link "Help" href="https://example.com" aria-keyshortcuts="Meta+K /"\n',
     false, {'app.json':'{"name":"Keys","app":{"id":"dev.exact.keys","name":"Keys"},"web_shortcuts":{}}'});

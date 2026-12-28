@@ -365,6 +365,20 @@ component App:
 }
 
 #[test]
+fn macos_links_the_snap_receiver_only_for_a_listener() {
+    let config = crate::MacosAppConfig::defaults_for("shelf");
+    let source = include_str!("../../../apple/tool/tests/list/shelf.contract");
+    for binding in ["", "scrollsnapchange=settled"] {
+        let plan = contract::compile(&source.replace("scrollsnapchange=settled", binding)).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::build::emit_links(&selected);
+        let hears = !binding.is_empty();
+        assert_eq!(args.join(" ").contains("exact_snap_changes"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrollsnapchange"), hears);
+    }
+}
+
+#[test]
 fn only_native_menus_require_checkable_actions_to_dismiss() {
     let dir = tempfile::tempdir().unwrap();
     let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);

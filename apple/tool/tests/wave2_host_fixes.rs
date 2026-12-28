@@ -282,6 +282,7 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
     include_str!("navigation/StyleCornerClip.swift"),
     include_str!("../../swift/SnapAreas.swift"),
+    include_str!("../../scroll/SnapChanges.swift"),
     include_str!("../../swift/SnapRests.swift"),
     include_str!("../../list-placement/AppliedPlacement.swift"),
     include_str!("../../list-placement/ListPlacement.swift"),
@@ -688,6 +689,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let options = root.join("apple/scene/SearchOptions.swift");
     let segments = root.join("apple/controls/SearchSegments.swift");
     let scopes = root.join("apple/controls/HeaderScopes.swift");
+    let filters = root.join("apple/scene/SearchFilters.swift");
+    let tokens = root.join("apple/search/SearchTokens.swift");
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
@@ -699,16 +702,29 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
+    let gates = &applier[applier.find("  typealias HiddenProjection").unwrap()
+        ..applier.find("  @discardableResult").unwrap()];
+    let retire = &field[field
+        .find("    if let field = input as? UITextField {\n      retireSuggestions")
+        .unwrap()
+        ..field
+            .find("    (fieldValues[id], dirtyFields[id], composingFields[id])")
+            .unwrap()];
     let search = applier.find("    prepareHeaderSearch(").unwrap();
     let after = search + applier[search..].find("\n    var ancestors").unwrap();
     let text = format!(
         r#"{}
 {detach}
 typealias TextInputView = UITextField
+extension UITextField {{ var textInputText: String {{ text ?? "" }} }}
 {offsets}
 {}
 extension SessionView {{
 {}
+{gates}
+  func retireEditor(_ input: UIView) {{
+{retire}
+  }}
   func applySearchRemoval(_ snapshot: Snapshot) {{
     let navChanged = false, generations: Set<UInt32> = [], itemRoutes: Set<UInt32> = [10]
     var revision = Revision()
@@ -762,7 +778,8 @@ extension SessionView {{
     let build = |field: &Path| {
         compile_swift(
             &[
-                &seed, field, &controls, &options, &segments, &scopes, &margins, &probe,
+                &seed, field, &controls, &options, &segments, &scopes, &filters, &tokens, &margins,
+                &probe,
             ],
             &[],
             &bin,

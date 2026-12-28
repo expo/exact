@@ -671,6 +671,7 @@ extension SessionView {
     if macosHasScroll { for restore in readers { restore() } }
     rests.restore(self, snapshot)
     positions.apply(self, revision, touched, mounted: newlyMountedIds)
+    noteSnapStarts(self, snapshot, revision)
     followAppNamedBoxes(self, snapshot)
     drainMacWorldCommands(self)
 
@@ -1365,6 +1366,7 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
 @inline(__always) private func macButtonRole<T>(_: T, _: Snapshot, _: UInt32) {}
 @inline(__always) private func macButtonEnable<T>(_: T, _: Bool, _: inout Bool) {}
 
+@inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
 @inline(__always) private func beginMotionUpdate(_: some NSView, _: SceneRevision) -> () -> Void {
   {}
 }

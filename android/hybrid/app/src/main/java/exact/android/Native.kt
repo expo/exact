@@ -406,19 +406,22 @@ open class TextMeasurer(
 
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
-        align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
-        cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END, room: Float = 0f,
+        align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 0,
+        cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END, room: Float = 0f, wraps: Boolean = true,
     ): StaticLayout {
         val natural = lineHeight == 0f
         val lines = if (FONT_LINES && natural && text is String && paint.hasLineGap) SpannableString(text) else text
-        if (FONT_LINES && natural && lines is Spannable) {
-            placeLines(lines, paint, density) {
-                // An ellipsis puts all of the text that is left in the last line. Only the words that wrap into it
-                // make its height.
-                if (maxLines < 2 || !ellipsize) return@placeLines text.length
-                val shown = layout(text, paint, widthPx, -1f, maxLines, align, ellipsize = false)
+        if ((FONT_LINES || INLINE_PARAGRAPHS) && natural && lines is Spannable) {
+            // An ellipsis puts all of the text that is left in the last line. Only the words that wrap into it
+            // make its height. A line that cannot wrap counts all of its text.
+            val cuts = wraps && ellipsize && maxLines > 0 && widthPx < Int.MAX_VALUE
+            fun whole(height: Float) = layout(text, paint, widthPx, height, maxLines, align, ellipsize = false)
+            val placed = placeLines(lines, paint, density) {
+                if (!cuts) return@placeLines text.length
+                val shown = whole(-1f)
                 shown.getLineEnd(minOf(maxLines, shown.lineCount) - 1)
             }
+            if (!placed && cuts && lines.mixesHeights(paint)) lines.keepLastLine(whole(0f), maxLines - 1)
         }
         val builder = StaticLayout.Builder.obtain(lines, 0, lines.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)

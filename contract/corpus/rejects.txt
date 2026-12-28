@@ -311,6 +311,12 @@ component A
   view
     text "a"
 ---
+== syntax-state-storage
+component App:
+  state selection = "" persist window
+  view:
+    text selection
+---
 == type-initializer-scope
 component App:
   state total = price + tax
