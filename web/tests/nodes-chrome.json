@@ -410,10 +410,6 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "sharedElement",
-   "reason": "the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"
-  },
-  {
    "property": "headEdited",
    "reason": "document metadata needs its supported head field projection"
   },
@@ -2768,6 +2764,18 @@
   "generated": "<div id=\"target\"><div data-exact-list-style=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-list-style':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-exact-list-style=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "sharedElement=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-shared=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-shared':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-shared=\"sample\"></div></div>",
+  "same": true
+ },
+ "sharedElement=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-shared=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-shared':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-shared=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "rows=2": {

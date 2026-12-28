@@ -1639,6 +1639,7 @@ dependencies = [
  "exact-pkg-passkeys",
  "exact-pkg-photos",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-schema",
  "exact-surface-build",
  "exact-toolchain-api",

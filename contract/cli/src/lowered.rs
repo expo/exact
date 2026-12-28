@@ -457,8 +457,8 @@ fn compile_loaded_once(
     if manifest.json["quiet_push_when_shown"] == true {
         let problem = if file.routes.is_none() {
             Some("Declare routes or remove quiet_push_when_shown from app.json.")
-        } else if host.is_some_and(|h| h != "ios") {
-            Some("Only iOS supports quiet_push_when_shown. Remove it from this target's app.json.")
+        } else if host.is_some_and(|h| !matches!(h, "ios" | "android")) {
+            Some("Only iOS and Android support quiet_push_when_shown. Remove it from this target's app.json.")
         } else {
             None
         };
@@ -476,11 +476,6 @@ fn compile_loaded_once(
     if sources.allow_web_options {
         manifest::admit_external_paths(&mut file, &manifest.json)
             .map_err(|message| invalid_manifest(message, &app_root.join("app.json")))?;
-    } else if host.is_some() && manifest.json["web_routes"].get("transition").is_some() {
-        return Err(invalid_manifest(
-            "web_routes.transition requires the web publisher. Remove it from this target's app.json.".into(),
-            &app_root.join("app.json"),
-        ));
     }
     if manifest.json.get("ndjson_posts").is_some() {
         return Err(vec![CompileError {

@@ -21,7 +21,7 @@ extension SessionView {
       return false
     }
 
-    let covered = coveredControllerRoots(self)
+    let covered = coveredSearchRoots(self)
     var match: ExactSceneNode?
     for id in scene.all where accessState(id) & action != 0 {
       guard let node = scene.node(id),

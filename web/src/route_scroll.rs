@@ -542,7 +542,9 @@ pub(crate) fn scroll_session(
         && crate::routes::has_navigate_handler(plan);
     let commit = select_template(commit, "tabs", crate::routes::expanded(plan));
     let slide = plan.facts.route_options.slide;
+    let shared = crate::routes::slide::shared(plan);
     let slide_script = crate::page_motion::script(plan);
+    let slide_script = select_template(&slide_script, "shared", shared);
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &crate::routes::session_template()?),
@@ -569,6 +571,9 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
         pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
         &select_template(include_str!("route-receipt.js"), "slide", slide),
+        &optional(shared, || {
+            crate::events::compact_script(include_str!("route-shared.js"))
+        }),
         &disabled_guard(&slide_script, slide && !plan.disabled_fieldsets().is_empty()),
     ]
     .concat();

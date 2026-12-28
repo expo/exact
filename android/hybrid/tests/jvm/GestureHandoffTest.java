@@ -222,6 +222,7 @@ public final class GestureHandoffTest {
 }
 
 final class Native {
+    static long appAuthEpoch(long app) { return 0; }
     static final List<String> received = new ArrayList<>();
 
     static long gestureCreate(double touchSlop) { return 1L; }
