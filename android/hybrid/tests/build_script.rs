@@ -1244,6 +1244,7 @@ echo "$f"
             "has_reveal_results",
             "lists/RevealResults.kt",
         ),
+        ("ImageFadeStub.kt", "has_image_fade", "paint/ImageFade.kt"),
         (
             "ScrollZoomStub.kt",
             "has_scroll_zoom",
@@ -1367,6 +1368,7 @@ printf '%s' "$rustflags""#
         "--has-slider",
         "--has-pull-refresh",
         "--has-scroll-zoom",
+        "--has-image-fade",
         "--has-reveal-results",
         "--has-scroll-metrics",
         "--has-page-scroll",
@@ -1392,6 +1394,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
             "--cfg exact_scroll_zoom ",
+            "--cfg exact_image_fade ",
             "--cfg exact_reveal_results ",
             "--cfg exact_scroll_metrics ",
             "--cfg exact_page_scroll ",

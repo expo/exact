@@ -107,7 +107,7 @@ The windows of a Mac or iPad app with an [account collection](sign-in.md#keep-re
 - When its last window closes, the app waits for its writes to finish, for up to three seconds.
 - On an iPad, `openWindow(location, reuse=true)` brings back the window that shows that location.
 - On an iPad, a window that iPadOS closed in the background, or restores after a restart, opens at `/`.
-- On macOS, open a window with `openWindow` in the action of a button. `exact check macos` refuses a `link` and `close()` in an account app, with one window or with several, and `exactPage().name` in one that opens windows.
+- On macOS, use `openWindow(path("note", id), reuse=false)` in a button action or an internal link such as `link href="/notes/42" target="_blank"` with text inside it. Give every link a fixed internal path and `target="_blank"`, and leave off `press`. The Mac checker refuses `close()` in an account app and `exactPage().name` in one that opens windows.
 
 ### Let one window do the shared work
 

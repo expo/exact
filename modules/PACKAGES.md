@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 27 standard packages, named `@exact/<name>`. Their
+Exact includes 28 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -104,6 +104,7 @@ Check each package's entry for browser requirements.
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
+| [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
@@ -612,6 +613,32 @@ name the package in `app.json`:
 
 `"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
 files.
+
+### `@exact/calls`
+
+Ring an iPhone app for an incoming call, also when the app is not running.
+First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios).
+Then add `@exact/calls` to `packages` in `app.json`, and add `app.launch` and
+`device.calls-push` to `grants` beside the transport's own.
+
+`callEvents()` is a stream of what happens to a call:
+
+```contract
+use callEvents, CallEvent from "@exact/calls"
+
+component App:
+  resource event = callEvents() as shape CallEvent
+  view:
+    text event.kind
+```
+
+`CallEvent` is
+`{ kind: string, id: string, displayName: string, video: bool, token: string }`.
+`kind` is `token`, `incoming`, `answer`, `decline` or `end`. Send the `token`
+to your server, which rings the phone with a VoIP push.
+
+Keep the resource on the root component of one window. See
+[the push payload, the order of the events and how to test on a locked phone](https://github.com/expo/exact/blob/main/modules/packages/calls/README.md).
 
 ### `@exact/clipboard`
 

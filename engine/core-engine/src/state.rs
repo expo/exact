@@ -73,7 +73,7 @@ pub(super) struct WindowState {
     /// The foreground interval of the press being dispatched, consumed by its first save.
     #[cfg(exact_mac_text_export)]
     pub(super) export_activation: u32,
-    /// Only a UIKit product that links showPicker keeps a press across turns.
+    /// Only a host that links `showPicker` keeps a press across turns.
     #[cfg(all(
         not(exact_core_no_std),
         any(

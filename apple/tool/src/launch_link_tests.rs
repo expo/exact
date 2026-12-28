@@ -1013,6 +1013,15 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
     )
     .unwrap();
     assert!(publication::supports_multiple_scenes(&multi_plan));
+    let bundle = tempfile::tempdir().unwrap();
+    assert!(resident::Resident::accepts_edits(
+        &hello_plan,
+        bundle.path()
+    ));
+    assert!(!resident::Resident::accepts_edits(
+        &multi_plan,
+        bundle.path()
+    ));
     let mut split_hooks = swift_hooks::SwiftHooks::default();
     split_hooks.configure_window_hosts(&multi_plan, true, true, false, false, false);
     let emitted = emit(split_hooks);

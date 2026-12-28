@@ -136,7 +136,7 @@ fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
         ] {
             let selected = select_for_plan(plan, &config, release);
             let (_, links) = emit_links(&selected);
-            assert_eq!(links.contains("SceneSelectView("), controls && !live);
+            assert_eq!(links.contains("MacMenuView("), controls && !live);
             assert_eq!(links.contains("LiveSelectView("), live);
             for path in [None, Some("links.rs")] {
                 let args = exact_apple_tool::build::core_archive_recipe(

@@ -227,6 +227,7 @@ pub(super) fn populate_all_sides_for_node(
             .sparse
             .text_line_inks
             .insert(key, (TextLineInk { node, lines: 3, ..Default::default() }, String::new()));
+        sides.sparse.image_stand_ins.insert(key, (ImageStandIn::new(node, 250.), "b.png".into()));
         sides.sparse.runtime_vectors.insert(
             key,
             (
