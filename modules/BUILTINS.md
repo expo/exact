@@ -1185,9 +1185,11 @@ for data and a move. Its action can take the position in seconds. `play`
 can fire earlier, while the sound still loads.
 
 On a Mac, playback continues when another window covers the reader, the
-window is minimized or the app is hidden. Removing the element or closing
-the window stops it. Changing `src` releases the old player. Set `paused`
-to `true` with the new source to wait for Play.
+window is minimized or the app is hidden. If Close hides the primary window
+because of `keepRunning` or a status item, playback continues there too.
+Playback stops when you remove the element or end the window’s session.
+Changing `src` releases the old player. Set `paused` to `true` with the new
+source to wait for Play.
 
 In a standalone iOS or macOS app, give `audio` a `startTime` and an exclusive
 `endTime` in seconds. The player stops there and sends `ended`, even at

@@ -58,7 +58,7 @@ pub(in super::super) fn exercise_list_fixture(
         "lang": language,
         "data": if matches!(case, "Atoms" | "Collection") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
-        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
+        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
     if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();

@@ -31,6 +31,16 @@ extension ExactMacAppDelegate {
       return (Double(text) ?? 0) / 10 > start && first.currentTime().seconds > start
     }
     cover.close()
+    let parent = audio.superview!
+    audio.removeFromSuperview()
+    precondition(first.rate == 0)
+    parent.addSubview(audio)
+    precondition(first.rate == 1.25 && audio.audio.player === first)
+    window.performClose(nil)
+    precondition(keptWindow.active && !window.isVisible)
+    let hidden = first.currentTime().seconds
+    until("kept window") { first.currentTime().seconds > hidden && first.rate == 1.25 }
+    showMacWindow(window)
     press("toggle")
     until("pause") { first.rate == 0 }
     press("next")
