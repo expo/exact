@@ -339,10 +339,13 @@ pub(super) fn ios_dynamic_recipe(
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
+        (true, "exact_share_results"),
         (true, "exact_share_html"),
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
+        (true, "exact_motion_transaction"),
+        (true, "exact_apple_motion"),
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
@@ -361,6 +364,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_access_options"),
         (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
+        (true, "exact_access_disabled"),
         (true, "exact_file_input"),
         (true, "exact_mac_file_drops"),
         (true, "exact_file_cancel"),
@@ -475,6 +479,7 @@ pub struct UIKitFeatures {
     pub(super) select_wheel: bool,
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
+    pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
     pub(super) show_picker: bool,
@@ -522,6 +527,7 @@ pub struct CoreArchivePlan {
     pub reader_lost: bool,
     pub reader_place: bool,
     pub mac_table: bool,
+    pub mac_access_sets: bool,
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
     pub mac_key_groups: bool,
@@ -627,12 +633,14 @@ pub struct CoreArchivePlan {
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
+    pub share_results: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
     /// A `share` that names the picture for the sheet.
     pub share_preview: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
+    pub motion_transaction: bool,
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
@@ -760,6 +768,7 @@ impl CoreArchivePlan {
     /// Swift link selection and the archive's Rust flags must agree on this ABI.
     pub fn uses_no_std(&self) -> bool {
         !self.development
+            && !self.motion_transaction
             && !self.host_requires_std
             && !self.paint_order
             && !self.bundle_version
@@ -820,6 +829,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.access_options, "exact_access_options"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
+        (plan.uikit.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
             "exact_scroll_drags",
@@ -843,6 +853,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
+        (mac && plan.mac_access_sets, "exact_access_sets"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),
@@ -878,10 +889,13 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
+        (plan.share_results, "exact_share_results"),
         (plan.share_html, "exact_share_html"),
         (plan.share_preview, "exact_share_preview"),
         (plan.uikit.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.motion_transaction, "exact_motion_transaction"),
+        (plan.motion_transaction, "exact_apple_motion"),
         (plan.text_ranges, "exact_text_ranges"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),

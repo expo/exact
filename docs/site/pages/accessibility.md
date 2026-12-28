@@ -151,14 +151,15 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | iOS 18 and later | On a button | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | iOS 18 and later | On a button or tree item | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
-| `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
+| `aria-disabled` | Yes | Yes | No | No | Refused | Refused |
+| `aria-current`, `aria-required` | Yes | No | No | No | Refused | Refused |
 | `aria-multiselectable` | Yes | No | No | Yes | Yes | Refused |
 | `aria-readonly` | Yes | No | No | No | Yes | Refused |
-| `aria-posinset`, `aria-setsize` | Yes | No | No | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
-| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | Yes | No | Refused |
+| `aria-posinset`, `aria-setsize` | Yes | No | Position on a tree item only | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
+| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | Counts and row index | Yes | No | Refused |
 | `aria-roledescription` | Yes | No | No | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
 | `aria-description`, `aria-describedby` | Yes | On [some elements](#names-images-and-headings) | Yes | Yes | `aria-describedby` on [some elements](#names-images-and-headings) | `aria-describedby` |
 
@@ -170,7 +171,7 @@ See [State-bound attributes on the web](controls.md#state-bound-attributes-on-th
 
 ### `aria-disabled` does not stop a press
 
-`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, macOS and Android it does nothing to a button. Linux and Windows refuse it.
+`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, VoiceOver gets the unavailable state too. On macOS and Android it does nothing to a button. Linux and Windows refuse it.
 
 On the web, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `tablist` or a `toolbar`, the keys skip it. Check the state in the action, as `book` does here:
 
@@ -192,9 +193,11 @@ component App:
 
 ### Describe your own list, tree or grid
 
-A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected. macOS presents these roles without the numbers below.
+A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
 
-iOS presents a list box as a list and each `option` in it as a button that says whether it is selected. It takes `role="grid"` as a named group only, and [refuses a tree and the rows and cells of a grid](controls.md#accessible-names-and-roles). In place of those, use `role="list"` and `role="listitem"` with a `button` in each item that has `aria-selected`.
+On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Use plain layout rows inside a grid because iOS [refuses an explicit `role="row"`](controls.md#accessible-names-and-roles). An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
+
+On macOS, AppKit takes the dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. Build a standalone app without a world to use tree roles or grid and table numbers.
 
 On the web, a `list virtualized=true` with no role numbers its rows for you. So does one with a fixed `listbox`, `menu`, `tree`, `tablist`, `radiogroup`, `feed`, `grid` or `treegrid` role. For these roles, put the matching role, such as `option`, `article` or `row`, on the root of each row. See the [virtualized listbox example](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists).
 
@@ -219,7 +222,7 @@ On Android, TalkBack says the place of an item, such as "3 of 60". TalkBack 16 s
 
 On Linux, an `option` or a `treeitem` without a position also has the number of its row in a virtualized list. In a GTK window, the screen reader gets `aria-multiselectable` and `aria-readonly`. GTK 4.20 and earlier do not pass on the position, the size and the role description. [A window that the app draws itself](platforms/linux.md#run-and-build-the-app) on Wayland passes on all three, and the size only when all the items in one element have the same one.
 
-Windows refuses the nine attributes. `exact check` warns about each one that a host never passes on: all nine on iOS and macOS, `aria-readonly` on Android, and the row and column numbers on Linux. Put what people need to know there in the `aria-label` of the item, such as "Apple, 3 of 200".
+Windows refuses the nine attributes. `exact check` warns about each one that a host never passes on: all nine on iOS, the unsupported states and numbers in the table above on macOS, `aria-readonly` on Android, and the row and column numbers on Linux. Put what people need to know there in the `aria-label` of the item, such as "Apple, 3 of 200".
 
 ## Announce a result
 

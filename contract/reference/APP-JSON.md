@@ -753,6 +753,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
 | `clipboard.read` | `@exact/clipboard` | `readText` |
 | `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeUrl`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`) |
+| `device.bluetooth` | `@exact/bluetooth` | `requestBluetooth`, `write`, and the `state`, `scan` and `notifications` streams on iOS and Android |
 | `device.calls-push` | `@exact/calls` | The `callEvents` stream on iOS, beside `device.calls` on the [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). The app ID needs Push Notifications. |
 | `geolocation` | `@exact/location` | `getCurrentPosition` and `geolocationPermission` |
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |

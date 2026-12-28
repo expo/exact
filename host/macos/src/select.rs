@@ -18,6 +18,18 @@ use exact_schema::PropId::{
 };
 use exact_schema::{NodeType, PropId, StyleId};
 
+pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
+    selection::has_role(plan, &["tree", "treeitem"])
+        || selection::native_property(
+            plan,
+            &[
+                PropId::AccessibilityRowCount,
+                PropId::AccessibilityColCount,
+                PropId::AccessibilityRowIndex,
+            ],
+        )
+}
+
 #[derive(Default)]
 struct Requirements {
     hint: bool,
@@ -226,6 +238,7 @@ selection_flags! {
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
+        mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
@@ -308,7 +321,7 @@ selection_flags! {
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
-        suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
+        suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         select_push: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
@@ -325,9 +338,11 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
-        share_html: true from exact_core_plan::share_html_required(plan),
+        share_results: true [input] from exact_core_plan::share_results_required(plan),
+        share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
@@ -392,6 +407,8 @@ selection_flags! {
         access_details: true from exact_core_plan::access_details(plan),
         spoken_ranges: true from selection::spoken_ranges(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
+        slider_marks: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Range),
+        field_suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
         range_text: true from exact_core_plan::needs_slider_text(plan),
         own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
@@ -526,7 +543,7 @@ selection_flags! {
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
-        share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
+        share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
         indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)

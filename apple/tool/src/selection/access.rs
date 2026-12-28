@@ -8,6 +8,10 @@ use exact_plan::{BindingsRow, Code, EventKind, Plan};
 use exact_scene::Role;
 use exact_schema::PropId;
 
+pub(crate) fn access_disabled(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::AccessibilityDisabled])
+}
+
 pub(crate) fn accessibility_focus(plan: &Plan) -> bool {
     listens(plan, EventKind::Accessibilityfocuschange)
 }

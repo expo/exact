@@ -10,6 +10,7 @@ dials
 theme
   bg.page = light-dark(oklch(0.985 0.005 hue), oklch(0.17 0.015 hue))
   text.page = light-dark(oklch(0.25 0.03 hue), #ffffff)  pair=bg.page
+  AccentColor = light-dark(oklch(0.5 0.1 hue), oklch(0.8 0.1 hue))
 ";
 const APP: &[u8] = br#"component App:
   action pick(value: number):

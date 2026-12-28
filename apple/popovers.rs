@@ -786,13 +786,50 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                     .is_some_and(|(&label, rest)| text_label(id, label) && rest.iter().all(extra))
             })
     };
+    // Walk mounted children so a component or an outlet cannot hide an action.
+    let preview_content = |button| {
+        let mut pending = child_ids(button).to_vec();
+        let mut visited = BTreeSet::new();
+        let mut text = false;
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let node = plan.node(id);
+            let label = node.node_type == NodeType::Text as u8;
+            if (!label && node.node_type != NodeType::View as u8)
+                || node.handlers.len != 0
+                || !standalone(plan, &node)
+                || has(id, Popovertarget)
+                || has(id, ContextPreview)
+                || exact_core_plan::binds_focus_or_link(plan, &node)
+            {
+                return false;
+            }
+            text |= label;
+            pending.extend_from_slice(child_ids(id));
+        }
+        text
+    };
     // The rows of a menu and of the submenus that they open. A submenu is inside the menu or
     // beside it, and opens no other.
     let items = |root| -> Option<Vec<NodesId>> {
         return_if!(!has_items(root) => None);
+        let mut preview = false;
         let mut items = vec![root];
         for id in rows(root) {
             items.push(id);
+            if has(id, ContextPreview) {
+                let n = plan.node(id);
+                let marked = [Opcode::Bool as u8, 1, Opcode::Return as u8];
+                return_if!(preview || n.parent != Some(root) || n.arm != plan.node(root).arm
+                    || expr(id, ContextPreview).as_deref() != Some(marked.as_slice())
+                    || !bare_button(id) || !handles(&n, EventKind::Press)
+                    || has(id, Popovertarget) || has(id, Popovertargetaction)
+                    || !preview_content(id) => None);
+                preview = true;
+                continue;
+            }
             if heads(id) || choice(id, root) {
                 continue;
             }
@@ -811,6 +848,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             return_if!(!own_id(inner)? || !has_items(inner) => None);
             items.push(inner);
             for id in rows(inner) {
+                return_if!(has(id, ContextPreview) => None);
                 return_if!(!heads(id) && !choice(id, inner) && !choice(id, root) => None);
                 items.push(id);
             }
@@ -933,6 +971,15 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         };
         let mut openers = shared_openers(root).unwrap_or_default();
         openers.extend(page_opener(root));
+        if items.iter().any(|&id| has(id, ContextPreview))
+            && (openers.is_empty()
+                || openers
+                    .iter()
+                    .any(|&id| !contextual(id) || route_of(id).is_none())
+                || !rows(root).any(|id| !heads(id) && !separator(id) && !has(id, ContextPreview)))
+        {
+            continue;
+        }
         if !openers.is_empty() {
             accepted.extend(openers);
             accepted.extend(items);
@@ -1232,17 +1279,33 @@ pub struct Admission {
     pub menus: BTreeSet<NodesId>,
     pub refused: Vec<NodesId>,
     pub invalid_command: bool,
+    pub invalid_previews: Vec<NodesId>,
 }
+
+pub const PREVIEW_MESSAGE: &str = "Only routed links can open a menu with contextPreview=true.";
+pub const PREVIEW_GUIDANCE: &str = "Mark one read-only button directly inside the menu. Give it a press action and no target. Move other actions into ordinary menu rows.";
 
 impl Admission {
     pub fn message(&self) -> Option<String> {
+        if !self.invalid_previews.is_empty() {
+            return Some(format!("{PREVIEW_MESSAGE} {PREVIEW_GUIDANCE}"));
+        }
         (!self.refused.is_empty() || self.invalid_command).then(|| format!("{MESSAGE}. {GUIDANCE}"))
     }
 }
 
 pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admission {
     use PropId::*;
-    if !uses_any_prop(plan, &[Popover, Popovertarget, ContextPopover, Command]) {
+    if !uses_any_prop(
+        plan,
+        &[
+            Popover,
+            Popovertarget,
+            ContextPopover,
+            Command,
+            ContextPreview,
+        ],
+    ) {
         return Admission {
             invalid_command: panel_commands(plan, false).is_none_or(|c| !c.is_empty()),
             ..Admission::default()
@@ -1253,10 +1316,21 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
     let invalid_command = panels.is_none();
     let panels = panels.unwrap_or_default();
     let mut refused = Vec::new();
+    let mut invalid_previews = Vec::new();
     let mut alert_popover_targets = None;
     for (idx, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(idx as u32);
         let prop = |p| last_prop(plan, &node, p);
+        if prop(ContextPreview).is_some()
+            && (!menus.contains(&id)
+                || node.node_type != exact_schema::NodeType::Pressable as u8
+                || prop(Popover).is_some()
+                || prop(ContextPopover).is_some()
+                || prop(Popovertarget).is_some())
+            && !inactive_site(plan, id)
+        {
+            invalid_previews.push(id);
+        }
         let unsupported_command = prop(Command).is_some_and(|b| {
             let mut popover = false;
             !closed_string_words(plan, &b, |cmd| popover |= is_popover_command(cmd)) || popover
@@ -1296,6 +1370,7 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
         menus,
         refused,
         invalid_command,
+        invalid_previews,
     }
 }
 

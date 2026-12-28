@@ -211,6 +211,7 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
 // UIKit calls back only while the menu is open.
 @MainActor
 func refreshButtonMenus(_ host: SessionView) {
+  refreshLinkContent(host)
   guard let open = OpenMenu.of(host) else { return }
   open.button?.contextMenuInteraction?.updateVisibleMenu { [weak host] in open.refresh(host, $0) }
 }
@@ -289,7 +290,7 @@ private func sectionTitle(_ scene: Snapshot, _ section: UInt32) -> String {
 }
 
 @MainActor
-private func menuHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
+func menuHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
   ((scene.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & SceneState.displayNone != 0
 }
 
@@ -332,7 +333,8 @@ func menuElements(
     let state = menuState(snapshot)
     guard let row = snapshot.node(child),
       let part: ExactSceneDialogPart = snapshot.row(child, .dialogpart),
-      part.owner == menu.node, part.part == 4
+      part.owner == menu.node, part.part == 4,
+      part.preferred == 0 || (snapshot.row(opener, .href) as ExactSceneHref?) == nil
     else { continue }
     let inert = row.flags | menu.flags | (snapshot.node(parent)?.flags ?? 0)
     let enabled =
@@ -424,3 +426,5 @@ func menuElements(
 }
 
 @inline(__always) private func rememberPickerMenu<T>(_: T, _: UInt32, _: UInt32) {}
+
+@MainActor private func refreshLinkContent(_: some UIView) {}

@@ -100,7 +100,7 @@ final class HostListener {
   #endif
   init(_ host: SessionView, _ path: String) throws {
     self.host = host
-    try sizeOpeningScene(host)
+    if !host.hostStarted { try sizeOpeningScene(host) }
     server = socket(AF_UNIX, SOCK_STREAM, 0)
     guard server >= 0 else { throw NSError(domain: "create listener socket", code: Int(errno)) }
     var address = try listenerAddress(path)
@@ -168,6 +168,10 @@ final class HostListener {
       return
     }
     buffer.append(contentsOf: bytes.prefix(count))
+    if argument("--host-socket") == nil, argument("--edit-socket") != nil {
+      receiveEdit()
+      return
+    }
     guard buffer.count <= 2_097_152 else {
       disconnect()
       return
@@ -179,6 +183,40 @@ final class HostListener {
     settled { [self] in
       guard connection == receivedOn else { return }
       act(record)
+    }
+  }
+  // The interactive socket accepts one length-prefixed plan per connection.
+  // It never dispatches the automation commands of a verification session.
+  private func receiveEdit() {
+    guard buffer.count >= 4 else { return }
+    let length = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+    guard length > 0, length <= 2_097_152, buffer.count <= length + 4 else {
+      disconnect()
+      return
+    }
+    guard buffer.count == length + 4 else { return }
+    let receivedOn = connection
+    // Keep reading so EOF invalidates the request during either wait.
+    settled { [self] in
+      guard connection == receivedOn else { return }
+      let accepted = buffer.dropFirst(4).withUnsafeBytes { bytes in
+        exact_host_edit(host.session, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+      }
+      guard accepted else {
+        send(["applied": false])
+        return disconnect()
+      }
+      let frame = OpenPresentation()
+      host.takeOpening(frame)
+      settled { [self] in
+        guard connection == receivedOn else { return }
+        if case .presented? = frame.end {
+          send(["applied": true])
+        } else {
+          send(["applied": false])
+        }
+        disconnect()
+      }
     }
   }
   func disconnect() {

@@ -4,8 +4,15 @@ use exact_core_plan::open_url_required as uses_open_url;
 use exact_plan::Plan;
 use std::path::PathBuf;
 
+/// Both Apple hosts link the excerpt decoder for commands and mutation-bound shares.
+pub fn share_html_required(plan: &Plan) -> bool {
+    exact_core_plan::share_html_required(plan)
+        || exact_core_plan::share_results_required(plan)
+            && exact_plan_analysis::arguments::sends_share_html(plan)
+}
+
 pub(super) fn uses_share(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| name == "share")
+    exact_core_plan::share_required(plan)
 }
 
 pub(super) fn uses_show_picker(plan: &Plan) -> bool {
@@ -135,7 +142,8 @@ pub(super) fn select(
         editor_sources,
         share,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
-        share_html: captured || exact_core_plan::share_html_required(plan),
+        share_results: captured || exact_core_plan::share_results_required(plan),
+        share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         selection_results,
@@ -219,6 +227,7 @@ pub(super) struct Commands {
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
     pub copy_image: bool,
+    pub share_results: bool,
     pub share_html: bool,
     pub share_preview: bool,
     pub reveal: bool,
@@ -296,6 +305,8 @@ pub(super) fn emit(
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));
+        sources.swift(commands.share_results, "share-outcome/ShareAnswer");
+        sources.swift(commands.share_results, "share-outcome/ActivityResult");
         sources.swift(commands.share_html, "excerpt/Excerpt");
         sources.swift(commands.share_html, "excerpt/Sheet");
         sources.swift(!commands.share_html, "excerpt/Plain");

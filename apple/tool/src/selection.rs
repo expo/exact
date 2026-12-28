@@ -1,3 +1,4 @@
+pub use crate::build::sharing::share_html_required;
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -459,6 +460,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
 fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
+        || exact_core_plan::share_results_required(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -1064,10 +1066,11 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 
 mod access;
 use access::names_role;
-pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 pub(crate) use access::{
-    accessibility_focus, disclosures, element_access, radio_segments, status_announcements,
+    access_disabled, accessibility_focus, disclosures, element_access, radio_segments,
+    status_announcements,
 };
+pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;
 pub(crate) use keys::{
     canvas_keyboard, key_box, key_canvas, separator_base, separator_keys, window_keys,
