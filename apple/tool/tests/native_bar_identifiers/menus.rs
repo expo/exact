@@ -1087,8 +1087,14 @@ extension SessionView {
             Mutation {
                 file: "RowPreview.swift",
                 anchor: "scene.role(parent) == .list",
-                replacement: "($active || scene.role(parent) == .list)",
+                replacement: "($active && wrapper == nil || scene.role(parent) == .list)",
                 failure: "a link that fills a row lifted the shared card",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "(16 | 256)",
+                replacement: "($active ? 1 : (16 | 256))",
+                failure: "an ordinary wrapper lifted its content as a swipe row",
             },
             Mutation {
                 file: "RowPreview.swift",
