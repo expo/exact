@@ -103,6 +103,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-severity" => Some(
             r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,
         ),
+        "-exact-accepts-first-click" => Some(
+            "On macOS, set this to false on a button in the window's content to let the first click activate the window without pressing the button. The default is true. A click in the active window still presses the button.",
+        ),
         "app-region" => Some(
             r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS ignores it. Android, Linux and Windows refuse it."#,
         ),

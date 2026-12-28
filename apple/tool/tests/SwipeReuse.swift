@@ -1,6 +1,13 @@
 import UIKit
 
-typealias SwipeScrollBase = UIScrollView
+// An app can link both, and then a swipe row inherits from the scroller that reports drags.
+typealias DragScrollBase = UIScrollView
+typealias SwipeScrollBase = DragScroll
+struct Input { let target = (generation: UInt32(1), id: UInt32(0)) }
+enum InputKind { case scrolldragend }
+@MainActor func mainAxis(_ scroll: UIScrollView, at point: CGPoint? = nil) -> (
+  origins: (position: CGPoint, Void), Void
+) { ((point ?? scroll.contentOffset, ()), ()) }
 struct ExactSceneSite { let grouped_edges: UInt32 }
 struct Node { let frame: CGRect, generation: UInt32 }
 enum Table { case site }
@@ -20,11 +27,13 @@ final class Snapshot {
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { !disabled || id != 1 }
   func name(_ id: UInt32) -> String { ["", "Pin", "", "Delete", "Reset"][Int(id)] }
   func inert(_ id: UInt32) -> Bool { false }
+  func nativeTarget(_ id: UInt32) -> Input? { nil }
 }
 final class SessionView: UIView, UIScrollViewDelegate {
   var views = [UInt32: UIView]()
   var snapshot: Snapshot? = Snapshot()
   func press(_ c: UIControl) {}
+  func nativeInput(_ target: Input, _ kind: InputKind, value: String) {}
 }
 @main struct Observe {
   @MainActor static func main() {

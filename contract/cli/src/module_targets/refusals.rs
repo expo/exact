@@ -141,6 +141,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot say how a screen reader reads a text. Remove `speak-as`",
     },
     AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: exact_core_plan::accepts_first_click,
+        site: |sites| sites.accepts_first_click,
+        message: "cannot choose whether the click that activates a window presses a button. Remove `-exact-accepts-first-click`",
+    },
+    AppleOnly {
         hosts: APPLE_AND_WEB,
         used: exact_core_plan::app_region,
         site: |sites| sites.app_region,

@@ -717,6 +717,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "aria-actions" => Prop(AccessibilityActions),
         "aria-details" => Prop(AccessibilityDetails),
         "speak-as" => Prop(AccessibilitySpeakAs),
+        "-exact-accepts-first-click" => Prop(AcceptsFirstClick),
         "app-region" => Prop(AppRegion),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),

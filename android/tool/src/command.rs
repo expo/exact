@@ -173,6 +173,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let limited = exact_core_plan::native_tables::uses_field_length(&plan);
             flag("field_length", limited);
             flag("keyboard", host::uses_ime(&plan));
+            flag("surface_keyboard", host::plan::surface_keyboard(&plan));
             flag("child_order", host::needs_child_order(&plan));
             flag("image_data", contract::uses_image_data(&plan));
             flag("material_backdrop", host::needs_material_backdrop(&plan));

@@ -4,7 +4,7 @@ use crate::build::native_views::local;
 use crate::{build, selection};
 use contract::binding_declarations;
 use exact_apple_stamp::classify::{
-    style_binding, touch_action_refusal, TOUCH_ACTION_HINT, WRAP_HINT,
+    self, style_binding, touch_action_refusal, TOUCH_ACTION_HINT, WRAP_HINT,
 };
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
@@ -380,6 +380,7 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
     ]
     .into_iter()
     .filter_map(|(used, name)| used.then(|| canvas_conflict(name)))
+    .chain(selection::canvas_size_classes(plan).map(|(_, message)| message.to_owned()))
 }
 
 /// Use the same provider rows as `Selected::select_app_providers`, including
@@ -750,25 +751,24 @@ pub fn check_ios_product(
     }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
-        check(exact_apple_stamp::classify::unlinked_list_placement(plan));
+        check(classify::unlinked_list_placement(plan));
     }
     if canvas || has_world {
-        check(exact_apple_stamp::classify::unlinked_list_selection(plan));
-        check(exact_apple_stamp::classify::unlinked_geometry(plan));
+        check(selection::canvas_size_classes(plan).filter(|_| canvas));
+        check(classify::unlinked_list_selection(plan));
+        check(classify::unlinked_geometry(plan));
     }
     if standalone && tier2 {
-        check(exact_apple_stamp::classify::tier2_atom_faces(plan));
+        check(classify::tier2_atom_faces(plan));
     }
     if !standalone {
-        check(exact_apple_stamp::classify::unlinked_wakelock(plan));
-        check(exact_apple_stamp::classify::unlinked_sounds(plan));
-        check(exact_apple_stamp::classify::unlinked_field_decorations(
-            plan,
-        ));
-        check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
-        check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        check(exact_apple_stamp::classify::unlinked_pane_choice(plan));
-        check(exact_apple_stamp::classify::unlinked_reader(plan));
+        check(classify::unlinked_wakelock(plan));
+        check(classify::unlinked_sounds(plan));
+        check(classify::unlinked_field_decorations(plan));
+        check(classify::unlinked_atom_faces(plan));
+        check(classify::unlinked_orientationlock(plan));
+        check(classify::unlinked_pane_choice(plan));
+        check(classify::unlinked_reader(plan));
     }
     if is_origin {
         refusals.extend(
@@ -925,8 +925,7 @@ pub fn check_ios_product(
         }
         // Package resolution would report the invalid setting again. Check links
         // with the same provider declarations as the iOS build plan.
-        if let Err(message) = exact_apple_stamp::classify::check_protocols(app_dir, &manifest, plan)
-        {
+        if let Err(message) = classify::check_protocols(app_dir, &manifest, plan) {
             refusals.push(app_error(Some("protocol_handlers".into()), message, None));
         }
     } else if build::widgets::own::product(&manifest).is_some()
@@ -995,7 +994,7 @@ pub fn check_ios_product(
     // every presenter that the linker requires on UIKit.
     let native_hints = scene_admission
         || selection::native_hints(plan)
-        || exact_apple_stamp::classify::unlinked_geometry(plan).is_some();
+        || classify::unlinked_geometry(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(
