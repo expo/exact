@@ -349,6 +349,7 @@ impl Selected {
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
+            && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
@@ -392,6 +393,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.scroll_zoom =
+            resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);

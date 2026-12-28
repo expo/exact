@@ -1391,6 +1391,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    resetPhotoZoom(self)
     MacScrollDrag.discard(self)
     swipe.reset(self)
     pull?.remove()
@@ -1421,6 +1422,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 }
 
+@inline(__always) private func resetPhotoZoom(_: some NSScrollView) {}
 @inline(__always) private func applyScrollPaint(_: some NSScrollView, _: CGSize, _: NSEdgeInsets) {}
 @inline(__always) private func fitScrollPaint(_: some NSScrollView) {}
 @inline(__always) private func inScrollMargin(_: some NSScrollView, _: NSPoint) -> Bool { false }

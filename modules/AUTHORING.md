@@ -4151,9 +4151,9 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
-For a folder hierarchy on iOS or macOS, copy [the outline module](../apps/apple-list/outline/modules/outline/)
+For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
-`app.json`. The [example](../apps/apple-list/outline/app.contract) imports
+`app.json`. The [example](https://github.com/expo/exact/blob/main/apps/apple-list/outline/app.contract) imports
 `Folder` and `folder-outline`. Give each folder a unique, nonempty ID. Use
 `parent=""` for roots and a parent ID for each child. Keep up to 32 folders
 and 32 expanded IDs. Toggle only the ID the view sends so reopening a folder

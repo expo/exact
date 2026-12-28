@@ -879,6 +879,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Pan if host == AndroidCanvas && presentation::owns_drag(p, &n) => {
                     Some("handlers.pan-target")
                 }
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Select
+                    if host == AdmissionHost::Gtk && sites::markdown_field(p, &n).is_none() =>
+                {
+                    Some("handlers.select-target")
+                }
                 E::Selectionchange
                     if uikit
                         && !native_tables::editor(p, &n, Site::SELECTION)

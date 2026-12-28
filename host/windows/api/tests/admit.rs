@@ -26,8 +26,13 @@ fn refused(plan: &Plan) -> String {
 
 fn hello() -> (exact_windows_api::App, Plan) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-text");
-    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
-    (describe(&root, false).unwrap(), plan(&source))
+    let compiled = contract::compile_path_ported_for_target(&root.join("app.contract"), "windows");
+    let plan = match compiled {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("the app has no collection"),
+        Err(errors) => panic!("{}", contract::format_compile_errors(&errors)),
+    };
+    (describe(&root, false).unwrap(), plan)
 }
 
 #[test]
