@@ -517,6 +517,57 @@ fn a_damaged_start_reports_what_a_restore_or_a_resize_does() {
     }
 }
 
+/// `ExactActivity` puts `export_nav_snapshot` in the saved instance state and boots from it.
+#[test]
+fn a_recreated_window_has_its_restored_values_with_or_without_routes() {
+    let source = r#"component App:
+  state selection = "" restore
+  action choose:
+    selection = "A"
+  view:
+    button (selection == "" ? "None" : selection) testId="choose" press=choose
+"#;
+    for routes in ["", "routes nav:\n  home \"/\"\n"] {
+        let plan = contract::compile(&format!("{routes}{source}"))
+            .unwrap()
+            .encode();
+        let app = super::AndroidApp::from_bytes(&plan).unwrap();
+        let boot = |saved: Option<&[u8]>| {
+            let window = Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            };
+            let bars = Default::default();
+            let measure = crate::FixedMeasure;
+            Session::new_in_app(
+                &app,
+                1,
+                true,
+                false,
+                "/",
+                saved,
+                window,
+                bars,
+                measure,
+                || {},
+            )
+            .unwrap()
+        };
+        let selection = |session: &Session| {
+            session.engine().slot_by_name("selection").cloned().unwrap()
+        };
+        let mut first = boot(None);
+        assert_eq!(selection(&first), Value::str(""));
+        press(&mut first, 0);
+        let saved = first.export_nav_snapshot().unwrap();
+        let mut again = boot(Some(&saved));
+        assert_eq!(again.take_error(), "");
+        assert_eq!(selection(&again), Value::str("A"));
+        assert_eq!(selection(&boot(None)), Value::str(""));
+    }
+}
+
 const COUNTER: &str = r#"component App
   state count = 0 persist
   state next = count + 1

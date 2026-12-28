@@ -38,6 +38,9 @@ pub(super) fn slot_read(plan: &Plan, code: Code, kind: TypeKind) -> bool {
 }
 
 pub(super) fn supported(plan: &Plan) -> bool {
+    if plan.has_restoration_state() {
+        return false;
+    }
     plan.slots.iter().all(|s| {
         !s.persist && !s.late && s.owner.is_none() && supports(plan, s.init, Body::Initializer)
     }) && plan.actions.iter().all(|a| {
