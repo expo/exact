@@ -202,6 +202,14 @@ extension ExactMacAppDelegate {
     }
     openTray()
     until("reopened after hidePopover") { anchored(to: button) }
+    #if canImport(AppKit, _version: 2700)
+      let previous: AnyObject?
+      if #available(macOS 27, *) {
+        previous = item.expandedInterfaceSession
+      } else {
+        previous = nil
+      }
+    #endif
     let beforeCycle = dialogs.presentedCount
     guard host.performAccessiblePress(find("reopen")) else { fatalError("reopen press refused") }
     until("copy and reopen in one action") {
@@ -210,10 +218,20 @@ extension ExactMacAppDelegate {
     }
     #if canImport(AppKit, _version: 2700)
       if #available(macOS 27, *) {
+        until("replacement session") {
+          item.expandedInterfaceSession != nil && item.expandedInterfaceSession !== previous
+        }
         // The app replaced its own opening before AppKit delivered the cancellation.
         item.expandedInterfaceDelegate?.statusItemDidEndExpandedInterfaceSession(
           item, animated: false)
         precondition(anchored(to: button))
+        status.press(button)
+        until("next status toggle") {
+          item.expandedInterfaceSession == nil && content.isHidden && !button.isHighlighted
+        }
+        precondition(dialogs.presentedCount == beforeCycle + 1)
+        openTray()
+        until("after replacement") { anchored(to: button) }
       }
     #endif
     let version = board.changeCount
@@ -254,6 +272,14 @@ extension ExactMacAppDelegate {
         until("Escape cancellation") {
           item.expandedInterfaceSession == nil && content.isHidden && !button.isHighlighted
         }
+      }
+    #endif
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        precondition(host.performAccessiblePress(find("role")))
+        until("menu role") { item.menu != nil && item.expandedInterfaceDelegate == nil }
+        precondition(host.performAccessiblePress(find("role")))
+        until("dialog role") { item.menu == nil && item.expandedInterfaceDelegate != nil }
       }
     #endif
     let ordinary = find("ordinary")

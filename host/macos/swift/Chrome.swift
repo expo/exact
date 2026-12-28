@@ -382,10 +382,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         }
         if opened { host.take() }
       }
-      if !ExactWindow.headless {
-        existing.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-      }
+      showMacWindow(existing)
       return existing
     }
     let sessionId = allocateSessionId()

@@ -2851,7 +2851,10 @@ and document commands. Use regular activation while a document, Settings
 or another ordinary window is open, including minimized windows and tabs.
 Ignore panels, popovers, sheets and the kept primary window. Changing the
 policy never requests focus. The automatic window test checks the policy
-through Open, minimize, Settings, Close and loss of the last status item.
+when reopening the kept primary by name, reusing Settings, minimizing
+a window, showing a document, closing each of two tabs and removing the
+last status item. Recount when the host presents a window because the
+window can appear without becoming main.
 
 Both accessory launch modes wait for the primary session to place status items in the
 first accepted frame. With an enabled item, keep the window hidden until
@@ -2862,7 +2865,10 @@ accessory window tests exercise both initial states and both engines.
 
 On macOS 27 and later, AppKit starts and ends a status popover through
 the expanded interface delegate. Dismissing the popover cancels its
-tracking session. A late end callback leaves a new session alone.
+tracking session. Observe the target as well as the button so a change
+to or from the menu role switches tracking. The status popover test
+closes and reopens the panel in one action. A delayed end callback for
+the first session leaves the replacement open until the next press.
 Earlier systems use the button action. AppKit tracks status menus itself.
 
 When a status button opens a popover, request activation only for an

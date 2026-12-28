@@ -9,8 +9,10 @@ final class MacStatusTracking {
   {
     #if canImport(AppKit, _version: 2700)
       if #available(macOS 27, *) {
+        let invocation: ExactSceneInvocation? = snapshot?.row(id, .invocation)
+        if let invocation { owner.observed.insert(invocation.target) }
         guard let snapshot, item.menu == nil, item.button?.isEnabled == true,
-          let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
+          let inv = invocation,
           inv.command == 4 || inv.command == 6, snapshot.role(inv.target) != .menu,
           let dialog: ExactSceneDialog = snapshot.row(inv.target, .dialog), dialog.kind == 3
         else {
@@ -36,7 +38,9 @@ final class MacStatusTracking {
 
 #if canImport(AppKit, _version: 2700)
   @available(macOS 27, *)
-  private final class MacStatusDelegate: NSObject, NSStatusItemExpandedInterfaceDelegate {
+  private final class MacStatusDelegate: NSObject,
+    @preconcurrency NSStatusItemExpandedInterfaceDelegate
+  {
     weak var owner: MacStatusItems?
     let target: UInt32
     private weak var opening: MacDialogOpening?
@@ -47,7 +51,9 @@ final class MacStatusTracking {
       self.target = target
     }
 
-    func statusItem(_ item: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
+    @MainActor func statusItem(
+      _ item: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession
+    ) {
       guard item.expandedInterfaceDelegate === self, let owner, let button = item.button,
         let dialogs = owner.host?.dialogHostStorage as? MacDialogHost
       else { return session.cancel() }
@@ -72,7 +78,7 @@ final class MacStatusTracking {
       }
     }
 
-    func statusItemDidEndExpandedInterfaceSession(_ item: NSStatusItem, animated: Bool) {
+    @MainActor func statusItemDidEndExpandedInterfaceSession(_ item: NSStatusItem, animated: Bool) {
       // AppKit clears the session before calling us. A non-nil session belongs to a reopen.
       guard item.expandedInterfaceSession == nil else { return }
       active = nil

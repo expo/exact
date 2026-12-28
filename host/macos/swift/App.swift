@@ -378,6 +378,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 }
 @inline(__always) private func addMacSidebarCommand<T>(to _: T) {}
 
+@MainActor func showMacDocument(_ document: NSDocument) {
+  document.showWindows()
+  if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
+}
+
 @MainActor func showMacWindow(_ window: ExactWindow) {
   clearMacReopen(window)
   guard !ExactWindow.headless else { return }

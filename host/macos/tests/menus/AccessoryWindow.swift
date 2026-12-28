@@ -57,17 +57,17 @@ extension ExactMacAppDelegate {
     page("visible live 1")
     precondition(NSApp.activationPolicy() == (macAutomatic ? .regular : .accessory))
     if macAutomatic { exerciseAutomatic(self, window) } else { window.performClose(nil) }
-    page("hidden kept 1")
+    page(macAutomatic ? "hidden kept 2" : "hidden kept 1")
     until("accessory after Close") { NSApp.activationPolicy() == .accessory }
     press("lock")
-    page("visible live 2")
+    page(macAutomatic ? "visible live 3" : "visible live 2")
     guard !keptWindow.active else { fatalError("all status items disabled") }
     press("lock")
     until("enabled status item") { hasMacStatusItems(host) }
     press("hide")
-    page("hidden kept 2")
+    page(macAutomatic ? "hidden kept 3" : "hidden kept 2")
     select(menu().items[1])
-    page("visible live 3")
+    page(macAutomatic ? "visible live 4" : "visible live 3")
     precondition(NSApp.activationPolicy() == (macAutomatic ? .regular : .accessory))
     guard !keptWindow.active, !hasMacStatusItems(host), !host.retired
     else { fatalError("last item left app unreachable") }

@@ -56,7 +56,7 @@ final class MacStatusItems: NSObject {
     return macAppMenuTitle("Quit")
   }()
   private(set) var items: [UInt32: NSStatusItem] = [:]
-  private(set) var observed = Set<UInt32>()
+  fileprivate(set) var observed = Set<UInt32>()
   private var generations: [UInt32: UInt32] = [:]
 
   func remove(except keep: Set<UInt32>) {
@@ -144,7 +144,7 @@ final class MacStatusItems: NSObject {
     return menu
   }
 
-  @objc fileprivate func press(_ sender: NSStatusBarButton) {
+  @objc func press(_ sender: NSStatusBarButton) {
     guard let host, let id = UInt32(exactly: sender.tag) else { return }
     host.flushPendingFocusOut()
     guard !host.retired, let item = items[id], item.button === sender, item.menu == nil,
