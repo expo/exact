@@ -183,8 +183,15 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       require(document.validateMenuItem(revert))
       require(NSApp.sendAction(revert.action!, to: document, from: revert))
       await until("confirmation before reverting") { window.attachedSheet != nil }
+      require(!document.validateMenuItem(revert))
+      var answered = false
+      document.autosave(withImplicitCancellability: false) { error in
+        require(error == nil)
+        answered = true
+      }
       window.endSheet(window.attachedSheet!, returnCode: .alertFirstButtonReturn)
-      await until("the saved text after Revert") { editor.string == "A" }
+      await until("the saved text after Revert") { answered && editor.string == "A" }
+      require(saved(url) == "A")
       require(!document.isDocumentEdited && second.string == "AB")
       let (new, third) = await open("New")
       require(third.string.isEmpty && !new.isDocumentEdited && new.fileURL == nil)

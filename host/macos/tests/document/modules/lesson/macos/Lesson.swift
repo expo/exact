@@ -23,8 +23,19 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
         document = try self.context.openDocument(book, ofType: "test.lesson.book")
         return "Book"
       }
-      let type = self.context.requestedDocumentType ?? "test.lesson.document"
-      document = try self.context.openDocument(self, ofType: type)
+      let requested = self.context.requestedDocumentType
+      let type = requested ?? "test.lesson.document"
+      if requested != nil {
+        let wrong = try? self.context.openDocument(book, ofType: "test.lesson.book")
+        precondition(wrong == nil && self.context.requestedDocumentType == type)
+      }
+      do {
+        document = try self.context.openDocument(self, ofType: type)
+      } catch {
+        precondition(self.context.requestedDocumentType == type)
+        throw error
+      }
+      precondition(self.context.requestedDocumentType == nil)
     } else {
       document = try self.context.openDocument(self, at: path.map(URL.init(fileURLWithPath:)))
     }

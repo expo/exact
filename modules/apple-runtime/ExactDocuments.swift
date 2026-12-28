@@ -90,7 +90,7 @@ extension ExactModuleContext {
     }
     let controller = NSDocumentController.shared
     let host = controller as? ExactDocumentController
-    let opening = host?.takeOpening(window)
+    let opening = host?.openings.object(forKey: window)
     let old = window.windowController?.document as? ExactPackageDocument
     guard old?.replaceable != false else { throw ModuleCallError.busy(resource: "document") }
     let reader = writer as? any ExactDocumentReader
@@ -99,23 +99,14 @@ extension ExactModuleContext {
     guard opening == nil || opening?.type == format.type else {
       throw ModuleCallError.declaredRefusal(reason: "Use the writer for requestedDocumentType")
     }
-    var draft = opening?.copyURL
+    var draft: URL?
     if opening == nil, saved == nil, reader != nil, let host,
       let index = host.drafts.lastIndex(where: { format.matches($0) })
     {
       draft = host.drafts.remove(at: index)
     }
     if opening != nil, reader == nil { throw CocoaError(.featureUnsupported) }
-    if let package = saved ?? draft { try reader?.read(from: package) }
-    if let copy = opening?.copyURL, let host {
-      // Only an accepted copy belongs among drafts recovered at the next launch.
-      _ = host.drafts
-      try FileManager.default.createDirectory(at: host.folder, withIntermediateDirectories: true)
-      let adopted = host.folder.appendingPathComponent(copy.lastPathComponent)
-      try FileManager.default.moveItem(at: copy, to: adopted)
-      opening?.copyURL = nil
-      draft = adopted
-    }
+    if let package = opening?.copyURL ?? saved ?? draft { try reader?.read(from: package) }
     let kind = reader == nil ? ExactPackageDocument.self : ExactDraftDocument.self
     let document = try kind.init(editor, kind: format, reader: reader, saved: saved, draft: draft) {
       [weak writer] in
@@ -123,10 +114,27 @@ extension ExactModuleContext {
       let snapshot = try writer.snapshot()
       return { try await writer.write(snapshot, to: $0) }
     }
+    if let opening, let host {
+      guard host.openings.object(forKey: window) === opening else {
+        throw CocoaError(.userCancelled)
+      }
+      if let copy = opening.copyURL {
+        // Discover earlier drafts before this window adds its own.
+        _ = host.drafts
+        try FileManager.default.createDirectory(at: host.folder, withIntermediateDirectories: true)
+        let adopted = host.folder.appendingPathComponent(copy.lastPathComponent)
+        try FileManager.default.moveItem(at: copy, to: adopted)
+        opening.copyURL = nil
+        document.autosavedContentsFileURL = adopted
+      }
+      host.clearOpening(window)
+    }
     document.addWindowController(window.windowController ?? NSWindowController(window: window))
     old?.close()
     controller.addDocument(document)
-    if draft != nil { document.updateChangeCount(.changeReadOtherContents) }
+    if document.autosavedContentsFileURL != nil {
+      document.updateChangeCount(.changeReadOtherContents)
+    }
     editor.documentOpened()
     return document
   }
@@ -165,17 +173,17 @@ private class ExactPackageDocument: NSDocument {
   }
 
   private enum Step {
-    case write, autosaveWrite, panel, autosave, save, close
+    case write, autosaveWrite, panel, autosave, save, close, revert
 
     /// Whether AppKit can ask for `next` to carry out this step. An autosave asks for its write
     /// in a later turn and holds the file until then, so no other write may come between.
     func asks(for next: Step) -> Bool {
       switch self {
-      case .write, .autosaveWrite: false
+      case .write, .autosaveWrite, .revert: false
       case .autosave: next == .autosaveWrite
       case .panel: next == .write
       case .save: next == .write || next == .panel
-      case .close: next != .close
+      case .close: next != .close && next != .revert
       }
     }
   }
@@ -258,6 +266,38 @@ private class ExactPackageDocument: NSDocument {
     request(.close) { request, ready in
       self.finish(request)
       done(ready)
+    }
+  }
+
+  fileprivate var canRevert: Bool {
+    fileURL != nil && isDocumentEdited && !running.contains { $0.step == .revert }
+      && !waiting.contains { $0.step == .revert }
+  }
+
+  // Keep an autosave from replacing the version on disk while the question is open.
+  fileprivate func confirmRevert() {
+    guard canRevert, let window = editor?.window, let fileURL, let fileType else { return }
+    request(.revert) { request, ready in
+      guard self.fileURL == fileURL, self.editor?.window === window, self.isDocumentEdited else {
+        return self.finish(request)
+      }
+      let alert = NSAlert()
+      if ready {
+        alert.messageText = "Revert to the last saved version?"
+        alert.informativeText = "Unsaved changes will be lost."
+        alert.addButton(withTitle: "Revert")
+        alert.addButton(withTitle: "Cancel")
+      } else {
+        alert.messageText = "The edit is still in progress"
+        alert.informativeText = "Finish typing before reverting."
+      }
+      alert.beginSheetModal(for: window) { answer in
+        defer { self.finish(request) }
+        guard ready, answer == .alertFirstButtonReturn, self.fileURL == fileURL else { return }
+        do { try self.revert(toContentsOf: fileURL, ofType: fileType) } catch {
+          self.presentError(error)
+        }
+      }
     }
   }
 
@@ -444,28 +484,12 @@ private final class ExactDraftDocument: ExactPackageDocument {
   override func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(newPackage), #selector(duplicatePackage): return true
-    case #selector(revertPackage): return fileURL != nil && isDocumentEdited
+    case #selector(revertPackage): return canRevert
     default: return super.validateMenuItem(item)
     }
   }
 
-  @objc func revertPackage(_ sender: Any?) {
-    guard let window = editor?.window, let fileURL, let fileType else { return }
-    let alert = NSAlert()
-    alert.messageText = "Revert to the last saved version?"
-    alert.informativeText = "Unsaved changes will be lost."
-    alert.addButton(withTitle: "Revert")
-    alert.addButton(withTitle: "Cancel")
-    alert.beginSheetModal(for: window) { answer in
-      guard answer == .alertFirstButtonReturn else { return }
-      self.afterEdits { ready in
-        guard ready, fileURL == self.fileURL else { return explainOpenWindow() }
-        do { try self.revert(toContentsOf: fileURL, ofType: fileType) } catch {
-          self.presentError(error)
-        }
-      }
-    }
-  }
+  @objc func revertPackage(_ sender: Any?) { confirmRevert() }
 }
 
 /// Quitting reviews the documents that AppKit knows are edited. An edit can still be on its way.
@@ -494,15 +518,13 @@ public final class ExactDocumentController: NSDocumentController {
   }
 
   @objc private func abandon(_ note: Notification) {
-    if let window = note.object as? NSWindow { _ = takeOpening(window) }
+    if let window = note.object as? NSWindow { clearOpening(window) }
   }
 
-  fileprivate func takeOpening(_ window: NSWindow) -> Opening? {
-    guard let opening = openings.object(forKey: window) else { return nil }
+  fileprivate func clearOpening(_ window: NSWindow) {
     NotificationCenter.default.removeObserver(
       self, name: NSWindow.willCloseNotification, object: window)
     openings.removeObject(forKey: window)
-    return opening
   }
 
   public static func installPackageCommands(in file: NSMenu, title: (String) -> String) {
