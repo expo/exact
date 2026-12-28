@@ -431,7 +431,8 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
-        sources.swift(own.config.canonical, "swift/Canonical");
+        sources.swift(own.config.canonical, "canonical/UIKitPages");
+        sources.swift(own.config.canonical, "canonical/Pages");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -652,6 +653,8 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        let late_bar = navigation && (reloadable || selection::late_bar(&plan));
+        sources.swift(late_bar, "system-bars/FirstBar");
         sources.swift(
             hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
             "tabs/TabFade",
@@ -780,7 +783,13 @@ fn build_at(
             &mut registry,
         )?;
         let moves = reloadable || crate::selection::block_moves(&plan);
-        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        swift_hooks::link_markdown(
+            markdown,
+            hooks.field_atoms,
+            moves,
+            &mut sources,
+            &mut header,
+        );
         sources.swift(
             textarea && (markdown || hooks.selection_actions),
             "selection/EditMenu",

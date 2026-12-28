@@ -426,9 +426,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             (PRIMARY_FIELD.into(), Ty::Bool),
         ],
     );
-    let own = |name: &String| name == CHARACTER_RANGE;
-    if !file.shapes.iter().map(|s| &s.name).any(own) && !file.enums.iter().map(|e| &e.name).any(own)
-    {
+    let declared = |name: &str| {
+        file.shapes.iter().any(|s| s.name == name) || file.enums.iter().any(|e| e.name == name)
+    };
+    if !declared(CHARACTER_RANGE) {
         // The character under the pointer in a `text`: UTF-16 offsets of the grapheme cluster in
         // the written string, end exclusive, as `Selection` counts them.
         shapes.map.insert(
@@ -438,6 +439,19 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
         let range = Ty::Option(Box::new(Ty::Record(CHARACTER_RANGE.into())));
         let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
         pointer.push((CHARACTER_FIELD.into(), range));
+    }
+    if !declared("PointerSample") {
+        shapes.map.insert(
+            "PointerSample".into(),
+            ["offsetX", "offsetY", "timeStamp"]
+                .map(|f| (f.into(), Ty::Number))
+                .into(),
+        );
+        let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
+        pointer.push((
+            "samples".into(),
+            Ty::List(Box::new(Ty::Record("PointerSample".into()))),
+        ));
     }
     add_optional(shapes, "PointerEvent");
     // What a `reorderdrop` action hears after the row's key and the key it
@@ -621,14 +635,34 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
     })
 }
 
+const PICTURE: &str = "Image";
+
+fn declares_picture(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Named(name, _) => name == PICTURE,
+        TypeExpr::Option(t, _) | TypeExpr::List(t, _) | TypeExpr::BoundedList(t, ..) => {
+            declares_picture(t)
+        }
+        _ => false,
+    }
+}
+
+impl Shapes {
+    /// Whether `ty` is the built-in `Image`, and not an app's own type of that name.
+    pub fn is_picture(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Record(name) if name == PICTURE) && !self.declared.contains(PICTURE)
+    }
+}
+
 const CHARACTER_RANGE: &str = "CharacterRange";
 const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
 /// The event fields that only an app that reads them has, in the order of each record.
 /// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
-pub const OPTIONAL_EVENT_FIELDS: [&str; 18] = [
+pub const OPTIONAL_EVENT_FIELDS: [&str; 19] = [
     "PointerEvent.isPrimary",
     "PointerEvent.characterRange",
+    "PointerEvent.samples",
     "KeyboardEvent.target",
     "KeyboardEvent.defaultPrevented",
     r#"KeyboardEvent.getModifierState("CapsLock")"#,
@@ -652,7 +686,7 @@ fn add_optional(shapes: &mut Shapes, record: &str) {
     let fields = shapes.map.get_mut(record).expect("declared above");
     for name in OPTIONAL_EVENT_FIELDS {
         let (shape, field) = name.split_once('.').expect("a record and its field");
-        if shape != record || [PRIMARY_FIELD, CHARACTER_FIELD].contains(&field) {
+        if shape != record || [PRIMARY_FIELD, CHARACTER_FIELD, "samples"].contains(&field) {
             continue;
         }
         let ty = match field {
@@ -754,6 +788,18 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             });
             shapes.map.insert(record.into(), fields.collect());
         }
+    }
+    // A declared source that answers `Image` replies with a picture's bytes.
+    if (file.sources.iter()).any(|s| declares_picture(&s.shape))
+        && !shapes.tagged_enums.contains_key(PICTURE)
+    {
+        shapes.map.entry(PICTURE.into()).or_insert_with(|| {
+            vec![
+                ("src".into(), Ty::String),
+                ("width".into(), Ty::Number),
+                ("height".into(), Ty::Number),
+            ]
+        });
     }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
         shapes.reads_clock = Some(Default::default());

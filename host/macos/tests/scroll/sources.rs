@@ -14,6 +14,7 @@ pub fn sources() -> Vec<&'static str> {
         include_str!("../../swift/InspectorReader.swift"),
         include_str!("../../swift/IdentifiedView.swift"),
         include_str!("../../swift/ScrollReports.swift"),
+        include_str!("../../swift/NoScrollDrag.swift"),
         include_str!("../../swift/ListPlacement.swift"),
         include_str!("../../swift/WheelDelta.swift"),
         include_str!("../../swift/LineWheel.swift"),

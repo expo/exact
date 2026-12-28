@@ -377,6 +377,10 @@ impl Host {
                 .apple_backdrop
                 .then_some("exact_apple_backdrop")
                 .into_iter()
+                .chain(
+                    exact_core_plan::presentation::conditional_pan(plan)
+                        .then_some("exact_layout_pan"),
+                )
                 .collect(),
             gesture_header: link_or(hooks.gestures, GESTURE_BRIDGE_C_HEADER, ""),
         };

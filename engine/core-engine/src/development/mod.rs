@@ -944,6 +944,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
             Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
+            Event::Pick {
+                node,
+                wire: Some(wire),
+            } if wire.is_empty() => (*node, EventKind::Error),
             Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
                 (*node, EventKind::Input)
             }
@@ -968,7 +972,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Paste { .. } if session.handler(id, EventKind::Paste).is_some() => {
                 EventKind::Paste
             }
-            Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
+            Event::Paste { .. } | Event::Pick { .. } if kind == EventKind::Input => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),

@@ -1,6 +1,11 @@
 use { connect } from "local/pad"
 
 component App:
+  state hint = "-"
+  action showHint(key: string):
+    hint = hint + key
+  action hideHint(key: string):
+    hint = hint + "U"
   state shown = false
   state good = 0
   state again = 0
@@ -31,6 +36,8 @@ component App:
       text pads
       text `Good ${good}, again ${again}`
       text `Decks ${decks}`
+      text hint
+      button "Hint" aria-keyshortcuts="GamepadRightShoulder" keydown=showHint keyup=hideHint press=reveal
       button "Connect" press=start
       button "Reveal" aria-keyshortcuts="Space GamepadDPadUp" press=reveal
       button "Good" aria-keyshortcuts="3 GamepadA" disabled=(!shown) press=pass

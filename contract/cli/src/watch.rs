@@ -357,9 +357,9 @@ pub(crate) fn compile_loaded_watch(
         contract_lower::Profile::Web,
         None,
     )?;
-    if !entry.sync.is_empty() {
+    if entry.syncs() {
         let phone = crate::compile_path(&app.join("app.contract")).map_err(|e| vec![e])?;
-        check_sync(&entry.sync, &phone, &compiled.0).map_err(|messages| {
+        check_sync(app, entry, &phone, &compiled.0).map_err(|messages| {
             let file = app.join("app.json").into_boxed_path();
             messages
                 .into_iter()
@@ -377,16 +377,40 @@ pub(crate) fn compile_loaded_watch(
     Ok(compiled)
 }
 
-/// Each state in `names` is the phone's to write and the watch's to read, so both
-/// plans keep it at the root with one type.
-fn check_sync(names: &[String], phone: &Plan, watch: &Plan) -> Result<(), Vec<String>> {
+fn declaration(app: &Path, file: &str, name: &str) -> Option<String> {
+    let path = app.join(file);
+    let source = crate::read_source(&path).ok()?;
+    let root = crate::app_root(&app.join("app.json")).ok()?;
+    let (parsed, sources) = crate::sources::load(&path, &source, &root).ok()?;
+    let binding = parsed
+        .components
+        .first()?
+        .states
+        .iter()
+        .find(|state| state.name == name)?;
+    let file = sources.path(binding.span).canonicalize().ok()?;
+    let relative = file.strip_prefix(app.canonicalize().ok()?).ok()?;
+    Some(format!("{}:{}", relative.display(), binding.span.line))
+}
+
+fn check_sync(
+    app: &Path,
+    entry: &WatchEntry,
+    phone: &Plan,
+    watch: &Plan,
+) -> Result<(), Vec<String>> {
     let kept = |plan: &Plan, name: &str| {
         plan.slots
             .iter()
             .position(|slot| slot.persist && slot.owner.is_none() && plan.str(slot.name) == name)
     };
     let mut errors = Vec::new();
-    for name in names {
+    for (name, owner, reader) in entry
+        .sync
+        .iter()
+        .map(|n| (n, "phone", "watch"))
+        .chain(entry.watch_state.iter().map(|n| (n, "watch", "phone")))
+    {
         let slots = (kept(phone, name), kept(watch, name));
         let (Some(sent), Some(received)) = slots else {
             for (slot, entry) in [(slots.0, "phone"), (slots.1, "watch")] {
@@ -396,19 +420,30 @@ fn check_sync(names: &[String], phone: &Plan, watch: &Plan) -> Result<(), Vec<St
             }
             continue;
         };
+        let (receiver, index) = if owner == "phone" {
+            (watch, received)
+        } else {
+            (phone, sent)
+        };
         let (sent, holds) = (phone.slots[sent].ty, watch.slots[received].ty);
         if !exact_core_plan::types_compatible(phone, sent, watch, holds)
             || phone.list_maximum(sent) != watch.list_maximum(holds)
         {
-            errors.push(format!("watch.sync names `{name}`, whose type differs between the phone and watch entries; declare it with one type"));
+            let phone = declaration(app, "app.contract", name);
+            let watch = declaration(app, &entry.source, name);
+            let entries = match (phone, watch) {
+                (Some(phone), Some(watch)) => format!("{phone} and {watch}"),
+                _ => "the phone and watch entries".into(),
+            };
+            errors.push(format!("watch.sync names `{name}`, whose type differs between {entries}. Declare it with one type"));
         }
-        for action in &watch.actions {
+        for action in &receiver.actions {
             if action
                 .writes
                 .iter()
-                .any(|write| watch.write(write).slot.0 as usize == received)
+                .any(|write| receiver.write(write).slot.0 as usize == index)
             {
-                errors.push(format!("the watch's action `{}` writes `{name}`, which the phone sends; copy it to a state of the watch's own", watch.str(action.name)));
+                errors.push(format!("the {reader}'s action `{}` writes `{name}`, which the {owner} owns. Copy it to a local state instead", receiver.str(action.name)));
             }
         }
     }
@@ -510,6 +545,7 @@ pub(crate) mod tests {
                 source: source.into(),
                 component: component.into(),
                 sync: Vec::new(),
+                watch_state: Vec::new(),
             };
             crate::compile_watch(&self.0, &entry)
         }
@@ -580,12 +616,25 @@ pub(crate) mod tests {
         };
         let kept = "state day-plan = [8, 12] persist";
         let copies = "shown = day-plan.length";
-        let sync = |phone: &str, watch: &str| {
-            let app = App::new(&[("app.contract", phone), ("watch.contract", watch)]);
+        let check = |phone: &str, watch: &str, back: bool| {
+            let app = App::new(&[
+                ("app.contract", phone),
+                ("watch.contract", watch),
+                ("sets.contract", "members A\n  state day-plan = 8 persist\n"),
+            ]);
             let entry = crate::manifest::WatchEntry {
                 source: "watch.contract".into(),
                 component: "A".into(),
-                sync: vec!["day-plan".into()],
+                sync: if back {
+                    vec![]
+                } else {
+                    vec!["day-plan".into()]
+                },
+                watch_state: if back {
+                    vec!["day-plan".into()]
+                } else {
+                    vec![]
+                },
             };
             let errors = crate::compile_watch(&app.0, &entry)
                 .err()
@@ -600,9 +649,23 @@ pub(crate) mod tests {
         };
         let phone = source(kept, "day-plan = [1]");
         let watch = source(kept, copies);
+        let sync = |p: &str, w: &str| check(p, w, false);
+        assert!(check(&watch, &phone, true).is_empty());
+        assert!(check(&phone, &watch, true)[0].contains("watch owns"));
         assert_eq!(sync(&phone, &watch), Vec::<String>::new());
         let forgets = source("state day-plan = [8, 12]", copies);
         let counts = source("state day-plan = 8 persist", "shown = day-plan");
+        let mismatch = check(&counts, &watch, true);
+        assert!(
+            mismatch[0].contains("app.contract:2 and watch.contract:2"),
+            "{mismatch:?}"
+        );
+        let external = source(r#"members "./sets.contract""#, "shown = day-plan");
+        let mismatch = check(&external, &watch, true);
+        assert!(
+            mismatch[0].contains("sets.contract:2 and watch.contract:2"),
+            "{mismatch:?}"
+        );
         let writes = source(kept, "day-plan = [1]");
         let bounded = |size: u8| {
             source(

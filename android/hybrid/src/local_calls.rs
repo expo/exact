@@ -232,6 +232,11 @@ impl Session {
                 } else {
                     unavailable()
                 };
+                #[cfg(exact_rust_sources)]
+                if exact_core_plan::app_source_names(plan).any(|name| name == call.source) {
+                    self.source_calls.pending.push(call);
+                    continue;
+                }
                 #[cfg(not(feature = "ibex-carrier"))]
                 let reply = unavailable();
                 if !self.engine.sync_auth_fence() {

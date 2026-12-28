@@ -167,6 +167,10 @@ pub(crate) fn document(
         let source = sources::fetch_index(plan, &row.source)
             .ok_or("A launch row names a declared source")?;
         let fetch = &plan.fetches[source];
+        // A page that never takes the reply would keep its picture.
+        if plan.answers_picture(fetch) {
+            continue;
+        }
         let params = &plan.sources[fetch.source.0 as usize].params;
         let kinds = || {
             params
@@ -265,7 +269,7 @@ pub(crate) fn document(
         plan.facts.development,
     );
     let send = if eager {
-        let response = response_body(RESPONSE, true, keep_headers)?;
+        let response = response_body(RESPONSE, true, keep_headers, plan.has_pictures())?;
         let response = crate::live_reads::tagged(plan, response);
         format!("return fetch(request.url,options){response};")
     } else {
@@ -534,6 +538,8 @@ pub(crate) struct Transport<'a> {
     /// Whether a mutation checks or replaces a range of a field.
     pub ranges: bool,
     pub timeouts: bool,
+    /// Whether a source answers an `Image`.
+    pub pictures: bool,
     /// The resources whose reads leave while their view's script loads (`split_reads`).
     pub split_reads: &'a [usize],
 }
@@ -557,6 +563,10 @@ pub(crate) fn split_reads(plan: &Plan) -> Vec<usize> {
     }
     let reads = |row: &exact_plan::ResourcesRow| {
         let fetch = plan.fetch_named(plan.str(row.source))?;
+        // A reply that no turn takes would keep its picture.
+        if plan.answers_picture(fetch) {
+            return None;
+        }
         let query = match (plan.str(fetch.method), plan.str(fetch.body)) {
             ("GET", "") => return Some(true),
             ("POST", "graphql") => plan.str(fetch.document).to_owned(),
@@ -1002,15 +1012,21 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
+    let normalized = launch || normalized || transport.pictures;
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()
     } else {
-        response_body(RESPONSE, launch || normalized, keep_headers)?
+        response_body(RESPONSE, normalized, keep_headers, transport.pictures)?
+    };
+    let settle = if transport.pictures {
+        "settlePicture"
+    } else {
+        "complete"
     };
     response.push_if(
-        launch || normalized,
-        ".then(reply=>complete(capability,reply))",
+        normalized,
+        &format!(".then(reply=>{settle}(capability,reply))"),
     );
     let carrier = if transport.startup {
         let sender = if launch {
@@ -1162,13 +1178,20 @@ fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool
     format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}")
 }
 
-fn response_body(template: &str, normalized: bool, keep_headers: bool) -> Result<String, String> {
+fn response_body(
+    template: &str,
+    normalized: bool,
+    keep_headers: bool,
+    pictures: bool,
+) -> Result<String, String> {
     for (marker, count) in [
         ("/*reply{*/", 4),
         ("/*}reply*/", 4),
         ("/*keep-headers{*/", 1),
         ("/*}keep-headers*/", 1),
-        ("/*}else{*/", 5),
+        ("/*picture{*/", 1),
+        ("/*}picture*/", 1),
+        ("/*}else{*/", 6),
     ] {
         if template.matches(marker).count() != count {
             return Err(format!(
@@ -1177,6 +1200,7 @@ fn response_body(template: &str, normalized: bool, keep_headers: bool) -> Result
         }
     }
     let body = super::select_template(template.trim_end(), "keep-headers", keep_headers);
+    let body = super::select_template(&body, "picture", pictures);
     Ok(super::select_template(&body, "reply", !normalized))
 }
 
