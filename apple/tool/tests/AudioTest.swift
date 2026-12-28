@@ -1,6 +1,7 @@
 import AVFoundation
 
 @MainActor class ExactModule {
+  let context = Permission()
   func destroy() {}
 }
 struct TransportPosition { let take: Double, timeMs: Double, startClockMs: Double? }
@@ -29,12 +30,97 @@ struct LocalAudio_ScheduleSoundsArgs {
   }
 }
 
-@MainActor final class AVAudioSession {
-  static func sharedInstance() -> AVAudioSession { AVAudioSession() }
-  let outputLatency = 0.02
+struct LocalMicrophone_OpenMicrophoneArgs { let echoCancellation: Bool }
+struct LocalMicrophone_CloseMicrophoneArgs {}
+struct LocalMicrophone_ReadMicrophoneArgs { let overlapMs: Int64 }
+struct MicrophoneRead {
+  let samples: [UInt8]
+  let sampleRate: Int64
+  let clockMs: Double?
+  let repeated, missed: Int64
+  let state: String
+}
+
+@MainActor final class Permission {
+  enum Grant { case microphone }
+  var allowed = false
+  func request(_: Grant, for _: CallContext) async throws -> Bool {
+    await Task.yield()
+    return allowed
+  }
+}
+
+@MainActor final class Input {
+  var voice = false
+  let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+  var tap: AVAudioNodeTapBlock?
+  func outputFormat(forBus: Int) -> AVAudioFormat { format }
+  func setVoiceProcessingEnabled(_ on: Bool) throws { voice = on }
+  func installTap(
+    onBus: Int, bufferSize: AVAudioFrameCount, format: AVAudioFormat?,
+    block: @escaping AVAudioNodeTapBlock
+  ) { tap = block }
+  func removeTap(onBus: Int) { tap = nil }
+}
+
+extension MicrophoneModule {
+  func test(_ sound: AVAudioPCMBuffer, start: Double) async throws {
+    let call = CallContext()
+    func open(_ echo: Bool) async throws -> String {
+      try await openMicrophone(context: call, args: .init(echoCancellation: echo))
+    }
+    func read(_ ms: Int64 = 0) async throws -> MicrophoneRead {
+      try await readMicrophone(context: call, args: .init(overlapMs: ms))
+    }
+    let denied = try await open(false)
+    precondition(denied == "denied")
+    context.allowed = true
+    let granted = try await open(false)
+    let input = engine!.inputNode
+    precondition(granted == "granted" && !input.voice)
+    let block = AVAudioPCMBuffer(pcmFormat: input.format, frameCapacity: sound.frameLength)!
+    block.frameLength = sound.frameLength
+    for channel in 0..<2 {
+      block.floatChannelData![channel].update(
+        from: sound.floatChannelData![0], count: Int(sound.frameLength))
+    }
+    let tap = input.tap!
+    func send(_ n: Int) {
+      let host = AVAudioTime.hostTime(forSeconds: start / 1000 + Double(n) / 10)
+      tap(block, AVAudioTime(hostTime: host, sampleTime: Int64(n * 4800), atRate: 48000))
+    }
+    send(0)
+    let first = try await read()
+    let click = first.samples.withUnsafeBytes {
+      $0.loadUnaligned(fromByteOffset: 60 * 4, as: Float.self)
+    }
+    precondition(first.sampleRate == 48000 && click == 0.75)
+    precondition(abs(first.clockMs! + 60 * 1000 / Double(first.sampleRate) - start - 1.25) < 0.001)
+    send(1)
+    let overlap = try await read(50)
+    precondition(overlap.repeated == 2400 && overlap.samples.count == 7200 * 4)
+    for n in 2...22 { send(n) }
+    let late = try await read()
+    precondition(late.missed == 4800 && late.samples.count == 96000 * 4)
+    send(25)
+    let gap = try await read(100)
+    precondition(gap.repeated == 0 && gap.samples.count == 4800 * 4)
+    engine!.stop()
+    let paused = try await read()
+    precondition(paused.state == "paused" && input.tap == nil)
+    send(26)
+    let resumed = try await read()
+    precondition(resumed.state == "listening" && resumed.samples.isEmpty)
+    let voice = try await open(true)
+    precondition(voice == "granted" && engine!.inputNode.voice)
+    try await closeMicrophone(context: call, args: .init())
+    let closed = try await read()
+    precondition(closed.state == "closed" && engine == nil)
+  }
 }
 
 @MainActor final class AVAudioEngine {
+  let inputNode = Input()
   var running = false
   nonisolated var isRunning: Bool { MainActor.assumeIsolated { running } }
   var stopped = false
@@ -56,6 +142,8 @@ struct LocalAudio_ScheduleSoundsArgs {
 @MainActor final class AVAudioPlayerNode {
   var sampleTime: Int64 = 3000
   var sampleRate = 48000.0
+  let outputPresentationLatency = 0.02
+  var sound: AVAudioPCMBuffer!
   var playing = false
   var completed: (() -> Void)?
   /// The device clock read 100 s when frame `sampleTime` was rendered.
@@ -66,6 +154,7 @@ struct LocalAudio_ScheduleSoundsArgs {
     _ buffer: AVAudioPCMBuffer, completionCallbackType: AVAudioPlayerNodeCompletionCallbackType,
     completionHandler: @escaping (AVAudioPlayerNodeCompletionCallbackType) -> Void
   ) {
+    sound = buffer
     completed = { completionHandler(.dataPlayedBack) }
     let frames = buffer.floatChannelData![0]
     precondition(buffer.frameLength == 4800 && completionCallbackType == .dataPlayedBack)
@@ -121,6 +210,9 @@ extension AudioModule {
     try await expect(take, 62.5)
     engine.player.clock = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 100))
     try await expect(take, 62.5, start: 99957.5)
+    let position = try await module.transportTime(context: context, args: .init())
+    let microphone = MicrophoneModule()
+    try await microphone.test(engine.player.sound, start: position.startClockMs!)
     // Playback stalls for 200 ms.
     engine.player.clock = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 100.2))
     try await expect(take, 62.5, start: 100157.5)

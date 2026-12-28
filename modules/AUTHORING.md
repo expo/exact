@@ -151,7 +151,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
-| [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
+| [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
@@ -162,7 +162,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
-| [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
+| [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
@@ -326,7 +326,7 @@ context. Avoid logging or saving the prefix.
 
 ### Schedule short sounds
 
-Run `exact module install audio` for standalone iOS, Android or web.
+Run `exact module install audio` for standalone iOS, macOS, Android or web.
 Start from a button press. Put your short samples in `samples.json`,
 an array of base64 strings. Encode each sample as signed little-endian
 16-bit mono PCM at 48 kHz, without a file header. Use standard padded
@@ -425,9 +425,15 @@ report pedals and other controllers.
 
 ### Hear the microphone
 
-Run `exact module install microphone` for Android or web and add
-`media.microphone` to `grants` in `app.json`. For Android, also approve the
-permission there:
+Run `exact module install microphone` for standalone iOS, macOS, Android or web.
+Add `media.microphone` to `grants` in `app.json`. On iOS and macOS, explain
+what the app listens for in `apple.permissions.NSMicrophoneUsageDescription`.
+Open the microphone before starting the take. On iOS, opening it switches
+the audio session to `playAndRecord`, which can stop an existing take.
+Closing restores the previous category. On macOS, switching to another
+app pauses the microphone.
+
+On Android, approve the permission in `app.json` as well.
 
 ```json
 "android": { "permissions": ["android.permission.RECORD_AUDIO"] }

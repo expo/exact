@@ -1313,8 +1313,8 @@ Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
-Android/web microphone
-iOS/Android/web audio, midi
+Apple/Android/web audio, microphone
+iOS/Android/web midi
 Apple/web gamepad, reading-text
 Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants.

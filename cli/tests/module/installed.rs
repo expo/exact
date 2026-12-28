@@ -720,7 +720,7 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
     let check = |module: &str| {
         for host in ["ios", "android", "web", "macos", "windows", "linux"] {
             let out = exact_cli::run(&["check".into(), host.into()], app);
-            if matches!(host, "ios" | "android" | "web") {
+            if matches!(host, "ios" | "android" | "web") || (module == "audio" && host == "macos") {
                 assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
             } else {
                 assert!(
@@ -795,7 +795,7 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
 }
 
 #[test]
-fn an_installed_microphone_checks_on_android_and_the_web() {
+fn an_installed_microphone_checks_on_apple_android_and_web() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
@@ -822,7 +822,7 @@ fn an_installed_microphone_checks_on_android_and_the_web() {
         "app.ts",
         include_str!("../../../modules/schema/src/local/install/microphone/clap-along.ts"),
     );
-    for host in ["android", "web"] {
+    for host in ["ios", "macos", "android", "web"] {
         let (passed, said) = run(&format!("check {host}"));
         assert!(!passed && said.contains("media.microphone"), "{said}");
     }
@@ -830,13 +830,21 @@ fn an_installed_microphone_checks_on_android_and_the_web() {
     let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
     manifest["grants"] = serde_json::json!(["media.microphone"]);
     write("app.json", &manifest.to_string());
-    for host in ["android", "web"] {
+    for host in ["ios", "macos"] {
+        let (passed, said) = run(&format!("check {host}"));
+        assert!(
+            !passed && said.contains("NSMicrophoneUsageDescription"),
+            "{host}: {said}"
+        );
+    }
+    manifest["apple"] =
+        serde_json::json!({"permissions":{"NSMicrophoneUsageDescription":"Score claps."}});
+    write("app.json", &manifest.to_string());
+    for host in ["ios", "macos", "android", "web"] {
         let (passed, said) = run(&format!("check {host}"));
         assert!(passed, "{host}: {said}");
     }
     for (host, works) in [
-        ("ios", "On iOS, `local/midi` hears a keyboard"),
-        ("macos", "On macOS, `@exact/media` records a finished clip."),
         ("windows", "This host has no microphone input."),
         ("linux", "This host has no microphone input."),
     ] {
@@ -846,7 +854,7 @@ fn an_installed_microphone_checks_on_android_and_the_web() {
             "{host}: {said}"
         );
         assert!(
-            said.contains("has one for Android and the web"),
+            said.contains("has one for iOS, macOS, Android and the web"),
             "{host}: {said}"
         );
         assert!(said.contains(works), "{host}: {said}");
