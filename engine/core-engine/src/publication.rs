@@ -823,7 +823,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
-            || cfg!(exact_mac_focus) && flags & exact_scene::flag::FOCUSABLE != 0
+            || cfg!(any(exact_mac_focus, exact_key_routes))
+                && flags & exact_scene::flag::FOCUSABLE != 0
         {
             crate::submit::focus_flags(self, core, row.id, flags)
         } else {
@@ -1473,7 +1474,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                         spacing: f32::from_bits(t.spacing),
                         decoration: extended.map_or(0, |r| r.decoration.into()),
                         slant: text.face.slant.into(),
-                        numeric: text.face.numeric.into(),
+                        numeric: {
+                            let bits = u32::from(text.face.numeric);
+                            #[cfg(exact_numerals)]
+                            let bits = bits | (u32::from(t.content_transition()) << 6);
+                            bits
+                        },
                         family: text.face.family.into(),
                         whitespace: crate::viewport::text_white_space(
                             site.node_type == NodeType::TextInput as u8,

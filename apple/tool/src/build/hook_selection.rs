@@ -67,6 +67,8 @@ impl SwiftHooks {
                 });
         self.selected_stop = self.live_routes()
             || navigation && selection::native_property(plan, &[PropId::NavigationSelectedDetent]);
+        self.sheet_stops = self.live_routes()
+            || sheets && exact_core_plan::native_tables::limits_sheet_stops(plan);
         self.route_sheet_sizes = plan.sheet_sizes().collect();
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
@@ -105,7 +107,7 @@ impl SwiftHooks {
         let contexts = self.hrefs
             && (reloadable || selection::native_property(plan, &[PropId::ContextPopover]))
             || self.native_tab_bar && selection::tab_menus(plan)
-            || self.context_events && selection::tab_menu_actions(plan);
+            || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
         let previews = menus
             && contexts

@@ -964,6 +964,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       else { return }
       item = parent
     }
+    rememberPickerMenu(host, id) { (context.owner, context.generation) }
     self.context = nil
     pressMacMenuItem(self, id)
   }

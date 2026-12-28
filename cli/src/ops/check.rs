@@ -781,9 +781,11 @@ fn check_report(
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
         for key in ["shortcuts", "file_handlers"] {
-            if host != "web" && settings.is_some_and(|m| m[key].get(0).is_some()) {
-                let message =
-                    format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
+            if host == "web" || (host == "macos" && key == "file_handlers") {
+                continue;
+            }
+            if settings.is_some_and(|m| m[key].get(0).is_some()) {
+                let message = format!("`{key}` in app.json has no effect on {host}.");
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
@@ -1237,6 +1239,10 @@ fn check_report(
                 if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
                     refuse(refusal.message, Some(refusal.key.into()), None, [].into());
                 }
+                if let Err(message) = exact_android_tool::show_file(&plan, app_dir) {
+                    let key = exact_android_tool::SHOW_FILE.into();
+                    refuse(message, Some(key), None, [].into());
+                }
             }
             if let Some((key, message)) = android_url {
                 if is_origin || key != "command.openURL.reply" {
@@ -1264,6 +1270,15 @@ fn check_report(
                     }
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
+            } else if settings.is_some_and(|m| m["file_handlers"].get(0).is_some())
+                && !standalone::is_standalone(request, host)
+            {
+                refuse(
+                    exact_macos::admit::VIEWER_STANDALONE.into(),
+                    Some("file_handlers".into()),
+                    None,
+                    [].into(),
+                );
             } else if let Err(message) = exact_macos::MacosAppConfig::load(app_dir)
                 .and_then(|config| config.check_containers(app_dir))
             {
@@ -1318,6 +1333,7 @@ fn check_report(
                 warned.extend(ios::development_styles(&plan, false));
                 let manifest = map.admitted_manifest().map(|(m, _)| m);
                 warned.extend(ios::unplaced_tabs(&plan, manifest));
+                warned.extend(ios::menu_warnings(&plan));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();

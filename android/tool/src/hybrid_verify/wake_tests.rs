@@ -489,6 +489,15 @@ fn seeded_viewport_bridges_match_their_fields() {
             "ScreenTurnNative",
             &["orientationType: string", "orientationAngle: number"],
         ),
+        (
+            "PointersNative",
+            &[
+                "pointer: string",
+                "hover: string",
+                "anyPointer: string[]",
+                "anyHover: string",
+            ],
+        ),
     ] {
         let dex = [format!("exact.android.{class}")].into();
         let symbol = format!("00000100 T Java_exact_android_{class}_set");
@@ -644,5 +653,41 @@ fn only_a_picture_app_has_the_png_provider_in_dex() {
         assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), !pictures);
         classes.insert("exact.modules.exact_share.SharedPngs".into());
         assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), pictures);
+    }
+}
+
+#[test]
+fn only_an_app_that_shows_a_file_has_the_viewer_and_its_provider() {
+    for (command, shows) in [
+        (r#"openURL("app-settings:")"#, false),
+        (r#"showFile("app:/data/plan.pdf")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let symbol = "00000100 T Java_exact_android_OpenUrlNative_take";
+        let bridge = "exact.android.OpenUrlNative";
+        let host = "exact.android.ShowFileKt";
+        let provider = "exact.modules.exact_share.ShownFiles";
+        for (classes, right) in [
+            (vec![bridge], !shows),
+            (vec![bridge, host], false),
+            (vec![bridge, provider], false),
+            (vec![bridge, host, provider], shows),
+            (vec![host, provider], false),
+            (
+                vec![bridge, host, provider, "exact.android.ShowFileStubKt"],
+                false,
+            ),
+        ] {
+            let dex = classes.iter().map(|class| class.to_string()).collect();
+            let verified = verify(&plan, false, &dex, symbol);
+            assert_eq!(
+                verified.is_ok(),
+                right,
+                "{command} {classes:?}: {verified:?}"
+            );
+        }
     }
 }

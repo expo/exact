@@ -9,11 +9,11 @@ use crate::build::{
 #[test]
 fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
     let dir = tempfile::tempdir().unwrap();
-    for (images, area, backdrop) in [
-        (false, "", false),
-        (true, r#"position-area="right""#, false),
-        (false, r#"position-anchor="--word""#, true),
-        (false, "", true),
+    for (images, area, backdrop, limits) in [
+        (false, "", false, false),
+        (true, r#"position-area="right""#, false, true),
+        (false, r#"position-anchor="--word""#, true, true),
+        (false, "", true, false),
     ] {
         let rows = if backdrop {
             "        ::backdrop:\n          backdrop-filter=\"blur(8px)\"\n"
@@ -37,11 +37,14 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
             .unwrap();
+        own.links = Some("links.rs".into());
+        own.config.uikit.sheet_stops = limits;
         own.config.target = "aarch64-apple-ios".into();
         own.config.catalogue = "rust-native".into();
         own.config.piece = "session".into();
         let args = crate::build::core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
         for (flag, selected) in [
+            ("exact_sheet_stops", limits),
             ("exact_apple_backdrop", backdrop),
             ("exact_popover_side", side),
             ("exact_popover_anchor", named),
@@ -66,6 +69,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         hooks.alerts = crate::selection::alerts(&plan);
         // Swift chains the transport header before the host's bridging header.
         let mut bridge = String::from("#include \"Carrier.h\"\n");
+        own.select_scene_fields(&mut bridge);
         hooks.link_dialog_fields(&mut bridge, &mut sources);
         for (file, selected) in [("PopoverSide.swift", side), ("PopoverAnchor.swift", named)] {
             assert_eq!(
@@ -87,6 +91,9 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         bridge += "#include \"Session.h\"\n#ifdef IMAGES\nvoid check(void) { (void)&exact_images_sizes; }\n#endif\n";
         bridge +=
             &format!("_Static_assert(sizeof(ExactSceneDialog) == {bytes}, \"Dialog layout\");\n");
+        let chrome = if limits { 64 } else { 60 };
+        bridge +=
+            &format!("_Static_assert(sizeof(ExactSceneChrome) == {chrome}, \"Chrome layout\");\n");
         std::fs::write(&source, bridge).unwrap();
         let mut cc = std::process::Command::new("cc");
         cc.args([

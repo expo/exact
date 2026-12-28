@@ -46,7 +46,8 @@ func syncMacStatusItems(
 }
 
 final class MacStatusItems: NSObject {
-  private weak var host: SessionView?
+  private let tracking = MacStatusTracking()
+  fileprivate weak var host: SessionView?
   private(set) var reachable = false
   private lazy var quitTitle: String? = {
     guard macAccessory else { return nil }
@@ -55,11 +56,12 @@ final class MacStatusItems: NSObject {
     return macAppMenuTitle("Quit")
   }()
   private(set) var items: [UInt32: NSStatusItem] = [:]
-  private(set) var observed = Set<UInt32>()
+  fileprivate(set) var observed = Set<UInt32>()
   private var generations: [UInt32: UInt32] = [:]
 
   func remove(except keep: Set<UInt32>) {
     for (id, item) in items where !keep.contains(id) {
+      _ = tracking.sync(self, item, id, nil)
       item.menu = nil
       item.button?.target = nil
       item.button?.action = nil
@@ -99,7 +101,10 @@ final class MacStatusItems: NSObject {
       item.menu = menu
       button.isEnabled = command.enabled
       if command.enabled { reachable = true }
-      if menu == nil {
+      if tracking.sync(self, item, id, snapshot) {
+        button.target = nil
+        button.action = nil
+      } else if menu == nil {
         button.target = self
         button.action = #selector(press(_:))
       }
@@ -137,7 +142,7 @@ final class MacStatusItems: NSObject {
     return menu
   }
 
-  @objc private func press(_ sender: NSStatusBarButton) {
+  @objc func press(_ sender: NSStatusBarButton) {
     guard let host, let id = UInt32(exactly: sender.tag) else { return }
     host.flushPendingFocusOut()
     guard !host.retired, let item = items[id], item.button === sender, item.menu == nil,

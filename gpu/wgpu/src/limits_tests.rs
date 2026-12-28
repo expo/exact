@@ -110,3 +110,52 @@ fn a_refused_limit_names_the_resource_its_size_and_the_limit() {
     let refusal = device.check_limits(&huge, &largest).unwrap_err();
     assert_eq!(refusal.command_index, 1);
 }
+
+#[test]
+fn a_storage_format_outside_core_webgpu_is_refused_by_name() {
+    let device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let check = |format| {
+        let desc = TextureDesc {
+            size: Size {
+                width: 4,
+                height: 4,
+            },
+            format,
+            usage: TextureUsage::STORAGE_BINDING,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        let frame = Frame {
+            commands: vec![Command::CreateTexture(Handle::new(0, 1), desc)],
+            bytes: vec![],
+        };
+        device.check_limits(&frame, &device.raw.limits())
+    };
+    let layout = |kind| {
+        let entry = BindingLayout {
+            binding: 0,
+            kind,
+            visibility: Stages::Compute,
+        };
+        let frame = Frame {
+            commands: vec![Command::CreateBindGroupLayout(
+                Handle::new(0, 1),
+                vec![entry],
+            )],
+            bytes: vec![],
+        };
+        device.check_limits(&frame, &device.raw.limits())
+    };
+    use BindingKind::*;
+    assert_eq!(check(Format::Rgba16Float), Ok(()));
+    assert_eq!(layout(StorageTextureWriteRgba16Float), Ok(()));
+    for refused in [
+        check(Format::R8Unorm),
+        check(Format::Rg16Float),
+        layout(StorageTextureWriteR8Unorm),
+        layout(StorageTextureWriteRg16Float),
+    ] {
+        let reason = refused.unwrap_err().reason;
+        assert!(reason.contains("outside core WebGPU"), "{reason}");
+    }
+}

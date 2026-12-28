@@ -9,13 +9,16 @@ impl Preflight<'_> {
         check_transient_texture(d, levels, self.cx.profile.transient_attachments)?;
         let usage = cv::texture_usage(d, self.cx.platform().is_some());
         let format = cv::format(d.format);
-        let limits = self.formats.images.get(&(format, usage)).ok_or(
-            "Vulkan image format and usage unsupported; fix: choose another format or usage",
-        )?;
+        let limits = match cv::image_type(d) {
+            vk::ImageType::TYPE_2D => self.formats.images.get(&(format, usage)).copied(),
+            volume => self.cx.image_limits(format, usage, volume).ok(),
+        }
+        .ok_or("Vulkan image format and usage unsupported; fix: choose another format or usage")?;
         if d.size.width > limits.max_extent.width
             || d.size.height > limits.max_extent.height
             || levels > limits.max_mip_levels
-            || d.layers.max(1) > limits.max_array_layers
+            || d.array_layers() > limits.max_array_layers
+            || d.depth(0) > limits.max_extent.depth
             || !limits.sample_counts.contains(cv::samples(d.samples))
         {
             return Err(
@@ -24,7 +27,7 @@ impl Preflight<'_> {
             );
         }
         // Texel bytes over every level, layer and sample, before any allocation padding.
-        let layers = u64::from(d.layers.max(1)) * u64::from(cv::samples(d.samples).as_raw());
+        let samples = u64::from(cv::samples(d.samples).as_raw());
         let bytes = (0..levels.min(32)).try_fold(0u64, |sum, level| {
             let (w, h) = (
                 (d.size.width >> level).max(1),
@@ -32,7 +35,9 @@ impl Preflight<'_> {
             );
             d.format
                 .row_bytes(w)
-                .checked_mul(u64::from(d.format.block_rows(h)) * layers)
+                .checked_mul(
+                    u64::from(d.format.block_rows(h)) * u64::from(d.slices(level)) * samples,
+                )
                 .and_then(|n| n.checked_add(sum))
         });
         if bytes.is_none_or(|n| n > limits.max_resource_size) {

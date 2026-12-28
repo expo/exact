@@ -172,6 +172,40 @@ pub(super) fn link_menu() -> Probe {
     host.item.menu = barMenu(host, 7, host.item)
     check(host.item.preferredMenuElementOrder == .fixed, "a new bar item has the wrong menu order")
     check(host.item.menu?.title == "Sorting", "a new bar item has no menu title")
+    let deferred = host.item.menu!.children[0].value(forKeyPath: "elementProvider.providerBlock")
+    typealias Rows = @convention(block) (@escaping @convention(block) ([UIMenuElement]) -> Void) -> Void
+    var rows: [UIMenuElement] = []
+    let interaction = UIContextMenuInteraction(delegate: host)
+    let source = UIView()
+    let toolbar = host.nav.topViewController?.toolbarItems != nil
+    let bar: UIView = toolbar ? host.nav.toolbar : host.nav.navigationBar
+    bar.addSubview(source)
+    source.addInteraction(interaction)
+    let update = class_getInstanceMethod(
+      UIContextMenuInteraction.self, #selector(UIContextMenuInteraction.updateVisibleMenu(_:)))!
+    var visible = host.item.menu!
+    let stand: @convention(block) (AnyObject, (UIMenu) -> UIMenu) -> Void = {
+      if $0 === interaction { visible = $1(visible) }
+    }
+    let original = method_setImplementation(update, imp_implementationWithBlock(stand))
+    unsafeBitCast(deferred as AnyObject, to: Rows.self)({ rows = $0 })
+    scene.title = "Order"
+    scene.header.revision += 1
+    refreshButtonMenus(host)
+    var settled = false
+    DispatchQueue.main.async { settled = true }
+    while !settled { RunLoop.main.run(mode: .default, before: .distantFuture) }
+    check(visible.title == "Order", "the bar missed a revision during opening")
+    scene.title = "Newest"
+    scene.header.revision += 1
+    refreshButtonMenus(host)
+    check(visible.title == "Newest", "the open bar menu kept its title")
+    method_setImplementation(update, original)
+    source.removeFromSuperview()
+    scene.checked = true
+    let changed = OpenMenu.of(host)?.refresh(host, UIMenu(children: rows))
+    check((changed?.children.first as? UIAction)?.state == .on, "the open bar menu missed a checkmark")
+    scene.checked = false
     scene.binding = 6
     refreshBarMenus(host)
     check(host.item.preferredMenuElementOrder == .automatic, "a bar item kept the order of a menu it lost")
@@ -378,6 +412,10 @@ pub(super) fn link_menu() -> Probe {
             "a waiting link menu lost its rows or repeated its title")
       check(visible.title == title, "a link menu kept the title of its earlier input")
       check(title != "Lake" || visible === opened, "a link menu was replaced under the same title")
+      scene.title = "Brook"
+      scene.header.revision += 1
+      refreshButtonMenus(host)
+      check(visible.title == "Brook", "the open link menu kept its title")
     }
     method_setImplementation(update, original)
     host.aims = []
@@ -401,7 +439,35 @@ pub(super) fn link_menu() -> Probe {
     check(button.showsMenuAsPrimaryAction && button.menu?.children.first is UIDeferredMenuElement,
           "the page button has no deferred pull-down")
     checkBareButton(host, scene)
+    let field = UIView(frame: CGRect(x: 80, y: 240, width: 300, height: 80))
+    scene.named = true
+    host.addSubview(field)
+    host.views[29] = field
+    host.views[10] = button
+    bindButtonMenu(host, button, scene.node(10))
+    button.frame = CGRect(x: 290, y: 245, width: 80, height: 44)
+    func hitField() -> ControlMenuButton? {
+      button.hitTest(CGPoint(x: 20, y: 20), with: nil) as? ControlMenuButton
+    }
+    let anchored = hitField()
+    check(anchored.map { $0.convert($0.bounds, to: host) } == field.frame,
+          "the menu missed its named field")
+    check(button.menu != nil && button.showsMenuAsPrimaryAction, "the named button lost its own menu")
+    field.frame.origin.y += 30
+    _ = hitField()
+    check(anchored.map { $0.convert($0.bounds, to: host) } == field.frame,
+          "the menu stayed at the old field position")
+    scene.named = false
+    field.removeFromSuperview()
+    host.views[29] = nil
+    _ = hitField()
+    check(anchored?.frame == button.bounds, "a missing field did not fall back to the button")
+    bindButtonMenu(host, button, nil)
+    bindButtonMenu(host, button, scene.node(10))
     checkNewBarMenu(host, scene)
+    host.nav.topViewController?.toolbarItems = [host.item]
+    checkNewBarMenu(host, scene)
+    host.nav.topViewController?.toolbarItems = nil
     checkMenuFace(host, scene, button)
     checkOpenMenu(host, scene, button)
     checkOpenSubmenu(host, scene, button)
@@ -657,6 +723,11 @@ pub(super) fn link_menu() -> Probe {
     check(immediate?.children.first is UIMenu && host.posted.isEmpty && host.aims == [8],
           "a ready menu waited for another turn")
     check(immediate?.title == "Lake", "a link menu lost its title")
+    scene.hidden = [3]
+    let refreshed = OpenMenu.of(host)?.refresh(host, immediate!)
+    check(refreshed?.children.isEmpty == true && host.aims == [8],
+          "the open link menu kept a hidden action or aimed twice")
+    scene.hidden = []
     host.aims = []
     host.postedRuns = 1
     let busy = provided(8)
@@ -1056,6 +1127,20 @@ pub(super) fn link_menu() -> Probe {
     retiredPreview()
     check(host.presses.isEmpty, "a retired preview activated")
     host.aims = []
+    let plainRow = UIView(frame: host.bounds)
+    host.views[18] = plainRow
+    host.addSubview(plainRow)
+    bindLinkMenu(host, plainRow, scene.node(18))
+    let hold = plainRow.interactions.compactMap { $0 as? LinkMenu }.first
+    let opening = hold?.opening(host, .zero)
+    var choices: [UIMenuElement] = []
+    opening?.provider { choices = $0 }
+    check(!choices.isEmpty && host.aims == [18], "a plain row did not aim its menu once")
+    host.aims = []
+    bindLinkMenu(host, plainRow, nil)
+    host.views[18] = nil
+    refused(opening!.provider, "a recycled row still aimed the menu")
+    plainRow.removeFromSuperview()
     print("Link menu passed")
   }
 }
@@ -1066,6 +1151,7 @@ pub(super) fn link_menu() -> Probe {
     prepare(
         "m-link-preview",
         &[
+            &repo_root().join("apple/controls/PopoverAnchor.swift"),
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
             &swift.join("ButtonMenu.swift"),

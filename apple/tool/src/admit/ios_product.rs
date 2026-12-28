@@ -201,7 +201,10 @@ pub fn check_ios_product(
     for (site, name) in styles {
         let action = touch_action_refusal(plan, site, name);
         let touch_binding = action.as_ref().map(|&(id, _)| id);
-        let style = name.replace('_', "-");
+        let style = match name {
+            "content_transition" => "-exact-content-transition".into(),
+            _ => name.replace('_', "-"),
+        };
         let binding = touch_binding.or_else(|| style_binding(plan, site, name));
         refusals.push(IosAdmissionRefusal {
             nodes: binding.map(|_| NodesId(site)).into_iter().collect(),
@@ -224,6 +227,7 @@ pub fn check_ios_product(
                     transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
                 }
                 "transform_origin" => SCALE_ORIGIN_HINT.into(),
+                "content_transition" => exact_apple_stamp::classify::NUMERIC_HINT.into(),
                 "overflow_wrap" => WRAP_HINT.into(),
                 _ => format!("remove `{style}` from this node"),
             }),
