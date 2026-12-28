@@ -17,9 +17,8 @@ const FONTS: [&str; 8] = [
 const LEFT_OUT: &str = "the iPhone widget does not draw it; remove it";
 
 /// The edit that replaces an element without a drawing.
-fn element(tag: &str, android: bool) -> Option<&'static str> {
+fn element(tag: &str) -> Option<&'static str> {
     match tag {
-        "progress" if android => Some("use a `view` with a width and a `background-color`"),
         "hr" => Some("use a `view` with a height and a `background-color`"),
         _ => None,
     }
@@ -110,31 +109,12 @@ fn italic_box(file: &File, view: &[Node]) -> bool {
 
 /// What the iPhone draws and an Android home screen does not. `slanted` says that a box of the
 /// widget can make its texts italic.
-fn beyond_android(
-    tag: &str,
-    attrs: &[&Attr],
-    first: Option<&Expr>,
-    slanted: bool,
-) -> Option<&'static str> {
+fn beyond_android(tag: &str, attrs: &[&Attr], slanted: bool) -> Option<&'static str> {
     let value = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
-    let asset = |e: &Expr| match e {
-        Expr::Str(s, _) => !s.starts_with("symbol:"),
-        Expr::Template(parts, _) => {
-            !matches!(parts.first(), Some(TemplatePart::Text(s)) if s.starts_with("symbol:"))
-        }
-        _ => true,
-    };
     let ticks = |e: &Expr| !matches!(e, Expr::Str(s, _) if s == "relative");
     let still =
         |e: &Expr| matches!(e, Expr::Str(s, _) if !matches!(s.as_str(), "timer" | "countdown"));
     match tag {
-        "image"
-            if !value("src")
-                .or(first)
-                .is_none_or(|e| values::choices(e, &asset)) =>
-        {
-            Some("the Android widget draws no `symbol:`; use a picture of `assets/`")
-        }
         "time" if !value("format").is_none_or(|e| values::choices(e, &ticks)) => {
             Some("Android has no `relative` time that ticks; write `timer` or `countdown`")
         }
@@ -148,33 +128,8 @@ fn beyond_android(
     }
 }
 
-/// The edit that a style needs which the iPhone draws and an Android home screen does not.
-fn style_beyond_android(rows: &[(StyleId, Expr)]) -> Option<&'static str> {
-    let named = |part: &str| rows.iter().find(|(row, _)| row.name().contains(part));
-    if let Some((_, first)) = named("radius") {
-        let text = |e: &Expr| match e {
-            Expr::Str(s, _) => s.clone(),
-            other => format!("{other:?}"),
-        };
-        let same = rows.iter().all(|(_, value)| text(value) == text(first));
-        if rows.len() < 4 || !same {
-            return Some(
-                "the Android widget rounds all four corners alike; write one `border-radius`",
-            );
-        }
-        return None;
-    }
-    if rows
-        .iter()
-        .any(|(row, _)| row.name().starts_with("border_"))
-    {
-        return Some("the Android widget draws no border; put the box in one with a `padding` and a `background-color`");
-    }
-    None
-}
-
 /// The edit that a style on `tag` needs, if the extension does not draw it.
-fn style(tag: &str, row: StyleId, value: &Expr) -> Option<&'static str> {
+fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'static str> {
     let name = row.name();
     let text = matches!(tag, "text" | "time");
     match name {
@@ -195,10 +150,15 @@ fn style(tag: &str, row: StyleId, value: &Expr) -> Option<&'static str> {
         "object_fit" => (!values::words(value, &["fill", "contain", "cover"])).then_some("write fill, contain or cover"),
         "overflow_x" | "overflow_y" => (!values::words(value, &["visible"])).then_some("the iPhone widget does not cut a box; remove it"),
         "white_space" => (!values::words(value, &["normal", "nowrap"])).then_some("write normal or nowrap"),
+        // The painter of the app's canvas draws these for Android.
+        "opacity" | "background_image" | "tint_color" if android => None,
+        _ if name.starts_with("border_style_") && android => {
+            (!values::words(value, &["solid", "dashed", "dotted", "none", "hidden"])).then_some("write solid, dashed or dotted")
+        }
         _ if name.starts_with("border_style_") => {
             (!values::words(value, &["solid", "none", "hidden"])).then_some("the iPhone widget draws a solid border")
         }
-        "opacity" | "clip_path" | "background_image" | "text_indent" | "hyphens"
+        "opacity" | "clip_path" | "background_image" | "tint_color" | "text_indent" | "hyphens"
         | "text_box_trim" | "text_box_edge" | "text_wrap_style" | "font_stretch"
         | "font_variation_settings" | "font_optical_sizing" | "border_spacing" | "overflow_wrap" => {
             Some(LEFT_OUT)
@@ -215,9 +175,8 @@ fn attributes<'a>(
 ) {
     for attr in attrs {
         let rows = contract_lower::style_values(&attr.name, &attr.value).unwrap_or_default();
-        let edit = rows.iter().find_map(|(row, value)| style(tag, *row, value));
-        let beyond = || android.then(|| style_beyond_android(&rows))?;
-        if let Some(edit) = edit.or_else(beyond) {
+        let edit = |(row, value): &(StyleId, Expr)| style(tag, *row, value, android);
+        if let Some(edit) = rows.iter().find_map(edit) {
             let message = format!("`{}` on `{tag}`: {edit}", attr.name);
             out.push(refusal("snapshot-undrawn", message, attr.span));
         }
@@ -251,7 +210,7 @@ fn component(
             }
             _ => continue,
         };
-        if let Some(edit) = element(tag, android) {
+        if let Some(edit) = element(tag) {
             let message = format!("the iPhone widget does not draw `{tag}`; {edit}");
             out.push(refusal("snapshot-undrawn", message, *span));
             continue;
@@ -265,7 +224,7 @@ fn component(
         }
         let variants = values::variants(file, attrs);
         let edit = |attrs: &Vec<&'_ Attr>| {
-            let beyond = || beyond_android(tag, attrs, first, slanted);
+            let beyond = || beyond_android(tag, attrs, slanted);
             android
                 .then(beyond)
                 .flatten()
@@ -511,6 +470,11 @@ mod tests {
             ),
             ("text title class=Faint", 8, "`opacity` on `text`"),
             (
+                "image \"assets/a.png\" width=20 height=20 -exact-tint-color=\"red\"",
+                6,
+                "remove it",
+            ),
+            (
                 "text title padding=4",
                 6,
                 "put it on a `column` around the text",
@@ -540,7 +504,11 @@ mod tests {
         for view in [
             "column gap=8 padding=6 border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-style=\"italic\" line-clamp=2",
             "time datetime=at format=\"countdown\" font-variant-numeric=\"tabular-nums\"",
-            "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"assets/a.png\" width=20 height=20 border-radius=\"50%\"",
+            "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"assets/a.png\" width=20 height=20 border-radius=\"50%\" -exact-tint-color=\"red\"",
+            "column border=\"2px dashed red\" border-radius=\"8px 0\" opacity=0.5\n  text title class=Faint letter-spacing=2",
+            "view background-image=\"radial-gradient(red, transparent), linear-gradient(light-dark(white, black), blue)\" height=20",
+            "progress value=at max=2 height=4",
+            "image (at > 0 ? \"assets/a.png\" : \"symbol:sf/train\") width=20 height=20 color=\"red\"",
             "column font-style=\"italic\"\n  text title\n  time datetime=at format=\"date-medium\"\n  time datetime=at format=\"timer\" font-style=\"normal\"",
         ] {
             assert_eq!(refusals_of(view, compile_android), [], "{view}");
@@ -552,30 +520,31 @@ mod tests {
                 "`video` has no snapshot drawing",
             ),
             ("column\n  hr", 7, "the Android widget does not draw `hr`"),
+            ("column\n  progress", 7, "give it a `value`"),
             (
-                "column\n  progress value=1 max=2",
+                "column\n  view background-image=\"conic-gradient(red, blue)\" height=20",
                 7,
-                "the Android widget does not draw `progress`",
+                "use a nonrepeating linear-gradient or radial-gradient",
             ),
             (
-                "column border=\"1px solid red\"\n  text title",
+                "column border=\"3px double red\"\n  text title",
                 6,
-                "draws no border",
+                "border",
             ),
             (
-                "column border-radius=\"8px 0\"\n  text title",
-                6,
-                "all four corners alike",
+                "column\n  view clip-path=\"circle(50%)\" height=20",
+                7,
+                "`clip-path` on `view`",
             ),
             (
-                "column border-top-left-radius=8\n  text title",
+                "image \"assets/a.png\" width=20 height=20 object-fit=\"none\"",
                 6,
-                "all four corners alike",
+                "write fill, contain or cover",
             ),
             (
-                "image (at > 0 ? \"assets/a.png\" : \"symbol:sf/train\") width=20 height=20",
+                "text title border=\"1px solid red\"",
                 6,
-                "draws no `symbol:`",
+                "put it on a `column` around the text",
             ),
             (
                 "time datetime=at format=\"relative\"",

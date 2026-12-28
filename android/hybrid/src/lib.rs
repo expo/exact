@@ -53,6 +53,8 @@ pub mod flight;
 mod frames;
 pub mod gestures;
 #[cfg(all(exact_native, exact_gradients))]
+mod gradient_layers;
+#[cfg(all(exact_native, exact_gradients))]
 mod gradients;
 pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
