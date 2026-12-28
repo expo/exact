@@ -587,10 +587,10 @@ component Panel(query: string):
 fn a_filter_and_a_missing_module_keep_their_own_declarations() {
     use exact_apple_tool::{build, Failure};
 
-    let source = r#"use PhotoAsset, queryLibrary as browse from "@exact/photos"
+    let source = r#"use PartitionSummary, listPartitions as browse from "@exact/webview"
 component App:
   state query = "none"
-  mutation saved as shape PhotoAsset[]
+  mutation saved as shape PartitionSummary[]
   action record:
     send saved = browse()
   action repeatRecord:
@@ -602,8 +602,7 @@ component App:
       button "Again" press=repeatRecord
 "#;
     let manifest = br#"{"app":{"id":"org.exact.test","name":"Test"},
-        "packages":["@exact/photos"],"grants":["photos.library"],
-        "apple":{"permissions":{"NSPhotoLibraryUsageDescription":"Show photos."}}}"#;
+        "packages":["@exact/webview"],"grants":["webview.partition.admin","webview.partition.attach"]}"#;
     let app = super::Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
     let options = build::Options {
         simulator: true,

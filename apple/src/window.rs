@@ -489,6 +489,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
     };
     let mut parts = Vec::new();
     let first = match command {
+        #[cfg(any(not(exact_core_product), exact_share_results))]
+        HostCommand::ShareTicket(ticket) => {
+            fixed(110..=111, ticket as u32, &[(ticket >> 32) as u32])
+        }
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),
         HostCommand::RevealInsets(node, values) => fixed(48..=52, node, &values.map(|v| v as u32)),

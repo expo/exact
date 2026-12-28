@@ -28,6 +28,12 @@ pub struct InteractivePreview {
 
 pub struct Resident;
 impl Resident {
+    pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
+        !publication::supports_multiple_scenes(plan)
+            && !bundle.join("canvas-drawers.json").exists()
+            && !bundle.join("app.ibc").exists()
+    }
+
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
         crate::selection::app_sources(bytes)
     }

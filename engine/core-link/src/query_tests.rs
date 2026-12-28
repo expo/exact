@@ -84,15 +84,40 @@ fn each_plan_flag_has_one_searchable_name() {
 }
 
 #[test]
-fn android_admits_markdown_labels_and_plain_fields_only() {
-    for (markup, refused) in [
-        ("", false),
-        (r#"markup="none""#, false),
-        (r#"markup="markdown""#, true),
-        (r#"markup=(styled ? "markdown" : "none")"#, true),
-    ] {
+fn android_refuses_a_field_command_without_its_presenter() {
+    for command in ["blur()", r#"format("note", "bold")"#] {
         let source = format!(
             r#"component App:
+  state note = ""
+  action go:
+    {command}
+  view:
+    column:
+      button "Go" press=go
+      textarea id="note" bind=note markup="markdown" aria-label="Note"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let check = |fields| crate::check_android_commands(&plan, fields, false, false);
+        assert_eq!(check(true), Ok(()), "{command}");
+        let error = check(false).expect_err(command);
+        assert!(error.contains("exact_field_commands"), "{command}: {error}");
+    }
+}
+
+#[test]
+fn android_draws_markdown_fields_without_pills() {
+    for (markup, field, refused) in [
+        ("", false, false),
+        (r#"markup="none""#, false, false),
+        (r#"markup="markdown""#, true, false),
+        (r#"markup=(styled ? "markdown" : "none")"#, true, false),
+        (r#"atoms="who" atomFaces=[]"#, false, false),
+        (r#"markup="markdown" atoms="who" atomFaces=[]"#, true, true),
+    ] {
+        let source = format!(
+            r#"atom who link="who:"
+component App:
   state styled = true
   state page = "- [ ] Send the notes"
   view:
@@ -102,6 +127,7 @@ fn android_admits_markdown_labels_and_plain_fields_only() {
 "#
         );
         let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::plan_uses_markdown_field(&plan), field, "{markup}");
         let gaps: Vec<_> = crate::android_presenter_refusals(&plan).collect();
         assert_eq!(gaps.len(), usize::from(refused), "{markup}");
         if let Some(gap) = gaps.first() {

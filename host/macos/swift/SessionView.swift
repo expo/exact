@@ -162,6 +162,7 @@ final class SessionView: SessionViewBase {
     windowPage.stop()
     viewport.stop()
     retireAppPresentations(self)
+    retireMacShares(self)
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
@@ -605,6 +606,7 @@ final class SessionView: SessionViewBase {
     window?.appearance = next
     appearance = next
     refreshAllAppearances()
+    applyEmbeddedScheme(self, scheme)
   }
 
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).
@@ -638,7 +640,7 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53, 83, 105: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
     case 106: flashIndicators(self, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)

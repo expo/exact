@@ -75,6 +75,7 @@ component App:
               text `Words ${say(words)}` font-size=11
               text `Notes ${say(notes)}` font-size=11
               row gap=8:
+                button "Edges" press=arrange("overlay bottom trailing")
                 button "System" press=wear("system")
                 button "Faded" press=wear("faded")
                 button "Round" press=wear("round")
@@ -171,6 +172,8 @@ component Facts:
     uikit-facts.ask(target="facts")
   action pad:
     uikit-facts.pad(target="facts")
+  action mirror:
+    uikit-facts.mirror(target="facts")
   action told(next: string):
     facts = next
   view:
@@ -179,4 +182,5 @@ component Facts:
       row gap=8:
         button "Ask" press=ask
         button "Gamepad" press=pad
+        button "Mirror" press=mirror
       text `UIKit ${facts}` font-size=7 height=30

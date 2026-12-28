@@ -337,3 +337,60 @@ fn a_height_holds_vertical_text_while_its_minimum_is_measured() {
         assert_boxes(node(outer, vec![node(s, vec![words])]), &boxes);
     }
 }
+
+/// The rows of a grid of at most 80px shrink from the 200px of a line of vertical text to the
+/// maximum, also where the text is in an item, whose width then follows the height. The boxes are
+/// Chromium's.
+#[test]
+fn a_grid_at_its_maximum_wraps_vertical_text_in_its_items() {
+    for (display, width) in [
+        (Display::Block, 48.),
+        (Display::Flex, 48.),
+        (Display::Grid, 320.),
+    ] {
+        for in_column in [false, true] {
+            let mut item = style(display);
+            item.min_size[1] = px(60.);
+            let mut grid = style(Display::Grid);
+            grid.max_size[1] = px(80.);
+            let root = node(grid, vec![node(item, vec![vertical(|_| {})])]);
+            let boxes = [
+                [0., 0., 320., 80.],
+                [0., 0., 320., 80.],
+                [0., 0., width, 80.],
+            ];
+            if in_column {
+                let all = [&boxes[..1], &boxes].concat();
+                assert_boxes(node(column(), vec![root]), &all);
+            } else {
+                assert_boxes(root, &boxes);
+            }
+        }
+    }
+}
+
+/// It does so too where the rows are not higher than the maximum, if a percentage makes the item
+/// lower than its row. The boxes are Chromium's.
+#[test]
+fn a_percentage_height_wraps_vertical_text_below_a_maximum_height() {
+    let mut item = style(Display::Block);
+    item.size[1] = LengthValue::Percent(0.5);
+    let mut grid = style(Display::Grid);
+    grid.max_size[1] = px(300.);
+    grid.grid.columns = vec![GridTrackSize::Fr(1.), GridTrackSize::Auto].into();
+    let boxes = [
+        [0., 0., 320., 200.],
+        [0., 0., 320., 200.],
+        [0., 0., 272., 200.],
+        [272., 0., 48., 100.],
+        [0., 0., 48., 100.],
+    ];
+    let page = node(
+        grid,
+        vec![
+            node(style(Display::Block), vec![]),
+            node(item, vec![vertical(|_| {})]),
+        ],
+    );
+    assert_boxes(node(column(), vec![page]), &boxes);
+}

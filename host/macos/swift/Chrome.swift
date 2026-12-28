@@ -256,6 +256,11 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   private var requests: [UInt64: (target: String?, url: String, epoch: UInt64)] = [:]
   private var lastSettings: (root: String, pane: String, epoch: UInt64)?
   private var nextId: UInt64 = 1
+
+  func allocateSessionId() -> UInt64 {
+    defer { nextId += 1 }
+    return nextId
+  }
   var appHandle: UnsafeMutableRawPointer?
 
   func register(_ window: ExactWindow, sessionId: UInt64 = 0) -> UInt64 {
@@ -383,8 +388,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       }
       return existing
     }
-    let sessionId = nextId
-    nextId += 1
+    let sessionId = allocateSessionId()
     let win = ExactWindow(
       title: title, contentRect: NSRect(origin: .zero, size: size),
       style: settings

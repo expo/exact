@@ -170,6 +170,7 @@ scene_headers!(NATIVE_IMAGES_C_HEADER, NATIVE_IMAGES_SWIFT, "-images-native");
 
 #[cfg(feature = "native_headers")]
 pub enum OptionalHeaders {
+    Collections(bool, bool, bool, bool, bool, bool),
     Native(bool, bool, bool, bool, bool, bool, bool),
     Standalone(bool, bool, bool, bool, bool, bool),
 }
