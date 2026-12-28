@@ -585,7 +585,7 @@ impl SolverFrame for AskIntrinsic {
                     epoch: c.tree.epoch(leaf),
                     ignore_preferred_inline_size: self.ignore[0],
                     ignore_inline_bounds: self.ignore[1],
-                    ..Default::default()
+                    ..IntrinsicInput::new(HeightKnown::First)
                 }),
             }),
             Some(Ok(FrameAnswer::Intrinsic(sizes))) => {

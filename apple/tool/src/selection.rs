@@ -496,6 +496,13 @@ fn authored_native_hints(plan: &Plan) -> bool {
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &Plan) -> bool {
     view_region_styles(plan)
+        // Scroll ports also carry an implied relative position for layout.
+        || plan.bindings.iter().any(|b| {
+            b.written
+                && b.is_style(StyleId::PositionType)
+                && !exact_core_plan::visibility::declaration(&b)
+                && literal_string(plan, b.expr) != Some("static")
+        })
         || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
         || selects_style(plan, |style| {
             let field = style.name();

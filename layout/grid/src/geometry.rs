@@ -110,7 +110,7 @@ impl BoxGeometry {
 
     /// Whether the grid's own maximum can keep its height below its rows'.
     pub(super) fn has_maximum_height(&self) -> bool {
-        self.basis[1].is_none() && self.repeat_limits[1][1] != LayoutUnit::MAX
+        self.repeat_limits[1][1] != LayoutUnit::MAX
     }
 
     /// Whether nothing keeps the block size below the content's.
@@ -211,6 +211,15 @@ impl BoxGeometry {
                 edges[a] = edges[a] + gap + gap;
             }
         }
+        // A height that the grid has, or takes from the box around it, lets its minimum count.
+        let asked_late = match kind {
+            QuestionKind::Intrinsic(input) => input.height_known == HeightKnown::Late,
+            _ => false,
+        };
+        let late = asked_late
+            && space.fixed[1].is_none()
+            && !style.size[1].reads_basis(calc)
+            && style.min_size[1].reads_basis(calc);
         let mut limits = [[LayoutUnit::ZERO, LayoutUnit::MAX]; 2];
         let mut repeat_limits = limits;
         let mut basis = [None; 2];
@@ -235,7 +244,7 @@ impl BoxGeometry {
                     |limit: &LengthValue| constrain || axis == 0 || !limit.reads_basis(calc);
                 let min = space
                     .border_minimum(style, axis, box_edges[axis], calc)?
-                    .filter(|_| counts(&style.min_size[axis]))
+                    .filter(|_| counts(&style.min_size[axis]) && !(late && axis == 1))
                     .map_or(LayoutUnit::ZERO, |v| {
                         (v - edges[axis]).max(LayoutUnit::ZERO)
                     });
@@ -969,7 +978,7 @@ pub(super) fn inline_content(space: &ConstraintSpace, epoch: Epoch) -> Intrinsic
         definite_block: space.fixed[1].map(|v| v.0),
         ignore_preferred_inline_size: true,
         ignore_inline_bounds: true,
-        ..space.intrinsic_input(epoch)
+        ..space.intrinsic_input(epoch, HeightKnown::First)
     }
 }
 
