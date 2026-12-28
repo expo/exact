@@ -232,3 +232,19 @@ fn a_boolean_is_checked_and_preserves_both_values() {
         "surface term takes focused as a boolean, not a number."
     );
 }
+
+#[test]
+fn a_color_is_checked_and_keeps_its_four_bytes() {
+    const ARGS: &[Arg] = &[Arg::color("ground")];
+    let read = |value: &[u8]| Args::read("term", ARGS, &wire(&[("ground", "color", value)]));
+    let args = read(&[1, 2, 3, 128]).unwrap();
+    assert_eq!(args, Args::default().with_color("ground", [1, 2, 3, 128]));
+    assert_eq!(args.color("ground").unwrap(), [1, 2, 3, 128]);
+    assert!(args.string("ground").is_err());
+    assert!(read(&[1, 2, 3]).is_err());
+    let error = check("term", ARGS, [("ground", "string")].into_iter()).unwrap_err();
+    assert_eq!(
+        error.0,
+        "surface term takes ground as a color, not a string."
+    );
+}
