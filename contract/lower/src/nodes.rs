@@ -873,6 +873,17 @@ impl Lowerer<'_> {
             &mut bindings,
         );
         self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        // UIKit presents the options inside the field. Keep their control out of the flow.
+        if self.cx.ios_target && kind == Some("select multiple") {
+            use exact_kernel_style::StyleId;
+            for (style, value) in [
+                (StyleId::PositionType, "absolute"),
+                (StyleId::Width, "0"),
+                (StyleId::Height, "0"),
+            ] {
+                bindings.push(style_row(style, self.fixed(true, value), IMPLIED));
+            }
+        }
         // CSS Overflow 4 §5.1.1: a clamped text ends in an ellipsis. A browser draws it, and a
         // native host reads it from this row.
         if self.cx.native_scene && crate::shorthands::clamped(tag, expanded) {

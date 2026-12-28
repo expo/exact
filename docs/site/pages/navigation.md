@@ -210,7 +210,7 @@ The row must be the last child of the route's outer element, and the screen need
 
 ### Put controls beside the search field
 
-On iOS and macOS, one control can stand with the search field and choose what it searches. Write it next to the `input`, with `toolbarPlacement="search"` and the field's `id` in `aria-controls`. A `select` becomes a row of scopes. A `button` with `aria-pressed` turns one scope on and off, and shows its image if it has one.
+On iOS and macOS, one control can stand with the search field and choose what it searches. Write it next to the `input`, with `toolbarPlacement="search"` and the field's `id` in `aria-controls`. A `select` becomes a row of scopes. On iOS, [`select multiple`](controls.md#choose-several-values-on-the-web) puts a removable token in the field for each selected option. A `button` with `aria-pressed` turns one scope on and off, and shows its image if it has one.
 
 ```contract
 routes nav:

@@ -32,7 +32,7 @@ extension SessionView {
     func point(_ offset: UInt32) -> UITextPosition? {
       var n = min(Int(offset), text.length)
       if n > 0 && n < text.length && UTF16.isTrailSurrogate(text.character(at: n)) { n -= 1 }
-      return field.position(from: field.beginningOfDocument, offset: n)
+      return field.position(from: field.textInputStart, offset: n)
     }
     let end = words[i + 5].1
     guard let a = point(min(words[i + 4].1, end)), let b = point(end),

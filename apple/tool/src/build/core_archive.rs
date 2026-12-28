@@ -329,6 +329,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_box_edges"),
+        (true, "exact_scroll_clip"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -390,6 +391,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
         (true, "exact_select_control"),
+        (true, "exact_search_tokens"),
         (true, "exact_live_options"),
         (true, SHARED_SETTINGS),
         (host.config.app_http, "exact_app_http"),
@@ -560,6 +562,7 @@ pub struct CoreArchivePlan {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub box_edges: bool,
+    pub scroll_clip: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -634,6 +637,7 @@ pub struct CoreArchivePlan {
     pub color_well: bool,
     pub control_label: bool,
     pub select_control: bool,
+    pub search_tokens: bool,
     pub live_options: bool,
     pub switch_control: bool,
     /// Whether a column or a row stands its boxes apart as SwiftUI does.
@@ -834,6 +838,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     cfgs([
         (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
+        (plan.search_tokens, "exact_search_tokens"),
         (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
@@ -858,6 +863,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
         (plan.box_edges, "exact_box_edges"),
+        (plan.scroll_clip, "exact_scroll_clip"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
