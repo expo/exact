@@ -121,7 +121,9 @@ internal class TallLines(
         raisedEnd = end
         ascent = fm.ascent
         descent = fm.descent
-        set(fm, minOf(ascent, above - px(box.above, -glyphs.ascent)), maxOf(descent, px(box.below, glyphs.descent) - (room - above)))
+        // Android adds the room after every line but the last.
+        val after = if (end == text.length && text[end - 1] != '\n') 0 else room - above
+        set(fm, minOf(ascent, above - px(box.above, -glyphs.ascent)), maxOf(descent, px(box.below, glyphs.descent) - after))
     }
 
     private fun set(fm: Paint.FontMetricsInt, ascent: Int, descent: Int) {

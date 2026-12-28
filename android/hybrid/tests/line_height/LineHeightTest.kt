@@ -334,6 +334,11 @@ internal fun checkTallGlyphs(
                     failures.add("$name has line $i ${step(edit.layout)} px below the last, a label ${step(lines)}")
                 }
             }
+            // Android adds no room after the last line, so the glyph's line has all of its own height.
+            fun below(layout: Layout) = layout.height - layout.getLineBaseline(layout.lineCount - 1)
+            if (line == 0f && text.endsWith(tall) && kotlin.math.abs(below(edit.layout) - below(lines)) > 1) {
+                failures.add("$name has ${below(edit.layout)} px below the last baseline, a label ${below(lines)}")
+            }
             val first = edit.paddingTop + edit.layout.getLineBaseline(0)
             val want = lines.getLineBaseline(0) + shift
             if (line == 0f && kotlin.math.abs(first - want) > 1) {
