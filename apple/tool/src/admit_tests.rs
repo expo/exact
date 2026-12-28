@@ -770,6 +770,7 @@ component App:
               button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
                 image "symbol:heart"
                 text "Save"
+                text "Personal"
               button popovertarget=`inner-${e.id}` testId="opener":
                 text "Collections"
               column id=`inner-${e.id}` popover="auto" role="menu" testId="inner":
@@ -1004,7 +1005,8 @@ fn check_ios_refuses_url_opens_the_build_cannot_run() {
     let canvas = keys(check_ios_plan(&canvas, &drawers, false, false).unwrap_err());
     assert!(canvas.iter().any(|k| k == "command.openURL"), "{canvas:?}");
     let (dir, reply) = compile_ios_plan(&source("openURL(\"https://example.com/\", \"status\")"));
-    let reply = keys(check_ios_plan(&reply, dir.path(), false, false).unwrap_err());
+    check_ios_plan(&reply, dir.path(), false, false).unwrap();
+    let reply = keys(check_ios_plan(&reply, dir.path(), true, false).unwrap_err());
     assert!(
         reply.iter().any(|k| k == "command.openURL.reply"),
         "{reply:?}"

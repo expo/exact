@@ -4748,7 +4748,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -5437,6 +5437,12 @@ unknown component `…`; …
 
 ## Routes
 
+### `route-detent-target`
+
+```text
+Remove -exact-detent-change on … and display the requested stop or use responsive layout.
+```
+
 ### `route-detents`
 
 ```contract
@@ -5793,6 +5799,12 @@ component App:
 
 ```text
 3:74 [route-sheet-options] use a stop that occurs exactly once in each declared detent list for `undimmed` on a modal or modal-on-compact route (route `chooser`)
+```
+
+### `route-sheet-target`
+
+```text
+Omit `-exact-sheet-placement` on … to use the platform placement.
 ```
 
 ### `route-shell`

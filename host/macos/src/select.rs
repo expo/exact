@@ -371,6 +371,8 @@ selection_flags! {
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
             || has_style(plan, StyleId::FontFamily)),
+        popover_movement: true derived(base.archive_plan.popover_side
+            || selection::native_property(plan, &[PropId::Popover])),
         native_hints: true,
         native_events: true,
         scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")
@@ -605,6 +607,7 @@ selection_flags! {
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
+        selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),

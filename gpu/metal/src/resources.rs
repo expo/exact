@@ -104,6 +104,34 @@ struct PreparedPipeline {
 type PipelineBatch = Vec<(u32, u32, Result<PreparedPipeline, String>)>;
 const PIPELINE_BATCH: usize = 8;
 
+// Registered mesh and tile programs often share one static metallib. Keep it
+// alive only while staging this frame, including across pipeline batches.
+#[derive(Default)]
+pub(super) struct NativeLibraries(BTreeMap<(*const u8, usize), Obj<dyn MTLLibrary>>);
+
+impl NativeLibraries {
+    pub(super) fn load(
+        &mut self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        bytes: &'static [u8],
+        count: &mut MetalCounters,
+    ) -> Result<&ProtocolObject<dyn MTLLibrary>, String> {
+        use std::collections::btree_map::Entry;
+        let library = match self.0.entry((bytes.as_ptr(), bytes.len())) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let data = dispatch2::DispatchData::from_bytes(bytes);
+                let library = device
+                    .newLibraryWithData_error(&data)
+                    .map_err(|e| ffi::error_text(Some(&e)))?;
+                count.libraries_loaded(1);
+                entry.insert(library)
+            }
+        };
+        Ok(library)
+    }
+}
+
 impl StagedResources {
     fn insert_pipeline(
         &mut self,
@@ -181,12 +209,13 @@ impl MetalDevice {
         };
         let mut staged = StagedResources::default();
         let mut pending = PipelineBatch::new();
+        let mut native = NativeLibraries::default();
         for (index, cmd) in frame.commands.iter().enumerate() {
             let Some((kind, id)) = create_key(cmd) else {
                 continue;
             };
             if !pending.is_empty() && !matches!(kind, Kind::RenderPipeline | Kind::ShaderModule) {
-                self.finish_pipelines(&mut pending, &mut staged)?;
+                self.finish_pipelines(&mut pending, &mut staged, &mut native)?;
             }
             let fail = |reason: String| Refusal {
                 command_index: index as u32,
@@ -194,7 +223,7 @@ impl MetalDevice {
             };
             #[cfg(debug_assertions)]
             if self.fail_allocation.is_some() && !pending.is_empty() {
-                self.finish_pipelines(&mut pending, &mut staged)?;
+                self.finish_pipelines(&mut pending, &mut staged, &mut native)?;
             }
             #[cfg(debug_assertions)]
             if matches!(
@@ -404,6 +433,7 @@ impl MetalDevice {
                             }
                             prepared.tile = tile::TilePipeline::prepare(
                                 &self.raw,
+                                &mut native,
                                 self.tile_programs
                                     .get(&Some(key.0))
                                     .or_else(|| self.tile_programs.get(&None))
@@ -424,7 +454,7 @@ impl MetalDevice {
                     let failed = prepared.is_err();
                     pending.push((index as u32, id, prepared));
                     if failed || pending.len() == PIPELINE_BATCH {
-                        self.finish_pipelines(&mut pending, &mut staged)?;
+                        self.finish_pipelines(&mut pending, &mut staged, &mut native)?;
                     }
                     continue;
                 }
@@ -444,7 +474,7 @@ impl MetalDevice {
             staged.objects.insert((kind as u32, id), object);
         }
         if !pending.is_empty() {
-            self.finish_pipelines(&mut pending, &mut staged)?;
+            self.finish_pipelines(&mut pending, &mut staged, &mut native)?;
         }
         self.layer_memory
             .retain(|id, _| !staged.objects.contains_key(&(Kind::Texture as u32, *id)));
@@ -455,6 +485,7 @@ impl MetalDevice {
         &mut self,
         pending: &mut PipelineBatch,
         staged: &mut StagedResources,
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] native: &mut NativeLibraries,
     ) -> Result<(), Refusal> {
         let archive = self.archive.as_ref();
         let parallel = pending.len() > 1 && !matches!(archive, Some(archive::Archive::Loaded(..)));
@@ -474,7 +505,13 @@ impl MetalDevice {
             self.count.pipelines_created(1);
             #[cfg(target_os = "macos")]
             if let Some(program) = prepared.mesh {
-                match program.create(&self.raw, &prepared.descriptor, &prepared.desc) {
+                match program.create(
+                    &self.raw,
+                    native,
+                    &mut self.count,
+                    &prepared.descriptor,
+                    &prepared.desc,
+                ) {
                     Ok(state) => staged.insert_pipeline(id, prepared, state),
                     Err(reason) => {
                         failure = Some(Refusal {

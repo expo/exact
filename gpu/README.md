@@ -105,19 +105,36 @@ complete render or compute pass. The returned frame keeps the slice order, even
 when workers finish out of order. Submit it normally or pass it to
 `MetalDevice::prepare` or `GraphicsQueue::prepare`.
 
-A prepared template owns the frame and borrows its device exclusively. Create
-resources first. Use `replay(id)` for each submission and `poll()` for replies.
+Pass a frame by value to transfer ownership or call `prepare(&frame)` to keep
+the recording for another bind. Both forms borrow the device exclusively.
+Dropping a borrowed template releases the device without copying the recording.
+Each new bind validates the frame against the current resources and generation.
+Create resources first. Use `replay(id)` for each submission and `poll()` for replies.
 Replays reuse validation and encode fresh native commands with the current
-hazards and completion tracking. Use `into_frame()` to release the device before
-changing bindings, residency or presentation. Prepare again after such changes.
+hazards and completion tracking. Use `into_frame()` to take back
+an owned recording or clone a borrowed one before changing bindings,
+residency or presentation. Prepare again after such changes.
 Creation, destruction and presentation inside a template are refused.
 
-Within a frame without presentation, destroying a texture releases its storage
+For runtime buffer offsets, use `OffsetPlan` with a bounded set of tuples.
+Save the next unused group handle before recording. Call `prepare` before the
+pass and bind the returned groups in the pass. Each distinct tuple costs one
+ordinary group across all executors. A cache hit emits no creation command.
+Discard a refused recording with `discard_from` and the saved handle, or retry
+the same commands. Keep the allocator monotonic and retire live groups after
+their final use. Range selection preserves the buffer aliasing rules.
+
+Metal can share one rasterization rate map across pass IDs with
+`share_rasterization_rate_map`. Rebinding one ID leaves the other IDs intact.
+Mesh and tile pipelines staged together share loads of the same static library.
+
+Destroying a private texture within a frame releases its storage
 for a later creation with the same descriptor and mip count. Metal reuses one
 tracked texture per slot on the primary queue and skips reuse with asynchronous
 compute enabled. Vulkan binds compatible images to one suballocation and orders
 the transition before clearing the next image. Dedicated allocations and
 memoryless or lazily allocated attachments keep their existing paths.
+Presented textures and external layer memory are excluded individually.
 
 For a single-level sampled RGBA8 atlas, call `MetalDevice::create_atlas` with a
 tile budget. A returned tile size means the atlas starts unmapped. Pass the
@@ -136,6 +153,16 @@ store to preserve cached tiles across passes. A pass clear affects all mapped
 tiles. Depth copies cover the whole image, so a sparse atlas can be the source
 but cannot be the destination. Other executors can create a dense texture with
 `depth_atlas_texture(size)`.
+
+Use `AtlasUpdate::Delta` to change a subset of mappings. Both
+`update_atlas_tiles` and `set_atlas_tiles` wait for completion, even when an
+earlier enqueue already scheduled the requested set. For streaming, call
+`enqueue_atlas_tiles` before dependent uploads or draws. Successful return
+orders the change ahead of subsequent work on that device. Poll for failures
+and use `has_pending_work()` to observe the queue draining. At capacity Metal
+returns `AtlasEnqueue::Busy`: poll, then retry. Vulkan waits for a free slot
+instead. Vulkan orders sparse binds on the GPU, with binary semaphores on
+devices without timeline semaphores. Rebuild residency after device loss.
 
 Vulkan requires sparse binding on the graphics queue, 2D sparse residency,
 strict nonresident reads and support for the depth image's format and usage.

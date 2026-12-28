@@ -317,6 +317,7 @@ fn link_product<const EMIT: bool>(
         base_links,
         with_images,
         EMIT && host != AdmissionHost::AndroidCanvas,
+        false,
         intents,
         sites,
     )?;
@@ -765,6 +766,8 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
+            || host == AdmissionHost::UIKit
+                && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
