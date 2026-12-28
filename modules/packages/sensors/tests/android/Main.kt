@@ -14,7 +14,13 @@ class Looper {
 
 /** The test's thread is the main thread. */
 class Handler(looper: Looper) {
-    fun post(task: Runnable): Boolean { task.run(); return true }
+    companion object {
+        private val pending = ArrayDeque<Runnable>()
+        fun drain() {
+            while (pending.isNotEmpty()) pending.removeFirst().run()
+        }
+    }
+    fun post(task: Runnable): Boolean = pending.add(task)
     fun postDelayed(task: Runnable, delay: Long): Boolean = error("Unexpected delay")
     fun removeCallbacks(task: Runnable) = Unit
     fun removeCallbacksAndMessages(token: Any?) = Unit

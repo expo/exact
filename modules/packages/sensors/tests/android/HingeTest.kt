@@ -3,6 +3,7 @@ package exact.android
 import android.app.Activity
 import android.hardware.SensorEvent
 import android.os.Build
+import android.os.Handler
 import android.view.Choreographer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
@@ -22,7 +23,7 @@ private fun reading(bytes: ByteArray) = Arguments(bytes).run {
 }
 
 /** One page that reads the hinge. Its samples wait for the frame that the test draws. */
-private class Page(val android: Activity = Activity(), stopped: Boolean = false) {
+private class Page(val android: Activity = Activity(), stopped: Boolean = false, cancel: Boolean = false) {
     private val frames = mutableListOf<Choreographer.FrameCallback>()
     private val samples = mutableListOf<Pair<Double?, String>>()
     var answer: Result<ByteArray>? = null
@@ -38,6 +39,8 @@ private class Page(val android: Activity = Activity(), stopped: Boolean = false)
             GeneratedLocalCalls().invoke(context, "local/@exact/sensors", "hingeChanges", byteArrayOf(6, 0, 0, 0, 0)) { _, _, _, _ -> error("view") }
         }
         invoke.startCoroutine(Continuation(EmptyCoroutineContext) { answer = it })
+        if (cancel) context.retire()
+        Handler.drain()
     }
 
     fun turn(degrees: Float) = android.sensors.listeners.single().onSensorChanged(SensorEvent(floatArrayOf(degrees)))
@@ -80,8 +83,13 @@ private fun aStoppedActivityRestsTheSensor() {
     val sensor = page.android.sensors
     val listener = sensor.listeners.single()
     val watcher = page.android.watchers.single()
+    val other = Activity()
+    watcher.onActivityStopped(other)
+    check(sensor.listeners.singleOrNull() === listener) { "another activity stopped the sensor" }
     watcher.onActivityStopped(page.android)
     check(sensor.listeners.isEmpty()) { "the sensor ran behind another app" }
+    watcher.onActivityStarted(other)
+    check(sensor.listeners.isEmpty()) { "another activity started the sensor" }
     listener.onSensorChanged(SensorEvent(floatArrayOf(110f)))
     page.unchanged()
     watcher.onActivityStarted(page.android)
@@ -114,8 +122,16 @@ private fun withoutAHinge() {
     refused.leave()
 }
 
+private fun leaveBeforeMainRuns() {
+    val page = Page(cancel = true)
+    page.answer!!.getOrThrow()
+    page.unchanged()
+    check(page.android.sensors.listeners.isEmpty() && page.android.watchers.isEmpty())
+}
+
 fun main() {
     theAngleNamesTheStatus()
     aStoppedActivityRestsTheSensor()
     withoutAHinge()
+    leaveBeforeMainRuns()
 }

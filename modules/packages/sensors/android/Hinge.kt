@@ -20,10 +20,10 @@ internal suspend fun hingeChanges(
     emit: suspend (HingeState) -> Unit,
 ): HingeState {
     suspendCoroutine { ready -> Handler(Looper.getMainLooper()).post { ready.resume(Unit) } }
-    val activity = checkNotNull(context.androidContext as? Activity)
-    val manager = activity.getSystemService(SensorManager::class.java)
-    val sensor = if (Build.VERSION.SDK_INT >= 30) manager?.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) else null
     val none = HingeState(null, "none")
+    val owner = context.androidContext as? Activity ?: return none
+    val manager = owner.getSystemService(SensorManager::class.java)
+    val sensor = if (Build.VERSION.SDK_INT >= 30) manager?.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) else null
     if (manager == null || sensor == null) return none.also { emit(it) }
 
     var waiting: Continuation<Unit>? = null
@@ -50,12 +50,13 @@ internal suspend fun hingeChanges(
         }
 
         override fun onActivityStarted(activity: Activity) {
-            if (active || !open) return
+            if (activity !== owner || active || !open) return
             active = manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
             if (!active) offer(none)
         }
 
         override fun onActivityStopped(activity: Activity) {
+            if (activity !== owner) return
             if (active) manager.unregisterListener(this)
             active = false
         }
@@ -67,13 +68,13 @@ internal suspend fun hingeChanges(
         override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
         override fun onActivityDestroyed(activity: Activity) {}
     }
-    activity.registerActivityLifecycleCallbacks(listener)
+    owner.registerActivityLifecycleCallbacks(listener)
     try {
         context.onStop {
             open = false
             offer(none)
         }
-        if (!context.stopped) listener.onActivityStarted(activity)
+        if (!context.stopped) listener.onActivityStarted(owner)
         var sent: HingeState? = null
         while (open) {
             val next = latest
@@ -85,7 +86,7 @@ internal suspend fun hingeChanges(
             }
         }
     } finally {
-        activity.unregisterActivityLifecycleCallbacks(listener)
+        owner.unregisterActivityLifecycleCallbacks(listener)
         manager.unregisterListener(listener)
     }
     return none

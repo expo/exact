@@ -454,6 +454,10 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             granted(plan, id, &root)?;
             continue;
         }
+        if local::provider_interface(id) == local::sensors::PACKAGE_ID {
+            local::sensors::linked(plan, id)?;
+            continue;
+        }
         if id == local::MAPS_PROVIDER {
             let config = crate::hybrid_verify::app_config(app)?;
             maps::style(&config, &root)?;

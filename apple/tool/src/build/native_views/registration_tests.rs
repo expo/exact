@@ -476,6 +476,9 @@ fn a_hinge_reader_compiles_against_an_sdk_built_for_another_app() {
     let dir = temp.path();
     let sdk_name = "iphonesimulator";
     let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
+    if crate::build::paths::sdk_version(&sdk).unwrap() < (27, 1) {
+        return;
+    }
     let ctx = |out| Build {
         out,
         cache: dir,

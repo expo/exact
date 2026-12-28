@@ -736,6 +736,18 @@ fn only_a_hinge_reader_stages_the_sensor() {
 }
 
 #[test]
+fn manifest_check_refuses_a_stale_hinge_schema() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/sensors/tests/page");
+    let mut plan = android_plan(&app);
+    crate::check_manifests(&plan, &app, 29).unwrap();
+    let row = &mut plan.modules[0];
+    row.request = row.declared;
+    let error = crate::check_manifests(&plan, &app, 29).unwrap_err();
+    assert!(error.contains("Recompile local/@exact/sensors"), "{error}");
+}
+
+#[test]
 fn offline_refuses_local_network_discovery() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/local-network/tests/speakers");
