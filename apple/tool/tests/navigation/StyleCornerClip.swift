@@ -232,9 +232,14 @@ struct StyleCornerClipMain {
         .init(node: 3, x_align: 3, x: -12, width: 132),
         .init(node: 4, x_align: 3, x: 0, width: 60),
       ])
+    noteSnapStarts(host, scene, Revision(snapports: [scene.port]))
+    scroll.touching = true
     scene.snapAreas.apply(layout)
     scroll.contentOffset.x = 240
-    noteSnapStarts(host, scene, layout)
+    noteSnapStarts(host, scene, Revision(snapareas: layout.snapareas))
+    scroll.touching = false
+    reportSnapChange(host, .init(revision: 1, node: 1, generation: 1))
+    check(host.snapEvents.isEmpty, "first targets during tracking posted \(host.snapEvents)")
     scroll.contentOffset.x = 0
     endOnly.contentOffset.x = 240
     reportSnapChange(host, .init(revision: 1, node: 5, generation: 1))

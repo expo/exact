@@ -988,13 +988,13 @@ pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
         || exact_core_plan::uses_scroll_metrics(plan)
+        || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
                 EventKind::Scroll
                     | EventKind::Scrollend
-                    | EventKind::Scrollsnapchange
                     | EventKind::Scrolldragstart
                     | EventKind::Scrolldragend
                     | EventKind::Intersect

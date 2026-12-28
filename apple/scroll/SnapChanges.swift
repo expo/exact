@@ -41,11 +41,11 @@ extension SnapAreas {
 }
 
 @MainActor private func snapElements(
-  _ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode, completed: Bool
+  _ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode
 ) -> String? {
   let id = node.node
   guard let port: ExactSceneSnapPort = scene.row(id, .snapport),
-    let rest = snapRest(host, scene, id, completed: completed)
+    let rest = snapRest(host, scene, id, liveOffset: true)
   else { return nil }
   func axis(_ vertical: Bool) -> String {
     let rtl = node.flags & SceneFlag.layoutRtl != 0
@@ -55,6 +55,15 @@ extension SnapAreas {
     return "\(target),\(generation)"
   }
   return "\(axis(true)),\(axis(false))"
+}
+
+// Scroll offsets have one reporting axis. A snap target can change on either axis.
+@MainActor func snapsAlong(_ scene: Snapshot, _ id: UInt32, _ across: Bool) -> Bool {
+  guard let extent: ExactSceneScrollExtent = scene.row(id, .scrollextent),
+    extent.scroll_events & 2 != 0,
+    let port: ExactSceneSnapPort = scene.row(id, .snapport)
+  else { return false }
+  return port.axes & (across ? 1 : 2) != 0
 }
 
 @MainActor func noteSnapStarts(_ host: SessionView, _ scene: Snapshot, _ revision: Revision) {
@@ -70,7 +79,7 @@ extension SnapAreas {
     {
       continue
     }
-    guard let value = snapElements(host, scene, node, completed: false) else { continue }
+    guard let value = snapElements(host, scene, node) else { continue }
     objc_setAssociatedObject(
       view, SnapSelection.key, SnapSelection(node, value), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
@@ -82,7 +91,7 @@ extension SnapAreas {
     let last = objc_getAssociatedObject(view, SnapSelection.key) as? SnapSelection,
     last.owner == target.node, last.generation == target.generation,
     let node = scene.node(target.node), node.generation == target.generation,
-    let now = snapElements(host, scene, node, completed: true),
+    let now = snapElements(host, scene, node),
     now != (last.elements ?? SnapSelection.empty)
   else { return }
   if postSnapChange(host, scene, target, now) { last.elements = now }

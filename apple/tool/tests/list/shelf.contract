@@ -5,6 +5,8 @@ component App:
     books = ["A", "B", "C", "D"]
   action insert:
     books = ["Z", "A", "B", "C", "D"]
+  action remove:
+    books = ["Z", "A", "C", "D"]
   action settled(e: SnapEvent):
     let book = e.snapTargetInline
     trace = trace + (book?.id ?? "_") + (book?.key ?? "_") + (e.snapTargetBlock?.id ?? "_")
@@ -16,6 +18,7 @@ component App:
       row:
         button "Load" press=load testId="load"
         button "Insert" press=insert testId="insert"
+        button "Remove" press=remove testId="remove"
       scroll width=240 height=90 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled scrollend=ended testId="books":
         row gap=12:
           for name in books key=name:
@@ -33,3 +36,12 @@ component App:
         column height=360 flex-shrink=0:
           text "First" height=80 id="first" scroll-snap-align="start"
           text "Next" height=80 id="next" scroll-margin-top=10 scroll-snap-align="start"
+      list width=240 height=90 virtualized=false listStyle="none" scroll-snap-type="y mandatory" scrollsnapchange=settled testId="chapters":
+        for title in ["One", "Two", "Three"] key=title:
+          text title id=title height=90 flex-shrink=0 scroll-snap-align="start"
+      scroll width=240 height=90 overflow-x="scroll" overflow-y="scroll" scroll-snap-type="both mandatory" scrollsnapchange=settled testId="grid":
+        row height=90 flex-shrink=0:
+          text "West" id="W" width=240 height=90 flex-shrink=0 scroll-snap-align="start"
+        row height=90 flex-shrink=0:
+          box width=240 flex-shrink=0
+          text "East" id="E" width=240 height=90 flex-shrink=0 scroll-snap-align="start"

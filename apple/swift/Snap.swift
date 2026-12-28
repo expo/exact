@@ -98,14 +98,14 @@ func usesSnap(_: SessionView) -> Bool { true }
 }
 
 @MainActor func snapRest(
-  _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, completed: Bool = false
+  _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, liveOffset: Bool = false
 ) -> SnapRest? {
-  guard let scroll = host.views[id] as? SnapScroll, completed || !scroll.isTracking else {
+  guard let scroll = host.views[id] as? SnapScroll, liveOffset || !scroll.isTracking else {
     return nil
   }
   let box = snapBox(host, id, scroll)
   var range = box.range
-  let turn = !completed && scroll.isDecelerating ? scroll.snapSettle?.target : nil
+  let turn = !liveOffset && scroll.isDecelerating ? scroll.snapSettle?.target : nil
   let rows: ExactSceneScrollPlacement? = snapshot.row(id, .scrollplacement)
   let followsRow = turn != nil && snapshot.snapAreas.hasRows(id)
   if followsRow {

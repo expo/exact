@@ -98,9 +98,10 @@ struct MacSnapSwipe {
 }
 
 @MainActor func snapRest(
-  _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, completed: Bool = false
+  _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, liveOffset: Bool = false
 ) -> SnapRest? {
-  guard let scroll = host.views[id] as? SceneScrollView, completed || !scroll.isLiveScrolling else {
+  guard let scroll = host.views[id] as? SceneScrollView, liveOffset || !scroll.isLiveScrolling
+  else {
     return nil
   }
   let (range, visible) = snapBox(scroll)

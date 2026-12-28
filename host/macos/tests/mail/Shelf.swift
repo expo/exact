@@ -23,7 +23,8 @@ extension ExactMacAppDelegate {
       }
       post(NSScrollView.willStartLiveScrollNotification)
       for at in path {
-        let point = name == "rows" ? CGPoint(x: 0, y: at) : CGPoint(x: at, y: 0)
+        let point =
+          name == "rows" || name == "chapters" ? CGPoint(x: 0, y: at) : CGPoint(x: at, y: 0)
         view.contentView.scrollToPosition(point)
         post(NSScrollView.didLiveScrollNotification)
         host.flushMacScrollReports()
@@ -55,5 +56,14 @@ extension ExactMacAppDelegate {
     swipe("rows", [47])
     expect("-!BB_!!!1_ee___next")
     precondition(port("rows").mainAxis().offset == 50)
+    precondition(host.performAccessiblePress(id("remove")!))
+    expect("-!BB_!!!1_ee___next") { port("books").mainAxis().maximum == 372 }
+    swipe("books", [298, 264])
+    expect("-!BB_!!!1_ee___nextCC_!")
+    swipe("chapters", [90])
+    expect("-!BB_!!!1_ee___nextCC_!__Two")
+    precondition(!port("grid").mainAxis().across)
+    swipe("grid", [240])
+    expect("-!BB_!!!1_ee___nextCC_!__TwoE_W")
   }
 }

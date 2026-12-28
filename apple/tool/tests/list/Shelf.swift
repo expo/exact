@@ -34,5 +34,16 @@ final class Observe: XCTestCase {
     expect("-BB_!!!")
     drag("Page 0", 160)
     expect("-BB_!!!1_")
+    app.buttons["Remove"].tap()
+    XCTAssertTrue(app.staticTexts["Book B"].waitForNonExistence(timeout: 10))
+    drag("Book C", 40)
+    expect("-BB_!!!1_CC_!")
+    let start = app.staticTexts["One"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+    start.press(
+      forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -75)),
+      withVelocity: 150, thenHoldForDuration: 0.3)
+    expect("-BB_!!!1_CC_!__Two")
+    drag("West", 165)
+    expect("-BB_!!!1_CC_!__TwoE_W")
   }
 }

@@ -937,6 +937,13 @@ fn snap_changes_link_only_for_a_listener_on_a_snapping_plan() {
     scroll height=80 scroll-snap-type="y mandatory" HEAR:
       text `${n}` height=160 scroll-snap-align="start"
 "#;
+    let inert = source
+        .replace("HEAR", "scrollsnapchange=tick")
+        .replace(r#"scroll-snap-type="y mandatory""#, "")
+        .replace(r#"scroll-snap-align="start""#, "");
+    let plan = contract::compile(&inert).unwrap();
+    assert!(!exact_core_plan::snap_changes(&plan));
+    assert!(!crate::selection::reports(&plan));
     for binding in ["", "scrollsnapchange=tick"] {
         let plan = contract::compile(&source.replace("HEAR", binding)).unwrap();
         let listens = !binding.is_empty();
