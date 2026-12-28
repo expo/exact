@@ -10,7 +10,7 @@ use crate::{
 };
 use display::Rect;
 use exact_windows_editor::{
-    draft::{Draft, Published},
+    draft::Draft,
     tsf::{EditTarget, Line, Parked, Typeface},
     Edit, Field, Top,
 };
@@ -81,7 +81,8 @@ struct Open {
     control: Control,
     active: RefCell<Active>,
     /// The engine's newest answer, until no text service is writing.
-    held: RefCell<Option<Published>>,
+    held: Cell<bool>,
+    range: Cell<Option<([u32; 2], bool)>>,
     /// The scroll position that the painter was last given.
     top: Cell<Option<Top>>,
     /// Whether the next report brings the caret into view on the page.
@@ -398,7 +399,10 @@ impl Editor {
         open.control
             .store()
             .set_writing_suggestions(active.writing_suggestions)?;
-        open.held.replace(Some(active.published.clone()));
+        if open.range.get().is_some() && open.active.borrow().published != active.published {
+            open.range.take();
+        }
+        open.held.set(true);
         open.active.replace(active);
         if !self.busy.get() {
             self.settle(port, &open)?;
@@ -424,19 +428,8 @@ impl Editor {
             self.click.take();
             open.press(at);
         }
-        if let Some((offsets, backward)) = range {
-            let current = self
-                .kept
-                .borrow()
-                .get(&open.control.id)
-                .is_some_and(|kept| {
-                    !kept.draft.waits()
-                        && kept.draft.serial() == open.active.borrow().published.serial
-                });
-            if current && open.held.borrow().is_none() && GetFocus() == open.control.hwnd {
-                open.control.select_range(offsets, backward)?;
-                open.follow.set(true);
-            }
+        if range.is_some() && !open.control.store().is_composing() {
+            open.range.set(range);
         }
         // An app write is painted by now, and no message to the editor has to follow.
         if !self.busy.get() {
@@ -460,7 +453,8 @@ impl Editor {
         let open = Rc::new(Open {
             control,
             active: RefCell::new(active),
-            held: RefCell::default(),
+            held: Cell::default(),
+            range: Cell::default(),
             top: Cell::default(),
             follow: Cell::default(),
         });
@@ -523,7 +517,11 @@ impl Editor {
     unsafe fn settle(&self, port: &Port, open: &Open) -> Result<()> {
         // The field can have lost its editor while a menu was open over it.
         let live = self.current().is_some_and(|now| std::ptr::eq(&*now, open));
-        if !live || open.held.borrow().is_none() || open.control.store().is_composing() {
+        if !live || open.control.store().is_composing() {
+            open.range.take();
+            return Ok(());
+        }
+        if !open.held.get() {
             return Ok(());
         }
         let window = Window { port, editor: self };
@@ -531,15 +529,17 @@ impl Editor {
         if !open.control.writable() {
             return Ok(());
         }
-        let Some(published) = open.held.take() else {
+        if !open.held.take() {
             return Ok(());
-        };
+        }
         let limit = open.active.borrow().face.max_length;
         let written = match self.kept.borrow_mut().get_mut(&open.control.id) {
             Some(kept) => {
                 let typed = kept.draft.waits();
                 let limit = limit.map_or(usize::MAX, |n| n as usize);
-                kept.draft.receive(&published, limit).map(|w| (w, typed))
+                kept.draft
+                    .receive(&open.active.borrow().published, limit)
+                    .map(|w| (w, typed))
             }
             None => None,
         };
@@ -571,6 +571,24 @@ impl Editor {
 
     /// Tell the painter where a field of several lines is scrolled to.
     unsafe fn report(&self, port: &Port, open: &Open) -> Result<()> {
+        // A menu can pump INSTALL while the editor is busy. Wait for
+        // its draft to settle before consuming the matching command.
+        if !open.held.get() {
+            if let Some((offsets, backward)) = open.range.take() {
+                let current = self
+                    .kept
+                    .borrow()
+                    .get(&open.control.id)
+                    .is_some_and(|kept| {
+                        !kept.draft.waits()
+                            && kept.draft.serial() == open.active.borrow().published.serial
+                    });
+                if current && GetFocus() == open.control.hwnd {
+                    open.control.select_range(offsets, backward)?;
+                    open.follow.set(true);
+                }
+            }
+        }
         if !open.control.multiline {
             return Ok(());
         }
@@ -677,8 +695,16 @@ impl FieldHost for Window<'_> {
     }
 
     fn composition_start(&self, field: Field) -> Result<()> {
+        let serial = self
+            .editor
+            .kept
+            .borrow()
+            .get(&field)
+            .ok_or(E_UNEXPECTED)?
+            .draft
+            .serial();
         self.port
-            .post_field(self.port.targets.composition_start(field))
+            .post_field(self.port.targets.composition_start(field, serial))
     }
 
     fn edit(&self, edit: Edit) -> Result<()> {

@@ -182,11 +182,15 @@ impl Store {
             return Ok(None);
         }
         let doc = self.document.borrow();
-        let Some(mark) = doc.composition() else {
+        let Some(mut mark) = doc.composition() else {
             return Ok(None);
         };
-        if doc.rejects_commit() {
-            return Ok(Some(String::new()));
+        match doc.correction() {
+            Some(crate::Correction::Restore) => return Ok(Some(String::new())),
+            Some(crate::Correction::Trim(range)) => {
+                mark.end = mark.end.min(range.start).max(mark.start);
+            }
+            None => (),
         }
         Ok(Some(
             doc.text

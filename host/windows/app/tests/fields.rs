@@ -710,7 +710,8 @@ fn each_composition_starts_before_its_marked_input_on_the_same_field() {
         ));
         let field = window.active().face.field;
         assert!(window.active().writing_suggestions);
-        window.deliver(window.display.targets().composition_start(field));
+        let serial = window.draft().serial();
+        window.deliver(window.display.targets().composition_start(field, serial));
         assert!(!window.active().writing_suggestions);
         for text in ["k", "ka", "か"] {
             let end = window.draft().text().encode_utf16().count();
@@ -718,7 +719,8 @@ fn each_composition_starts_before_its_marked_input_on_the_same_field() {
             window.deliver(window.display.targets().field_input(sent, true));
             window.answer();
         }
-        window.deliver(window.display.targets().composition_start(field));
+        let serial = window.draft().serial();
+        window.deliver(window.display.targets().composition_start(field, serial));
         assert_eq!(window.active().face.field, field);
         assert!(window.active().writing_suggestions);
         assert_eq!(
@@ -726,4 +728,33 @@ fn each_composition_starts_before_its_marked_input_on_the_same_field() {
             Some("SaMakMakaMaかSaか")
         );
     }
+}
+
+#[test]
+fn a_composition_on_a_superseded_draft_does_not_start() {
+    let mut window = Window::open(
+        r#"component App:
+  state draft = "a"
+  state starts = 0
+  action begin(value: string):
+    starts = starts + 1
+  action load:
+    draft = "loaded"
+  view:
+    column:
+      input bind=draft compositionstart=begin autofocus=true testId="a" aria-label="A" width=200 height=32
+      button "Load" press=load testId="load"
+      text `${starts}` testId="starts"
+"#,
+    );
+    let sent = window.append("か");
+    let start = window
+        .display
+        .targets()
+        .composition_start(sent.field, sent.serial);
+    window.display.host.press(window.node("load")).unwrap();
+    window.deliver(start);
+    window.deliver(window.display.targets().field_input(sent, true));
+    assert_eq!(window.text("a"), "loaded");
+    assert_eq!(window.display.host.text("starts").unwrap(), "0");
 }

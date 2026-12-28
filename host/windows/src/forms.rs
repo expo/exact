@@ -174,8 +174,11 @@ impl Forms {
         };
         match event {
             Event::Draft(sent, marked) => self.edit(host, sent, marked)?,
-            Event::CompositionStart(field) => {
-                if let Some(form) = form(field) {
+            Event::CompositionStart(field, serial) => {
+                self.read(host);
+                let form = self.fields.get(&field.node);
+                if let Some(form) = form.filter(|f| f.field == field && f.ledger.serial() == serial)
+                {
                     host.composition_start(field.node, form.ledger.text())?;
                 }
             }
@@ -390,9 +393,9 @@ impl Targets {
         self.field_input(sent, false)
     }
 
-    pub fn composition_start(&self, field: Field) -> crate::Message {
+    pub fn composition_start(&self, field: Field, serial: u64) -> crate::Message {
         let mut message = self.capture(Input::Tick);
-        message.field = Some(Event::CompositionStart(field));
+        message.field = Some(Event::CompositionStart(field, serial));
         message
     }
 

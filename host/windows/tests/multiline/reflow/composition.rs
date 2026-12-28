@@ -109,6 +109,40 @@ fn write(binding: &Binding, action: Action) -> Result<Option<ITfComposition>> {
 
 #[test]
 #[ignore = "run alone on a signed-in Windows desktop"]
+fn composition_keeps_the_reading_then_commits_one_fitting_edit() -> Result<()> {
+    use exact_windows_editor::tsf::CompositionEvent::Finalized;
+    let _desktop = isolated::enter()?;
+    let window = window()?;
+    show(window.0)?;
+    let mut doc = Document::new(FIELD, 1, "abcd").unwrap().with_limit(6);
+    doc.select(1..3).unwrap();
+    let store = Store::multiline(window.0, doc);
+    store.enable_history();
+    store.observe_compositions();
+    let binding = Binding::focus(&store)?;
+    let composition = write(&binding, Action::Begin(1, 2, "x😀🦊!"))?.unwrap();
+    assert_eq!(store.composition(), Some(1..7));
+    assert_eq!(store.value()?, "ax😀🦊!d");
+    store.take_edits();
+    write(&binding, Action::End(composition))?;
+    assert_eq!(store.value()?, "ax😀d");
+    assert_eq!(store.selection(), 4..4);
+    let edits = store.take_edits();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].replaced, 4..7);
+    assert!(matches!(store.take_composition_events().last(), Some(Finalized(s)) if s == "x😀"));
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, "abcd");
+    assert_eq!(store.selection(), 1..3);
+    assert!(!store.undo()?);
+    assert!(store.redo()?);
+    assert_eq!(store.value()?, "ax😀d");
+    assert_eq!(store.selection(), 4..4);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run alone on a signed-in Windows desktop"]
 fn seeded_redo_keeps_the_selection_at_unlock() -> Result<()> {
     let _desktop = isolated::enter()?;
     let window = window()?;

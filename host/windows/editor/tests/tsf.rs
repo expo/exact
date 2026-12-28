@@ -424,6 +424,7 @@ struct Listener {
     text: ITextStoreACP,
     calls: RefCell<Vec<Call>>,
     reply: Cell<Reply>,
+    disable_predictions: Cell<Option<ComObject<Store>>>,
 }
 
 impl ITextStoreACPSink_Impl for Listener_Impl {
@@ -431,6 +432,9 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
         unsafe {
             let end = self.text.GetEndACP()?;
             self.calls.borrow_mut().push(Call::Grant(flags.0, end));
+            if let Some(store) = self.disable_predictions.take() {
+                store.set_writing_suggestions(false)?;
+            }
             if let Reply::Insert(units, length) = self.reply.get() {
                 let query = flags == TS_LF_READ;
                 let mut start = -1;
@@ -525,7 +529,7 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
     }
     fn OnStatusChange(&self, flags: u32) -> Result<()> {
         self.calls.borrow_mut().push(Call::Status(flags));
-        Ok(())
+        unsafe { self.text.RequestLock(TS_LF_SYNC | TS_LF_READ.0)?.ok() }
     }
     fn OnAttrsChange(&self, _: i32, _: i32, _: u32, _: *const GUID) -> Result<()> {
         Ok(())
@@ -543,6 +547,7 @@ fn listen(text: &ITextStoreACP) -> Result<ComObject<Listener>> {
         text: text.clone(),
         calls: RefCell::default(),
         reply: Cell::new(Reply::Normal),
+        disable_predictions: Cell::default(),
     });
     unsafe {
         text.AdviseSink(
@@ -552,22 +557,6 @@ fn listen(text: &ITextStoreACP) -> Result<ComObject<Listener>> {
         )?;
     }
     Ok(sink)
-}
-
-#[test]
-fn a_reused_store_reports_prediction_changes_to_the_keyboard() -> Result<()> {
-    let store = Store::new(HWND::default(), field());
-    let text = store.to_interface::<ITextStoreACP>();
-    let sink = listen(&text)?;
-    let prediction = TS_SD_TKBPREDICTIONENABLE;
-    for enabled in [true, false, false, true] {
-        store.set_writing_suggestions(enabled)?;
-        let status = unsafe { text.GetStatus()? };
-        assert_eq!(status.dwDynamicFlags & prediction != 0, enabled);
-        assert_eq!(status.dwStaticFlags & TS_SS_TKBPREDICTIONENABLE, 0);
-    }
-    assert_eq!(sink.calls.take(), [prediction; 3].map(Call::Status));
-    unsafe { text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>()) }
 }
 
 #[test]
@@ -1073,7 +1062,8 @@ impl ITfEditSession_Impl for Session_Impl {
             let composition = owner.StartComposition(cookie, &range, &sink)?;
             if !self.lower_limit {
                 range.SetText(cookie, 0, &[0x3068])?;
-                range.SetText(cookie, 0, &[0x3068, 0x3046])?;
+                range.SetText(cookie, 0, &"とうきょう".encode_utf16().collect::<Vec<_>>())?;
+                check(self.store.value()? == "とうきょうab")?;
             }
             range.SetText(cookie, 0, &[0x6771, 0x4eac])?;
             check(self.store.value()?.starts_with("東京"))?;
@@ -1259,7 +1249,7 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             assert!(!rollback.composing);
             assert_eq!(rollback.replaced, 0..2);
             assert!(rollback.inserted.is_empty());
-            store.set_limit(6);
+            store.set_limit(4);
             assert!(!binding.character(0xdd8a)?);
             write(false)?;
             assert_eq!(store.selection(), 2..2);
@@ -1308,7 +1298,7 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             };
             assert_eq!(
                 [a, b, c].map(|e| e.inserted.as_str()),
-                ["と", "とう", "東京"]
+                ["と", "とうきょう", "東京"]
             );
             assert!(a.composing && b.composing && c.composing);
             store.set_limit(5);

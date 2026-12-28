@@ -122,14 +122,14 @@ fn seeded_composition_projects_only_whole_scalars_inside_the_windows_range() {
 }
 
 #[test]
-fn seeded_shortened_composition_cannot_be_overwritten() {
+fn seeded_composition_cannot_be_truncated_or_overwritten() {
     let mut doc = Document::new(FIELD, 1, "a").unwrap().with_limit(2);
     assert!(matches!(doc.replace(1..1, "🦊"), Err(Refused::TooLong)));
     doc.mark(Some(1..1)).unwrap();
     assert!(doc.replace(1..1, "きょう").unwrap().unwrap().composing);
-    assert_eq!(doc.composition(), Some(1..2));
+    assert_eq!(doc.composition(), Some(1..4));
     assert!(!doc.reconcile(FIELD, 2, 1, "overwritten"));
-    assert!(doc.replace(1..2, "京").unwrap().unwrap().composing);
+    assert!(doc.replace(1..4, "京").unwrap().unwrap().composing);
     assert_eq!(doc.composition(), Some(1..2));
     doc.mark(None).unwrap();
     assert!(doc.reconcile(FIELD, 3, 2, "a京"));
@@ -436,13 +436,18 @@ fn fitting_prefix(marked: bool) {
         doc.mark(Some(doc.selection())).unwrap();
     }
     let edit = doc.replace(doc.selection(), "x😀🦊!").unwrap().unwrap();
-    assert_eq!(edit.inserted, "x😀");
     assert_eq!(edit.replaced, 1..3);
     if marked {
-        assert_eq!(doc.composition(), Some(1..4));
-        assert!(doc.mark(None).unwrap().is_none());
+        assert_eq!(edit.inserted, "x😀🦊!");
+        assert_eq!(doc.composition(), Some(1..7));
+        let correction = doc.mark(None).unwrap().unwrap();
+        assert_eq!(correction.replaced, 4..7);
+        assert!(correction.inserted.is_empty() && !correction.composing);
+        assert_eq!(doc.composition(), None);
+    } else {
+        assert_eq!(edit.inserted, "x😀");
+        assert_eq!(doc.revision(), 1);
     }
-    assert_eq!(doc.revision(), 1);
     assert_eq!(doc.selection(), 4..4);
     let mut out = [0; 5];
     assert_eq!(doc.read(0..5, &mut out), Ok(5));

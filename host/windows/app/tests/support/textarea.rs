@@ -443,6 +443,7 @@ fn action_selects_and_typing_replaces_only_the_named_word() -> Result<()> {
     setSelectionRange("line", 2, 3)
   action second:
     focus("note")
+    note = "😀犬D"
     setSelectionRange("note", 2, 3, "backward")
   view:
     column:
@@ -456,9 +457,30 @@ fn action_selects_and_typing_replaces_only_the_named_word() -> Result<()> {
         let window = Window::open_dev(desktop, program)?;
         for (button, word, result) in [
             ("First", "猫", "Both 😀xB 😀犬C"),
-            ("Second", "犬", "Both 😀xB 😀xC"),
+            ("Second", "犬", "Both 😀xB 😀xD"),
         ] {
-            window.press(button)?;
+            if button == "Second" {
+                until("Note", || window.find("Note")).SetFocus()?;
+                let editor = until("the focused note", || {
+                    let child = thread_input(&window)?.hwndFocus;
+                    (first_line(&window.client, child)? == "😀犬C").then_some(child)
+                });
+                PostMessageW(
+                    Some(editor),
+                    WM_CONTEXTMENU,
+                    WPARAM(editor.0 as usize),
+                    LPARAM(-1),
+                )?;
+                until("the field menu", || {
+                    let info = thread_input(&window)?;
+                    (info.hwndMenuOwner == editor).then_some(())
+                });
+                window.press(button)?;
+                window.shows("Both 😀xB 😀犬D");
+                PostMessageW(Some(editor), WM_CANCELMODE, WPARAM(0), LPARAM(0))?;
+            } else {
+                window.press(button)?;
+            }
             let editor = until("the selected word", || {
                 let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
                 let element = window.client.ElementFromHandle(child).ok()?;

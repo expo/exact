@@ -108,7 +108,7 @@ pub(crate) enum Event {
     #[cfg(feature = "forms")]
     Draft(exact_windows_editor::draft::Sent, bool),
     #[cfg(feature = "forms")]
-    CompositionStart(Field),
+    CompositionStart(Field, u64),
     /// Where a multiline editor is scrolled to, in the text of this app write.
     #[cfg(feature = "forms")]
     Scroll(Field, u64, exact_windows_editor::Top, Option<[f32; 3]>),
@@ -303,7 +303,7 @@ impl Entry {
         let edit = match event {
             Event::Edit(edit) => edit,
             #[cfg(feature = "forms")]
-            Event::Draft(..) | Event::CompositionStart(_) | Event::Scroll(..) => return Ok(()),
+            Event::Draft(..) | Event::CompositionStart(..) | Event::Scroll(..) => return Ok(()),
             Event::Route(_, input) => return self.route(host, input),
             Event::Find(_, _, revision, shift) => {
                 if C::FIND_KEYS && self.focused(host) && revision == self.accepted {
@@ -439,7 +439,7 @@ impl<C: Sources> Display<C> {
             #[cfg(feature = "forms")]
             Event::Draft(sent, _) => (sent.field, shown),
             #[cfg(feature = "forms")]
-            Event::CompositionStart(field) | Event::Scroll(field, ..) => (*field, shown),
+            Event::CompositionStart(field, _) | Event::Scroll(field, ..) => (*field, shown),
         };
         if displayed > 0 && displayed <= shown {
             if let Some(entry) = self.view.entries.iter_mut().flatten().find(|e| {

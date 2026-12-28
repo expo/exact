@@ -88,3 +88,15 @@ fn seeded_joined_bullet_keeps_typing_and_deletion_on_its_visible_edge() {
         assert!(password.mask().text.is_empty());
     }
 }
+
+#[test]
+fn an_action_selects_whole_bullets_even_inside_a_grapheme() {
+    for text in ["a\u{301}", "👍🏽"] {
+        let mut password = Password::new(FIELD, 1, text, 8).unwrap();
+        assert_eq!(password.select_command([0, 1]), Ok(0..1));
+        assert_eq!(
+            password.insert("X").unwrap().unwrap().replaced,
+            0..text.encode_utf16().count()
+        );
+    }
+}

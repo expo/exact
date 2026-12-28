@@ -63,6 +63,12 @@ struct Baseline {
     selection: Range<usize>,
     prefix: usize,
     suffix: usize,
+    limit: usize,
+}
+
+enum Correction {
+    Trim(Range<usize>),
+    Restore,
 }
 
 /// All positions are UTF-16 code units. Text services may split a surrogate
@@ -283,14 +289,22 @@ impl Document {
         Ok(())
     }
 
-    fn rejects_commit(&self) -> bool {
-        self.baseline
-            .as_ref()
-            .is_some_and(|old| self.units() > self.limit.max(old.text.len_utf16_cu()))
+    // A reading can be longer than its conversion. At commit, count only
+    // the part that replaced the original text, even if the mark moved.
+    fn correction(&self) -> Option<Correction> {
+        let old = self.baseline.as_ref()?;
+        let limit = self.limit.max(old.text.len_utf16_cu());
+        if self.units() <= limit {
+            return None;
+        }
+        let cut = self.text.utf16_cu_to_char(limit - old.suffix);
+        let end = self.text.char_to_utf16_cu(cut);
+        if end == old.prefix || self.limit < old.limit {
+            return Some(Correction::Restore);
+        }
+        Some(Correction::Trim(end..self.units() - old.suffix))
     }
 
-    /// If the app lowered the limit after the last marked update, restore
-    /// the original text and selection together when the service commits.
     pub fn mark(&mut self, at: Option<Range<usize>>) -> Result<Option<Edit>, Refused> {
         if let Some(range) = &at {
             self.chars(range)?;
@@ -300,16 +314,22 @@ impl Document {
                     selection: self.selection(),
                     prefix: self.units(),
                     suffix: self.units(),
+                    limit: self.limit,
                 });
             }
             self.marked = at;
             return Ok(None);
         }
         self.marked = None;
-        let reject = self.rejects_commit();
-        let Some(old) = self.baseline.take().filter(|_| reject) else {
+        let correction = self.correction();
+        let old = self.baseline.take();
+        let Some(correction) = correction else {
             return Ok(None);
         };
+        if let Correction::Trim(range) = correction {
+            return self.replace(range, "");
+        }
+        let old = old.unwrap();
         let len = old.text.len_utf16_cu();
         let start = old.text.utf16_cu_to_char(old.prefix);
         let end = old.text.utf16_cu_to_char(len - old.suffix);
@@ -357,7 +377,12 @@ impl Document {
     // truncates existing text or prevents the user from shortening it.
     fn available(&self, removed: usize) -> usize {
         let units = self.units();
-        self.limit.max(units) - (units - removed)
+        let limit = if self.marked.is_some() {
+            i32::MAX as usize
+        } else {
+            self.limit.max(units)
+        };
+        limit - (units - removed)
     }
 
     /// A prefix must contain at least one scalar. A failed insertion
