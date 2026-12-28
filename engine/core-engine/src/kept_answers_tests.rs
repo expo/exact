@@ -1085,10 +1085,10 @@ fn board(session: u64, image: &[u8]) -> SignOut {
     SignOut { engine, scene }
 }
 
-/// What a launch with an earlier list shows once the list has had `reply`, and its gate has
-/// closed and opened again without a connection.
+/// The list had `reply` in a launch with an earlier one. Then its gate closed and opened again
+/// without a connection. What this launch shows, and what the next one does.
 #[track_caller]
-fn reopened(status: u16, cache: &str, body: &str) -> Vec<String> {
+fn reopened(status: u16, cache: &str, body: &str) -> [Vec<String>; 2] {
     let mut first = board(1, b"");
     answer(&mut first.engine, "/open", KEEP, OPENED);
     let page = r#"{"kind":"Page","rows":[{"title":"Oak table"}]}"#;
@@ -1109,26 +1109,27 @@ fn reopened(status: u16, cache: &str, body: &str) -> Vec<String> {
     app.press(0);
     assert_eq!(app.texts(), ["Board"], "the closed gate shows none");
     app.press(0);
-    let texts = app.texts();
-    // The next launch agrees with what this one shows.
     let mut next = board(3, &image.expect("the reply changed what is stored"));
-    assert_eq!(next.texts(), texts);
-    texts
+    [app.texts(), next.texts()]
 }
 
 #[test]
 fn a_withdrawn_answer_does_not_come_back_from_the_launch() {
+    let none = [["Board"]; 2];
     let gone = r#"{"kind":"Unavailable"}"#;
-    assert_eq!(reopened(200, "no-store", gone), ["Board"]);
-    assert_eq!(reopened(401, "no-store", "{}"), ["Board"]);
+    assert_eq!(reopened(200, "no-store", gone), none);
+    assert_eq!(reopened(401, "no-store", "{}"), none);
     // The server withdraws the answer also with a body that this app cannot read.
-    assert_eq!(reopened(200, "no-store", "<p>Closed</p>"), ["Board"]);
+    assert_eq!(reopened(200, "no-store", "<p>Closed</p>"), none);
 }
 
+/// The gate waits for its answer. The rows of the launch are older than those that it showed last.
 #[test]
-fn a_newer_answer_replaces_the_one_of_the_launch() {
+fn a_gate_that_opens_again_shows_no_older_rows() {
     let page = r#"{"kind":"Page","rows":[{"title":"Pine shelf"}]}"#;
-    assert_eq!(reopened(200, KEEP, page), ["Board", "Pine shelf"]);
+    let [here, next] = reopened(200, KEEP, page);
+    assert_eq!(here, ["Board"]);
+    assert_eq!(next, ["Board", "Pine shelf"]);
 }
 
 /// The 401 closes the `when` of the list, whose own ask then ends without an answer.
@@ -1151,6 +1152,26 @@ fn a_refusal_deletes_the_rows_that_waited_for_the_refused_answer() {
         app.engine.deliver(&open.capability, reply);
         assert_eq!(app.engine.take_kept(), Some(vec![]), "{status}");
     }
+}
+
+/// The second window opened without the stored image, and its first request is refused.
+#[test]
+fn a_refusal_in_a_second_window_deletes_what_the_first_one_stored() {
+    let mut main = board(1, b"");
+    let mut other = board(2, b"");
+    let app = ExactApp::new(&main.engine.plan);
+    main.engine.attach_app(app.clone(), true, || {});
+    other.engine.attach_app(app, false, || {});
+    answer(&mut main.engine, "/open", KEEP, OPENED);
+    assert!(!main.engine.take_kept().unwrap().is_empty());
+    let work = other.engine.take_work();
+    let refused = Reply::Response {
+        status: 401,
+        headers: vec![],
+        body: b"{}".to_vec(),
+    };
+    other.engine.deliver(&work[0].capability, refused);
+    assert_eq!(other.engine.take_kept(), Some(vec![]));
 }
 
 /// RFC 9110 13.1.2: a met `If-None-Match` gives a `POST` 412, which is a failure.

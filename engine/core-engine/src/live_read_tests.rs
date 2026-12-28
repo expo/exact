@@ -1149,6 +1149,24 @@ fn a_held_answer_says_whether_the_stored_one_may_stay() {
     }
 }
 
+/// The answer to a held ask can also say with its status that the rows are the same.
+#[test]
+fn a_held_status_without_a_body_can_delete_the_stored_answer() {
+    for status in [304, 412] {
+        for (cache, image) in [("no-cache", None), ("no-store", Some(vec![]))] {
+            let (mut app, held) = App::holding(&kept_room());
+            app.engine.take_kept().unwrap();
+            let reply = Reply::Response {
+                status,
+                headers: vec![("Cache-Control".into(), cache.into())],
+                body: vec![],
+            };
+            app.deliver(&held, reply);
+            assert_eq!(app.engine.take_kept(), image, "{status} {cache}");
+        }
+    }
+}
+
 /// A server can refuse a held ask, and the plain one that follows may never reach it.
 #[test]
 fn a_refused_hold_deletes_the_stored_answer() {

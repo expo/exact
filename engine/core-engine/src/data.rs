@@ -1309,11 +1309,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             session.heard(target, exact_core_plan::Heard::Answer(false, None));
         }
         if let Some((i, args)) = asked_for_kept {
-            if refused || forbids_keep && committed.is_some() {
+            if refused {
+                session.drop_kept(i);
+            } else if forbids_keep && committed.is_some() {
                 kept_store::scrub(&self.plan, &mut self.kept, session, i);
-                if refused {
-                    session.drop_kept(i);
-                }
             } else if let Some(key) = resolved_from_304.filter(|_| committed.is_some()) {
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store
@@ -1333,7 +1332,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         etag,
                         last_modified,
                     };
-                    session.renew_kept(i, Some(entry.clone()));
+                    session.drop_seed(i);
                     let store = self.kept.get_or_insert_with(Default::default);
                     store.dirty |= store.image.record_entry(
                         &self.plan,

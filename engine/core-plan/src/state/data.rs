@@ -580,15 +580,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             data.forget_answer(index);
         }
     }
-    /// A gate that opens later in this launch starts with `entry`, and not with what the launch
-    /// had for resource `index`.
-    pub fn renew_kept(&mut self, index: usize, entry: Option<exact_core_data::kept::KeptEntry>) {
+    /// A gate that opens later in this launch does not show the launch's answer of resource
+    /// `index` again.
+    pub fn drop_seed(&mut self, index: usize) {
         let state = self.state.as_mut();
         if let Some(seed) = state.and_then(|state| state.kept_seed.as_deref_mut()) {
             seed.remove_resource(&self.plan, index);
-            let name = self.plan.str(self.plan.resources[index].name);
-            seed.entries
-                .extend(entry.map(|entry| (name.to_owned(), entry)));
         }
     }
     /// Another window called `reset`.
