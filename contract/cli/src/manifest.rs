@@ -17,6 +17,7 @@ pub use web_routes::{
 pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod android_streams;
+pub use android_streams::StreamRefusal;
 mod assets;
 mod car;
 mod channels;
@@ -385,11 +386,22 @@ impl Manifest {
         standalone: bool,
         development: bool,
     ) -> Result<String, String> {
+        self.native_streams_located(plan, standalone, development)
+            .map_err(String::from)
+    }
+
+    /// Like [`Self::native_streams`], retaining the resource that caused a refusal.
+    pub fn native_streams_located(
+        &self,
+        plan: &exact_plan::Plan,
+        standalone: bool,
+        development: bool,
+    ) -> Result<String, StreamRefusal> {
         let streams = self.json["event_streams"].is_object();
         if streams && (!standalone || self.draws_in_rust() || self.json.get("auth").is_some()) {
-            return Err(NO_STREAMS.into());
+            return Err(NO_STREAMS.to_owned().into());
         }
-        self.stream_rows(plan, development)
+        self.stream_rows_located(plan, development)
     }
 
     /// The declared streams as a native build gives them to its engine. One row for each:
@@ -400,6 +412,16 @@ impl Manifest {
         plan: &exact_plan::Plan,
         development: bool,
     ) -> Result<String, String> {
+        self.stream_rows_located(plan, development)
+            .map_err(String::from)
+    }
+
+    /// Keep the resource that selected a refused WebSocket for source diagnostics.
+    pub fn stream_rows_located(
+        &self,
+        plan: &exact_plan::Plan,
+        development: bool,
+    ) -> Result<String, StreamRefusal> {
         let Some(streams) = self.json["event_streams"].as_object() else {
             return Ok(String::new());
         };
@@ -407,7 +429,16 @@ impl Manifest {
             let stream = <EventStream as serde::Deserialize>::deserialize(options)
                 .map_err(|error| format!("event_streams.{name}: {error}"))?;
             let bound = stream.resolve(plan, name)?;
-            bound.check_socket(plan, &self.json, development)?;
+            bound
+                .check_socket(plan, &self.json, development)
+                .map_err(|message| StreamRefusal {
+                    message,
+                    resource: plan
+                        .resources
+                        .iter()
+                        .position(|r| r.name == bound.resource)
+                        .map(|i| exact_plan::ResourcesId(i as u32)),
+                })?;
             Ok(format!(
                 "{name} {} {} {} {} {} {}",
                 stream.on_event,
@@ -424,7 +455,7 @@ impl Manifest {
                 },
             ))
         });
-        rows.collect::<Result<Vec<_>, String>>()
+        rows.collect::<Result<Vec<_>, StreamRefusal>>()
             .map(|rows| rows.join("\n"))
     }
 

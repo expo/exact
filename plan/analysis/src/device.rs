@@ -163,6 +163,12 @@ pub const DEVICES: &[Device] = &[
         android: &["android.permission.RECORD_AUDIO"],
         ..ROW
     },
+    Device {
+        name: "system-audio-recording",
+        macos: &["NSAudioCaptureUsageDescription"],
+        tvos: false,
+        ..ROW
+    },
     // @ref LLP 1133.033 D3 — a microphone capture keeps running while the app
     // is in the background. iOS keeps the process for the `audio` mode, and
     // the capture reads `ExactCapturesInBackground`, since other lines derive
@@ -388,6 +394,15 @@ pub const DEVICES: &[Device] = &[
         purpose: false,
         needs: Some("health-read"),
         ios_entitlements: &["com.apple.developer.healthkit.background-delivery"],
+        tvos: false,
+        ..ROW
+    },
+    // Private Cloud Compute for an app's own iOS provider. Apple must approve
+    // the entitlement for the app ID before a profile can include it.
+    Device {
+        name: "private-cloud-compute",
+        purpose: false,
+        ios_entitlements: &["com.apple.developer.private-cloud-compute"],
         tvos: false,
         ..ROW
     },

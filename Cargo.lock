@@ -1643,6 +1643,7 @@ dependencies = [
  "exact-plan",
  "exact-plan-analysis",
  "exact-schema",
+ "exact-shader-build",
  "exact-surface-build",
  "exact-toolchain-api",
  "exact-vector",
@@ -4291,6 +4292,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-shader-build"
+version = "0.1.0"
+dependencies = [
+ "exact-core-eval",
+ "exact-filesystem",
+ "exact-gpu-bake",
+ "exact-plan",
+ "exact-plan-analysis",
+ "serde_json",
+]
+
+[[package]]
 name = "exact-sort"
 version = "0.1.0"
 
@@ -4322,7 +4335,6 @@ dependencies = [
  "exact-engine-slice",
  "exact-filesystem",
  "exact-forma",
- "exact-gpu-bake",
  "exact-js-ts-build",
  "exact-kernel-style",
  "exact-location",
@@ -4338,6 +4350,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-session-host",
+ "exact-shader-build",
  "exact-stdlib",
  "exact-style",
  "exact-style-api",

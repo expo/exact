@@ -6,6 +6,7 @@ use exact_plan_analysis::device::{
 };
 
 const HEALTH_BACKGROUND: &str = "device.health-background";
+const PRIVATE_CLOUD: &str = "device.private-cloud-compute";
 
 #[derive(Default, serde::Serialize)]
 pub struct AppleAccess {
@@ -149,9 +150,21 @@ pub(super) fn check_provider_requirements(
             ));
         }
     }
+    if requires("device.system-audio-recording") && target != Target::Macos {
+        return Err(format!(
+            "device.system-audio-recording is macOS only. On {}, select a provider without process audio capture.",
+            target.as_str()
+        ));
+    }
     if requires(HEALTH_BACKGROUND) && target != Target::Ios {
         return Err(format!(
             "{HEALTH_BACKGROUND} is iOS only. On {}, select a module without it. That module can read new samples when the app opens.",
+            target.as_str()
+        ));
+    }
+    if requires(PRIVATE_CLOUD) && target != Target::Ios {
+        return Err(format!(
+            "{PRIVATE_CLOUD} requires the iOS signing entitlement. On {}, select a module without it.",
             target.as_str()
         ));
     }
@@ -198,7 +211,12 @@ fn signed_row(name: &str) -> Option<&'static Device> {
     row(name).filter(|row| {
         matches!(
             row.name,
-            "health-read" | "health-write" | "health-background" | "cloudkit" | "icloud-documents"
+            "health-read"
+                | "health-write"
+                | "health-background"
+                | "private-cloud-compute"
+                | "cloudkit"
+                | "icloud-documents"
         )
     })
 }
@@ -748,6 +766,7 @@ pub fn apple_provider(
     | clipboard::PACKAGE_ID
     | contacts::PACKAGE_ID
     | device::PACKAGE_ID
+    | language_model::PACKAGE_ID
     | sensors::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
@@ -762,6 +781,7 @@ pub fn apple_provider(
             clipboard::PACKAGE_ID => clipboard_provider(plan, id, clipboard_schema(), target),
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            language_model::PACKAGE_ID => language_model::linked(plan, id),
             sensors::PACKAGE_ID => sensors::linked(plan, id),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),

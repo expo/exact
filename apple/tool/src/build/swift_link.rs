@@ -470,6 +470,8 @@ pub(super) fn select_opt_in_hosts(
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
+        sized_select: reloadable
+            || selection::sized_control(plan, exact_schema::text::ControlSample::Select),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         option_groups: reloadable || exact_core_plan::option_groups(plan).next().is_some(),
         option_lines: reloadable || exact_core_plan::option_lines(plan).next().is_some(),

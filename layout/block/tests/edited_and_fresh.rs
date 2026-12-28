@@ -26,6 +26,8 @@ mod empty_containers;
 mod fitted_boxes;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
+#[path = "edited_and_fresh/grids_in_rows.rs"]
+mod grids_in_rows;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
 #[path = "edited_and_fresh/heights_in_rows.rs"]

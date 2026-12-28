@@ -959,6 +959,18 @@ pub(super) fn measure_points<const SELECT: u32>(
     let base = measure_style();
     let plain = measure_paragraph(base);
     Rc::new(move |r: &TextRequest<'_>| {
+        #[cfg(exact_host_appkit)]
+        if let Some((kind, size)) = r.control {
+            use exact_core::layout_seam::LayoutKind;
+            use exact_schema::text::ControlSample;
+            let sample = match kind {
+                LayoutKind::Button => ControlSample::Button,
+                LayoutKind::Field => ControlSample::Field,
+                LayoutKind::Select => ControlSample::Select,
+                _ => return [0.; 3],
+            };
+            return platform.control_metrics(sample, size);
+        }
         #[cfg(not(exact_core_product))]
         if r.slider {
             return [0., platform.slider_height(), 0.];

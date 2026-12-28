@@ -173,9 +173,9 @@ pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
-    modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
-    paste_html_required, root_font_command_required, route_sheets, routes_keys,
+    haptic_commands_required, has_app_sources, hears_paste, list_seek_required, lossless_changes,
+    lossless_stream, modal_back_required, needs_dialogs, never_wakes, open_url_required,
+    opens_find, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_preview_required, share_required,
     shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
     uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
@@ -191,7 +191,7 @@ mod regions;
 mod runs;
 mod sites;
 mod state;
-pub use exact_core::layout_seam::read_border;
+pub use exact_core::layout_seam::{measured_button_size, read_border};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::kinds;
@@ -238,11 +238,11 @@ pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
-    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_size_classes, geometry_view,
-    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
-    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
-    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
-    ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_scroll_phase,
+    geometry_size_classes, geometry_view, is_carryable_root_slot, mouse_record, needs_session,
+    plain_text_root, reads_resource, types_compatible, ActionError, Admitted, CarryReport,
+    GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session,
+    TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -1135,7 +1135,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
-                .or_else(|| metadata(uikit && key == support::SIZE_CLASSES))
+                .or_else(|| metadata(uikit && matches!(key, support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
@@ -1145,6 +1145,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
+                .or_else(|| metadata(support::LOST_ROWS && appkit && key == "handlers.event.navigateerror"))
                 .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
@@ -1176,6 +1177,7 @@ impl Links {
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.setRangeText" => apple,
+                    "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

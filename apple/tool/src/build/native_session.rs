@@ -279,6 +279,7 @@ impl Host {
             || commands.documents
             || commands.share
             || commands.open_url
+            || commands.flash
             || commands.player
             || commands.key_surface
             || owner.element_scroll
@@ -368,6 +369,9 @@ impl Host {
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
+        hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
+        hooks.owner.status_bar_ports = swift_hooks::multiple_ports(plan);
         hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);

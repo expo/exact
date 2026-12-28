@@ -34,6 +34,7 @@ const SCENE: [&str; 35] = [
     "slider_limits",
     "suggestions",
     "text_language",
+    "text_line_ink",
     "text_root",
     "text_size_limit",
     "tier2_text",

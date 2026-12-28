@@ -728,6 +728,7 @@ fn build_at(
             && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
+            && !commands.flash
             && !commands.show_picker
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)

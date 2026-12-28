@@ -1,8 +1,47 @@
 use super::{pictures::halves, *};
+use std::collections::HashSet;
 
 const SCREEN: [i32; 2] = [256, 640];
 /// A quarter of the screen.
 const TILE: i32 = 160;
+
+/// The textures of a window during a plan.
+struct Textures<'a> {
+    next: &'a mut u32,
+    aside: &'a mut HashSet<u32>,
+    takes: bool,
+    made: Vec<Command>,
+    /// Each new one, and its height.
+    sides: Vec<(u32, u32)>,
+}
+
+impl Memory for Textures<'_> {
+    fn target(&mut self, [width, height]: [u32; 2]) -> Handle<TextureView> {
+        *self.next += 1;
+        let handle = Handle::new(*self.next, 1);
+        let desc = TextureDesc {
+            size: Size { width, height },
+            format: Format::Rgba8Unorm,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        let view = Handle::new(*self.next, 1);
+        self.made.push(Command::CreateTexture(handle, desc));
+        self.made.push(Command::CreateTextureView(view, handle));
+        self.sides.push((*self.next, height));
+        view
+    }
+
+    fn aside(&mut self, view: Handle<TextureView>) {
+        assert!(self.aside.insert(view.index));
+    }
+
+    fn back(&mut self, view: Handle<TextureView>) -> bool {
+        assert!(self.aside.remove(&view.index));
+        !self.takes
+    }
+}
 
 /// A window that shows tiles, and holds each plan to what a window needs of it.
 struct Window {
@@ -15,6 +54,9 @@ struct Window {
     pictures: usize,
     /// How many textures it holds.
     textures: usize,
+    /// Those that the system may take, and whether it does.
+    aside: HashSet<u32>,
+    takes: bool,
     layers: Vec<Layer>,
     parts: Vec<Place>,
     wanted: Vec<RasterKey>,
@@ -34,6 +76,8 @@ impl Window {
             drawing: vec![],
             pictures: 0,
             textures: 0,
+            aside: HashSet::new(),
+            takes: false,
             layers: vec![],
             parts: vec![],
             wanted: vec![],
@@ -48,30 +92,21 @@ impl Window {
     fn plan(&mut self, scrolled: i32) -> (Vec<u32>, Option<Frame>) {
         let [width, height] = SCREEN.map(|side| side as u32);
         let by = |node| [0, if node == 5 { scrolled } else { 0 }];
-        let (mut made, mut sides) = (vec![], vec![]);
-        let plan = self
-            .tiles
-            .plan(Size { width, height }, Some([255; 3]), by, |size| {
-                self.next += 1;
-                let handle = Handle::new(self.next, 1);
-                let desc = TextureDesc {
-                    size: Size {
-                        width: size[0],
-                        height: size[1],
-                    },
-                    format: Format::Rgba8Unorm,
-                    usage: TextureUsage::RENDER_ATTACHMENT,
-                    samples: SampleCount::One,
-                    layers: 0,
-                };
-                made.push(Command::CreateTexture(handle, desc));
-                made.push(Command::CreateTextureView(
-                    Handle::new(self.next, 1),
-                    handle,
-                ));
-                sides.push((self.next, size[1]));
-                Handle::new(self.next, 1)
-            });
+        let mut memory = Textures {
+            next: &mut self.next,
+            aside: &mut self.aside,
+            takes: self.takes,
+            made: vec![],
+            sides: vec![],
+        };
+        let size = Size { width, height };
+        let rests = self.tiles.rests(size, Some([255; 3]), by);
+        let plan = self.tiles.plan(size, Some([255; 3]), by, &mut memory);
+        let Textures { made, sides, .. } = memory;
+        if rests {
+            assert!(plan.frame.is_none() && plan.wanted.is_empty() && plan.free.is_empty());
+            assert!((&plan.layers, &plan.parts) == (&self.layers, &self.parts));
+        }
         let frame = plan.frame.map(|(number, mut frame)| {
             let drawn = sides.iter().map(|(texture, _)| (number, *texture));
             self.drawing.extend(drawn);
@@ -88,7 +123,9 @@ impl Window {
             tiles.any(|tile| matches!(tile.shows, Shows::Drawn(of) if of.index == view))
         };
         assert!(self.drawing.iter().all(|(_, view)| !shown(*view)));
+        assert!(self.aside.iter().all(|view| !shown(*view)));
         for view in &plan.free {
+            self.aside.remove(&view.index);
             assert!(!shown(view.index) && self.drawing.iter().all(|(_, of)| *of != view.index));
             self.submit(&Frame {
                 commands: vec![
@@ -275,6 +312,48 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
         (0..before[0].tiles.len()).map(changed).collect::<Vec<_>>(),
         [false, true, false, false, false, false]
     );
+}
+
+#[test]
+fn a_tile_that_the_system_took_is_drawn_again() {
+    for takes in [false, true] {
+        let mut window = Window::new(&rows(100, &[]));
+        window.takes = takes;
+        window.rest(0);
+        assert_eq!(window.aside.len(), 0);
+        for refresh in 1..=12 {
+            window.rest(-refresh * TILE);
+        }
+        // Four rows show, with one behind them and two ahead.
+        assert_eq!(window.textures - window.aside.len(), 7);
+        let drawn: usize = (0..12)
+            .rev()
+            .map(|refresh| window.rest(-refresh * TILE))
+            .sum();
+        assert_eq!(drawn > 0, takes);
+        assert!(window.textures - window.aside.len() <= 7);
+    }
+}
+
+#[test]
+fn a_page_rests_until_it_is_scrolled_or_shown_again() {
+    let page = rows(100, &[]);
+    let mut window = Window::new(&page);
+    let [width, height] = SCREEN.map(|side| side as u32);
+    let rests = |window: &Window, by: i32| {
+        let scrolled = |node| [0, if node == 5 { by } else { 0 }];
+        window
+            .tiles
+            .rests(Size { width, height }, Some([255; 3]), scrolled)
+    };
+    assert!(!rests(&window, 0));
+    for by in [0, -1] {
+        window.rest(by);
+        window.plan(by);
+        assert!(rests(&window, by) && !rests(&window, by - 1));
+    }
+    window.tiles.show(&page).unwrap();
+    assert!(!rests(&window, -1));
 }
 
 #[test]
