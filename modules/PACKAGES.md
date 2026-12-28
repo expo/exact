@@ -824,6 +824,8 @@ names the picture, or your app computes the name, list the picture there.
 
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
+The Linux build leaves out a picture that is larger, damaged or a symbolic
+link, and stops if Contract names it.
 `writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
 whether the copy failed. The clipboard then keeps what it had. On Android
 and the web, the error's `code` is one of these:

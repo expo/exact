@@ -71,7 +71,8 @@ impl Pictures {
     }
 
     fn source(&self, name: &str) -> Result<Source, String> {
-        let source = match (&self.folder, self.photos.get(name)) {
+        let asset = self.photos.get(name.trim_start_matches("./"));
+        let source = match (&self.folder, asset) {
             (_, Some(bytes)) => Some(Source::Asset(bytes)),
             (Some(folder), None) if name.starts_with("app:/data/") => {
                 Some(Source::File(folder.clone(), name.into()))
@@ -164,6 +165,15 @@ pub(super) mod tests {
         ] {
             let refused = pictures.source(name).and_then(png);
             assert_eq!(refused, Err(code.into()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_picture_of_the_app_is_found_by_the_spellings_of_its_name() {
+        let (plan, ..) = crate::providers::tests::clipboard_app("image");
+        let pictures = pictures(&plan);
+        for name in ["assets/badge.png", "./assets/badge.png"] {
+            assert!(pictures.source(name).and_then(png).is_ok(), "{name}");
         }
     }
 }

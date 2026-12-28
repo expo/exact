@@ -142,6 +142,13 @@ fn a_page_finds_the_pictures_that_it_copies() {
     assert!(std::fs::read_to_string(module)
         .unwrap()
         .contains("createImageBitmap"));
+
+    // `assets` in `app.json` adds a picture that only a computed name reaches.
+    let manifest = std::fs::read_to_string(app.join("app.json")).unwrap();
+    let listed = manifest.replacen('{', r#"{"assets": ["assets/photo.jpg"],"#, 1);
+    std::fs::write(app.join("app.json"), listed).unwrap();
+    let html = crate::tests::publish(&app, &temp.path().join("listed"));
+    assert!(html.contains(r#""assets/photo.jpg":"/assets/"#), "{html}");
 }
 
 #[test]
