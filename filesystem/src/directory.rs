@@ -102,11 +102,17 @@ impl Directory {
             {
                 return Err(refuse("invalid filesystem root"));
             }
-            parts = Path::new(path.as_ref())
+            let relative = Path::new(path.as_ref())
                 .strip_prefix(&base)
-                .map_err(|_| refuse("outside filesystem root"))?
+                .map_err(|_| refuse("outside filesystem root"))?;
+            // Refuse the entire path before mkdirat can create a prefix.
+            if relative
                 .components()
-                .peekable();
+                .any(|part| part == Component::ParentDir)
+            {
+                return Err(refuse("invalid root component"));
+            }
+            parts = relative.components().peekable();
             (base, libc::O_NOFOLLOW_ANY)
         };
         #[cfg(not(target_os = "macos"))]
