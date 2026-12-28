@@ -734,6 +734,17 @@ fn swipes_on_main() {
     exercise_swipes(false);
 }
 
+#[test]
+#[ignore = "samples the two hints in a swiped AppKit card"]
+fn swipe_progress_and_a_new_knee_during_return() {
+    exercise_list_fixture(
+        false,
+        "SwipeProgress",
+        include_str!("swipe-progress.contract"),
+        include_str!("SwipeProgress.swift"),
+    );
+}
+
 fn exercise_swipes(worker: bool) {
     exercise_list_fixture(
         worker,
@@ -1362,6 +1373,17 @@ extension ExactMacAppDelegate {
 #[ignore = "posts mouse drags to competing pan clauses in an AppKit window"]
 fn pan_clauses() {
     exercise_pans(false);
+}
+
+#[test]
+#[ignore = "samples a keyed word moving in an AppKit list"]
+fn kana_move() {
+    exercise_list_fixture(
+        true,
+        "Kana",
+        include_str!("../../../../apple/tool/tests/list/row_recycle/kana.contract"),
+        include_str!("KanaWindow.swift"),
+    );
 }
 
 #[test]

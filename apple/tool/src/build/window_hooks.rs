@@ -1508,7 +1508,7 @@ pub(crate) fn attach_effect_hosts(
     if reloadable {
         hooks.vector_colours = crate::build::system_colours::all();
     } else if !canvas {
-        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
+        hooks.vector_colours = crate::build::system_colours::vectors(plan);
     }
     hooks.vector_motion = enabled(exact_vector::uikit_moves);
     hooks.vector_loops =
