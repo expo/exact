@@ -14,7 +14,7 @@ private final class AudioPeaks: Sendable {
     var value: Float = 0
   }
   private struct State {
-    var floats = false
+    var floats = true
     /// Where the last look was, and the place that the player went to last.
     var (last, from) = (0, 0)
     // Twenty seconds, since a fast player reads far ahead.
@@ -56,7 +56,7 @@ private final class AudioPeaks: Sendable {
     return tap
   }
 
-  private func add(
+  fileprivate func add(
     _ buffers: UnsafeMutableAudioBufferListPointer, _ frames: Int, _ time: CMTimeRange
   ) {
     let start = time.start.seconds * Self.perSecond
@@ -97,9 +97,45 @@ private final class AudioPeaks: Sendable {
   }
 }
 
+#if compiler(>=6.4)
+  /// HLS has no asset track. Pull only through the current playback window, since a buffered
+  /// playlist can supply minutes of audio ahead of the player.
+  @available(iOS 27, macOS 27, *)
+  private final class PlaylistOutput: AVPlayerItemSampleBufferOutput, @unchecked Sendable {
+    private let peaks = AudioPeaks()
+    @MainActor private var through = 0.0
+
+    override init() {
+      let config = AVPlayerItemSampleBufferOutputAudioConfiguration()
+      config.requestedAudioFormat =
+        AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!.formatDescription
+      super.init(configuration: config)
+    }
+
+    @MainActor func level(at seconds: Double, rate: Float) -> Double {
+      guard seconds.isFinite else { return 0 }
+      if through > seconds + 0.5 { through = 0 }
+      for _ in 0..<32 {
+        if through > seconds + 0.1 { break }
+        guard let sample = __copyNextSampleBuffer() else { break }
+        let start = sample.outputPresentationTimeStamp
+        guard sample.numSamples > 0, start.isNumeric, sample.duration.isNumeric,
+          let format = sample.formatDescription?.audioStreamBasicDescription,
+          format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel == 32
+        else { continue }
+        let time = CMTimeRange(start: start, duration: sample.duration)
+        try? sample.withAudioBufferList { buffers, _ in
+          peaks.add(buffers, sample.numSamples, time)
+        }
+        through = time.end.seconds
+      }
+      return peaks.level(at: seconds, rate: rate)
+    }
+  }
+#endif
+
 extension AudioPlayer {
-  /// Taps the sound of an item, which waits for it. A live stream has no track to tap and gets an
-  /// empty mix.
+  /// An empty mix lets a playlist or an unmeasurable item start without waiting for a tap.
   func measure(_ item: AVPlayerItem) {
     Task { @MainActor [weak self] in
       let mix = AVMutableAudioMix()
@@ -110,6 +146,13 @@ extension AudioPlayer {
         input.audioTapProcessor = tap
         mix.inputParameters = [input]
       }
+      #if compiler(>=6.4)
+        if #available(iOS 27, macOS 27, *), mix.inputParameters.isEmpty,
+          let asset = item.asset as? AVURLAsset, asset.url.pathExtension.lowercased() == "m3u8"
+        {
+          item.add(PlaylistOutput())
+        }
+      #endif
       item.audioMix = mix
       if let self, player?.currentItem === item { start() }
     }
@@ -120,6 +163,16 @@ extension AudioPlayer {
   /// How loud the player is now, or nil while it is stopped or the app is in the background.
   fileprivate func level() throws -> Double? {
     guard isHeard, let player else { return nil }
+    #if compiler(>=6.4)
+      if #available(iOS 27, macOS 27, *),
+        let output = player.currentItem?.outputs.first(where: { $0 is PlaylistOutput })
+          as? PlaylistOutput
+      {
+        guard player.timeControlStatus == .playing else { return 0 }
+        let peak = output.level(at: player.currentTime().seconds, rate: player.rate)
+        return player.isMuted ? 0 : min(1, peak) * Double(player.volume)
+      }
+    #endif
     guard let tap = player.currentItem?.audioMix?.inputParameters.first?.audioTapProcessor else {
       throw ModuleCallError.declaredRefusal(reason: "The sound has no track to measure.")
     }

@@ -2372,7 +2372,8 @@ its file. A slow view gets the latest value. In a list, give the `audio` of
 each row its own `id`, such as `id=note.id`.
 
 An iOS app that reads a level measures each of its sounds as the player decodes
-it. For a live stream (HLS) the resource fails, and the sound plays on.
+it. For an HLS playlist, use a URL ending in `.m3u8` and build with the iOS 27
+SDK or later. On earlier systems the resource fails and the sound plays on.
 
 When a sound starts to play, a web page or an Android app also reads its file
 for the level. Until it has that part of the file, the level is 0. The resource

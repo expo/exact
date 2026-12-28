@@ -146,6 +146,30 @@ struct AudioLevel {
     view.views = [1: spare, 2: sound]
     let audio = sound.audio
     audio.resume()
+    // Serve alternating one-second tone and silence segments, starting with the tone.
+    if #available(iOS 27, *), let url = ProcessInfo.processInfo.environment["EXACT_HLS_TEST_URL"] {
+      let stream = Heard()
+      let reader = Task { await stream.read(view.playbackLevels("note")) }
+      func set(_ flags: UInt32) {
+        audio.configure(source: url, flags: flags, volume: 1, rate: 1)
+      }
+      set(0)
+      for second in 0..<5 {
+        wait("playlist stalled") { audio.player!.currentTime().seconds >= Double(second) + 0.5 }
+        precondition(stream.failure == nil)
+        let peak = stream.levels.last!
+        print("playlist", second, peak)
+        precondition(second.isMultiple(of: 2) ? peak > 0.2 : peak < 0.01)
+      }
+      set(4)
+      wait("muted playlist") { stream.levels.last == 0 }
+      set(0)
+      wait("unmuted playlist") { stream.levels.last! > 0.2 }
+      set(1)
+      wait("paused playlist") { stream.levels.last == 0 }
+      reader.cancel()
+      audio.stop()
+    }
     audio.configure(source: first, flags: 1, volume: 1, rate: 1, bundle: bundle)
     try audio.check(wide, source: first, flags: 0, rate: 1, volume: 1)
     audio.configure(source: second, flags: 1, volume: 1, rate: 1, bundle: bundle)
