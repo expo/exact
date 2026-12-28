@@ -79,7 +79,7 @@ pub(super) fn check_standalone(
                     || (linked
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
-                            || m.runs_at_launch()
+                            || m.launch_needs_standalone()
                             || lists(m, "widgets")
                             || lists(m, "live_activities")
                             || bundle(m)))))
@@ -105,7 +105,7 @@ pub(super) fn check_standalone(
             ("widgets", lists(manifest, "widgets")),
             ("live_activities", lists(manifest, "live_activities")),
             ("host.ios.widgetBundle", bundle(manifest)),
-            (LAUNCH, manifest.runs_at_launch()),
+            ("background_tasks", manifest.launch_needs_standalone()),
         ]
         .into_iter();
         if let Some((name, _)) = features.find(|(_, used)| *used) {

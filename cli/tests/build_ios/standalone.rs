@@ -310,28 +310,26 @@ component App:
 }
 
 #[test]
-fn a_module_that_runs_at_launch_needs_a_standalone_ios_link() {
+fn a_module_launch_links_with_the_sdk_unless_it_needs_background_tasks() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures");
     let probe = fixtures.join("track-probe");
-    for probe in [&probe, &fixtures.join("sleep-probe")] {
-        for sdk in ["simulator", "device --unsigned"] {
-            let build = mobile(probe, &format!("build ios --plan --sdk {sdk}"), false);
-            assert_eq!(build["result"]["state"], "prepared", "{build}");
-        }
-        let checked = mobile(probe, "check ios --sdk device", false);
+    let sleep = fixtures.join("sleep-probe");
+    for sdk in ["simulator", "device --unsigned"] {
+        let build = mobile(&sleep, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["result"]["state"], "prepared", "{build}");
+    }
+    for app in [&sleep, &probe] {
+        let checked = mobile(app, "check ios --sdk device", false);
         assert_eq!(checked["exit_code"], 0, "{checked}");
     }
     let pack = TempDir::new().unwrap();
     make_host_pack(pack.path(), SdkTarget::Simulator);
     let args = format!(
-        "build ios --host-pack {} --sdk simulator",
+        "build ios --plan --host-pack {} --sdk simulator",
         pack.path().display()
     );
     let packed = mobile(&probe, &args, false);
-    assert_eq!(packed["exit_code"], 1, "{packed}");
-    let message = packed["findings"][0]["message"].as_str().unwrap();
-    let expected = "app.launch needs a standalone iOS";
-    assert!(message.contains(expected), "{message}");
+    assert_eq!(packed["result"]["module_link"], true, "{packed}");
 }
 
 #[test]

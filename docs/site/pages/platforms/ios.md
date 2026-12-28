@@ -245,7 +245,7 @@ An app that links local Swift or Rust modules or registers a custom URL scheme n
 
 To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Physical iPhone verification is pending. Keep `--unsigned` for an external signer.
 
-The device and Simulator templates support HTTP data sources, links, menus, dialogs, native tab bars, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK supports the same features and `app.ts` when the app needs a Swift or Rust module, a custom URL scheme or Simulator associated domains. Older packs may lack these features.
+The device and Simulator templates support HTTP data sources, links, menus, dialogs, native tab bars, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK can run `app.ts` alone or alongside a module. It also supports a local Swift module’s `launch()` callback, custom URL schemes and Simulator associated domains. Older packs may lack these features.
 
 An app needs no host pack, and a development build refuses one, when its `app.json` has any of these:
 
@@ -257,7 +257,7 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-ios), [`watch`](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) or [`controls`](../../../@main/contract/reference/APP-JSON.md#recording-control-on-ios).
 - [`dataActor`](../typescript.md#share-typescript-state-across-calls) with at least one source.
 - [`frame_health`](../../../@main/contract/reference/APP-JSON.md#count-late-ui-updates-on-ios) with `mode` set to `"core"`.
-- The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant.
+- The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant together with `background_tasks`.
 
 On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` and sign the app separately. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
 

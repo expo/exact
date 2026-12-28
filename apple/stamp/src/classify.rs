@@ -439,10 +439,17 @@ pub(crate) fn classify_and_compile(
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
-    let needs_link = local || links_writer || needs_entitlements || custom_scheme;
     let app_code = ["app.ts", "app.ibc"]
         .iter()
         .any(|name| req.app_dir.join(name).is_file());
+    let needs_link = local
+        || links_writer
+        || needs_entitlements
+        || custom_scheme
+        || app_code
+            && reasons
+                .iter()
+                .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -458,7 +465,7 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
         }
-        if manifest.runs_at_launch() {
+        if manifest.runs_at_launch() && !(local && host.module_launch) {
             standalone("app_launch_unsupported", "app.launch support");
         }
         if local::subscribes_to_push(&plan) {

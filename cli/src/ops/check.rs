@@ -5,7 +5,6 @@ use contract::PortCompiled::{Collection, Ordinary};
 use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
-use exact_module_schema::local::LAUNCH;
 use exact_op::{Next, Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
