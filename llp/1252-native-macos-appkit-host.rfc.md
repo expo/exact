@@ -220,7 +220,9 @@ ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 A signed direct release can map one executable to `Helpers/<name>` in
 `host.macos.resources`. A `from` path supplies a finished executable. A
 `bin` name selects a binary target in `rust.module.package` and also works
-in development. Check the name with Cargo metadata. Build offline with
+in development. Require a library target in the same package. Plans check
+the declaration. Use Cargo metadata during checks and builds to verify the
+target name. Disable fat LTO in development. Build offline with
 the locked library recipe and select the executable by package ID, target
 kind and name from Cargo's artifact record. Inspect a private copy because
 Cargo may hard-link the output. The name `exact-mcp` belongs to the relay. Apply the

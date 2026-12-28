@@ -454,8 +454,8 @@ fn seeded_helper_selects_one_binary_of_the_declared_package() {
         Some(Path::new("Helpers/mcp"))
     );
     for release in [false, true] {
-        assert!(helper_blocker(app, true, release).unwrap().is_none());
-        assert!(helper_blocker(app, false, release)
+        assert!(helper_blocker(app, true, release, false).unwrap().is_none());
+        assert!(helper_blocker(app, false, release, false)
             .unwrap()
             .unwrap()
             .contains("--unsigned"));
@@ -496,6 +496,7 @@ fn cargo_helper_follows_library_edits_at_the_same_installed_path() {
     let recipe = CoreArchivePlan {
         target: crate::build::macos_target_triple().into(),
         deployment_target: Some("14.0".into()),
+        debug_info: true,
         ..Default::default()
     };
     let library = app.join("src/lib.rs");
@@ -518,9 +519,32 @@ fn cargo_helper_follows_library_edits_at_the_same_installed_path() {
         .unwrap();
         let contents = app.join(reply).join("Contents");
         fs::create_dir_all(contents.join("Resources")).unwrap();
-        resources.stage_binary(app, &recipe, &contents).unwrap();
+        let staged = resources.stage_binary(app, &recipe, &contents).unwrap();
+        assert_eq!(staged, Some(contents.join("Helpers/mcp")));
         let output = Command::new(contents.join("Helpers/mcp")).output().unwrap();
         assert!(output.status.success());
         assert_eq!(output.stdout, reply.as_bytes());
     }
+
+    // A second copy stands in for the app executable so this test needs no Core build.
+    let helper = app.join("revised/Contents/Helpers/mcp");
+    let executable = app.join("Client");
+    fs::copy(&helper, &executable).unwrap();
+    let zip =
+        crate::build::symbols::archive(app, &executable, "Client", None, Some(&helper)).unwrap();
+    let listing = Command::new("/usr/bin/unzip")
+        .arg("-Z1")
+        .arg(zip)
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    assert!(String::from_utf8_lossy(&listing.stdout).contains("/DWARF/mcp"));
+    let symbols = Command::new("/usr/bin/nm")
+        .arg("-a")
+        .arg(&helper)
+        .output()
+        .unwrap();
+    assert!(symbols.status.success());
+    assert!(!String::from_utf8_lossy(&symbols.stdout).contains(" OSO "));
+    assert_eq!(Command::new(helper).output().unwrap().stdout, b"revised");
 }

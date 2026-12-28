@@ -94,12 +94,16 @@ fn mappings(app_dir: &Path, allow_prebuilt: bool) -> Result<Mappings, String> {
     Ok(mappings)
 }
 
-fn package(app: &Path, binary: &Binary) -> Result<Package, String> {
-    let name = crate::MacosAppConfig::load(app)?
+fn package_name(app: &Path) -> Result<String, String> {
+    crate::MacosAppConfig::load(app)?
         .rust_package
         .ok_or_else(|| {
             format!("Set rust.module.package to the package that supplies {FIELD}[].bin.")
-        })?;
+        })
+}
+
+fn package(app: &Path, binary: &Binary) -> Result<Package, String> {
+    let name = package_name(app)?;
     Ok(Package::resolve_targets(app, &name, Some(&binary.bin))?)
 }
 
@@ -107,13 +111,15 @@ pub(crate) fn helper_blocker(
     app: &Path,
     signed_direct: bool,
     release: bool,
+    use_pack: bool,
 ) -> Result<Option<&'static str>, String> {
     let rows = mappings(app, true)?;
-    if let Some(binary) = rows.binary {
+    if rows.binary.is_some() {
+        reject_if!(use_pack => "host.macos.resources[].bin needs a source build. Omit --host-pack and --export-host-pack.");
         if !signed_direct {
             return Ok(Some("host.macos.resources[].bin requires a signed build. Omit --unsigned and use the direct profile."));
         }
-        package(app, &binary)?;
+        package_name(app)?;
     }
     let prebuilt = rows.files.iter().any(|(_, m)| m.helper().is_some());
     Ok((prebuilt && !(signed_direct && release)).then_some(crate::build::HELPER_SIGNING))
@@ -223,9 +229,9 @@ impl Resources {
         work: &Path,
         plan: &CoreArchivePlan,
         contents: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<Option<PathBuf>, String> {
         let Some((bin, package)) = &self.binary else {
-            return Ok(());
+            return Ok(None);
         };
         let package = plan.mac_store_package.as_ref().unwrap_or(package);
         let artifact = package.build_binary(work, plan, &bin.bin)?;
@@ -244,7 +250,8 @@ impl Resources {
             rows: vec![(row, tree)],
             binary: None,
         }
-        .stage(contents)
+        .stage(contents)?;
+        Ok(Some(contents.join(&bin.to)))
     }
 
     #[cfg(not(unix))]

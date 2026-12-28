@@ -94,7 +94,7 @@ impl Package {
         release: bool,
         debug_info: bool,
     ) -> Result<Vec<String>> {
-        let lto = if self.local_work.is_some() {
+        let lto = if !release || self.local_work.is_some() {
             "profile.release.lto=\"off\""
         } else {
             "profile.release.lto=\"fat\""
@@ -160,6 +160,10 @@ impl Package {
     pub fn build_binary(&self, work: &Path, plan: &CoreArchivePlan, name: &str) -> Result<PathBuf> {
         let directory = work.canonicalize()?.join("rust-mac-data");
         let messages = self.build(&directory, plan, Some(name))?;
+        self.binary_artifact(&directory, name, &messages)
+    }
+
+    fn binary_artifact(&self, directory: &Path, name: &str, messages: &str) -> Result<PathBuf> {
         for line in messages.lines() {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 continue;
@@ -174,7 +178,7 @@ impl Package {
                         .as_str()
                         .ok_or("Cargo omitted the binary path")?,
                 );
-                reject_if!(!path.symlink_metadata()?.is_file() || !path.canonicalize()?.starts_with(&directory) =>
+                reject_if!(!path.symlink_metadata()?.is_file() || !path.canonicalize()?.starts_with(directory) =>
                     "Use a regular Cargo executable inside the app's target directory.");
                 return Ok(path);
             }
