@@ -150,6 +150,16 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
+            &["apple-tool-scene-admission"],
+            r#"cargo test --help --config "build.rustflags=['--cfg','exact_scene_admission']""#,
+            0,
+        ),
+        (
+            &["apple-tool-scene-admission"],
+            "cargo rustc --help --target-dir target/skelios/rust-admission",
+            125,
+        ),
+        (
             &[
                 "apple-tool-app-worker", "apple-tool-control-probes", "apple-tool-alerts-ignored",
                 "apple-sheet-dismissal-focus-defect", "apple-tool-duo-navigation",
@@ -1342,10 +1352,10 @@ fn catalogue_release_config_follows_an_isolated_checkout_with_its_own_target() {
 }
 
 #[test]
-fn scene_admission_reserves_the_session_archive() {
+fn scene_admission_builds_the_session_archive_in_its_private_target() {
     builds_its_archive_with_the_device_recipe(
         "apple-tool-scene-admission",
-        "cache:apple-session",
+        "build:apple-session",
         "session",
     );
 }
