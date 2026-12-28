@@ -105,9 +105,10 @@ function persistForget(index, value) {
 }
 function persistRemove(index, initial) {
   /*account{*/if (!persistPartition) return;
-  /*}else{*//*}account*/// A later assignment in the turn is a choice.
-  if (persistSnapshot(read()[index]) !== initial) return persistSave();
-  const row = PERSIST_SLOTS.find(r => r[0] === index), key = row[1];
+  /*}else{*//*}account*/const row = PERSIST_SLOTS.find(r => r[0] === index);
+  // A later assignment chooses this value. Other removals may still be pending.
+  if (persistSnapshot(read()[index]) !== initial) return persistSave([row]);
+  const key = row[1];
   try {
     const storage = /*window{*/row[4] ? globalThis.sessionStorage : /*}else{*//*}window*/globalThis.localStorage;
     storage.removeItem(key);
@@ -120,10 +121,10 @@ function persistRemove(index, initial) {
     console.warn(key + ' was not forgotten. The next start reads the last saved value. ' + why);
   }
 }
-/*}else{*//*}forgets*/function persistSave() {/*account{*/
+/*}else{*//*}forgets*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
   const values = read();
-  for (const row of PERSIST_SLOTS) {
+  for (const row of /*forget{*/rows ?? /*}else{*//*}forget*/PERSIST_SLOTS) {
     const [index, key] = row;
     /*forget{*/if (browserCommands?.some(([run, slot]) => run === persistRemove && slot === index)) continue;
     /*}else{*//*}forget*/try {

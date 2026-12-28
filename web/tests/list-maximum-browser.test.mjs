@@ -969,6 +969,38 @@ for (const dev of [false, true]) {
     });
   });
 
+  test(`${mode} a choice between two forget statements saves only its own setting`, async () => {
+    const html = publish(`${mode}-forget-pair`, `component App:
+  state units = "C" persist
+  state theme = "system" persist
+  action choose:
+    units = "F"
+    theme = "dark"
+  action reset:
+    forget units
+    units = "K"
+    forget theme
+  view:
+    column:
+      button units press=choose testId="choose"
+      button theme press=reset testId="reset"
+`, dev);
+    await visit(html, async (page, url) => {
+      await page.goto(url.href);
+      await fixtureReady(page, 'choose', "!!document.querySelector('[data-testid=choose]')?.onclick");
+      await page.getByTestId('choose').click();
+      const other = await page.context().newPage();
+      await other.goto(url.href);
+      await other.evaluate(() => {
+        window.changes = [];
+        addEventListener('storage', ({key, newValue}) => changes.push([key.split(':').pop(), newValue]));
+      });
+      await page.getByTestId('reset').click();
+      await other.waitForFunction(() => changes.some(([key, value]) => key === 'theme' && value === null));
+      expect(await other.evaluate(() => changes)).toEqual([['units', '"K"'], ['theme', null]]);
+    });
+  });
+
   test(`${mode} a forgotten value leaves the store and every tab`, async () => {
     const source = `component App:
   state units = "C" persist
