@@ -187,7 +187,7 @@ drawn-tiles = []
 # Frames that another Rust program draws into its own picture (LLP 1231 D2).
 frames = ["clear-ground", "dialogs", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo", "exact-core-engine/painted-motion"]
 reorder-steps = []
-signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "dep:serde_json", "rustix/process", "dep:sha2"]
+signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]
 signed-live = ["signed-updates", "exact-linux-api/signed-live"]
 activities = ["query-clock", "dep:serde_json", "exact-linux-api/activities"]
@@ -397,6 +397,12 @@ test = false
 [[bin]]
 name = "exact-linux-origin-commands"
 path = "src/origin_commands_main.rs"
+required-features = ["origin", "commands"]
+test = false
+
+[[bin]]
+name = "exact-linux-origin-motion"
+path = "src/origin_motion_main.rs"
 required-features = ["origin", "commands"]
 test = false
 

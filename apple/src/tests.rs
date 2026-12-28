@@ -31,6 +31,15 @@ pub(crate) fn presented(session: &mut Session) -> Revision {
     revision
 }
 
+/// The words of a frame, without the names of their languages.
+pub(crate) fn drawn(revision: &Revision) -> String {
+    let words = revision.texts.iter().map(|row| {
+        let start = row.text_offset as usize;
+        &revision.utf8[start..start + row.text_count as usize]
+    });
+    String::from_utf8(words.flatten().copied().collect()).unwrap()
+}
+
 fn hello(id: u64) -> Session {
     hello_at(id, 390., 700., 17.)
 }
@@ -1222,10 +1231,7 @@ fn translations_use_the_device_place_without_exact_time() {
         Ok((0., 0.))
     });
     loaded.open("/").unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&presented(&mut session).utf8),
-        "Sans paramètres"
-    );
+    assert_eq!(drawn(&presented(&mut session)), "Sans paramètres");
     let engine = &mut session.engine().unwrap().engine;
     engine.set_wall_clock(|facts| {
         core_product::clock_place::apply(facts, ("UTC", "de_DE", 0));
@@ -1234,10 +1240,7 @@ fn translations_use_the_device_place_without_exact_time() {
     });
     engine.refresh_wall_clock().unwrap();
     assert!(session.run(), "{}", session.error);
-    assert_eq!(
-        String::from_utf8_lossy(&presented(&mut session).utf8),
-        "No placeholders"
-    );
+    assert_eq!(drawn(&presented(&mut session)), "No placeholders");
 }
 
 #[test]

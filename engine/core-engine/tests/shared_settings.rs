@@ -31,6 +31,7 @@ enum Kept {
 #[derive(Default)]
 struct Store {
     kept: Mutex<BTreeMap<String, Kept>>,
+    forgotten: Mutex<BTreeMap<String, String>>,
     saves: AtomicUsize,
 }
 
@@ -57,7 +58,11 @@ impl Store {
 
 impl RootSettings for Store {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
-        match self.get(plan.str(plan.slot(id).name))? {
+        let name = plan.str(plan.slot(id).name);
+        if let Some(initial) = self.forgotten.lock().unwrap().get(name) {
+            return Some(Value::str(initial));
+        }
+        match self.get(name)? {
             Kept::Text(text) => Some(Value::str(&text)),
             Kept::Number(n) => Some(Value::Number(n)),
             Kept::Undecodable => None,
@@ -70,7 +75,16 @@ impl RootSettings for Store {
             Value::Number(n) => Kept::Number(*n),
             text => Kept::Text(text.as_str().expect("a string or number slot").into()),
         };
-        self.put(plan.str(plan.slot(id).name), Some(kept));
+        let name = plan.str(plan.slot(id).name);
+        self.forgotten.lock().unwrap().remove(name);
+        self.put(name, Some(kept));
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        let initial = initial.as_str().expect("a string slot").to_owned();
+        self.forgotten.lock().unwrap().insert(name.into(), initial);
+        self.put(name, None);
     }
 }
 
@@ -280,6 +294,35 @@ fn windows_converge_on_the_last_save_and_keep_what_the_store_cannot_give() {
         two.wake();
         assert_eq!(two.saved(), format!("Saved [{before}B] {before}B! 1 "));
     }
+}
+
+// AppKit refuses `forget` by name.
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_forgotten_value_is_the_initial_one_in_every_window_and_stays_out_of_the_store() {
+    let source = APP.replace("    draft = \"\"\n", "    forget draft\n");
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut one = Window::open(&app, &store, 1);
+    let mut two = Window::open(&app, &store, 2);
+    one.press("a");
+    two.wake();
+    assert_eq!(two.saved(), "Saved [A] A! 0 ");
+
+    one.press("clear");
+    assert_eq!(one.saved(), "Saved [] ! 0 ");
+    let saves = store.saves.load(Ordering::SeqCst);
+    two.wake();
+    assert_eq!(two.saved(), "Saved [] ! 0 ");
+    // Later turns of either window keep it out, until one leaves another value.
+    one.press("note");
+    two.press("note");
+    assert_eq!(store.saves.load(Ordering::SeqCst), saves);
+    assert_eq!(store.get("draft"), None);
+    two.press("b");
+    one.wake();
+    assert_eq!(one.saved(), "Saved [B] B! 0 x");
+    assert_eq!(store.text("draft"), "B");
 }
 
 #[test]

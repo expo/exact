@@ -32,6 +32,7 @@ pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;
+pub use exact_core_plan::Picture;
 
 /// The source declared by the live owner of a one-shot HTTP capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,7 +239,7 @@ pub use terminal_companion::{AudioEvent, AudioTrack};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
 #[cfg(not(exact_core_no_std))]
-pub use terminal_motion::MotionStyle;
+pub use terminal_motion::{MotionStyle, TimelineStyle};
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};

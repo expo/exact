@@ -66,7 +66,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Manage app-owned modules.
+  module           Manage modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1299,13 +1299,14 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Manage app-owned modules.
+exact module: Manage modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`new NAME` creates modules/NAME and updates app.json.
+`new NAME` adds modules/NAME and updates app.json.
 `install NAME` adds a provider.
 Apple camera, contacts, reminders, scanner, speech
+iOS scenes
 Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture

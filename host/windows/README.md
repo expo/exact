@@ -34,7 +34,21 @@ its `touch-action` leaves that direction to the page.
 Tab and Shift+Tab stay with the canvas. Use Ctrl+Tab to move to the next control and
 Ctrl+Shift+Tab to move to the previous one. The page can listen for `keydown` and pointer
 events on the canvas while the drawer handles the same input. A failed canvas releases
-focus and takes no further input. Surface text uses installed fonts and single-colour glyphs.
+focus and takes no further input. DirectWrite uses installed fonts for surface text.
+Colour emoji keep their colours. Other glyphs take the ink of the cell.
+
+To check both presenters, set `EXACT_SURFACE_SAMPLES` to an absolute output folder.
+In each of `apps/surface-meter` and `apps/surface-terminal`, run
+`exact build windows --out "$env:EXACT_SURFACE_SAMPLES\software"`.
+For the second build only, add `"exact-windows/surface-readback"` to the `surfaces` feature
+in `host/windows/app/Cargo.toml` and use `--out "$env:EXACT_SURFACE_SAMPLES\d3d"`.
+This test feature selects Direct3D with WARP and lets the test read the app's back buffer.
+From the checkout root in a signed-in session, run the following command. The windows
+open on a private desktop.
+
+```powershell
+cargo test -p exact-windows --test window desktop::surface::seeded_a_surface_draws_on_a_private_desktop -- --ignored --exact
+```
 
 ## Open one compiled plan
 

@@ -62,7 +62,7 @@ pub use computed::{
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
     Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
-    Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
+    Issued as IssuedCall, IssuedHttp, Picture, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
@@ -83,6 +83,7 @@ pub enum TextMethod {
     Select,
     SelectionRange,
     RangeText,
+    Format,
 }
 
 pub fn text_method(name: &str) -> Option<TextMethod> {
@@ -90,6 +91,7 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
         "selectText" => Some(TextMethod::Select),
         "setSelectionRange" => Some(TextMethod::SelectionRange),
         "setRangeText" => Some(TextMethod::RangeText),
+        "format" => Some(TextMethod::Format),
         _ => None,
     }
 }
@@ -148,6 +150,8 @@ const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_metrics));
 /// Whether an action can ask the host where a field draws a range of its text.
 pub const RANGE_FRAMES: bool = cfg!(any(not(exact_core_product), exact_range_frames));
+/// Whether this build can remove a kept value.
+const FORGETS: bool = cfg!(not(any(exact_core_no_std, exact_core_product)));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -1187,6 +1191,9 @@ impl Links {
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| metadata(REVEAL_RESULTS && host == AdmissionHost::Gtk && key == "command.setSelectionRange.then"))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
+                .or_else(|| metadata(FORGETS
+                    && (matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) || authored && !cfg!(exact_native))
+                    && key == "command.forget"))
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))

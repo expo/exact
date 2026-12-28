@@ -103,11 +103,13 @@ pub(crate) fn streams(
 
 #[cfg(test)]
 pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
-    bridges(plan, calls, false, dex, symbols)
+    bridges(plan, &[], calls, false, dex, symbols)
 }
 
-pub(super) fn bridges(
+/// `widgets` has the plans of the home screen widgets, which can draw a progress the app does not.
+pub(crate) fn bridges(
     plan: &Plan,
+    widgets: &[Plan],
     calls: bool,
     all_features: bool,
     dex: &HashSet<String>,
@@ -116,9 +118,12 @@ pub(super) fn bridges(
     let placement = lists::places(plan);
     let settings = plan.root_settings_required();
     let delivery = dex.contains(super::delivery::APPLICATION);
+    let refusals = delivery && exact_core_plan::host_facts::reads_delivery_refusal(plan);
     let wall_clock = exact_core_link::plan_uses_android_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let sounds = exact_core_plan::sounds_required(plan);
+    let progress =
+        (std::iter::once(plan).chain(widgets)).any(exact_core_link::plan_uses_android_progress);
     let widgets = dex.contains(super::widgets::NATIVE);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
@@ -127,11 +132,7 @@ pub(super) fn bridges(
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
-        (
-            "ProgressKt",
-            exact_core_link::plan_uses_android_progress(plan),
-            &[],
-        ),
+        ("ProgressKt", progress, &[]),
         ("ProgressStubKt", false, &[]),
         ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
         ("TogglesStubKt", false, &[]),
@@ -168,6 +169,7 @@ pub(super) fn bridges(
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
         ("ExactDelivery", delivery, &["bindRelease"]),
+        ("RefusalNative", refusals, &["set", "show"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),
         ("app.GeneratedLocalCalls", calls, &[]),
         (
@@ -178,6 +180,12 @@ pub(super) fn bridges(
         ("power.WakeNative", wakelock_required(plan), &["takeDelta"]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
+        (
+            "FrameCountNative",
+            exact_core_plan::host_facts::reads_frames(plan),
+            &["open", "add", "close", "refresh"],
+        ),
+        ("FrameCountsStubKt", false, &[]),
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),

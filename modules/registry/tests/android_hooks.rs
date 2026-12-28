@@ -208,6 +208,7 @@ const SLICES: &[(&str, &str, Android)] = &[
         "core",
         Served("ExactDevice.kt", &[NETWORK_STATE]),
     ),
+    ("@exact/device", "exits", Called("ExitReasons.kt", &[], &[])),
 ];
 
 const BASE: &str = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.example">
@@ -553,7 +554,12 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
     for package in packages {
         let kotlin_package = format!("package {}", kotlin_package_of(&package.schema));
         for (name, text) in &package.sources {
-            if !text.lines().any(|l| l.trim() == kotlin_package) {
+            // A file may keep its names in a package below, as the camera preview does.
+            let within = |line: &str| {
+                (line.trim().strip_prefix(&kotlin_package))
+                    .is_some_and(|below| below.is_empty() || below.starts_with('.'))
+            };
+            if !text.lines().any(within) {
                 failures.push(format!(
                     "{}: android/{name} is not in `{kotlin_package}`",
                     package.schema.package_id
