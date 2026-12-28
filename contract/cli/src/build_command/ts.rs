@@ -89,16 +89,32 @@ pub(super) fn build(
     map: &crate::SourceMap,
     module: &Path,
     types: &str,
+    secret_headers: std::collections::BTreeSet<String>,
 ) -> Result<BuiltTs, CompileError> {
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
+    let actor = map
+        .admitted_manifest()
+        .is_some_and(|(m, _)| !m.data_actor().is_empty());
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
         && options.map.is_none()
-        && map
+        && !actor;
+    // Android links its secret store into the app this build compiles, so the bytecode keeps the
+    // `secret.keep` lines that the account door and the request headers leave free.
+    let reserved = if stateless_native && options.target == Some("android") {
+        let auth = map
             .admitted_manifest()
-            .is_none_or(|(m, _)| m.data_actor().is_empty());
+            .map(|(m, _)| m.auth())
+            .transpose()
+            .map_err(|message| error("contract-manifest", message, module.to_str()))?
+            .flatten();
+        Some(json!({ "auth": auth.map(|auth| auth.secret), "headers": secret_headers }))
+    } else {
+        None
+    };
     let request = json!({
         "stateless_native": stateless_native,
+        "actor": actor,
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
@@ -111,6 +127,7 @@ pub(super) fn build(
         "dev": options.dev,
         "skip_typecheck": options.skip_typecheck,
         "source_map": options.map.is_some(),
+        "reserved": reserved,
     });
     let io_error = |message| error("contract-ts-driver", message, module.to_str());
     let request = serde_json::to_vec(&request).map_err(|e| io_error(e.to_string()))?;
@@ -162,9 +179,11 @@ pub(super) fn build(
         None if bundle.is_some() => None,
         Some(Some(hex)) => {
             let bytes = decode_hex(&hex).map_err(io_error)?;
-            // Null means bytecode only. An empty string is a valid ESM module.
-            let ibc = if bundle.is_none() {
-                if !stateless_native || !bytes.starts_with(CompiledModule::STATELESS_PROFILE) {
+            // Null means bytecode only. An empty string is a valid ESM module. A module that
+            // keeps secrets is confined even beside its ESM.
+            let profiled = bytes.starts_with(CompiledModule::STATELESS_PROFILE);
+            let ibc = if bundle.is_none() || profiled {
+                if !stateless_native || !profiled {
                     return Err(io_error(
                         "expected a stateless native bytecode profile".into(),
                     ));
@@ -202,45 +221,19 @@ pub(super) fn build(
     })
 }
 
-pub(super) fn publish_ts(
-    output: &Path,
-    plan: &[u8],
-    sidecars: &[(&Path, &[u8])],
-    built: &BuiltTs,
-    declaration: Option<(&Path, &[u8])>,
-) -> Result<(), CompileError> {
-    let dir = parent(output);
-    let bytecode = dir.join(BYTECODE);
-    crate::publish_plan(
-        output,
-        plan,
-        [
+impl BuiltTs {
+    pub(super) fn outputs(&self, dir: &Path) -> Vec<(std::path::PathBuf, Option<&[u8]>)> {
+        let mut files = vec![
+            (dir.join(BUNDLE), self.bundle.as_deref().map(str::as_bytes)),
+            (dir.join(MANIFEST), Some(self.manifest.as_bytes())),
             (
-                dir.join(BUNDLE).as_path(),
-                built.bundle.as_deref().map(str::as_bytes),
+                dir.join(SOURCE_MAP),
+                self.source_map.as_deref().map(str::as_bytes),
             ),
-            (
-                dir.join(MANIFEST).as_path(),
-                Some(built.manifest.as_bytes()),
-            ),
-            (
-                dir.join(SOURCE_MAP).as_path(),
-                built.source_map.as_deref().map(str::as_bytes),
-            ),
-        ]
-        .into_iter()
-        .chain(
-            built
-                .bytecode
-                .as_deref()
-                .map(|bytes| (bytecode.as_path(), Some(bytes))),
-        )
-        .chain(
-            sidecars
-                .iter()
-                .copied()
-                .map(|(path, bytes)| (path, Some(bytes))),
-        )
-        .chain(declaration.map(|(path, bytes)| (path, Some(bytes)))),
-    )
+        ];
+        if let Some(bytes) = self.bytecode.as_deref() {
+            files.push((dir.join(BYTECODE), Some(bytes)));
+        }
+        files
+    }
 }

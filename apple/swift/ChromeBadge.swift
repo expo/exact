@@ -23,19 +23,28 @@ private struct BarFace: Equatable {
       let paint: ExactScenePaint = scene.row(box, .paint),
       host.views[box]?.isHidden != true
     else { return nil }
-    let parts = scene.children(box)
-    guard parts.count == 1, let part = parts.first, let view = host.views[part], !view.isHidden
-    else { return nil }
     let r = paint.top_left_x
     guard r == paint.top_left_y, r == paint.top_right_x, r == paint.top_right_y,
       r == paint.bottom_left_x, r == paint.bottom_left_y,
       r == paint.bottom_right_x, r == paint.bottom_right_y
     else { return nil }
-    let traits = host.traitCollection
-    fill = host.packedColour(paint.background_light, paint.background_dark)
+    let traits = badgeTraits(host, box)
+    fill = host.packedColour(paint.background_light, paint.background_dark, in: traits)
     guard fill.cgColor.alpha > 0 else { return nil }
     radius = min(Self.edge / 2, CGFloat(max(0, r)))
     scale = max(1, traits.displayScale)
+    // The box can precede the picture URL. Keep its fill until the image or initial arrives.
+    let parts = scene.children(box)
+    if parts.isEmpty && radius > 0 {
+      picture = nil
+      mode = .center
+      ink = .clear
+      text = ""
+      font = .systemFont(ofSize: 15)
+      return
+    }
+    guard parts.count == 1, let part = parts.first, let view = host.views[part], !view.isHidden
+    else { return nil }
     if let image = view as? UIImageView {
       picture = resolvedSceneImage(image)
       mode = image.contentMode
@@ -111,6 +120,9 @@ private final class BarBadge {
 
 // A plan without materials omits GlassHost and the material table.
 @inline(__always) private func barHasGlass<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func badgeTraits(_ host: some UIView, _: UInt32) -> UITraitCollection {
+  host.traitCollection
+}
 
 @MainActor
 func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) {

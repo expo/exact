@@ -128,6 +128,7 @@ const RUST: Host = Host {
         unsized use virtual where while yield
     ],
     conflicts: &[
+        (EnumProtocol, &["str"]),
         (OptionalType, &["Option"]),
         (ListType, &["Vec"]),
         (BytesType, &["Vec"]),
@@ -273,7 +274,7 @@ pub(super) fn rust_field<'a>(name: &'a str, key: &'a str) -> (Cow<'a, str>, &'a 
     (field, label)
 }
 
-pub(super) fn swift_case(name: &str) -> String {
+pub(crate) fn swift_case(name: &str) -> String {
     let mut words = name.split(['-', '_']);
     let mut ident = String::from(words.next().unwrap());
     ident.extend(words.flat_map(capitalized));

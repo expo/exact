@@ -338,16 +338,16 @@ fn seeded_canvas_field_events_follow_the_current_edit() {
     };
     for action in [
         Action::Editor(stale, 1, true, None),
-        Action::FieldKey(field, "wrong".into()),
+        Action::FieldKey(field, "wrong".into(), 0),
         Action::Editor(field, 2, true, None),
         Action::Editor(field, 2, true, None),
         Action::Editor(field, 1, true, None),
         Action::Editor(field, 1, false, None),
-        Action::FieldKey(field, "A".into()),
-        Action::Hover(button, true),
-        Action::Hover(button, false),
+        Action::FieldKey(field, "A".into(), 0),
+        Action::Hover(button, Some([0.; 4])),
+        Action::Hover(button, None),
         Action::Editor(field, 2, false, None),
-        Action::FieldKey(field, "late".into()),
+        Action::FieldKey(field, "late".into(), 0),
     ] {
         edit.apply(&mut engine, &display, action).unwrap();
     }
@@ -1037,6 +1037,84 @@ fn seeded_scheme_retires_the_light_canvas_before_a_dark_reply() {
     publish(&mut engine, &mut display, &mut scene);
     assert!(!engine.set_platform_dark(true).unwrap());
     assert!(engine.take_draws().unwrap().is_empty());
+}
+
+#[test]
+fn seeded_a_mode_redraws_the_canvas_that_inherits_it_and_keeps_a_swatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let design = "forma modes
+
+axes
+  tone = plain | warm
+
+theme
+  ink = light-dark(#ff0000, #0000ff)
+    when tone=warm: light-dark(#ffff00, #00ffff)
+";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let source = r##"component App:
+  action warm:
+    setMode("tone", "warm")
+  action plain:
+    setMode("tone", "plain")
+  action night:
+    setScheme("dark")
+  action day:
+    setScheme("light")
+  action system:
+    setScheme("system")
+  view:
+    column color="ink":
+      button "Warm" id="warm" press=warm
+      button "Plain" id="plain" press=plain
+      button "Night" id="night" press=night
+      button "Day" id="day" press=day
+      button "System" id="system" press=system
+      canvas surface=chart(1) width=160 height=90
+      column -exact-mode="tone=plain" color-scheme="light" color="ink":
+        canvas surface=chart(2) width=161 height=90
+"##;
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, source).unwrap();
+    let mut engine = drawing_plan(contract::compile_path(&app).unwrap());
+    let mut display = TerminalCompanion::default();
+    publish(
+        &mut engine,
+        &mut display,
+        &mut exact_scene::Snapshot::default(),
+    );
+    let mut inks = HashMap::new();
+    let mut paint = |engine: &mut CoreDrawing| {
+        engine.draw_queue_room(2);
+        for request in engine.take_draws().unwrap() {
+            let ink = request.environment.current_color.unwrap();
+            inks.insert(request.content.width as u32, ink);
+        }
+        [inks[&160], inks[&161]]
+    };
+    let [red, blue] = [[255, 0, 0, 255], [0, 0, 255, 255]];
+    let [yellow, cyan] = [[255, 255, 0, 255], [0, 255, 255, 255]];
+    assert_eq!(paint(&mut engine), [red, red]);
+    // The desktop is light until the app has gone back to it, and dark from then on.
+    for (id, system_dark, inherited) in [
+        ("warm", false, yellow),
+        ("night", false, cyan),
+        ("plain", false, blue),
+        ("day", false, red),
+        ("warm", false, yellow),
+        ("system", true, cyan),
+    ] {
+        let node = named(&display, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        run_turns(&mut engine).unwrap();
+        let system = appearance::System {
+            dark: system_dark,
+            ..Default::default()
+        };
+        let palette = appearance::resolve(engine.app_scheme(), system);
+        engine.set_platform_dark(palette.dark).unwrap();
+        assert_eq!(paint(&mut engine), [inherited, red], "{id}");
+    }
 }
 
 #[test]

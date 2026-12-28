@@ -2,8 +2,31 @@
 use super::*;
 
 impl SwiftHooks {
+    pub(crate) fn select_event_fields(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
+        let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
+        let caps = r#"getModifierState("CapsLock")"#;
+        self.press_detail = reloadable || plan.reads_mouse_record();
+        self.key_target = reads("KeyboardEvent", "target");
+        self.press_pointer = reads("MouseEvent", "pointerType");
+        self.key_caps = reads("KeyboardEvent", caps);
+        self.press_caps = reads("MouseEvent", caps);
+    }
+
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
+        if self.press_detail {
+            let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
+            let _ = writeln!(out, "let sendsPressCaps = {}", self.press_caps);
+        }
+        if self.field_keys {
+            out.push_str(if self.key_target {
+                "struct HeldKeyFocus { let id: UInt32? }\n"
+            } else {
+                "struct HeldKeyFocus { init(id: UInt32?) {}\n  var id: UInt32? { nil } }\n"
+            });
+            let _ = writeln!(out, "let sendsKeyTarget = {}", self.key_target);
+            let _ = writeln!(out, "let sendsKeyCaps = {}", self.key_caps);
+        }
         if self.menu_commands {
             let _ = writeln!(
                 out,
@@ -15,6 +38,7 @@ impl SwiftHooks {
         let covered =
             self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
         swift_sources! { out;
+            !self.window_host => ["extension SessionView { @inline(__always) func navigationAccessibility(_ content: () -> [Any]) -> [Any]? { content() } }\n"];
             self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { (child as? SurfaceView)?.isSpoken == true }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
@@ -25,8 +49,14 @@ impl SwiftHooks {
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
+                swift(self.pad_buttons, include_str!("../../../keyboard/PadInputs.swift"), ""),
                 swift(self.pad_buttons, include_str!("../../../keyboard/PadKeys.swift"), ""),
                 swift(self.pad_buttons, include_str!("../../../keyboard/PadButtons.swift"), ""),
+                swift(self.pad_buttons && self.field_keys, include_str!("../../../keyboard/PadHolds.swift"), ""),
+                swift(self.pad_buttons && self.field_keys, include_str!("../../../keyboard/PadEvent.swift"), ""),
+                swift(self.pad_buttons, swift(self.field_keys,
+                    include_str!("../../../keyboard/PadInput.swift"),
+                    include_str!("../../../keyboard/PadPress.swift")), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
@@ -55,7 +85,8 @@ impl SwiftHooks {
                 else "@MainActor @inline(__always) func hasMenuInteraction(_ view: UIView) -> Bool { false }\n";
             self.colour_scopes => [
                 "@MainActor @inline(__always) func routeScopeRoot(_ host: SessionView, _ visit: UInt64) -> UIView? { ",
-                swift(self.window_host, "host.controllers[visit]?.viewIfLoaded", "nil"), " }\n"
+                swift(self.window_host, "host.controllers[visit]?.viewIfLoaded", "nil"), " }\n",
+                swift(self.window_host, include_str!("../../../system-bars/BarScheme.swift"), "")
             ];
             self.scene_content => [
                 "typealias SceneContentBase = ",
@@ -265,11 +296,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 "@MainActor @inline(__always) func buttonSymbolIdentityHook(_ view: SessionView, _ button: SceneButton) -> (UInt32, UInt32, String)? { view.buttonSymbolIdentity(button) }\n\
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
             ];
+            self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
+            self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];
             self.images && self.symbol_paint => [
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../../image-pipeline/SymbolPaint.swift")
             ];
-            self.image_edges => [crate::build::images::IMAGE_EDGES];
         }
         self.image_events.emit(out);
         out.when(self.later_rows, LATER_ROWS_HOOK);
@@ -301,7 +333,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(
-            self.ibex_carrier && !self.app_http,
+            (self.ibex_carrier || self.rust_queries) && !self.app_http,
             crate::build::APP_HTTP_STUB,
         );
         out.when(
@@ -323,7 +355,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         );
         crate::build::native_views::calls::pump(
             self.app_modules,
-            self.ibex_carrier,
+            (self.ibex_carrier, self.rust_queries),
             self.native_views,
             self.hatches,
             out,
@@ -408,6 +440,25 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.apple_backdrop {
+                out.push_str(include_str!("../../../backdrop/DialogBackdrop.swift"));
+                out.push_str("@MainActor private func dialogStyle(_ snapshot: Snapshot, _ dialog: UInt32) -> UIUserInterfaceStyle {\n");
+                if self.colour_scopes {
+                    out.push_str(
+                        "  var at = Int64(dialog)
+  while let node = UInt32(exactly: at) {
+    if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope),
+      let scheme = SceneScopeScheme(rawValue: scope.scheme), scheme != .inherit
+    {
+      return scheme == .dark ? .dark : .light
+    }
+    at = snapshot.parent(node)
+  }
+",
+                    );
+                }
+                out.push_str("  return .unspecified\n}\n");
+            }
             if self.alert_default {
                 out.push_str(include_str!("../../../controls/AlertReturn.swift"));
             }
@@ -433,7 +484,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str(if self.frame_timers {
                 include_str!("../../../swift/FrameWake.swift")
             } else {
-                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
+                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func applied(_: () -> Void) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
             });
         }
         if self.clock {

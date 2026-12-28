@@ -8,6 +8,7 @@ const INHERITS_IMAGE_HEIGHT: u16 = 1 << 13;
 const DEFINITE_IMAGE_HEIGHT: u16 = 1 << 14;
 
 mod compute;
+use crate::SmallSort;
 pub use compute::BorderGrid;
 mod controls;
 mod face;
@@ -137,6 +138,8 @@ impl StylePropId {
     pub const FONT_VARIANT_CAPS: Self = Self(106);
     pub const SYMBOL_VARIANT: Self = Self(107);
     pub const ALLOWS_TIGHTENING: Self = Self(108);
+    /// The largest text size category of a subtree, an index in the schema's body sizes.
+    pub const MAX_TEXT_SIZE: Self = Self(109);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -150,7 +153,9 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_face_options) {
+    const LAST: Self = if cfg!(exact_text_limit) {
+        Self::MAX_TEXT_SIZE
+    } else if cfg!(exact_face_options) {
         Self::ALLOWS_TIGHTENING
     } else if cfg!(exact_theme_modes) {
         Self::MODE
@@ -175,6 +180,7 @@ impl StylePropId {
             Self::FONT_VARIANT_CAPS | Self::SYMBOL_VARIANT | Self::ALLOWS_TIGHTENING => {
                 cfg!(exact_face_options)
             }
+            Self::MAX_TEXT_SIZE => cfg!(exact_text_limit),
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
     }
@@ -286,8 +292,7 @@ impl StylePropId {
             && n.is_finite()
             && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }
-    /// Whether a calculation on this property can hold the live number of a binding. A gap
-    /// takes no calculation.
+    /// Whether a calculation on this property can hold the live number of a binding.
     pub fn accepts_math_input(self) -> bool {
         self.offset()
             || self.padding_side().is_some()
@@ -298,7 +303,7 @@ impl StylePropId {
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
         if let MathPx(id, bits) = v {
-            return self.accepts_math_input() && id != 0 && f64::from_le_bytes(bits).is_finite();
+            return self.accepts_math_input() && id != 0 && !f64::from_le_bytes(bits).is_nan();
         }
         if let LengthRamp(id) = v {
             return self.font_relative_length() && named::valid_length(id);
@@ -369,7 +374,7 @@ impl StylePropId {
                 matches!(v, Keyword(0..=2))
             }
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
-            Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=5)),
+            Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=6)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
             Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=2)),
             Self::WRITING_MODE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
@@ -389,6 +394,8 @@ impl StylePropId {
             Self::SYMBOL_VARIANT => matches!(v, Keyword(0..=1)),
             #[cfg(exact_face_options)]
             Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
+            #[cfg(exact_text_limit)]
+            Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
             #[cfg(exact_text_fit)]
             Self::TEXT_FIT => {
                 matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
@@ -586,7 +593,7 @@ impl StyleIr {
         sorted.try_reserve_exact(rules.len())?;
         sorted.extend_from_slice(rules);
         // Stable declaration order, including ties in a single declaration block.
-        sorted.sort_by_key(|r| (r.specificity, r.order));
+        sorted.small_sort_by_key(|r| (r.specificity, r.order));
         let mut subscriptions = Vec::new();
         for (i, rule) in sorted.iter().enumerate() {
             for input in rule.selector.inputs() {
@@ -594,7 +601,7 @@ impl StyleIr {
                 subscriptions.push((input, i));
             }
         }
-        subscriptions.sort_unstable();
+        subscriptions.small_sort();
         Ok(Self {
             rules: sorted,
             subscriptions,
@@ -990,6 +997,8 @@ impl ComputedStyle {
             && self.display == other.display
             && self.font_size == other.font_size
             && self.text.precise_size == other.text.precise_size
+            // Calculations and native controls read the reader's size below this limit.
+            && self.text_limit() == other.text_limit()
             && self.system_line == other.system_line
             && self.text.weight == other.text.weight
             && self.text.face == other.text.face
@@ -1043,6 +1052,14 @@ impl ComputedStyle {
                 .and_then(|value| value.length(0).ok().flatten())
                 .unwrap_or(0)
         })
+    }
+
+    /// Whether this snap port or area has other scroll spacing than `old`.
+    #[cfg(exact_native)]
+    pub(crate) fn snap_respaced(&self, old: &Self) -> bool {
+        let spacing = [StylePropId::SCROLL_MARGIN, StylePropId::SCROLL_PADDING];
+        let mut edges = spacing.as_flattened().iter();
+        self.snap() != 0 && edges.any(|&edge| self.extension(edge) != old.extension(edge))
     }
 
     /// Track stop changes even when the alignment and frame stay fixed.
@@ -1132,7 +1149,9 @@ impl ComputedStyle {
             self.font_size != other.font_size
                 || self.text.precise_size != other.text.precise_size
                 || self.system_line != other.system_line
-                || self.text.font() != other.text.font(),
+                || self.text.font() != other.text.font()
+                // A box with a text limit inherits the size at another body.
+                || cfg!(exact_text_limit) && self.named != other.named,
         ) << 1
             | u16::from(
                 self.direction != other.direction || self.text.directed() != other.text.directed(),
@@ -1313,6 +1332,8 @@ impl ComputedStyle {
             (P::FONT_VARIANT_CAPS | P::SYMBOL_VARIANT | P::ALLOWS_TIGHTENING, v) => {
                 self.set_extension(p, v)?
             }
+            #[cfg(exact_text_limit)]
+            (P::MAX_TEXT_SIZE, v) => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             #[cfg(exact_item_order)]

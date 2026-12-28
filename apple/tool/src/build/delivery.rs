@@ -1,4 +1,5 @@
 use super::*;
+use exact_apple_stamp::drag_files::needs_drag_reads;
 use sha2::{Digest, Sha256};
 
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
@@ -269,17 +270,22 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     Ok(Some(cfg))
 }
 
-/// What an update with this plan needs of the installed iOS app: that the app takes
-/// [`exact_delivery::VECTORS`] from the release, that it can read each part of the drawings, and
-/// that it bundles this very font table. A plan names both a drawing and a font stack by
-/// number, so another file of either kind shows the wrong shape or font (LLP 1172.014 E2).
+/// An iOS update needs each widget intent it reads, the drawing code for its vectors and
+/// the installed font table. A plan names drawings and font stacks by number, so another
+/// file can show the wrong shape or font (LLP 1172.014 E2).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
     let fonts = exact_apple_stamp::plist::serialize_custom_font_stacks(plan);
     let fonts = fonts.map(|table| format!("host.ios.v1.{}", font_table(&table)));
     let vectors = vectors.into_iter().chain(vector_parts(plan));
-    vectors.chain(fonts).collect()
+    let placed = plan
+        .resources
+        .iter()
+        .filter(|row| plan.str(row.source) == exact_plan::PLACED_WIDGETS)
+        .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
+        .map(|kind| format!("{PLACED_KIND}{kind}"));
+    vectors.chain(fonts).chain(placed).collect()
 }
 
 /// The parts of the drawing code that an app links only for its own drawings. Without one of them
@@ -312,7 +318,17 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const DRAG_READS: &str = "file:ExactDragReads.json#";
+
+fn drag_table(bundle: &Path) -> Result<String> {
+    let table = fs::read(bundle.join("ExactDragReads.json"))?;
+    Ok(format!("{DRAG_READS}{:x}", Sha256::digest(table)))
+}
+
+const PLACED_KIND: &str = "host.ios.v1.placed:";
+
 pub(super) fn record_ios_needs(
+    bundle: &Path,
     bootstrap: Option<Vec<u8>>,
     plan: &exact_plan::Plan,
     app_dir: &Path,
@@ -321,6 +337,10 @@ pub(super) fn record_ios_needs(
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
+    if needs_drag_reads(plan) {
+        cfg.linked_capabilities
+            .insert(format!("host.ios.v1.{}", drag_table(bundle)?));
+    }
     let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
     cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
@@ -342,6 +362,14 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if needs_drag_reads(plan)
+        && !listed.iter().any(|name| {
+            name.strip_prefix("host.ios.v1.")
+                .is_some_and(|file| file.starts_with(DRAG_READS))
+        })
+    {
+        return Err(format!("The update needs the installed app’s readable folders for file drags but lists no digest for ExactDragReads.json. {COPY}"));
+    }
     let vectors = needs
         .contains(IOS_VECTORS)
         .then(|| bake(plan))
@@ -365,6 +393,9 @@ pub fn check_ios_update(
     };
     let mut missing = needs.difference(listed);
     match missing.find(|name| !kept(name)) {
+        Some(name) if name.starts_with(PLACED_KIND) => Err(format!(
+            "The update reads a widget without listing {name}. {COPY}"
+        )),
         Some(name) => Err(format!("The update lists no {name}, and the recovery release has other drawings or fonts under the same numbers. An installed app that keeps its own would show the wrong ones. {COPY}")),
         None => Ok(()),
     }
@@ -376,7 +407,8 @@ pub fn check_ios_update(
 pub fn record_mac_host<'a>(
     bootstrap: &[u8],
     linked: impl IntoIterator<Item = &'a str>,
-    plan: &[u8],
+    bundle: &Path,
+    (source, plan): (&exact_plan::Plan, &[u8]),
     vectors: &[u8],
 ) -> Result<Vec<u8>> {
     use exact_delivery::{DeliveryBootstrap, FEATURE_HOSTS, MAC_HOST, VECTORS};
@@ -386,6 +418,9 @@ pub fn record_mac_host<'a>(
         return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
     }
     caps.insert(MAC_HOST.into());
+    if needs_drag_reads(source) {
+        caps.insert(format!("{MAC_HOST}.{}", drag_table(bundle)?));
+    }
     caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
     let [host, _] = &FEATURE_HOSTS;
     let files = [(host.asset, plan), (VECTORS, vectors)];
@@ -568,7 +603,10 @@ pub(super) struct AccountArchive<'a> {
     pub access_options: bool,
     pub access_focus: bool,
     pub press_detail: bool,
+    pub pointer_events: bool,
+    pub pointer_samples: bool,
     pub context_events: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -601,18 +639,52 @@ pub(super) fn archive_command(
     let suffix: String = selected([
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.pointer_events), "-pointer"),
+        (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
+        (
+            account.is_some_and(|a| a.origin.account_modal_panels),
+            "-modal-panels",
+        ),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
         (
             account.is_some_and(|a| a.background_layers),
             "-background-layers",
         ),
+        (
+            account.is_some_and(|a| a.archive.root_settings),
+            "-settings",
+        ),
+        (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
+        (account.is_some_and(|a| a.archive.page), "-page"),
+        (
+            account.is_some_and(|a| a.origin.account_secrets),
+            "-secrets",
+        ),
+        (
+            account.is_some_and(|a| a.archive.conditional_pan),
+            "-conditional-pan",
+        ),
+        (
+            account.is_some_and(|a| a.archive.slider_limits),
+            "-slider-limits",
+        ),
+        (
+            account.is_some_and(|a| a.archive.suggestions),
+            "-suggestions",
+        ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
+        (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
         (
             account.is_some_and(|a| a.archive.text_language),
             "-language",
+        ),
+        (
+            account.is_some_and(|a| a.archive.text_size_limit),
+            "-text-size",
         ),
         (
             account.is_some_and(|a| a.archive.bundle_version),
@@ -635,7 +707,12 @@ pub(super) fn archive_command(
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
     let catalogue = account.map_or("rust", |a| a.catalogue);
-    let name = format!("{catalogue}-{unit}{suffix}");
+    let streams = account.map_or("", |a| a.origin.account_streams.as_str());
+    let streams = super::streams::archive_suffix(streams);
+    let colours = account
+        .map(|a| a.archive.colour_suffix())
+        .unwrap_or_default();
+    let name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(|target| PathBuf::from(target).join(&name))
         .or_else(|| {
@@ -648,19 +725,36 @@ pub(super) fn archive_command(
     let mut flags = Vec::new();
     if let Some(account) = account {
         let app = account.origin;
+        super::streams::archive(&app.account_streams, &mut args, &mut flags);
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.access_options, "exact_access_options"),
             (account.access_focus, "exact_access_focus"),
             (account.press_detail, "exact_press_detail"),
+            (account.pointer_events, "exact_pointer_events"),
+            (account.pointer_samples, "exact_pointer_samples"),
             (account.context_events, "exact_context_events"),
+            (account.apple_backdrop, "exact_apple_backdrop"),
+            (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
+            (account.archive.root_settings, "exact_root_settings"),
+            (account.archive.wall_clock, "exact_wall_clock"),
+            (account.archive.page, "exact_page"),
+            (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
+            (account.archive.box_edges, "exact_box_edges"),
+            (account.archive.text_size_limit, "exact_text_size_limit"),
+            (
+                account.archive.conditional_pan || development,
+                "exact_layout_pan",
+            ),
+            (account.archive.slider_limits, "exact_slider_limits"),
+            (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (
                 !(account.archive.system_spacing || development),

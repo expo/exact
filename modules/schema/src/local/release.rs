@@ -367,10 +367,22 @@ fn selected_release(
                 );
                 crate::digest::sha256_hex(maps::web(level).as_bytes())
             } else {
+                if level.has_points() {
+                    implementations.insert(
+                        format!("{MAPS}/points"),
+                        crate::digest::sha256_hex(maps::SWIFT_POINTS),
+                    );
+                }
                 if layers {
                     implementations.insert(
                         format!("{MAPS}/layers"),
                         crate::digest::sha256_hex(maps::LAYERS),
+                    );
+                }
+                if level.has_user() {
+                    implementations.insert(
+                        format!("{MAPS}/user"),
+                        crate::digest::sha256_hex(maps::USER),
                     );
                 }
                 crate::digest::sha256_hex(maps::SWIFT)
@@ -412,6 +424,10 @@ fn selected_release(
         let grants = &unit.schema.slices[0].grants;
         if target == Target::Linux {
             linux_access(&unit.schema)?;
+        }
+        if target == Target::Android {
+            records_location(&app, &unit.schema)?;
+            launches(&app, &unit.schema)?;
         }
         if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {
@@ -602,6 +618,7 @@ pub fn linux_providers(
         };
         let mut schema = match provider_interface(id) {
             clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+            local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
             _ => reminder_provider(plan, id, schema)?,
         };
         // Another target's rule can name a slice that this executable leaves out.

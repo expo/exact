@@ -13,6 +13,7 @@ use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
+mod details;
 mod facts;
 pub use facts::*;
 
@@ -152,6 +153,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         [PropId::Closedby, PropId::AlertPart].map(|id| carried_str(row.as_ref()?, id))
     }
 
+    /// The marks that a grouped list puts on a row and on its title, zero for another node.
+    #[cfg(feature = "row-lines")]
+    pub fn grouped_edges(&self, node: u32) -> u32 {
+        let edges = || {
+            let (session, slot) = self.mounted_node(node)?;
+            let (_, site) = self.view.sites.site(session.core(), slot)?;
+            if site.declaration == exact_core_plan::lists::VIEW {
+                return None;
+            }
+            let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+            let edges = exact_core_plan::presentation::row_edges(&self.plan, &declaration)?;
+            let style = session.core().computed_style(slot);
+            Some(crate::publication::helpers::grouped_edges(
+                edges,
+                style.as_deref(),
+            ))
+        };
+        edges().unwrap_or(0)
+    }
+
     pub(super) fn shown_row(&self, node: u32, generation: u32) -> Option<TextNode> {
         let (session, slot) = self.shown_node(node, generation)?;
         session.reader().get(slot)
@@ -173,8 +194,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Ok(());
         }
         match event {
-            AudioEvent::RateChanged => {
-                self.companion_event(track.node, EventKind::Ratechange, None)
+            AudioEvent::RateChanged(rate) => {
+                self.companion_event(track.node, EventKind::Ratechange, Some(Value::Number(rate)))
             }
             AudioEvent::RateRefused => self.companion_event(
                 track.node,
@@ -232,7 +253,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            if negative_tab_index(row) != prev.negative_tab_index
+            if carried_int(row, PropId::TabIndex) != prev.tab_index
                 || carried_bool(row, PropId::RetainFocus) != prev.retain_focus
                 || carried_str(row, PropId::Dataset) != prev.dataset
                 || menu_action(row).as_ref().map(|(t, h)| (t, *h))
@@ -248,8 +269,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
             let declaration = (&*self.plan, site.declaration);
             if self.view.moves
-                && crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
-                    != prev.motion
+                && (crate::terminal_motion::own_ink(session, row.id, declaration) != prev.own_ink
+                    || crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
+                        != prev.motion)
             {
                 return true;
             }
@@ -276,6 +298,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
+                || button_style(row) != prev.button_style
             {
                 return true;
             }
@@ -285,6 +308,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut next = TerminalNodeMeta::default();
                 let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
                 presentation::<SPARSE>(session.core(), row, &style, typed, &mut next);
+                // Other emphasis or another address can leave the words as they are.
+                #[cfg(feature = "markdown-pieces")]
+                if (previous.markdown.get(&node_num))
+                    .is_some_and(|shown| *shown != MarkdownText::new(row, &style))
+                {
+                    return true;
+                }
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -297,9 +327,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            let next = paint.and_then(|p| p.opacity).unwrap_or(opacity);
+            let next = paint.as_ref().and_then(|p| p.opacity).unwrap_or(opacity);
             if next.to_bits() != prev.opacity.to_bits() {
                 return true;
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+            {
+                let (sites, core) = (&self.view.sites, session.core());
+                let held = sites.held_looks(core, row, site, paint.as_ref(), next);
+                if held.as_ref() != prev.held.as_deref() {
+                    return true;
+                }
             }
         }
         false
@@ -317,10 +355,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
+                    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+                    ShowPicker(_) => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
+                    #[cfg(exact_canvas_capture)]
+                    CaptureCanvas(..) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
                     #[cfg(exact_motion_results)]
@@ -382,11 +424,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         modal_node: Option<u32>,
         chord: &str,
     ) -> Result<bool, String> {
-        self.dispatch_display_key(node, modal_node, chord, None)
+        self.dispatch_display_key(node, modal_node, chord, None, 0)
     }
 
     /// Desktop input has a key name, separate Shift, Control, Alt and Meta
-    /// states, and a repeat flag. A terminal supplies one encoded chord.
+    /// states, and a repeat flag. A terminal supplies one encoded chord. `locks` has the bits
+    /// `CAPS_LOCK` and `NUM_LOCK`.
     ///
     /// The key goes from the focused element out, as on macOS (`dispatch_routed_key`).
     pub fn dispatch_display_key(
@@ -395,6 +438,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         modal_node: Option<u32>,
         key: &str,
         stroke: Option<([bool; 4], bool)>,
+        locks: u8,
     ) -> Result<bool, String> {
         let Some(session) = self.session.as_ref() else {
             return Ok(false);
@@ -437,6 +481,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .position(|(_, action)| !passes.contains(action));
             route.truncate(last.map_or(route.len(), |at| at + 1));
         }
+        // The answer to an earlier key says nothing about this one.
+        let session = self.session.as_mut().expect("a session delivers the key");
+        session.drain_named_commands("preventDefault");
         let cmds_before = session.commands().len();
         let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
@@ -446,15 +493,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if at > 0 && !self.key_goes_on(target, slot, modals_before.as_deref()) {
                 break;
             }
-            let turn = self
-                .session
-                .as_mut()
-                .expect("a session delivers the key")
-                .dispatch_terminal_key(slot, key, || match stroke {
-                    Some((held, repeat)) => {
-                        crate::carried::keyboard_record(key, held, ("", repeat, false))
-                    }
-                    None => crate::carried::keyboard_event(key, None).1,
+            let session = self.session.as_mut().expect("a session delivers the key");
+            let facts = session.key_facts(target, locks);
+            let turn = session
+                .dispatch_terminal_key(slot, key, || {
+                    let record = match stroke {
+                        Some((held, repeat)) => {
+                            crate::carried::keyboard_record(key, held, ("", repeat, false))
+                        }
+                        None => crate::carried::keyboard_event(key, None).1,
+                    };
+                    exact_core_plan::with_facts(record, facts)
                 })
                 .map_err(|e| format!("key dispatch failed: {e:?}"))?;
             changed.extend(turn);
@@ -706,8 +755,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Contextmenu, None)
     }
 
-    pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
+    pub fn terminal_hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
+        self.companion_dispatch(
+            node,
+            EventKind::Hover,
+            None,
+            &crate::input::mouse_hover(bounds),
+        )
+    }
+
+    /// Report that an element entered or left its viewport.
+    #[cfg(feature = "intersections")]
+    pub fn terminal_intersect(
+        &mut self,
+        node: u32,
+        inside: bool,
+        ratio: f64,
+    ) -> Result<(), String> {
+        let entry = crate::intersections::entry(inside, ratio);
+        self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
     }
 
     /// Send a mouse event to the element that the host chose.
@@ -725,17 +791,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // A mouse without a pressure sensor reports 0.5 while a button is down.
         let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
-        let primary = self.plan.names_primary().then_some(Value::Bool(true));
-        let character = self.plan.names_character().then_some(Value::NONE);
+        let session = self.session.as_ref().ok_or("no session")?;
+        let id = self.view.numbers.resolve(&session.reader(), node);
+        let facts = id.map_or_else(Vec::new, |id| {
+            session.pointer_facts(id, [0.; 2], sample.border.map(f64::from), 0)
+        });
         let record = super::input::pointer_record(
-            "mouse",
+            ("mouse", 1.),
             sample.border.map(f64::from),
             sample.client.map(f64::from),
             button,
             buttons,
             pressure,
             sample.modifiers,
-            [primary, character],
+            facts,
         );
         self.companion_dispatch(node, event, None, &[record])
     }
@@ -885,6 +954,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
+    /// Run the action that a `setSelectionRange` names with `then=`, once.
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    pub fn terminal_selected(&mut self, ticket: u32, outcome: &str) -> exact_engine_api::Verdict {
+        self.finish_reveal(ticket.into(), outcome, &mut Vec::new())
+    }
+
     /// Whether an action called `close()` since this was last asked.
     pub fn take_window_close(&mut self) -> bool {
         let session = self.session.as_mut();
@@ -910,15 +985,64 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// The terminal host sends Cancel on dismissal.
+    /// Whether `node` is mounted and not disabled after the turns that have run.
+    pub fn terminal_enabled(&self, node: u32) -> bool {
+        self.mounted_node(node)
+            .is_some_and(|(session, slot)| !self.view.slot_disabled(&session.reader(), slot))
+    }
+
+    /// The node of the dialog with this id after the turns that have run, and whether the
+    /// dialog itself is inert.
+    pub fn terminal_dialog(&self, id: &str) -> Option<(u32, bool)> {
+        let reader = self.session.as_ref()?.reader();
+        let slot = self.mounted_slots(&reader).find(|slot| {
+            reader.get(*slot).is_some_and(|row| {
+                let is =
+                    |name, value: &str| row.properties.string(name).is_some_and(|v| v == value);
+                is(StringProperty::Id, id) && is(StringProperty::SemanticTag, "dialog")
+            })
+        })?;
+        let node = (self.view.numbers.held(slot)).or_else(|| reader.number(slot))?;
+        let inert = reader.get(slot)?.properties.flag(PropId::Inert as u16);
+        Some((node, inert == Some(true)))
+    }
+
+    /// Close the open dialog `modal_id` for a person and send Close. With `cancelable`, send
+    /// Cancel first, and stop if its action calls `preventDefault()`, or closes the dialog or
+    /// opens it again.
     pub fn dismiss_terminal_modal(
         &mut self,
         modal_id: &str,
         dialog_node: Option<u32>,
+        cancelable: bool,
     ) -> Result<bool, String> {
+        if !self.open_modals().iter().any(|open| open == modal_id) {
+            return Ok(false);
+        }
+        if let Some(node) = dialog_node.filter(|_| cancelable) {
+            let prevents = |engine: &mut Self| {
+                let session = engine.session.as_mut();
+                session.is_some_and(|s| !s.drain_named_commands("preventDefault").is_empty())
+            };
+            // The answer to an earlier event says nothing about this one.
+            prevents(self);
+            let moves = |engine: &Self| {
+                let commands = engine.session.as_ref().map_or(&[][..], |s| s.commands());
+                let moves = commands.iter().filter(|(name, args)| {
+                    matches!(name.as_str(), "close" | "showModal")
+                        && args.first().and_then(Value::as_str) == Some(modal_id)
+                });
+                moves.count()
+            };
+            let before = moves(self);
+            self.terminal_dialog_event(node, true)?;
+            if prevents(self) || moves(self) != before {
+                return Ok(false);
+            }
+        }
         let closed = self.close_terminal_modal_silently(modal_id);
         if let (true, Some(node)) = (closed, dialog_node) {
-            self.terminal_dialog_event(node, true)?;
+            self.terminal_dialog_event(node, false)?;
         }
         Ok(closed)
     }
@@ -1046,6 +1170,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             _ => {}
                         }
                     }
+                    #[cfg(feature = "pointer-events")]
+                    if meta.pointer.any() {
+                        meta.pointer.keeps_touch = declaration.bindings.iter().any(|id| {
+                            let b = self.plan.binding(id);
+                            b.is_style(exact_schema::StyleId::TouchAction)
+                                && b.direct_text(&self.plan) == Some("none")
+                        });
+                    }
                 }
             }
             if let Some(style) = reader.computed_style(slot_id) {
@@ -1058,6 +1190,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let typed = run || item.node.kind == Kind::Field as u32;
                 presentation::<SPARSE>(session.core(), row, &style, typed, &mut meta);
+                #[cfg(feature = "markdown-pieces")]
+                if meta.markup_markdown && item.node.kind == Kind::Text as u32 {
+                    let text = MarkdownText::new(row, &style);
+                    companion.markdown.insert(node_num, text);
+                }
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
@@ -1081,6 +1218,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let declaration = (&*self.plan, site.declaration);
                 crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())
             });
+            meta.own_ink = moves.is_some_and(|(_, site)| {
+                let declaration = (&*self.plan, site.declaration);
+                crate::terminal_motion::own_ink(session, slot_id, declaration)
+            });
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());
@@ -1089,8 +1230,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
                 meta.preferences = preferences(row, control, colour);
             }
-            if let Some(opacity) = paint.and_then(|p| p.opacity) {
+            if let Some(opacity) = paint.as_ref().and_then(|p| p.opacity) {
                 meta.opacity = opacity;
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+            {
+                let (core, paint) = (session.core(), paint.as_ref());
+                let looks = |(_, site)| sites.held_looks(core, row, site, paint, meta.opacity);
+                meta.held = site_info.and_then(looks).map(Box::new);
             }
             let holds = self.view.fades && (self.view.moves || !item.children.is_empty());
             meta.opacity_varies = site_info.filter(|_| holds).is_some_and(|(_, site)| {

@@ -38,6 +38,8 @@ mod date_input_tests;
 mod defer_send_tests;
 #[path = "test_driver_tests/dialog_close_tests.rs"]
 mod dialog_close_tests;
+#[path = "test_driver_tests/element_action_tests.rs"]
+mod element_action_tests;
 #[path = "test_driver_tests/emit_tests.rs"]
 mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
@@ -93,8 +95,12 @@ mod scrollend_tests;
 
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
+#[path = "test_driver_tests/file_input_tests.rs"]
+mod file_input_tests;
 #[path = "test_driver_tests/long_reply_tests.rs"]
 mod long_reply_tests;
+#[path = "test_driver_tests/picture_tests.rs"]
+mod picture_tests;
 #[path = "test_driver_tests/refusal_tests.rs"]
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
@@ -450,19 +456,21 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(Release::Fetch(&work), |reply, _| {
-                let mut foreign = work.capability.clone();
-                foreign.session += 1;
-                let verdict = call(
-                    client,
-                    Op::Answer {
-                        capability: foreign,
-                        reply,
-                    },
-                )?;
-                assert!(matches!(verdict, Answer::Verdict(Verdict::WrongSession)));
-                Err("wrong session".into())
-            }));
+            assert!(
+                table.deliver(Release::Fetch(&work), work.capability.ticket, |reply, _| {
+                    let mut foreign = work.capability.clone();
+                    foreign.session += 1;
+                    let verdict = call(
+                        client,
+                        Op::Answer {
+                            capability: foreign,
+                            reply,
+                        },
+                    )?;
+                    assert!(matches!(verdict, Answer::Verdict(Verdict::WrongSession)));
+                    Err("wrong session".into())
+                })
+            );
             assert_eq!(client.checkpoint(), before);
             assert_eq!(table.unmet().len(), 1);
             assert!(table.hits.is_empty());

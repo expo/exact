@@ -2,6 +2,10 @@ include!("../applier_scope.rs");
 
 use std::{fs, path::Path};
 
+#[path = "source_contract/carrier.rs"]
+#[cfg(target_os = "macos")]
+mod carrier;
+
 #[path = "source_contract/images.rs"]
 mod images;
 
@@ -27,16 +31,23 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// distinct flags; its limit on `#if` directives counts `swift` alone.
 const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
+    "appearance",
+    "backdrop",
+    "calendar",
+    "canonical",
     "confirmation",
     "excerpt",
     "fold",
     "keyboard",
     "page",
     "panes",
+    "pointer",
     "press",
     "reader",
     "reveal",
+    "scroll",
     "search",
+    "select-wheel",
     "title",
 ];
 
@@ -288,13 +299,14 @@ fn swift_preprocessor_flags_do_not_grow() {
         }
         all_flags.extend(flags);
     }
+    // Twelve choose what the canonical renderer draws in place of the applier's views.
     assert!(
         total_directives <= 536,
         "apple/swift has {total_directives} #if/#elseif directives, ceiling 536; use generated Links.swift hooks instead of new #if matrices"
     );
     assert!(
-        all_flags.len() <= 53,
-        "apple/swift and the optional hosts use {} distinct preprocessor flags, ceiling 53; use generated Links.swift hooks",
+        all_flags.len() <= 54,
+        "apple/swift and the optional hosts use {} distinct preprocessor flags, ceiling 54; use generated Links.swift hooks",
         all_flags.len()
     );
     // W1 seeded refusal: an added acceptance flag in ApplierTake is detected.
@@ -670,9 +682,12 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let glass = include_str!("../glass/GlassHost.swift");
     let button = include_str!("../swift/Button.swift");
     let button_cfg = include_str!("../glass/ButtonConfiguration.swift");
-    assert!(style.contains("clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)"));
+    assert!(
+        style.contains("clipMaterialCornersHook(self, id, r > 0 ? boxEdgeFace(view).layer : nil)")
+    );
     assert!(glass.contains("func resetRecycledMaterialView(_ id: UInt32, _ view: UIView)"));
-    assert!(glass.contains("retire(id, restoringTo: view, on: self, removingNode: false)"));
+    assert!(glass
+        .contains("retire(id, restoringTo: boxEdgeContent(view), on: self, removingNode: false)"));
     assert!(!glass.contains("SceneButton"));
     assert!(
         button.contains("applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)")
@@ -706,13 +721,14 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(area.contains("contentOffset = .zero"));
     assert!(include_str!("../keyboard/FieldKeys.swift").contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
-    let port = part(applier, "func scrollPort(", "\n    }");
+    let extents = include_str!("../scroll/ScrollExtents.swift");
+    let port = part(extents, "func scrollPort(", "\n  }");
     assert!(port.contains(
         "guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }"
     ));
     for (source, view) in [
-        (applier, "views[UInt32(at)]"),
-        (applier, "views[extent.node]"),
+        (extents, "views[UInt32(at)]"),
+        (extents, "views[extent.node]"),
         (apply, "previousParent"),
         (apply, "mountedTarget"),
     ] {
@@ -851,6 +867,7 @@ typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
 struct Context { let url: URL }
 struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context]; let row: String? }
+func reminderLocation(_: UIWindowScene, _: Options) -> String? { nil }
 func quickActionLocation(_: ScreenController, _ options: Options) -> String? { options.row }
 struct Session { let stateRestorationActivity: NSUserActivity? }
 func freshWindowLocation(_ controller: ScreenController) -> String { "/gallery?x=1#top" }
@@ -1021,4 +1038,39 @@ fn activity_observation_follows_the_session() {
     let row = part(bridge, "private func row(", "\n  }");
     assert!(row.contains("!status.finished"));
     assert!(row.contains("tokens[activity.id] ?? activity.pushToken"));
+}
+
+#[test]
+fn swift_reads_sparse_tables_only_through_accessors() {
+    fn reads(source: &str, name: &str) -> bool {
+        source.match_indices(name).any(|(at, _)| {
+            let rest = &source[at + name.len()..];
+            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+        })
+    }
+    assert!(reads("scene.row(id, .suggestion)", ".suggestion"));
+    assert!(!reads("field.suggestionsTable", ".suggestion"));
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../scene/tables/scene.json")).unwrap();
+    let names: Vec<_> = schema["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["sparse_extension"] == true)
+        .map(|row| format!(".{}", row["name"].as_str().unwrap().to_lowercase()))
+        .collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut paths = Vec::new();
+    sources(root, &mut paths);
+    sources(&root.join("../host/macos"), &mut paths);
+    for path in paths.iter().filter(|p| p.extension().unwrap() == "swift") {
+        let source = fs::read_to_string(path).unwrap();
+        for name in &names {
+            assert!(
+                !reads(&source, name),
+                "{} reads {name} by number",
+                path.display()
+            );
+        }
+    }
 }

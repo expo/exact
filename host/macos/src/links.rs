@@ -167,14 +167,17 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             else TIER2_TEXT_C_HEADER);
     }
     swift_sources!(header; selected.transport => ["#include \"Carrier.h\"\n"]);
+    swift_sources!(header; selected.canonical => ["#include \"Canonical.h\"\n"]);
 
     crate::calls::emit(selected, &mut header, &mut swift);
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
-    if selected.markdown_editor {
+    if selected.markdown_editor || selected.field_atoms {
         header.push_str(include_str!("../../../apple/include/Markdown.h"));
+    }
+    if selected.markdown_editor {
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
         hooks! { swift, selected.growing_textarea;
             @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
@@ -189,14 +192,6 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             include_str!("../../../apple/selection/BlockMove.swift"),
             include_str!("../swift/BlockMoves.swift")
         ]);
-        swift_sources!(swift; selected.field_atoms => [
-            include_str!("../../../apple/fonts/FieldAtoms.swift"),
-            include_str!("../swift/AtomTextArea.swift"),
-            optional(selected.archive_plan.atom_press, concat!(
-                include_str!("../../../apple/fonts/FieldPress.swift"),
-                include_str!("../swift/AtomFieldPress.swift")
-            ))
-        ]);
         swift_sources!(swift; selected.block_handles => [include_str!("../swift/BlockHandle.swift")]);
     } else {
         swift.push_str(
@@ -206,6 +201,17 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
              @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
         );
     }
+    if selected.field_atoms && !selected.markdown_editor {
+        swift.push_str("class MacMarkdownArea: SceneTextAreaView {}\n");
+    }
+    swift_sources!(swift; selected.field_atoms => [
+        include_str!("../../../apple/fonts/FieldAtoms.swift"),
+        include_str!("../swift/AtomTextArea.swift"),
+        optional(selected.archive_plan.atom_press, concat!(
+            include_str!("../../../apple/fonts/FieldPress.swift"),
+            include_str!("../swift/AtomFieldPress.swift")
+        ))
+    ]);
     if !selected.block_handles {
         swift.push_str("struct MacBlockHover { @discardableResult @inline(__always) func move(_ hit: NSView?, _ point: NSPoint = .zero) -> NSCursor? { nil } }\n");
     }
@@ -213,17 +219,31 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
     }
     if selected.field {
+        if selected.archive_plan.suggestions {
+            header.push_str(
+                "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
+            );
+            swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
+            swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+            swift.push_str(include_str!("../swift/MacSuggestions.swift"));
+        }
         swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
             else include_str!("../swift/WritingSuggestionsStub.swift"));
-        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+        let observes = selected.marked_input || selected.archive_plan.composition;
+        swift_sources!(swift; observes => [include_str!("../swift/Composition.swift")]
             else include_str!("../swift/CompositionStub.swift"));
-        if selected.archive_plan.composition {
+        if observes {
+            swift_sources!(swift; selected.archive_plan.composition => [
+                include_str!("../swift/CompositionEvents.swift")
+            ] else include_str!("../swift/CompositionEventsStub.swift"));
             swift_sources!(swift; selected.composition_start => [
                 include_str!("../../../apple/scene/ComposedDraft.swift"),
                 include_str!("../swift/CompositionStart.swift")
             ] else include_str!("../swift/CompositionStartStub.swift"));
         }
         let area = if selected.markdown_editor {
+            "MacTaskArea"
+        } else if selected.field_atoms {
             "MacMarkdownArea"
         } else {
             "SceneTextAreaView"
@@ -245,6 +265,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         let area = if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
+            swift.push_str(include_str!("../../../apple/controls/FieldLimit.swift"));
+            if selected.archive_plan.field_graphemes {
+                swift.push_str(include_str!("../../../apple/controls/FieldGraphemes.swift"));
+            }
             swift.push_str(if selected.markdown_editor {
                 r#"/// The UTF-16 units of the source, in which a picture is Markdown.
 @MainActor func sourceUnits(_ text: NSAttributedString) -> Int {
@@ -318,6 +342,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
+    emit_canonical_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
@@ -354,8 +379,11 @@ extension SessionView {
     ] else r#"@inline(__always) func zoomMacPresentations(_: SessionView) {}
 @inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }
 "#);
-    swift_sources!(swift; selected.field && selected.pointer => [
-        "@MainActor func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { macPointerBox(hit()) { $0.pointerTarget.listens } != nil }\n"
+    swift_sources!(swift; selected.field && (selected.pointer || selected.markdown_editor) => [
+        "@MainActor func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { ",
+        optional(selected.markdown_editor, "if hit() is MacTaskBox { return true }\n"),
+        if selected.pointer { "return macPointerBox(hit()) { $0.pointerTarget.listens } != nil" } else { "return false" },
+        " }\n"
     ] else "@inline(__always) func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { false }\n");
     swift_sources!(swift; selected.field && selected.dialogs => [r#"extension MacSheetContainerView {
   override func mouseDown(with event: NSEvent) {
@@ -438,7 +466,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         }
         if selected.worker_engine && selected.dialogs {
             header.push_str(
-                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t);\n",
+                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n",
             );
             swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
         } else if commands {
@@ -510,7 +538,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             );
             let accept = optional(
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
-                ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
+                ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT || kind == EXACT_GEOMETRY_TRUNCATION",
             );
             // The host keeps an answer to the engine until it takes it.
             let plan = &selected.archive_plan;
@@ -687,6 +715,9 @@ extension MacTextBox {
 }"#];
         "freeTestIdentifierCursor(_ cursor: OpaquePointer?)" => "if let cursor { exact_identifier_cursor_free(cursor) }";
     }
+    swift_sources!(swift; selected.archive_plan.scroll_drags => [include_str!("../swift/ScrollDrag.swift")]
+        else "@inline(__always) func monitorMacScrollDrag(_ host: SessionView, _ event: NSEvent) -> Bool { false }\n";
+        selected.scroll && !selected.archive_plan.scroll_drags => [include_str!("../swift/NoScrollDrag.swift")]);
     swift_sources!(swift; selected.scroll && selected.refresh => [include_str!("../swift/MacRefresh.swift")]);
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),
@@ -1103,11 +1134,39 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     paint: snapshot.row(id, .paint), inks: inks)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
+  glyphView.paragraphId = id
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";
         "resetRecycledMacGlyphText(_ view: NSView, _ snapshot: Snapshot?, _ id: UInt32)" =>
             "(view as? MacGlyphTextView)?.resetForRecycle(keeping: snapshot?.sideText(id, .glyphlines))";
+    }
+}
+
+fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.canonical;
+        @MainActor "applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
+            "CanonicalPages.of(host)?.apply(revision, snapshot)";
+        @MainActor "showMacCanonical(_ host: SessionView)" => "CanonicalPages.of(host)?.show()";
+        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
+            "CanonicalPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "closeMacCanonical(_ host: SessionView)" => "CanonicalPages.close(host)";
+        @MainActor "stillMacCanonical(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
+            ["{ canonicalStill(host, view) }"], "[]";
+    }
+    hooks! { swift, selected.canonical;
+        @MainActor "giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage)" =>
+            "CanonicalPages.of(host)?.give(source, image)";
+    }
+    hooks! { swift, selected.canonical && selected.archive_plan.images;
+        @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+    }
+    hooks! { swift, selected.canonical && selected.dialogs;
+        @MainActor "macCanonicalDialogs(_ host: SessionView) -> Set<UInt32>" =>
+            ["{ (host.dialogHostStorage as? MacDialogHost)?.openDialogIds ?? [] }"], "[]";
+    }
+    hooks! { swift, selected.canonical && selected.vectors;
+        "macCanonicalDrawings() -> Data" => ["{ macVectorData() }"], "Data()";
     }
 }
 
@@ -1122,6 +1181,13 @@ pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
 }
 
 fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    exact_apple_tool::build::emit_edges(
+        selected.archive_plan.box_edges,
+        selected.image_edges,
+        false,
+        header,
+        swift,
+    );
     let events = selected.image_events;
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../swift/ImageEvents.swift")]
         else r#"enum MacImageResults {
@@ -1138,7 +1204,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         "isMacImageView(_ view: NSView) -> Bool" => ["{ view is SceneImageView }"], "false";
         "macPictureReady(_ view: NSView) -> Bool" => [r#"{
   guard let image = view as? SceneImageView else { return true }
-  return image.currentImage != nil
+  return image.hasPicture
 }"#], "true";
         "macClippedRowImage(_ view: NSView) -> Bool" => [r#"{
   guard let image = view as? SceneImageView else { return false }
@@ -1154,7 +1220,6 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
 }"#];
     }
     if selected.archive_plan.images {
-        swift_sources!(swift; selected.image_edges => [include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
         swift.push_str(IMAGE_PIXELS);
         swift.push_str(&image_loader_swift(
             selected.image_data,
@@ -1162,6 +1227,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         ));
         swift.push_str(include_str!("../swift/ImageReports.swift"));
 
+        let replacement = optional(
+            selected.symbol_replace,
+            "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
+        );
         let status_image = optional(
             selected.status_items,
             "if let host { refreshMacStatusImage(host, id) }",
@@ -1237,7 +1306,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    hintSize: node.frame.size, scale: host.textScale,
+    {replacement} hintSize: node.frame.size, scale: host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}

@@ -4,7 +4,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::placement::placement;
+use crate::placement::{placement, GridPlacement};
 use crate::GridFrame;
 use exact_layout::*;
 
@@ -139,8 +139,18 @@ pub(super) struct Placer {
     items: usize,
     dense: bool,
     names_rows: Option<bool>,
+    /// An item takes a cell that only a search finds, and so may those after it.
+    searches: bool,
     row: i64,
     column: i64,
+}
+
+/// Where an item of a grid goes.
+pub(super) enum Cell {
+    /// Its row, its first column and the one after its last.
+    At(usize, usize, usize),
+    /// `search_cells` finds it.
+    Searched,
 }
 
 impl Placer {
@@ -151,6 +161,7 @@ impl Placer {
             items,
             dense: grid.grid_container.auto_flow.packing == GridPacking::Dense,
             names_rows: None,
+            searches: false,
             row: 0,
             column: 0,
         }
@@ -160,40 +171,75 @@ impl Placer {
         self.names_rows == Some(true)
     }
 
-    /// The next item's row, its first column and the one after its last.
+    /// `None` if the item is over several rows, or outside the columns of the template, or in a
+    /// row far past the others, which would take a track for each one between.
     #[inline]
-    pub fn next(&mut self, item: &GridItemStyle) -> Option<(usize, usize, usize)> {
+    pub fn next(&mut self, item: &GridItemStyle) -> Option<Cell> {
         let [(column, span), (row, rows)] =
             [0, 1].map(|axis| placement(item.placement[axis], self.explicit[axis]));
+        let first = column.unwrap_or(0);
+        let far = |row: i64| row < 0 || row > self.explicit[1] + self.items as i64;
+        if rows != 1 || first < 0 || first + span > self.columns || row.is_some_and(far) {
+            return None;
+        }
         let named = row.is_some();
-        if rows != 1 || *self.names_rows.get_or_insert(named) != named {
-            return None;
-        }
-        let (row, start) = match (row, column) {
-            (Some(row), Some(start)) => (row, start),
-            (Some(row), None) if self.items == 1 => (row, 0),
-            (Some(_), None) => return None,
-            (None, _) => {
-                let fits = self.column + span <= self.columns;
-                let start = column.unwrap_or(if fits { self.column } else { 0 });
-                // Dense packing could fill the cells that this one skips.
-                if self.dense && start != self.column {
-                    return None;
-                }
-                (self.row + i64::from(start < self.column), start)
-            }
+        self.searches |= *self.names_rows.get_or_insert(named) != named;
+        let fits = self.column + span <= self.columns;
+        let start = column.unwrap_or(if fits && !named { self.column } else { 0 });
+        // An item after others may find a cell of its row taken. Dense packing could fill the
+        // cells that this one skips.
+        self.searches |= match row {
+            Some(_) => column.is_none() && self.items != 1,
+            None => self.dense && start != self.column,
         };
-        let end = start + span;
-        // A row far past the others would take a track for each one between.
-        if start < 0 || end > self.columns || row < 0 || row > self.explicit[1] + self.items as i64
-        {
-            return None;
+        if self.searches {
+            return Some(Cell::Searched);
         }
+        let row = row.unwrap_or(self.row + i64::from(start < self.column));
+        let end = start + span;
         let full = end == self.columns;
         self.row = row + i64::from(full);
         self.column = if full { 0 } else { end };
-        Some((row as usize, start as usize, end as usize))
+        Some(Cell::At(row as usize, start as usize, end as usize))
     }
+}
+
+/// Gives `items`, which `Placer` has let through, the cells that take a search for free ones, and
+/// returns the last row. `None` if they need more columns, or there are many rows to search.
+#[cold]
+#[inline(never)]
+pub(super) fn search_cells(
+    tree: &dyn LayoutTree,
+    grid: NodeKey,
+    columns: usize,
+    items: &mut [PlacedGridItem],
+) -> Option<usize> {
+    // The one column of a grid without a template is implicit, and lines count back from it.
+    let tracks = &tree.style(grid).grid;
+    let (rows, explicit) = (tracks.rows.len(), [tracks.columns.len(), tracks.rows.len()]);
+    let mut cells = GridPlacement::new(tree, grid, explicit, BoxChildren::measured).ok()?;
+    // An item in a far row leaves many to search.
+    let mut steps = 256 + 32 * items.len();
+    while !cells.step(tree).ok()? {
+        steps = steps.checked_sub(1)?;
+    }
+    // The items of one row can need a column after those of the template.
+    if cells.end[0] != columns as i64
+        || cells.end[1] > (rows + items.len()) as i64
+        || cells.items.len() != items.len()
+    {
+        return None;
+    }
+    debug_assert_eq!(cells.first, [0; 2]);
+    let mut last = 0;
+    for (item, cell) in items.iter_mut().zip(&cells.items) {
+        debug_assert_eq!(item.node, cell.node);
+        let [cols, rows] = [0, 1].map(|axis| cell.range(axis, 0));
+        debug_assert_eq!(rows.len(), 1);
+        (item.row, last) = (rows.start as u16, last.max(rows.start));
+        (item.col_start, item.col_end) = (cols.start as u8, cols.end as u8);
+    }
+    Some(last)
 }
 
 /// The columns of a grid in row flow. Without a template its items share one implicit
@@ -205,6 +251,40 @@ pub(super) fn grid_columns(s: &BoxStyle) -> &[GridTrackSize] {
         ([], [first, ..]) => core::slice::from_ref(first),
         (columns, _) => columns,
     }
+}
+
+/// Whether the content of a column decides its width while a grid is asked for its own: a flexible
+/// column of a factor of 1 or more, or one that is as wide as its min-content.
+pub(super) fn follows_content(track: &crate::tracks::Track) -> bool {
+    use crate::tracks::{Breadth, ONE_FR};
+    !matches!(track.min, Breadth::MaxContent)
+        && (track.max == Breadth::MinContent || track.weight() >= ONE_FR)
+}
+
+/// The widths of the columns of a grid sized under a max-content constraint, added up. The widest
+/// share of a flexible one sizes all of them (CSS Grid 2 §12.7.1). `None` where rounding leaves a
+/// column less than its minimum, which need not be exact here.
+#[cold]
+pub(super) fn max_content_sum(cols: &[crate::tracks::Track]) -> Option<LayoutSum> {
+    use crate::{
+        sizing::Fraction,
+        tracks::{FrRemainder, ONE_FR},
+    };
+    let mut widest = Fraction::new(0, ONE_FR);
+    for col in cols.iter().filter(|col| col.weight() > 0) {
+        widest.include(Fraction::new(i64::from(col.limit().raw()), col.weight()));
+    }
+    let mut remainder = FrRemainder::default();
+    cols.iter().try_fold(LayoutSum::ZERO, |sum, col| {
+        let width = match col.weight() {
+            0 => col.limit(),
+            weight => {
+                let (space, all) = (widest.numerator, widest.denominator);
+                remainder.expand(space, all, weight, LayoutUnit::ZERO)
+            }
+        };
+        (width >= col.base).then(|| sum.add_unit(width))
+    })
 }
 
 pub(super) fn init_simple_cols(
@@ -240,6 +320,7 @@ pub(super) fn init_simple_cols(
                         && (matches!(tr.max, Breadth::Fixed(_))
                             || (allow_flex && matches!(tr.max, Breadth::Flex(_)))
                             || (!allow_flex && tr.max == Breadth::Auto)))
+                        || (!allow_flex && follows_content(&tr))
                         || (tr.min == Breadth::Auto
                             && (tr.max == Breadth::Auto
                                 || (allow_flex && matches!(tr.max, Breadth::Flex(_)))))
@@ -248,7 +329,7 @@ pub(super) fn init_simple_cols(
                     return None;
                 }
                 any_auto_min |= tr.min == Breadth::Auto && matches!(tr.max, Breadth::Flex(_));
-                any_auto |= tr.max == Breadth::Auto;
+                any_auto |= tr.max == Breadth::Auto || !allow_flex && follows_content(&tr);
                 tr
             }
         };
@@ -257,7 +338,7 @@ pub(super) fn init_simple_cols(
     Some((any_auto_min, any_auto))
 }
 
-/// For `enough`, see `item_widths`.
+/// For `enough`, see `item_widths`. `asked`: the grid is asked for its content width.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn accumulate_simple_col(
     ctx: &StepContext<'_>,
@@ -265,13 +346,16 @@ pub(super) fn accumulate_simple_col(
     cs: &BoxStyle,
     env: EnvRevision,
     enough: LayoutUnit,
+    asked: bool,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     cols: &mut [crate::tracks::Track],
 ) -> Option<Option<MinMaxSizes>> {
     use crate::tracks::Breadth;
     let calc = ctx.tree.calc_table();
-    let touches_auto = cols.iter().any(|col| col.max == Breadth::Auto);
+    let touches_auto = cols
+        .iter()
+        .any(|col| col.max == Breadth::Auto || asked && follows_content(col));
     let [col] = cols else {
         return (!touches_auto).then_some(None);
     };
@@ -282,6 +366,10 @@ pub(super) fn accumulate_simple_col(
     let own_minimum = own_minimum(cs, calc)?;
     let read = if touches_auto || own_minimum.is_none() {
         let enough = match enough {
+            _ if asked && col.max == Breadth::MinContent => LayoutUnit::MIN,
+            _ if asked && col.max != Breadth::Auto && matches!(col.min, Breadth::Fixed(_)) => {
+                LayoutUnit::MAX
+            }
             LayoutUnit::MIN | LayoutUnit::MAX => enough,
             _ => crate::unit(i64::from(enough.raw()) - i64::from(m.raw())),
         };
@@ -299,7 +387,11 @@ pub(super) fn accumulate_simple_col(
         col.base = min_contrib;
     }
     if touches_auto {
-        let max_contrib = sizes.max_content + m;
+        let max_contrib = m + if col.max == Breadth::MinContent {
+            sizes.min_content
+        } else {
+            sizes.max_content
+        };
         let lim = col.limit.unwrap_or(col.base).max(col.base);
         if max_contrib > lim {
             col.limit = Some(max_contrib);
@@ -415,6 +507,35 @@ fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]
     spanned.any(|col| exceeds_fr_share(width(col), col.weight(), widths, weights))
 }
 
+/// The most that an item across `spanned` can take of the flexible columns of automatic minimum
+/// before a share of it is wider than its column, and before one is as wide. The shares are as
+/// the flex factors (CSS Grid 2 §12.5).
+#[cold]
+fn held_by_factors(spanned: &[crate::tracks::Track]) -> [i64; 2] {
+    use crate::tracks::{Breadth, Track, ONE_FR};
+    let shares = || {
+        let flexible =
+            |col: &&Track| col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_));
+        spanned.iter().filter(flexible)
+    };
+    let count = shares().count() as i128;
+    let sum: i128 = shares().map(|col| col.weight()).sum();
+    // Factors that sum to less than 1 leave the rest to all columns alike.
+    let weight = |col: &Track| match sum < ONE_FR {
+        true => col.weight() * count + ONE_FR - sum,
+        false => col.weight(),
+    };
+    let total: i128 = shares().map(weight).sum();
+    [0, 1].map(|less| {
+        let most = |col: &Track| {
+            let width = i128::from(col.base.raw()) - less;
+            (weight(col) > 0).then(|| (width * total).div_euclid(weight(col)))
+        };
+        let most = shares().filter_map(most).min().unwrap_or(0);
+        i64::try_from(most).unwrap_or(i64::MAX / 2)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_auto_min_col(
     ctx: &StepContext<'_>,
@@ -430,9 +551,12 @@ pub(crate) fn check_auto_min_col(
 ) -> Option<()> {
     use crate::tracks::Breadth;
     let (mut k_auto, mut min_auto_w, mut non_auto_sum) = (0i64, i64::MAX, 0i64);
+    let (mut weight, mut alike) = (0, true);
     for col in &cols[c0..c1] {
         let w = i64::from(col.base.raw());
         if col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_)) {
+            alike &= k_auto == 0 || col.weight() == weight;
+            weight = col.weight();
             k_auto += 1;
             min_auto_w = min_auto_w.min(w);
         } else if let Breadth::Fixed(minimum) = col.min {
@@ -444,10 +568,15 @@ pub(crate) fn check_auto_min_col(
     }
     if k_auto > 0 {
         let span_gaps = i64::from(col_gap.raw()) * (c1 - c0 - 1) as i64;
-        let mut allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
+        // The columns hold their shares of this, each also if it were a unit narrower.
+        let held = match alike {
+            true => [min_auto_w * k_auto, (min_auto_w - 1) * k_auto],
+            false => held_by_factors(&cols[c0..c1]),
+        };
+        let [mut allowed, narrower] = held.map(|held| held + non_auto_sum + span_gaps - slack);
         let mut minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
-        if minimum > allowed - k_auto && exceeds_share(cols, &cols[c0..c1]) {
-            allowed -= k_auto;
+        if minimum > narrower && exceeds_share(cols, &cols[c0..c1]) {
+            allowed = narrower;
             minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
         }
         if minimum > allowed {

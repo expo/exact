@@ -141,7 +141,15 @@ impl Runs {
             [3, 1].map(|side| units(style.padding[side]) + (border[side] * 64.) as i32);
         let rtl = style.direction == Direction::Rtl;
         let (before, after) = match kind {
-            LayoutKind::Image => (units(style.width), 0),
+            LayoutKind::Image => {
+                // Pango shapes the joiner as a rectangle. Its em is the image height, which an
+                // image has only after its styles.
+                #[cfg(target_os = "linux")]
+                if units(style.height) > 0 {
+                    self.list[first].size = points(units(style.height));
+                }
+                (units(style.width), 0)
+            }
             _ if rtl => (right, left),
             _ => (left, right),
         };
@@ -152,10 +160,11 @@ impl Runs {
     }
 }
 
-/// Only the UIKit and AppKit labels place this room.
+/// Hosts that measure the room with the text and place it on the same line.
 #[cfg(exact_run_room)]
 const PLACES_ROOM: bool = cfg!(any(
     test,
+    target_os = "linux",
     exact_host_appkit,
     all(
         target_os = "ios",
@@ -219,7 +228,7 @@ impl LayoutSeam {
         while let Some(id) = next {
             j.before_layout(id, rows)?;
             Self::touch_runs(rows, j, id)?;
-            next = rows.get(id).and_then(|row| row.next);
+            next = rows.get(id).and_then(|row| row.next.get());
         }
         Ok(())
     }
@@ -237,14 +246,8 @@ impl LayoutSeam {
             let atoms = row.atoms.as_deref().unwrap_or(&none);
             move |text: &str, style: &ComputedStyle| read(text, style, atoms)
         };
-        Ok(row.text.with_str(|text| {
-            // The atoms' reader transforms what it reads.
-            #[cfg(exact_inline_atoms)]
-            let source = text;
-            #[cfg(not(exact_inline_atoms))]
-            let source = crate::style_ir::apply_text_transform(text, style.text_transform());
-            read(&source, &style)
-        }))
+        // The reader transforms the words it shows, never the source.
+        Ok(row.text.with_str(|text| read(text, &style)))
     }
 
     fn collect_descendant_runs(
@@ -258,7 +261,7 @@ impl LayoutSeam {
             let Some(row) = self.rows.get(child) else {
                 break;
             };
-            let next = row.next;
+            let next = row.next.get();
             // A `display: none` run makes no run and no width (CSS Display 3 §2.5).
             if (is_text_slot(row.kind) || is_run_image(row.kind))
                 && row.style.get().display != crate::style_ir::Display::None

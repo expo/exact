@@ -40,7 +40,7 @@ impl Window {
             #[cfg(feature = "event-streams")]
             streams: String::new(),
             settings,
-            system: Default::default(),
+            seen: Default::default(),
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
             commands: false,
@@ -50,8 +50,9 @@ impl Window {
             input: input.clone(),
             events,
         };
+        let symbols = api::Images::symbols(&plan).unwrap();
         let start = worker::work::<false, (), ()>(plan, false, Default::default(), |_| {
-            Ok(Default::default())
+            Ok((symbols, (), ()))
         });
         let mut host = Model::new("Test", desk, pages, input, (woken, waker));
         host.resize(SIZE.0, SIZE.1, scale).unwrap();
@@ -400,6 +401,76 @@ fn seeded_a_pinned_heading_stays_over_the_rows_that_pass_it() {
 }
 
 #[test]
+fn a_fixed_box_and_its_children_do_not_extend_the_page() {
+    let source = r#"component App
+  view
+    column width="100%" height=3000
+      view position="fixed" top=4000 width=80 height=40
+        view width=80 height=40 background-color="red"
+"#;
+    let window = Window::open(source, ONE);
+    let page = &window.host.frame.controls[0];
+    assert_eq!(page.port.as_ref().unwrap().extent.1, 3000);
+}
+
+#[test]
+fn a_fixed_box_inherits_the_opacity_of_the_root() {
+    let source = r#"component App
+  view
+    column width="100%" height="100%" opacity=0.5
+      view width=40 height=40 background-color="red"
+      view position="fixed" right=0 bottom=0 width=40 height=40 background-color="red"
+"#;
+    let window = Window::open(source, ONE);
+    assert_eq!(window.pixel(300, 220), window.pixel(20, 20));
+}
+
+// The outer page is taller than the window, so it scrolls too.
+const FIXED: &str = r##"component App
+  state picked = -1
+  action pick(n: number)
+    picked = n
+  view
+    column width="100%"
+      scroll width="100%" height=200 opacity=0.5
+        column width="100%"
+          for n in range(40) key=n
+            button appearance="none" press=pick(n) width="100%" height=60 background-color="#00aa00"
+              text `Row ${n}`
+          view position="fixed" right=20 bottom=10 width=80 height=40 background-color="#aa0000"
+            button appearance="none" press=pick(100) width=40 height=40 background-color="#0000aa"
+              text "Add"
+      view width="100%" height=400 background-color="#eeeeee"
+      text (picked == 100 ? "Added" : `Picked ${picked}`)
+"##;
+
+#[test]
+fn seeded_a_fixed_button_stays_and_takes_its_press_while_the_rows_scroll() {
+    let mut window = Window::open(FIXED, ONE);
+    // The scroller is at half opacity, so its fixed box fades as one over the page.
+    let (blue, red) = (window.pixel(255, 225), window.pixel(290, 225));
+    assert_eq!((blue, red), (0x7777cc, 0xcc7777));
+    let has = |w: &Window, title: &str| w.host.frame.controls.iter().any(|c| c.title == title);
+    let seen = |w: &mut Window, by: (f32, f32)| {
+        w.host.scroll_by(10., by.0, Amount::Pixels(by.1));
+        w.paint();
+        (w.pixel(255, 225), w.pixel(290, 225))
+    };
+    assert_eq!(seen(&mut window, (100., 600.)), (blue, red));
+    window.click(255., 225.);
+    assert!(has(&window, "Added"));
+    // A press beside it reaches the row below it.
+    window.click(100., 185.);
+    assert!(has(&window, "Picked 13"));
+    // The page that it is written in scrolls below it too.
+    assert_eq!(seen(&mut window, (230., 300.)), (blue, red));
+    let page = window.host.frame.controls[0].target;
+    let over_button = window.host.scroll_by(255., 225., Amount::Pixels(-60.));
+    assert_eq!(over_button, Some(page));
+    assert_eq!(window.host.top(page), 240);
+}
+
+#[test]
 fn seeded_a_click_lands_on_what_the_page_showed_before_it_scrolled() {
     let mut window = Window::open(PINNED, ONE);
     window.host.scroll_by(10., 100., Amount::Pixels(60.));
@@ -613,5 +684,93 @@ fn seeded_an_action_closes_the_direct_window() {
             window.host.turn().unwrap();
             window.paint();
         }
+    }
+}
+
+const CHIP: &str = r##"component App
+  state at = "none"
+  action point(inside: bool, e: HoverEvent)
+    at = inside ? `${e.x} ${e.y} ${e.width} ${e.height}` : "none"
+  view
+    column width="100%" height="100%" background-color="#ffffff" padding=20
+      text width=130 line-height="30px" font-size=16 color="#000000"
+        text "One two "
+        text hover=point background-color="#ccddee" border="2px solid #112233" padding="0 6px"
+          Star()
+          text " three four five"
+      text at testId="at"
+component Star
+  view
+    image "symbol:star-fill" width=12 height=10 color="#cc0000" aria-label="Starred"
+"##;
+
+#[test]
+fn a_run_paints_and_reports_its_box_in_each_line_with_its_symbol() {
+    for scale in [ONE, 2 * ONE] {
+        let mut window = Window::open(CHIP, scale);
+        let times = (scale / ONE) as usize;
+        let text = |window: &Window| {
+            let controls = &window.host.frame.controls;
+            let c = controls
+                .iter()
+                .find(|c| c.meta.test_id.as_deref() == Some("at"));
+            c.unwrap().title.clone()
+        };
+        let (w, h) = SIZE;
+        let first = |window: &Window, wanted: u32| {
+            let at = |i: usize| (i % w as usize, i / w as usize);
+            let places = (0..(w * h) as usize).map(at);
+            let mut found = places.filter(|&(x, y)| window.pixel(x * times, y * times) == wanted);
+            found.next().unwrap()
+        };
+        let mut controls = window.host.frame.controls.iter();
+        assert!(controls.any(|c| c.name == "One two Starred three four five"));
+        let enter = |window: &mut Window, at| {
+            let before = window.host.hovered.clone();
+            window.host.enter(at);
+            if window.host.hovered != before {
+                window.next();
+            }
+        };
+        let star = first(&window, 0xcc0000);
+        let mut boxes = Vec::new();
+        for y in 20..140 {
+            enter(&mut window, Some((24., y as f32)));
+            if window.host.hovered.is_empty() {
+                continue;
+            }
+            let at = text(&window);
+            if !boxes.contains(&at) {
+                boxes.push(at);
+            }
+        }
+        assert!(
+            boxes.len() >= 2 && !boxes.contains(&"none".into()),
+            "{boxes:?}"
+        );
+        let read = |at: &String| -> [usize; 4] {
+            let sides: Vec<_> = at.split(' ').map(|n| n.parse().unwrap()).collect();
+            sides.try_into().unwrap()
+        };
+        for at in boxes.iter().map(read) {
+            let [x, y, width, height] = at;
+            let edge = |x: usize, y: usize| window.pixel(x * times, y * times);
+            assert_eq!(edge(x + width / 2, y), 0x112233, "{at:?}");
+            assert_eq!(edge(x + width / 2, y + height - 1), 0x112233, "{at:?}");
+            assert_eq!(edge(x + width / 2, y + 3), 0xccddee, "{at:?}");
+        }
+        enter(&mut window, Some((star.0 as f32, star.1 as f32)));
+        assert!(
+            !window.host.hovered.is_empty(),
+            "the symbol lies in its element"
+        );
+        enter(&mut window, None);
+        assert_eq!(text(&window), "none");
+        for _ in 0..3 {
+            window.host.press(24., 24., true);
+            window.host.press(24., 24., false);
+        }
+        let copied = window.host.copy_selection();
+        assert_eq!(copied.as_deref(), Some("One two  three four five"));
     }
 }

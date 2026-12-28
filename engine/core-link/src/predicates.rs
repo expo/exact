@@ -290,7 +290,7 @@ fn field_command(name: &str, n: u64) -> bool {
     matches!(
         name,
         "focus" | "blur" | "selectText" | "setRangeText" | "format"
-    ) || (name == "setSelectionRange" && n == 3)
+    ) || (name == "setSelectionRange" && matches!(n, 3 | 4))
 }
 
 /// UIKit can install field commands independently of app appearance.
@@ -817,10 +817,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
         .map(exact_core_plan::AdmissionSite::Binding)
 }
 
+/// Whether an element hears what the layout made of it: its size, or that its text is cut.
 pub fn plan_uses_resize(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Resize, Truncationchange};
     p.handlers
         .iter()
-        .any(|h| h.event == exact_plan::EventKind::Resize)
+        .any(|h| matches!(h.event, Resize | Truncationchange))
 }
 
 pub fn plan_uses_composition_start(p: &Plan) -> bool {
@@ -931,13 +933,18 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
     })
 }
 
-/// Select the Android transform table when a painted node reads a translation or planar angle.
+/// Select the Android transform table when a painted node reads a translation, a planar angle or
+/// a pivot, which moves the box that it scales.
 /// A box with a gesture needs it only if its translation can have a percentage.
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter().enumerate();
     plan_uses_standalone_translate(plan)
         || bindings.any(|(i, b)| crate::style::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
+        || plan
+            .bindings
+            .iter()
+            .any(|b| b.is_style(StyleId::TransformOrigin))
 }
 
 /// Whether `p` declares any active `-exact-scroll-edge-effect` binding (`LLP 1172.002` E7, `P9` opt-in).

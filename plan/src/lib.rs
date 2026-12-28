@@ -32,6 +32,7 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+use exact_sort::SmallSort;
 mod answers;
 mod components;
 mod defaults;
@@ -150,6 +151,10 @@ pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
 /// The source of `send outcome = share(url=link)` (LLP 1069.003). An app can have a source of
 /// its own named `share`, and authored names exclude `@`.
 pub const SHARE_SEND: &str = "@share";
+
+/// The command that ends a `forget` statement, with the state's name (LLP 1172.009 E7). The
+/// turn that makes it stored the initial value first, and removes the kept value when it commits.
+pub const FORGET: &str = "forget";
 
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
@@ -964,7 +969,7 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 
 pub use sources::{
     account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, RUNNER_OWNED_SOURCES,
+    ResourceSource, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {
@@ -1059,6 +1064,15 @@ impl Plan {
     /// The package view row of `tag`, if a package serves it.
     pub fn view_named(&self, tag: &str) -> Option<&ViewsRow> {
         self.views.iter().find(|v| self.str(v.tag) == tag)
+    }
+
+    /// Whether a token's value reads a custom property other than a run-time
+    /// dial's. What such a property holds is not in the plan, so the value is
+    /// part of the structure; a formula over a dial is a value like any other.
+    fn names_property(&self, value: StrId) -> bool {
+        self.str(value)
+            .split("(--exact-dial-")
+            .any(|part| part.contains("(--"))
     }
 
     /// Apply the values of a structurally equivalent design without renumbering
@@ -1231,7 +1245,7 @@ impl Plan {
                     }
                 }
             });
-            found.sort_unstable();
+            found.small_sort();
             found.dedup();
         }
         found

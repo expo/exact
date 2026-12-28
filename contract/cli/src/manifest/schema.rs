@@ -187,7 +187,9 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
         }
     }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
-        let world = value.pointer("/worlds/world").is_some();
+        let surfaces = value["surfaces"].as_object();
+        let world = value.pointer("/worlds/world").is_some()
+            || surfaces.is_some_and(|rows| !rows.is_empty());
         if let Err(why) = super::Manifest::android_minimum(value, world, None) {
             issues.add("manifest-value", super::Manifest::ANDROID_MINIMUM, why);
         }
@@ -277,11 +279,9 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
             .as_array()
             .is_some_and(|choices| choices.contains(value))
         {
-            issues.add(
-                "manifest-value",
-                at,
-                format!("Choose one of {allowed} instead of {value}."),
-            );
+            let hint = node["x-hint"].as_str().unwrap_or("");
+            let message = format!("Choose one of {allowed} instead of {value}. {hint}");
+            issues.add("manifest-value", at, message.trim_end());
         }
     }
     if let Some(required) = node.get("const") {

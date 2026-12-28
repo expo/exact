@@ -1,4 +1,5 @@
 use super::stage_android_native_views;
+use crate::link_fixture::ran_apart;
 use std::fs;
 
 fn app() -> (tempfile::TempDir, exact_plan::Plan) {
@@ -79,7 +80,7 @@ pub(super) fn finish(command: &mut Command) -> Vec<u8> {
 }
 
 /// An empty class file. The names have slashes: `app/User` or `app/User extends app/Base`.
-pub(super) fn class_file(name: &str) -> Vec<u8> {
+pub(crate) fn class_file(name: &str) -> Vec<u8> {
     let (name, base) = name
         .split_once(" extends ")
         .unwrap_or((name, "java/lang/Object"));
@@ -435,6 +436,9 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
 #[test]
 #[ignore = "requires the Android SDK, aapt2 and javac"]
 fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
+    if ran_apart("native_views::sdk_tests::seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions", "dev.exact.sdk") {
+        return;
+    }
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let out = tmp.path().join("stage");
@@ -593,6 +597,12 @@ component App:
 #[test]
 #[ignore = "requires the Android SDK, aapt2 and javac"]
 fn seeded_library_resources_link_as_in_a_gradle_build() {
+    if ran_apart(
+        "native_views::sdk_tests::seeded_library_resources_link_as_in_a_gradle_build",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let turn = r#"<animated-vector xmlns:aapt="http://schemas.android.com/aapt"
@@ -677,6 +687,12 @@ fn seeded_library_resources_link_as_in_a_gradle_build() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn seeded_aapt2_packs_one_view_filter_per_custom_scheme() {
+    if ran_apart(
+        "native_views::sdk_tests::seeded_aapt2_packs_one_view_filter_per_custom_scheme",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     use super::protocol::verify;
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -926,6 +942,9 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
+    if ran_apart("native_views::sdk_tests::seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl", "dev.exact.sdk") {
+        return;
+    }
     use crate::hybrid_fixture::zip;
     use crate::hybrid_verify::{component_tree, normalize_package};
     let package = normalize_package(&std::env::var("EXACT_ANDROID_PACKAGE").unwrap()).unwrap();
@@ -1008,12 +1027,60 @@ const RECORDER: &str = r#"<service android:name="exact.local.one.Recorder$Servic
 
 /// Write the manifest of module one and the one of the app.
 fn declare_service(root: &Path, module: &str, app: &str) {
-    for (file, service) in [("modules/one/android", module), ("android", app)] {
+    declare_components(
+        root,
+        &format!("{module}</service>"),
+        &format!("{app}</service>"),
+    );
+}
+
+fn declare_components(root: &Path, module: &str, app: &str) {
+    for (file, elements) in [("modules/one/android", module), ("android", app)] {
         let xml = format!(
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>{service}</service></application></manifest>"#
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>{elements}</application></manifest>"#
         );
         fs::create_dir_all(root.join(file)).unwrap();
         fs::write(root.join(file).join("AndroidManifest.xml"), xml).unwrap();
+    }
+}
+
+const PHOTO: &str = r#"<provider android:name="exact.local.one.Photo" android:authorities="${applicationId}.photo"
+    android:exported="false" android:grantUriPermissions="true"/>"#;
+
+#[test]
+fn seeded_a_private_provider_needs_the_apps_approval_to_grant_uris() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let check = |module: &str, app: &str| {
+        declare_components(&root, module, app);
+        crate::check_manifests(&plan, &root, 29)
+    };
+    check(PHOTO, PHOTO).unwrap();
+    for approval in [
+        String::new(),
+        PHOTO.replace("true", "false"),
+        PHOTO.replace(".photo", ".other"),
+    ] {
+        let error = check(PHOTO, &approval).unwrap_err();
+        assert!(
+            error.contains("Approve application/provider exact.local.one.Photo"),
+            "{error}"
+        );
+        assert!(
+            error.contains("modules/one/android/AndroidManifest.xml"),
+            "{error}"
+        );
+    }
+    for refused in [
+        PHOTO.replace("local.one", "local.two"),
+        PHOTO.replace("true", "false").replace(
+            r#"android:exported="false""#,
+            r#"android:exported="true" android:permission="android.permission.DUMP""#,
+        ),
+        PHOTO.replace(r#"android:exported="false""#, ""),
+        PHOTO.replace("true", "maybe"),
+    ] {
+        assert!(check(&refused, &refused).is_err(), "{refused}");
     }
 }
 
@@ -1058,12 +1125,24 @@ fn seeded_a_module_declares_a_service_that_the_app_approves() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn seeded_the_build_creates_the_service_of_a_module() {
+    if ran_apart(
+        "native_views::sdk_tests::seeded_the_build_creates_the_service_of_a_module",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
     let service = RECORDER.replace("location|", "location|specialUse|")
         + r#"<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the user's &quot;ride&quot; &amp; map"/>"#;
-    declare_service(&root, &service, &service);
+    // The app adds the types and the text to what the module declares.
+    let types = r#" android:foregroundServiceType="location|mediaPlayback""#;
+    declare_components(
+        &root,
+        &format!("{}</service>{PHOTO}", RECORDER.replace(types, "")),
+        &format!("{service}</service>{PHOTO}"),
+    );
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     let tree = linked_manifest(&out, &package);
@@ -1081,27 +1160,36 @@ fn seeded_the_build_creates_the_service_of_a_module() {
     assert!(source.contains(created), "{source}");
     let keep = fs::read_to_string(out.join("activities.pro")).unwrap();
     assert!(keep.contains("-keep class exact.local.one.Recorder$Service "));
+    assert!(tree.contains("dev.exact.sdk.photo"), "{tree}");
+    assert!(
+        tree.contains("grantUriPermissions(0x0101001b)=true"),
+        "{tree}"
+    );
+    assert!(
+        source.contains("listOf<android.content.ContentProvider>(`exact`.`local`.`one`.`Photo`())"),
+        "{source}"
+    );
+    assert!(keep.contains("-keep class exact.local.one.Photo "));
 }
 
-fn linked_manifest(out: &Path, package: &str) -> String {
+pub(crate) fn linked_manifest(out: &Path, package: &str) -> String {
     let file = out.join("AndroidManifest.xml");
     let xml = fs::read_to_string(&file).unwrap();
     fs::write(file, xml.replace("EXACT_PACKAGE", package)).unwrap();
     let aapt = std::env::var("EXACT_AAPT2").unwrap();
     let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
-    run(
-        out,
-        &aapt,
-        &[
-            "link",
-            "-I",
-            &jar,
-            "--manifest",
-            "AndroidManifest.xml",
-            "-o",
-            "app.apk",
-        ],
-    );
+    let mut link = vec![
+        "link",
+        "-I",
+        &jar,
+        "--manifest",
+        "AndroidManifest.xml",
+        "-o",
+        "app.apk",
+    ];
+    let archives = [super::channels::SOUNDS, "resources.zip"];
+    link.extend(archives.iter().filter(|name| out.join(name).exists()));
+    run(out, &aapt, &link);
     let dump = run(
         out,
         &aapt,
@@ -1214,6 +1302,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
         ),
         ("Install", "sdk", "private Install() {}"),
         ("Hidden", "sdk", "private Hidden() {}"),
+        ("Holder", "sdk", "private Holder() {}"),
         ("Init", "sdk", &format!("{init_access} Init() {{}}")),
     ] {
         fs::write(
@@ -1231,6 +1320,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
             "Sync.java",
             "Install.java",
             "Hidden.java",
+            "Holder.java",
             "Init.java",
             "InitializationProvider.java",
             "Callback.java",
@@ -1251,6 +1341,7 @@ fn seeded_components_require_public_no_argument_constructors() {
         r#"
         <provider android:name="sdk.Sync" android:exported="false" android:authorities="sdk.sync"/>
         <receiver android:name="sdk.Install" android:exported="false" android:permission="android.permission.DUMP"/>
+        <service android:name="sdk.Holder" android:enabled="false" android:exported="false" android:process=""/>
         <provider android:name="androidx.startup.InitializationProvider"
             android:authorities="sdk.startup" android:exported="false">
             <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
@@ -1272,12 +1363,21 @@ fn seeded_components_require_public_no_argument_constructors() {
             "{error}"
         );
     }
-    assert!(!error.contains("InitializationProvider"), "{error}");
+    // Android creates no disabled service.
+    for name in ["InitializationProvider", "sdk.Holder"] {
+        assert!(!error.contains(name), "{error}");
+    }
 }
 
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn playback_permissions_have_one_owner() {
+    if ran_apart(
+        "native_views::sdk_tests::playback_permissions_have_one_owner",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     use crate::hybrid_verify::component_tree;
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
@@ -1325,6 +1425,12 @@ fn playback_permissions_have_one_owner() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn right_to_left_support_has_one_owner() {
+    if ran_apart(
+        "native_views::sdk_tests::right_to_left_support_has_one_owner",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     use crate::hybrid_verify::{component_tree, rtl_tree};
     let (tmp, plain) = resource_app();
     let root = tmp.path().join("app");

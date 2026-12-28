@@ -1,16 +1,9 @@
-//! The library that a Linux window loads for an app's surfaces (LLP 1231.000 D11). Its crate
+//! The library that a Linux or Windows window loads for an app's surfaces (LLP 1231.000 D11). Its crate
 //! links the same rows as the world table of an Apple app.
 use super::super::world::{linked, Linked};
 use super::*;
 
-pub(super) const TARGET: &str = "linux";
 const PACKAGE: &str = "exact-surface-library";
-
-/// The target of `bake_surface`, with the validator that the games' bakes use.
-pub(super) fn shaders() -> String {
-    let tool = std::env::var("EXACT_SPIRV_VAL").unwrap_or_else(|_| "spirv-val".into());
-    format!("exact_gpu_bake::Spirv({tool:?})")
-}
 
 /// Bakes the shaders of the app's surfaces and links their crates under `out`. Answers the
 /// library, and the files of those crates that it was built from.
@@ -64,10 +57,17 @@ pub fn library(
     let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
     fs::write(out.join("Cargo.toml"), written)?;
     fs::write(out.join("lib.rs"), table)?;
-    if let Some(lock) = lock.as_ref().filter(|_| !out.join("Cargo.lock").exists()) {
-        fs::copy(lock, out.join("Cargo.lock"))?;
+    if let Some(lock) = &lock {
+        refresh_lock(lock, out)?;
     }
-    bake(root, (rows, given), &dirs, lock.as_deref(), TARGET, out)?;
+    exact_surface_build::bake(
+        root,
+        (rows, &given.calls),
+        &dirs,
+        lock.as_deref(),
+        Target::Vulkan,
+        (out, &out.join("bake-target")),
+    )?;
     let flags = crate::build::world::world_audit::merged_encoded_rustflags(
         std::env::var("CARGO_ENCODED_RUSTFLAGS").ok().as_deref(),
         std::env::var("RUSTFLAGS").ok().as_deref(),
@@ -87,8 +87,9 @@ pub fn library(
         .output()
         .map_err(|e| format!("cannot run cargo to build the app's surfaces: {e}"))?;
     reject_if!(!output.status.success() =>
-        "The app's surfaces did not build for Linux. Cargo's output is above.");
-    let library = built(&output.stdout, PACKAGE, ".so")
+        "The app's surfaces did not build for this computer. Cargo's output is above.");
+    let extension = if cfg!(windows) { ".dll" } else { ".so" };
+    let library = built(&output.stdout, PACKAGE, extension)
         .ok_or_else(|| Failure::Internal("Cargo reported no library of the surfaces".into()))?;
     let inputs = fs::read_to_string(library.with_extension("d"))?;
     let inputs = sources(&inputs).filter(|file| !file.starts_with(out));

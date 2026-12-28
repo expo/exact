@@ -4,6 +4,12 @@ use super::*;
 mod caret;
 #[path = "length.rs"]
 mod length;
+#[cfg(feature = "commands")]
+#[path = "ranges.rs"]
+mod ranges;
+#[cfg(feature = "commands")]
+#[path = "selection.rs"]
+mod selection;
 #[path = "sideways.rs"]
 mod sideways;
 
@@ -345,6 +351,62 @@ fn mounted_field(c: &Control, tx: mpsc::Sender<Action>) -> (Native, Widget) {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_textarea_padding_moves_the_text_without_an_edit() {
+    let plan = contract::compile(
+        r#"component Note:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    column:
+      button "Change" press=toggle testId="change"
+      textarea value="North pier" aria-label="Body" height=100
+        padding-top=(wide ? 12 : 0) padding-right=(wide ? 24 : 0)
+        padding-bottom=(wide ? 8 : 0) padding-left=(wide ? 30 : 0)
+        border-left-style="solid" border-left-width=(wide ? 6 : 0)
+"#,
+    )
+    .unwrap();
+    let host: Host = Host::boot(plan, "/", (), (), (300, 260)).unwrap();
+    let button = target(&host, "change");
+    let frames = replies(
+        host,
+        [Action::Presented(1), Action::Press(button), Action::End],
+    );
+    let field = |i: usize| frames[i].controls.iter().find(|c| c.multiline).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (mut native, editor) = mounted_field(field(0), tx);
+    let view = editor.downcast::<gtk4::TextView>().unwrap();
+    let buffer = view.buffer();
+    let text = || buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+    buffer.begin_user_action();
+    buffer.insert(&mut buffer.end_iter(), "s");
+    buffer.end_user_action();
+    assert!(rx.try_iter().any(|a| matches!(a, Action::Edit(..))));
+    buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(6));
+    let margins = || {
+        [
+            view.top_margin(),
+            view.right_margin(),
+            view.bottom_margin(),
+            view.left_margin(),
+        ]
+    };
+    assert_eq!(margins(), [6, 8, 0, 8]);
+    native.apply(field(1), 0, &mut Default::default());
+    assert_eq!(margins(), [12, 24, 8, 36]);
+    native.apply(field(0), 0, &mut Default::default());
+    assert_eq!(margins(), [6, 8, 0, 8]);
+    let (a, b) = buffer.selection_bounds().unwrap();
+    assert_eq!((a.offset(), b.offset()), (2, 6));
+    assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+    assert_eq!(text(), "North piers");
+    buffer.undo();
+    assert_eq!(text(), "North pier");
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_field_font_size_changes_without_an_edit() {
     let mut frames = replies(note(), [Action::End]);
     for multiline in [false, true] {
@@ -372,9 +434,163 @@ fn seeded_field_font_size_changes_without_an_edit() {
             assert_eq!(size(Some(px as f32)), want, "multiline={multiline}");
         }
         assert_eq!(size(None), theme, "multiline={multiline}");
+        let mut drawn = |family, weight| {
+            let face = c.meta.paragraph.as_mut().unwrap();
+            (face.family, face.weight) = (family, weight);
+            c.font = Some(32.);
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            let font = editor.pango_context().font_description().unwrap();
+            let line = editor.create_pango_layout(Some("Wednesday"));
+            let family = font.family().unwrap().to_string();
+            (family, font.weight(), line.pixel_size().0)
+        };
+        use gtk4::pango::Weight::{Bold, Normal, Semibold};
+        let (mono, regular, wide) = drawn(5, 400);
+        assert_eq!((&*mono, regular), ("monospace", Normal));
+        let (serif, regular, light) = drawn(3, 400);
+        assert_eq!((&*serif, regular), ("serif", Normal));
+        let (_, bold, heavy) = drawn(3, 700);
+        assert_eq!(bold, Bold);
+        assert_eq!(drawn(3, 610).1, Semibold);
+        for (slant, style) in [(1, pango::Style::Italic), (0, pango::Style::Normal)] {
+            c.meta.font_slant = slant;
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            let font = editor.pango_context().font_description().unwrap();
+            assert_eq!(font.style(), style, "multiline={multiline}");
+        }
+        // The faces have glyphs of different widths.
+        assert!(light != wide && light != heavy, "{light} {wide} {heavy}");
         assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
         window.close();
     }
+}
+
+/// The picture of a widget without its caret.
+fn picture(window: &Window, widget: &impl IsA<Widget>) -> Vec<u8> {
+    use gtk4::cairo::{Context, Format, ImageSurface};
+    wait_for_editor_frame(window);
+    let (w, h) = (widget.width(), widget.height());
+    let frame = gtk4::Snapshot::new();
+    gtk4::WidgetPaintable::new(Some(widget)).snapshot(&frame, w.into(), h.into());
+    let image = ImageSurface::create(Format::ARgb32, w, h).unwrap();
+    let context = Context::new(&image).unwrap();
+    frame.to_node().unwrap().draw(&context);
+    drop(context);
+    image.take_data().unwrap().to_vec()
+}
+
+/// The system's font chooses whether two languages have two shapes, so a label says what to expect.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_field_language_changes_its_glyphs_without_an_edit() {
+    use exact_schema::Language;
+    let label = gtk4::Label::new(Some("骨直"));
+    let shown = Window::builder().child(&label).build();
+    shown.present();
+    let mut native_shape = |tag: &str| {
+        let attrs = gtk4::pango::AttrList::new();
+        attrs.insert(gtk4::pango::AttrLanguage::new(
+            &gtk4::pango::Language::from_string(tag),
+        ));
+        label.set_attributes(Some(&attrs));
+        picture(&shown, &label)
+    };
+    let differ = native_shape("ja") != native_shape("zh-hans");
+    shown.close();
+    let mut frames = replies(note(), [Action::End]);
+    for multiline in [false, true] {
+        let c = frames[0]
+            .controls
+            .iter_mut()
+            .find(|c| c.kind == Kind::Field && c.multiline == multiline)
+            .unwrap();
+        c.title = "骨直".into();
+        let (tx, rx) = mpsc::channel();
+        let (mut native, editor) = mounted_field(c, tx);
+        let window = Window::builder().child(&native.widget).build();
+        window.present();
+        let place = |editor: &Widget| match editor.downcast_ref::<gtk4::TextView>() {
+            Some(view) => view.buffer().cursor_position(),
+            None => editor.downcast_ref::<gtk4::Text>().unwrap().position(),
+        };
+        match editor.downcast_ref::<gtk4::TextView>() {
+            Some(view) => {
+                view.set_cursor_visible(false);
+                view.buffer().place_cursor(&view.buffer().iter_at_offset(1));
+            }
+            None => editor.downcast_ref::<gtk4::Text>().unwrap().set_position(1),
+        }
+        let mut shape = |tag: &str| {
+            c.language = Language::parse(tag);
+            native.apply(c, 0, &mut Default::default());
+            assert_eq!(place(&editor), 1, "multiline={multiline} {tag}");
+            picture(&window, &editor)
+        };
+        let system = shape("");
+        let japanese = shape("ja");
+        assert_eq!(
+            shape("zh-Hans") != japanese,
+            differ,
+            "multiline={multiline}"
+        );
+        assert!(shape("ja") == japanese, "multiline={multiline}");
+        assert!(shape("") == system, "multiline={multiline}");
+        assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+        window.close();
+    }
+}
+
+/// Typed text has the language too, and so has text that Markdown styles again.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_text_typed_into_an_area_takes_its_language() {
+    let mut frames = replies(note(), [Action::End]);
+    let c = frames[0].controls.iter_mut().find(|c| c.multiline).unwrap();
+    c.language = exact_schema::Language::parse("ja");
+    let (mut native, widget) = mounted_field(c, mpsc::channel().0);
+    let buffer = widget.downcast::<gtk4::TextView>().unwrap().buffer();
+    let spoken = || {
+        let tagged = |at| {
+            let tags = buffer.iter_at_offset(at).tags();
+            tags.iter().any(|t| t.language().as_deref() == Some("ja"))
+        };
+        (0..buffer.char_count()).all(tagged)
+    };
+    assert!(spoken());
+    for at in [0, 3, buffer.char_count() + 2] {
+        buffer.insert(&mut buffer.iter_at_offset(at), "骨");
+        assert!(spoken(), "after an insertion at {at}");
+    }
+    c.language = Default::default();
+    native.apply(c, 0, &mut Default::default());
+    assert!(buffer.start_iter().tags().is_empty());
+}
+
+/// The fonts of a language follow the font of the area.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_an_area_with_a_language_changes_its_font() {
+    let mut frames = replies(note(), [Action::End]);
+    let c = frames[0].controls.iter_mut().find(|c| c.multiline).unwrap();
+    c.title = "Wednesday".into();
+    let (mut native, widget) = mounted_field(c, mpsc::channel().0);
+    let window = Window::builder().child(&native.widget).build();
+    window.present();
+    let view = widget.downcast::<gtk4::TextView>().unwrap();
+    view.set_cursor_visible(false);
+    let mut drawn = |family, language| {
+        c.meta.paragraph.as_mut().unwrap().family = family;
+        c.language = exact_schema::Language::parse(language);
+        native.apply(c, 0, &mut Default::default());
+        picture(&window, &view)
+    };
+    let plain = [5, 3].map(|family| drawn(family, ""));
+    assert!(plain[0] != plain[1]);
+    drawn(5, "ja");
+    assert!(drawn(3, "ja") == plain[1]);
+    window.close();
 }
 
 #[gtk4::test]
@@ -539,11 +755,9 @@ fn seeded_text_commands_follow_the_live_selection_once() {
         native.apply(c, 0, &mut Default::default());
         let window = Window::new();
         window.set_child(Some(&native.widget));
-        let editors = native::Editors::watch(&window, tx);
+        let editors = native::Editors::watch(&window, tx.clone());
         editors.register(&native);
         window.present();
-        // Without the focus a window on Wayland loses the primary selection, and GTK then
-        // collapses the selection of a text view.
         semantics::wait_for_focus(&window);
         let body = native::editor(&native.widget);
         let line = native
@@ -568,15 +782,16 @@ fn seeded_text_commands_follow_the_live_selection_once() {
             mount(
                 &widgets,
                 &editors,
-                bind(std::mem::take(&mut frame.aim), &frame.controls, false),
+                bind(std::mem::take(&mut frame.aim), &frame.controls, false, &tx),
                 frame.edit,
+                &tx,
             )
         };
         use crate::host::Aimed;
         use exact_core_engine::EditorCommand;
         let select = || Aimed::Edit(EditorCommand::Select);
         let requested = || vec![(field_target.node, select())];
-        assert!(bind(requested(), &first.controls, true).is_empty());
+        assert!(bind(requested(), &first.controls, true, &tx).is_empty());
         for stale in [
             Target {
                 visit: field_target.visit + 1,
@@ -587,7 +802,7 @@ fn seeded_text_commands_follow_the_live_selection_once() {
                 ..field_target
             },
         ] {
-            assert!(mount(&widgets, &editors, vec![(stale, select())], 0).is_empty());
+            assert!(mount(&widgets, &editors, vec![(stale, select())], 0, &tx).is_empty());
         }
         let mut batch = requests(&mut first);
         let overdue = requests(&mut second);
@@ -605,6 +820,7 @@ fn seeded_text_commands_follow_the_live_selection_once() {
                 &editors,
                 vec![(field_target, Aimed::Edit(command))],
                 0,
+                &tx,
             ));
             assert_eq!(selection(), (2, 1));
             assert_eq!(serial.get(), 0);
@@ -612,6 +828,7 @@ fn seeded_text_commands_follow_the_live_selection_once() {
         rejected(EditorCommand::Range {
             offsets: [2, 3],
             backward: false,
+            ticket: 0,
         });
         editor.emit_by_name::<()>("preedit-changed", &[&"木"]);
         rejected(EditorCommand::Select);
@@ -704,6 +921,7 @@ fn seeded_text_commands_follow_the_live_selection_once() {
                     &editors,
                     vec![(field_target, Aimed::Edit(command))],
                     serial.get(),
+                    &tx,
                 ));
             };
             text.set_max_length(6);
@@ -758,7 +976,7 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     let window = Window::builder().child(&native.widget).build();
     window.present();
     view.grab_focus();
-    let hint = || {
+    let inked = || {
         wait_for_editor_frame(&window);
         let (w, h) = (view.width(), view.height());
         let frame = gtk4::Snapshot::new();
@@ -769,17 +987,26 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
             .unwrap()
             .draw(&Context::new(&image).unwrap());
         let mut ink = [false; 2];
+        let (mut min, mut max) = ([i32::MAX; 2], [i32::MIN; 2]);
         image
             .with_data(|pixels| {
-                for pixel in pixels.chunks_exact(4) {
+                for (i, pixel) in pixels.chunks_exact(4).enumerate() {
                     let [_, r, g, b] = u32::from_ne_bytes(pixel.try_into().unwrap()).to_be_bytes();
-                    ink[0] |= r > 165 && g < 100 && b < 100;
-                    ink[1] |= g > 165 && r < 100 && b < 100;
+                    let red = r > 165 && g < 100 && b < 100;
+                    let green = g > 165 && r < 100 && b < 100;
+                    ink[0] |= red;
+                    ink[1] |= green;
+                    if red || green {
+                        let at = [i as i32 % w, i as i32 / w];
+                        min = std::array::from_fn(|k| min[k].min(at[k]));
+                        max = std::array::from_fn(|k| max[k].max(at[k]));
+                    }
                 }
             })
             .unwrap();
-        ink
+        (ink, min, max)
     };
+    let hint = || inked().0;
     let accessible =
         || gtk4::test_accessible_has_property(&view, gtk4::AccessibleProperty::Placeholder);
     assert_eq!(
@@ -811,10 +1038,40 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     assert!(!view.is_editable());
     assert_eq!(hint(), [false, true], "the same hint follows the palette");
     c.meta.preferences.as_mut().unwrap().read_only = false;
-    c.meta.placeholder = Some("Another line\n".repeat(40));
+    c.meta.placeholder = Some("n ".repeat(400));
     native.apply(c, 0, &mut Default::default());
-    assert_eq!(hint(), [false, true]);
+    let (ink, start, end) = inked();
+    assert_eq!(ink, [false, true]);
     assert_eq!(extent(), empty);
+    let (w, h) = (view.width(), view.height());
+    assert!(
+        end[0] >= w - 24 && end[1] >= h - 30,
+        "the hint fills {end:?}"
+    );
+    // The right and the bottom inset change alone: each has to repaint the hint.
+    for [top, right, bottom, left] in [[6, 24, 0, 8], [6, 24, 30, 8], [12, 24, 30, 36]] {
+        c.inner = Some(Box::new(crate::desktop::worker::Inner {
+            clip: None,
+            text: [top, right, bottom, left].map(|v| v as f32),
+            ..Default::default()
+        }));
+        native.apply(c, 0, &mut Default::default());
+        let (ink, min, max) = inked();
+        assert_eq!(ink, [false, true]);
+        // The default margins are 8 on the left and 6 above.
+        assert_eq!(
+            min,
+            [start[0] + left - 8, start[1] + top - 6],
+            "the hint starts at the insets"
+        );
+        assert!(
+            max[0] < w - right && max[1] < h - bottom,
+            "the hint ends at {max:?}"
+        );
+    }
+    c.inner = None;
+    native.apply(c, 0, &mut Default::default());
+    assert_eq!(inked(), ([false, true], start, end));
     assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
     buffer.begin_user_action();
     buffer.insert_at_cursor("draft");

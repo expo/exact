@@ -9,7 +9,7 @@ mod chain;
 mod visible;
 pub use chain::{NativeBand, NativeReport, NativeSnapshot, ReservedRegion};
 pub(crate) use visible::reads as reads_visible_keys;
-pub use visible::visible_rows;
+pub use visible::{visible_keys_mismatch, visible_rows};
 
 pub(super) type PendingViews = BTreeMap<SlotId, ViewReport>;
 
@@ -986,6 +986,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             bool,
         ),
         travel: impl Fn(&Self, SlotId) -> [f64; 2],
+        local_regions: impl Fn(&Self, SlotId) -> Option<alloc::rc::Rc<[ReservedRegion]>>,
     ) -> Result<(), String> {
         if !host.dirty() || host.in_flight() {
             return Ok(());
@@ -1038,7 +1039,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         reading.auxiliary = sample.and_then(|c| c.auxiliary.clone());
                     }
                     if entry.flags & WANTS_REGIONS != 0 {
-                        reading.reserved = sample.and_then(|c| c.reserved.clone());
+                        reading.reserved = target
+                            .and_then(|slot| local_regions(self, slot))
+                            .or_else(|| sample.and_then(|c| c.reserved.clone()));
                     }
                     if let Some(owner) = sample.and_then(|c| c.bands.first().copied()) {
                         if entry.flags & WANTS_GUIDE != 0 {
@@ -1125,10 +1128,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 self.journal.push("geometry-feedback".into());
                 break;
             }
-            let demands = updates
-                .iter()
-                .map(|&(_, i, ..)| (i, Demand::Refresh))
-                .collect();
+            let demands =
+                exact_core::small_map(updates.iter().map(|&(_, i, ..)| (i, Demand::Refresh)));
             let swap = |state: &mut State,
                         updates: &mut Vec<(usize, usize, Option<SlotId>, Reading, Value)>| {
                 let entries = &mut state.geometry.as_mut().unwrap().entries;

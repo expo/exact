@@ -118,6 +118,8 @@ struct DialogRoot {
     closes: u32,
     detents: String,
     grabber: u32,
+    #[cfg(exact_apple_backdrop)]
+    backdrop: Option<exact_core_plan::backdrops::Backdrop>,
     #[cfg(exact_popover_side)]
     side: u32,
     popover: bool,
@@ -275,6 +277,13 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 closes,
                 detents,
                 grabber,
+                #[cfg(exact_apple_backdrop)]
+                backdrop: match prop(PropId::Dataset) {
+                    Some(Value::Str(data)) if kind == 1 => {
+                        data.with_str(|s| exact_core_plan::backdrops::backdrop(&self.plan, s))
+                    }
+                    _ => None,
+                },
                 #[cfg(exact_popover_side)]
                 side: if kind == 3 {
                     let site = site.ok_or("missing popover site")?;
@@ -793,6 +802,19 @@ impl Dialogs {
                 },
                 ..dialog
             };
+            #[cfg(exact_apple_backdrop)]
+            let dialog = if let Some(backdrop) = root.backdrop {
+                let [backdrop_light, backdrop_dark] = backdrop.color.unwrap_or_default();
+                Dialog {
+                    backdrop_flags: u32::from(backdrop.color.is_some())
+                        | (u32::from(backdrop.blur > 0.) << 1),
+                    backdrop_light,
+                    backdrop_dark,
+                    ..dialog
+                }
+            } else {
+                dialog
+            };
             insert(&mut tables.sides, dialog, text);
         }
         #[cfg(exact_popover_anchor)]
@@ -885,10 +907,13 @@ fn record_gesture(
         };
         spec
     };
-    if cfg!(exact_mac_swipes) && !exact_core_plan::presentation::swipes(&spec) {
-        return;
-    }
     let mut mask = 0u32;
+    if cfg!(exact_mac_swipes) {
+        let (swipe, pan) = exact_core_plan::presentation::drag_clauses(&spec);
+        if !swipe && !pan {
+            return;
+        }
+    }
     let (tx, ty) = match paint.and_then(|p| p.translate) {
         Some([x, y]) => {
             mask |= 1 << 0;

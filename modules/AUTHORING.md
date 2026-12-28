@@ -110,7 +110,7 @@ Then read the part you need:
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
 - [Edit documents in place on Android](#edit-documents-in-place-on-android): the system's file and folder pickers.
-- [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
+- [Send a batch to Supabase](#send-a-batch-to-supabase).
 - [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
 - [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
 - [Read a page from a local module](#read-a-page-from-a-local-module).
@@ -152,15 +152,18 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
-| `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
+| `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
+| `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
+| [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`reading-text`](#put-readings-above-a-sentence) | web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
@@ -177,7 +180,29 @@ call fails or the user declines.
 
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
-  Removing the view stops the live feed. On the web use HTTPS or localhost.
+  On Android, approve `android.permission.CAMERA` in `android.permissions`.
+  On the web use HTTPS or localhost. Removing the view stops the live feed.
+- To review a still in the view, give it an `id` and listen for `phase`.
+  With `id="finder"`, call `camera-preview.shutter(target="finder")` from a
+  button when the phase is `"live"`. The view releases the camera and reports
+  `"review"`. Keep overlays in Contract so the user can still move them.
+  Call `camera-preview.retake(target="finder")` to discard the picture and
+  reopen the lens. Use `front=true` to request the front camera. While
+  reviewing, a change of lens takes effect on retake.
+- The still stays in the view until retake or removal. Apple devices use
+  photo capture. Android and the web hold a frame of the preview. No path
+  or bytes leave the view, and there is no microphone or photo library request.
+- To save an edited copy, run `exact module install gallery`. Import
+  `use saveImage from "local/gallery"` and declare `mutation result as shape string`.
+  In the Save button’s action, write
+  `send result = saveImage(path="app:/data/edit.png")`. Pass a finished JPEG
+  or PNG up to 32 MiB under `app:/data/`. Keep the file unchanged until the
+  call returns. Each save creates a new photo. The system keeps the image
+  data and may rewrite the file header. Both providers check that the
+  image decodes at thumbnail size. This can miss damage elsewhere in the file.
+  The result is `"saved"` after publication, `"refused"` if the system denies
+  access or `"failed"` if the image cannot be read or written. The module
+  never asks to read the library.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.
@@ -680,9 +705,9 @@ component App:
         text (entry.stream == "exit" ? `Ended with ${entry.text}` : entry.text)
 ```
 
-`run` waits for the program and answers once. Use it for a command that is
-soon done, because the module's next call waits for it. `start` returns at once
-and streams the lines, and several can run together. Both take these arguments:
+`run` answers once, when the program has ended. `start` streams the lines while
+the program goes on. Several calls of both can run together. They take these
+arguments:
 
 | Argument | Value |
 | --- | --- |
@@ -690,12 +715,14 @@ and streams the lines, and several can run together. Both take these arguments:
 | `args` | A list of texts. The program gets each one as it is. |
 | `cwd` | The absolute path of the folder to run in. Without it, the program runs in the home folder. |
 | `env` | `"minimal"` or `"login"`. Without it, `"minimal"`. |
+| `input` | For `start` alone: a name of your choice for the program's standard input, so that the page can write to it. Without it, the input is empty. |
 
 `"minimal"` passes on `HOME`, `USER`, `LANG` and `TMPDIR`, with the system's own
 folders in `PATH`. A tool that the person installed under the home folder is
 often not on that `PATH`. `"login"` asks the person's `$SHELL` for its
-environment, once in each session. If the shell does not answer within five
-seconds, the program gets the minimal environment.
+environment, once in each session. The module's other calls wait for that answer.
+If the shell does not give one within five seconds, the program gets the minimal
+environment.
 
 | Result | Value |
 | --- | --- |
@@ -718,15 +745,58 @@ group of its own goes on.
 computed one fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
 
-The program has no terminal and an empty input. Other hosts refuse the module by
-name. On macOS, start the program from Swift in a module of your own, with
+To write to a program that runs, give `start` an `input` and send texts to that
+name. This page keeps the calculator `bc` open, with `"process.run bc"` in
+`grants`:
+
+```contract
+use start, writeInput, closeInput, ProcessLine from "local/process"
+
+component App:
+  state sum = "6 * 7"
+  mutation written as shape bool parallel
+  resource line = start(command="bc", args=[], input="sums") as shape ProcessLine
+  action type(text: string):
+    sum = text
+  action ask:
+    send written = writeInput(command="bc", input="sums", text=sum + "\n")
+  action finish:
+    closeInput(command="bc", input="sums")
+  view:
+    column:
+      input value=sum input=type aria-label="Sum"
+      button "Work out" press=ask
+      button "Finish" press=finish
+      if current(line):
+        text (line.stream == "exit" ? `Ended with ${line.text}` : line.text)
+      if failed(written):
+        text "bc did not take the sum"
+```
+
+`writeInput` passes the text on as it is, so end a line with `\n`. It answers
+`true` once the program's pipe has taken the whole text, and waits while the
+program does not read. `closeInput` ends the input, as Ctrl+D does in a terminal.
+Both take the `command` of the `start` that they belong to, because the grant is
+compared with every call. They take effect in the order in which the page sends
+them.
+
+`writeInput` fails if no `start` gave the program an input of that name, if the
+input has ended, or if the program has. When a write finds that the program
+closed its input, waiting writes fail and new writes and closes fail at once.
+Closing the resource or cancelling a write frees a blocked writer. The program
+may already have read part of the text. Two programs that run at the same time
+need two names. A mutation with `parallel`, as above, lets each write finish
+when the page sends the next one.
+
+The program has no terminal, and some programs then hold their output back until
+they end. Other hosts refuse the module by name. On macOS, start the program from Swift in a module of your own, with
 [`Process`](https://developer.apple.com/documentation/foundation/process).
 
 ## Highlight the spoken text
 
 Run `exact module install speech-synthesis`. Start speech from a button
-and pass the language of the text as a BCP 47 tag. A new call replaces
-the current utterance, even while the voice loads. The `speech` module
+and pass the language of the text as a BCP 47 tag. By default a call replaces
+all speech, even while the voice loads. The `speech` module
 is for microphone input.
 
 ```contract
@@ -747,15 +817,22 @@ component Reader:
         text `Start ${word.charIndex}, length ${word.charLength}`
 ```
 
-`speak` returns a fresh `id`. The latest sample gives that ID in
-`word.utterance`. Use `word.charIndex` and `word.charLength` to paint a
+To prepare the next sentence while the first plays, call
+`speak(text="本を読む", lang="ja-JP", queue=true)`. Each call returns a
+fresh `id`. Match `word.utterance` to that ID to highlight the sentence
+when the voice starts it, even if the voice gives no word ranges. The
+previous mark stays until the next sentence starts or the queue empties.
+`cancelSpeech()` stops the whole queue. A dictionary pronunciation can
+replace it by omitting `queue`.
+
+Use `word.charIndex` and `word.charLength` to paint a
 highlight over the original string without moving the selection. Both
 count UTF-16 code units. In `🍵を飲む`, start 2 and length 1 select `を`.
 
-Clear the highlight when the length is zero. Stop, completion and errors
-clear the ID too. The voice chooses the boundaries. Some browsers and
+Clear the word highlight when the length is zero. An empty ID means
+no sentence is highlighted. The voice chooses the boundaries. Some browsers and
 Android engines speak without reporting a usable range. On the web,
-canceling this module’s active utterance clears the window’s speech
+canceling this module’s pending speech clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
 
@@ -818,7 +895,7 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-A module installed before `rate` and `speechSynthesisEnd` were added needs
+A module installed before `queue` was added needs
 the new files. Take `local/speech-synthesis` out of `packages`, move
 `modules/speech-synthesis` away and install it again.
 
@@ -940,7 +1017,7 @@ across logins. Keep credentials in the account host.
 
 ### Share files between iOS apps
 
-In both apps, name the same [App Group](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#share-files-between-ios-apps)
+In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
 and grant its root in `app.json`. The identifier includes the `group.`
 prefix.
 
@@ -1068,11 +1145,21 @@ component App:
   `createDocument(name=, mime=)` from a button press in Contract. Each
   answers a list, which is empty if the person cancels. `types` takes MIME
   types and file name endings, and an empty list allows every file. An
-  ending that Android does not know also allows every file.
+  ending that Android does not know also allows every file. Pass
+  `startIn=folder.id` to open a picker in a folder that the person chose
+  before, or `startIn=document.id` for the folder of a document. If the app
+  can no longer reach it, the picker opens where the person last used it.
 - **Read and write.** Use `readText` and `writeText` for UTF-8 text and
   `readBytes` and `writeBytes` for other files. A read fails above 16 MiB.
   `readText` fails for text in another encoding, since saving it again would
   damage the file. Calls for one document run in order.
+- **Copy long files.** `importDocument(id=, path="app:/data/films/one.mp4")`
+  copies a document of any length into the app's own files, and
+  `exportDocument(id=, path=)` replaces a document with such a file. Neither
+  holds the file in memory. The path starts with `app:/data/`, and
+  `importDocument` makes its folders. If an import fails or the page closes,
+  the app's earlier file stays. To upload the copy, pass its path to
+  [`exactBodyFrom`](https://exact.expo.dev/docs/learn/typescript#send-an-app-file).
 - **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
   While `loading` is true, the provider still fetches more. `addDocument`,
   `addFolder`, `renameDocument` and `removeDocument` change the folder.
@@ -1102,16 +1189,19 @@ session or that the app kept.
 
 A write replaces the whole file and is not atomic. If the app or the
 provider ends in the middle, part of the text can be lost. Keep the draft in
-the app until `writeText` answers `true`. A cloud service may upload it later.
+the app until `writeText` answers `true`, and the app's file until
+`exportDocument` does. A cloud service may upload it later.
 
-## Send a batch to Supabase on Android
+## Send a batch to Supabase
 
-The [Android example](../android/hybrid/tests/fixtures/supabase/README.md)
+The [example for Android, iOS and macOS](../android/hybrid/tests/fixtures/supabase/README.md)
 uses an app-owned `local/supabase` module. A function in `app.ts` calls
 `pushNotes({ login, bodies })`. The module restores the anonymous session,
 refreshes it if needed and saves the new credentials before the insert.
-Only a login identifier crosses into app code. A `secret.keep` grant alone
-doesn't give a TypeScript function a store.
+The screen checks the session on return to the foreground and every
+30 seconds while visible. To link an Apple identity, pass the identity
+token and original nonce to `linkApple`. The Supabase tokens stay in the
+module. A `secret.keep` grant alone doesn't give a TypeScript function a store.
 
 The same module lists, updates, upserts and deletes notes, uploads, lists and
 removes photos, and calls two Edge Functions. A photo from the system picker
@@ -1185,8 +1275,21 @@ Declare types above `module:` and members below it. Write each member on
 one line. Only a list of arguments in parentheses can continue on the lines
 below.
 
+Name a fixed set of choices with an `enum` beside the types, and use the name
+in arguments, results and records:
+
+```text
+enum Mode = "read-only" | "write"
+
+module:
+  async open(path: string, mode: Mode) -> Mode
+```
+
+The compiler refuses a call or a `match` that names another choice. An app
+imports the name with the operation, as in `use open, Mode from "local/meter"`.
+
 A declaration describes all the members the provider must implement.
-Keep helper functions private. Import a shared record with
+Keep helper functions private. Import a shared record or enum with
 `use Reading from "local/meter"` in another declaration. Both packages
 must be listed. An import used only for its type brings in no provider.
 
@@ -1244,9 +1347,18 @@ TypeScript imports use the declared operation name. Since
 Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
 published values and view bindings in Contract.
 
-On iOS and macOS, a Swift operation can throw `ModuleCallError.busy`,
-`ModuleCallError.invalidArgument` or `ModuleCallError.permissionDenied`. In an
-app session, check the rejected error's `code` in TypeScript or `Failure.code`
+On iOS and macOS, a Swift operation can throw one of these errors. `exact module
+new` writes the import that they need:
+
+```swift
+import enum ExactModules.ModuleCallError
+
+throw ModuleCallError.busy(resource: "printer")
+throw ModuleCallError.invalidArgument(field: "copies", detail: "Ask for 1 to 99.")
+throw ModuleCallError.permissionDenied(detail: "No access to printers.")
+```
+
+In an app session, check the rejected error's `code` in TypeScript or `Failure.code`
 in Contract for `busy`, `invalidArgument` or `PermissionDenied`. For example,
 offer a retry for `busy`. The resource, field and detail stay private. Other Swift errors have no TypeScript code
 and use `error` in Contract. An iOS background handler receives the same
@@ -1264,6 +1376,18 @@ The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
 `failure(value)`. The app can show or log the reason, so put no token or address
 in it. Any other exception gives the message `Android module operation failed`
 and no code of its own.
+
+On the web, an operation can throw an error with a `code` of 1 to 64 printable
+ASCII characters and no space, as in
+`throw Object.assign(new Error("The meter is off"), { code: "Unavailable" })`.
+When Contract calls the operation, it reads the `code` and `message` from
+`failure(value)`. If the error has no valid code, Contract reads the code
+`refused` and the same message. When `app.ts` awaits the operation, it can
+catch the original error. If it lets the rejection through without a valid
+`code`, Contract reads `error`.
+
+The app can show or log the message of any error that a web module throws, so
+put no token or address in it.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -1324,6 +1448,22 @@ The web, iOS, macOS and Android builds package every file in the list, of any
 type, except names that start with a dot. `exact check` refuses a path that
 does not exist. The Linux and Windows desktop builds do not package the list.
 
+To package a file for one platform only, list it in `assets` under that
+platform's `host` key instead: `web`, `ios`, `macos` or `android`.
+
+```json
+{
+  "app": {"name": "Words", "id": "org.example.words"},
+  "packages": ["local/speaker"],
+  "host": {"web": {"assets": ["assets/words"]}}
+}
+```
+
+The iOS, macOS and Android apps then leave the file out unless they list it
+too. `exact check` and `exact build` refuse such an app when its Contract source
+names the file. Only the app that needs the file has to find it, so the others
+build without it.
+
 Read `assets/words/en.wav` on each platform like this:
 
 | Host | Address |
@@ -1378,11 +1518,14 @@ strings in its events.
 
 For a view prop, you can declare a default in `module.contract` with
 `prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
-value such as `card=parseId<Card>("02")` to override it.
+value such as `card=parseId<Card>("02")` to override it. The provider always
+gets a value on every host: after `prop paused: boolean = false`, `props.paused`
+is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
+`prop note: option<string> = null`, which Swift reads as `String?`.
 
 ### Read a picked file in place
 
-On iOS, pass the selected `Picked.path` to a Swift provider. This input
+On iOS and macOS, pass the selected `Picked.path` to a Swift provider. This input
 filters for ZIP archives without registering the app to open ZIP files.
 In `app.contract`, send the path to a mutation and read progress from a stream.
 
@@ -1424,7 +1567,8 @@ module:
   stream importProgress: number latest-value
 ```
 
-Put this provider in `modules/dictionary/ios/Dictionary.swift`. It counts
+Put this provider in `modules/dictionary/ios/Dictionary.swift` on iOS or
+`modules/dictionary/macos/Dictionary.swift` on macOS. It counts
 entries in a single-disk ZIP with no archive comment or ZIP64 records.
 It reads the trailer and the fixed part of each directory entry. Use
 your archive library inside `withFile` to validate and import the entries.
@@ -1487,23 +1631,38 @@ final class DictionaryModule: ExactModule {
 }
 ```
 
-The URL names a private read-only copy. Keep all reads inside the closure.
-When the call is cancelled, `Task.checkCancellation()` throws at the next
-entry. Exact waits for the closure to finish before deleting the copy.
-The picked file remains available for retry until you remove it or the
-session ends. For small files,
-`try await self.context.readFile(args.path, for: context)` returns all the
-bytes. To discard the pick, also declare `requires fs.write`, grant
-`"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
+Each `withFile` call gives your library a private read-only URL. For
+`Sample.epub` the last component is `file.epub`, even if you pick two books
+with that name. The copies have separate directories. Exact keeps the final
+extension if it consists of 1 to 32 ASCII letters or digits. Otherwise the
+name is `file`. Check the contents before trusting the extension.
 
-On macOS, a Swift provider can read files dropped from Finder on a view with
-`dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
-`"fs.read app:/tmp"`.
+Keep all reads inside the closure. On cancellation, `Task.checkCancellation()`
+throws at the next entry. Exact deletes the private copy when the closure
+returns or throws. For small files, `try await self.context.readFile(args.path, for: context)`
+reads the entire pick.
 
-Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
-that declares `requires fs.write` with the `"fs.write app:/tmp"` grant. The
-session removes the copies when it closes.
+To free the selected copy after a successful import, put `let result =`
+before `try await self.context.withFile` and add these lines after the closure.
+
+```swift
+try await self.context.releasePickedFile(args.path, for: context)
+return result
+```
+
+The same read grant covers release. Pass the exact path that the current
+call received. Releasing a pick prevents new reads, lets a running
+`withFile` finish and leaves other picks available for retry. Exact removes
+the selection directory after the last release or when the session closes.
+
+On iOS and macOS, the same calls work for regular files that a view with
+`dropAccept="x-exact/file"` receives from another app, such as Files on iOS or
+Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
+
+`exact check macos` refuses `requires fs.write`. On macOS, use
+`releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
+requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
+`app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 
@@ -1774,12 +1933,15 @@ import against its own `packages` list in `app.json` and its own
 |---|---|---|
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
-| Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
+| Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
 | Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
 
-On iOS, an app cannot use its own modules alongside `surfaces` or `worlds` in
-`app.json` or a `canvas` drawn by its Rust crate in `data/`.
+An app that declares `surfaces` or `worlds` in `app.json` can use Swift modules
+on iOS and macOS. Build from an Exact checkout. On iOS, `exact dev ios` and
+`exact build ios --sdk simulator` link the providers and Rust drawing into
+the same app. The separate iOS host for a `canvas` drawn by `data/` cannot
+link Swift modules.
 
 `ExactModule` runs on the main actor, and so does a closure written inside one
 of its methods. If a system framework calls that closure on a thread of its
@@ -1817,7 +1979,8 @@ component App:
 
 The module needs no `android/` provider, and the Android build has none of its
 libraries, permissions or manifest entries. `exact module inspect android`
-lists what the build selects. A use that Android can reach still needs the
+lists the packages that the APK records: your modules, and the standard packages
+whose libraries the build links. A use that Android can reach still needs the
 provider, and `exact check android` refuses the app without it.
 
 To put a module in the binary before the app uses it, so that a later update
@@ -1906,34 +2069,38 @@ The provider compiles only inside the app, where `super::api` exists. Put
 logic that you want to test with `cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
-its own thread and answers one call at a time. Stop long work when
-`context.cancelled()` answers `true`. An `Err` or a panic fails the call
-with the message `native provider declined the request` on iOS and macOS and
+its own thread and answers one call at a time. On Linux and Windows,
+[`context.later`](#answer-while-other-calls-run) lets others run meanwhile.
+Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
+fails the call with the message `native provider declined the request` on iOS and macOS and
 `Android module operation failed` on Android. On Linux and Windows the
 message is the text of the `Err`, or `provider panicked`. The text of a
-panic goes to the standard error on iOS, macOS, Linux and Windows and to the
-log on Android, under the tag `Exact`. That log does not have the panic’s
-line. To log it, set a panic hook in the provider. After a panic, the
-module’s later calls in that session fail too. Save files under
+panic goes to standard error on iOS, macOS, Linux and Windows. On Android,
+the host logs a panic that retires the provider under the tag `Exact`. To
+include the line, set a panic hook in the provider. A panic that escapes
+the operation retires the provider, so the module’s remaining calls in that
+session fail too. A panic inside `context.later` fails only that call.
+Save files under
 `context.data_dir()`, which belongs to this module of this app. Create the
 directory first. On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no enums. Only Linux and
-Windows take lists and optional values as arguments.
+`type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
+and optional values as arguments.
 
-On Android, `bytes` can also be an argument, a result, or part of a result,
-as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
-`Vec<u8>`. Call such an operation from `app.ts`, where they are a
-`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory for
-its own arrays, such as a photo of 3 MB and the module's answer of the same
-size. Keep a larger file under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
-operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
-a module, because `app.ts` cannot call a module there.
+On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
+of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
+they are a `Vec<u8>`. Call such an operation from `app.ts`, where they are a
+`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory. On
+Android that is enough for a photo of 3 MB and an answer of the same size. On
+iOS and macOS, where bytes cross as text, keep each of the two to about 1 MB,
+also for a provider in Swift. Keep a larger file under `context.data_dir()` and
+pass its name. Linux and Windows refuse a module whose operations use `bytes`.
 
-A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android,
-Linux and Windows. On iOS and macOS, streams need Swift. Views, published values and
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
+Android, Linux and Windows. Views, published values and
 `present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
@@ -2017,11 +2184,42 @@ On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
 
+### Answer while other calls run
+
+A call that takes long holds up the module's next call. Give its work to
+`context.later` and return what that gives:
+
+```rust
+fn import(&mut self, context: &Context, args: ImportArgs) -> Result<f64, String> {
+    let rows = self.rows.clone();
+    context.later(move |cancelled| {
+        let mut count = 0.0;
+        for line in std::fs::read_to_string(args.path).map_err(|e| e.to_string())?.lines() {
+            if cancelled() {
+                return Err("cancelled".into());
+            }
+            rows.lock().unwrap().push(line.to_owned());
+            count += 1.0;
+        }
+        Ok(count)
+    })
+}
+```
+
+On Linux and Windows the work gets a thread of its own, and its result is the
+answer of the call. Share what it needs of the provider with an `Arc`, as `rows`
+here. When the call is cancelled or the session ends, `cancelled()` answers
+`true` and the page no longer gets the answer. A panic in the work fails that
+call alone. On iOS, macOS and Android the work runs before `later` returns, so
+the module's next call still waits for it. A function that opens a stream
+cannot use `context.later`. Send values through its `Sender` instead.
+
 ### Send a stream from Rust
 
-On Android, Linux and Windows, a provider in `rust/` can keep one connection
-open and send what arrives to the page. On iOS and macOS, write the stream in
-Swift. The check names a stream that a host refuses.
+On iOS, macOS, Android, Linux and Windows, a provider in `rust/` can keep one
+connection open and send what arrives to the page. Each subscription gets its
+own sender. When a screen leaves, use that sender’s `on_close` hook to cancel
+the subscription while other screens keep using the connection.
 
 Declare the stream in `modules/room/module.contract`, with what happens when
 messages arrive faster than the page takes them:
@@ -2035,7 +2233,7 @@ module:
 
 | Policy | When the page has not taken the values before |
 |---|---|
-| `lossless(32)` | `send` waits while 32 values wait. On Android one more can be on its way to the page. |
+| `lossless(32)` | `send` waits while 32 values wait. On iOS, macOS and Android one more can be on its way to the page. |
 | `loss-tolerant(32)` | The oldest of 32 waiting values gives way. |
 | `latest-value` | Only the newest value waits. The page takes one for each frame at most. |
 
@@ -2159,7 +2357,7 @@ then removes one library’s permission request.
 </manifest>
 ```
 
-A library query can name a package or an intent with one literal action.
+A library query can name a package, a provider or an intent with one literal action.
 Inside `<application>`, copy a literal `<meta-data>` name and value or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
@@ -2169,8 +2367,8 @@ private `<activity>` with a fully qualified class name, explicit
 and an activity’s `android:fitsSystemWindows`, which change nothing.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
-[services of its own](#run-an-android-service-from-a-module) and the query
-for the `android.intent.action.TTS_SERVICE` intent.
+[services of its own](#run-an-android-service-from-a-module), private
+content providers and the query for the `android.intent.action.TTS_SERVICE` intent.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in
@@ -2191,15 +2389,43 @@ with `androidx.core.app.CoreComponentFactory`.
 </application>
 ```
 
+To share a file from private storage, a module can declare a
+[content provider](https://developer.android.com/guide/topics/providers/content-provider-creating)
+in its own Kotlin package. Give the class a public constructor with no
+arguments. For a module named `photos`, put the following element inside
+`<application>` in both `modules/photos/android/AndroidManifest.xml` and
+the app’s `android/AndroidManifest.xml`.
+
+```xml
+<provider android:name="exact.local.photos.PhotoProvider"
+          android:authorities="${applicationId}.photos"
+          android:exported="false"
+          android:grantUriPermissions="true"/>
+```
+
+Only a private provider can set `android:grantUriPermissions="true"`.
+To let the recipient read one file, attach its content URI to the intent
+and set [`FLAG_GRANT_READ_URI_PERMISSION`](https://developer.android.com/training/secure-file-sharing/share-file).
+
 A `<uses-library>` names a library that some devices have, such as
 `androidx.window.extensions` on foldables. Copy it with its `android:required`.
 Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
-explicit permission. If you have not approved a component, or your copy
+explicit permission. Only the [car service](#show-screens-on-android-auto)
+that `app.json` names has none. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
-one element that holds every part.
+one element that holds every part. Your copy of a service can also add
+attributes that its library leaves out, such as `android:foregroundServiceType`,
+and the `<property>` of a [`specialUse` service](#run-an-android-service-from-a-module).
+The app gets them too. A value that a library sets has to match, so you cannot
+add a second type to its `android:foregroundServiceType`. The app gets metadata
+and intent filters only if a library declares them.
+
+A library can write `tools:node="merge"`, which is the default, and
+`tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses
+any other `tools:` attribute of a library and names its element.
 
 AndroidX declares a permission under `${applicationId}` with the protection
 level `signature`. Only your app can hold it. Copy the `<permission>` element.
@@ -2371,9 +2597,18 @@ The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
 
+If the module also [records on iOS](#record-a-route-on-ios), its
+`module.contract` requires `geolocation` and `geolocation.background-updates`.
+The same two `grants` in `app.json` then cover both hosts. On Android they
+approve no service or permission: keep the app’s copy of the `<service>` and
+the list in `android.permissions`. `exact check android` refuses such a module
+if neither it nor a library declares a service of the type `location`. A module
+for Android alone can leave out both requirements.
+
 A service of the type `specialUse` states its use in a
 [`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
-Write it in the module’s element and in the app’s copy, with the same text:
+Write it in the app’s copy. If the module’s element has it too, the texts have
+to match:
 
 ```xml
 <service android:name="exact.local.recorder.RecorderService"
@@ -2387,6 +2622,91 @@ Write it in the module’s element and in the app’s copy, with the same text:
 The text cannot be a resource such as `@string/reason` or contain a backslash.
 Exact also accepts this property on a service that a library declares, and no
 other `<property>`.
+
+### Show screens on Android Auto
+
+Android Auto shows an app's
+[Car App Library](https://developer.android.com/training/cars/apps) templates.
+Write them in Kotlin in one of the app's modules, here for `local/stations`,
+and name the service in `app.json`:
+
+```json
+{ "host": { "android": { "carAppService": {
+  "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1
+} } } }
+```
+
+`category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Android
+deprecates `CHARGING` and `PARKING`, so write `POI` for both.
+
+The class goes in `modules/stations/android/ChargeCarService.kt` and extends
+`dev.exact.car.PoiCarAppService`, whatever the category:
+
+```kotlin
+package com.example.charge
+
+import android.content.Intent
+import androidx.car.app.CarContext
+import androidx.car.app.Screen
+import androidx.car.app.Session
+import androidx.car.app.model.Action
+import androidx.car.app.model.Pane
+import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Row
+import androidx.car.app.model.Template
+import dev.exact.car.PoiCarAppService
+import java.io.File
+
+class ChargeCarService : PoiCarAppService() {
+    override fun onCreateSession(): Session = object : Session() {
+        override fun onCreateScreen(intent: Intent): Screen = Station(carContext)
+    }
+}
+
+private class Station(context: CarContext) : Screen(context) {
+    override fun onGetTemplate(): Template {
+        val file = File(carContext.filesDir, "station.txt")
+        val name = if (file.exists()) file.readText() else "No station saved"
+        return PaneTemplate.Builder(Pane.Builder().addRow(Row.Builder().setTitle(name).build()).build())
+            .setTitle("Charge")
+            .setHeaderAction(Action.APP_ICON)
+            .build()
+    }
+}
+```
+
+The build writes the exported service with its intent filter, the metadata and
+the `automotive_app_desc.xml` resource. It adds the permission
+`androidx.car.app.MAP_TEMPLATES` for `POI` and
+`androidx.car.app.NAVIGATION_TEMPLATES` for `NAVIGATION`. The app has to import
+a call or a view of the module.
+
+**The library.** Add `androidx.car.app:app-projected:1.7.0` to the module's
+[Gradle library](#lock-a-gradle-library), and copy what it declares to the
+app's `android/AndroidManifest.xml`, or remove it there, as for
+[any library](#approve-android-library-declarations). Without the library,
+`exact check android` names it.
+
+**Who can bind.** Any app on the phone can find the service. The base class
+admits the [hosts that Google lists](https://developer.android.com/training/cars/apps#host-validation)
+and refuses every other caller before `onCreateSession` runs. This includes
+calls from the app's own UID. Only a debuggable build admits any host.
+The class cannot override `createHostValidator`,
+`onBind`, `onUnbind`, `onCreate` or `onStartCommand`. Android creates the service before it
+knows the caller, so keep its constructor and properties empty and set up state
+in the `Session`.
+
+**The data.** The car screens run without an Exact session, also when the app
+is not open. They cannot show Contract views or read the app's state. Read the
+data in Kotlin, for example from a file that a call of the module wrote:
+
+```kotlin
+suspend fun save(context: ExactModuleContext, name: String): String {
+    val app = context.androidContext ?: return "unavailable"
+    File(app.filesDir, "station.txt").writeText(name)
+    return name
+}
+```
 
 ### Lock a Gradle library
 
@@ -2959,11 +3279,16 @@ pans, `image` elements, UIKit glass or custom fonts. An older host pack can
 lack these features. The refusal then asks you to update the pack.
 Listing a module in `packages` alone does not link it.
 
-Run `exact build ios --plan --json` for a device or add `--sdk simulator`
-for the Simulator. If both `stampable` and `module_link` are false, check
-`native_reasons` for blockers. For a feature that `exact build ios`
-cannot link, [build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
-with `exact-apple-tool`.
+Run `exact build ios --sdk device --unsigned --plan --json` for a device or
+`exact build ios --sdk simulator --plan --json` for the Simulator. If both
+`stampable` and `module_link` are false, `native_reasons` lists what the
+prebuilt host lacks. Run `exact check ios` to check the app itself.
+
+If the app passes that check but neither prebuilt host can run it, use a CLI
+built from an Exact checkout on a Mac with Xcode. Repeat the build command
+without `--plan --json` to
+[link the whole app from source](https://exact.expo.dev/docs/platforms/ios#build-the-app).
+Leave out `--host-pack` and `--profile app-drop`. Sign the device app separately.
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
@@ -3128,10 +3453,24 @@ override fun setProps(props: Map<String, String>) {
 private fun turned(step: Int) {
     events.event("turned", step)
 }
+
+private fun picked(name: String, step: Int) {
+    events.event("picked", JSONObject().put("name", name).put("step", step))
+}
 ```
 
-Send a record as a `JSONObject` and a list as a `JSONArray`, both from
-`org.json`.
+`picked(mark: Mark)` sends a record, here `type Mark = { name: string, step: number }`,
+as a `JSONObject`. Send a list as a `JSONArray`. Both are in `org.json`.
+
+A view on Android draws its own colors, so the host tells it those of the page
+around it. Override `setColors` to follow them. `accent` is `null` where the app
+sets no `accent-color`; use the accent of the system there.
+
+```kotlin
+override fun setColors(dark: Boolean, accent: Int?) {
+    dial.setTheme(dark, accent ?: systemAccent(dark))
+}
+```
 
 For a command, implement `command(name, args)` on web,
 `override fun command(name: String, arguments: Map<String, Any?>)` on
@@ -3174,6 +3513,10 @@ idle, so a page that goes offline later can still show their views and call
 their operations. If the connection is lost before that, the view shows
 “View unavailable. Retry”. Load a file that the module fetches itself, such as
 a font or a WebAssembly binary, before the person needs it offline.
+
+A view also shows “View unavailable. Retry” when its `constructor` or
+`setProps` throws. Each time a view shows it, the browser console has the
+error.
 
 To run a worker of the app’s `modules/web`, write `import { moduleURL } from "exact:modules"`
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
@@ -3263,8 +3606,9 @@ If a widget draws text, add the distance from its top to the baseline of its
 first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
 Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
 macOS. A row with `align-items="baseline"` then lines that text up with the text
-beside the widget. [The recipe](https://github.com/expo/exact/blob/main/contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
-shows how to measure it.
+beside the widget. The
+[native views recipe](https://github.com/expo/exact/blob/main/contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+shows how to measure the baseline.
 
 - The baseline must lie between 0 and the height. Otherwise the call throws an
   `IllegalArgumentException` on Android, and iOS and macOS ignore the report
@@ -4095,10 +4439,11 @@ keeps some rows ready outside the screen. They answer only if the rectangle
 reaches them. If the system asks for the selection and a rectangle at once, a
 selected row in the rectangle is in the answer twice, once from each view.
 
-On iOS, `bind` on a list needs a standalone app, so
-[build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
-to try this in Simulator. Siri also needs your entity type in the app's App
-Intents metadata, which Exact does not extract from a module yet.
+On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
+`exact dev ios` with a CLI installed from a clone of Exact. It
+[links the whole app](https://exact.expo.dev/docs/platforms/ios#link-the-whole-app-from-a-checkout).
+Siri also needs your entity type in the app's App Intents metadata, which Exact
+does not extract from a module yet.
 
 ### Show a hosted page on iOS
 
@@ -4309,6 +4654,152 @@ Press **Change width** twice. The lower button should move down and
 then back up. Press **Shorten note** at the original width. The button
 should move up again as the new document fits on one line.
 
+### Show a sentence on the outer display of iPhone Duo
+
+Keep the camera controls and notes on the inner display. Pass only the
+current sentence to a [camera capture accessory](https://developer.apple.com/documentation/swiftui/cameracaptureaccessory).
+Build with Xcode 27.1 or later. On iOS 27.1 or later, the system decides
+when to show the accessory. SwiftUI supplies the scene role. Leave the
+scene manifest and entitlements unchanged.
+
+Start with an iOS app and run `exact module install camera`. In
+`app.json`, add `"media.camera"` to `grants` and set
+`apple.permissions.NSCameraUsageDescription` to a reason such as
+“Show the rear camera during practice.” Add `prop sentence: string`
+under `view camera-preview:` in `modules/camera/module.contract`.
+
+Use this camera screen in `app.contract`. It starts a live preview after
+permission and stops it by removing the widget. It saves no recording.
+
+```contract
+use requestCamera, camera-preview from "local/camera"
+
+component App:
+  state active = false
+  state sentence = "Read this aloud."
+  mutation permission as shape bool then authorized
+  action authorized:
+    active = permission ?? false
+  action start:
+    send permission = requestCamera()
+  action advance:
+    sentence = "Try the next sentence."
+  action stop:
+    active = false
+  view:
+    column:
+      if active:
+        camera-preview sentence=sentence width="100%" height=320
+        text "Private notes"
+        button "Next" press=advance
+        button "Stop" press=stop
+      else:
+        button "Start" press=start
+```
+
+Edit the installed `modules/camera/apple/Provider.swift`. In
+`Capture.start`, replace `AVCaptureDevice.default(for: .video)` with
+`previewCamera()`. This selects the rear camera on iPhone and keeps
+the default camera on Mac.
+
+Add these definitions at file scope. The label reports availability to the
+operator. Only the content inside `CameraCaptureAccessory` goes outside.
+Keep the registration in place while unavailable so iOS can report when
+it becomes available again.
+
+```swift
+private func previewCamera() -> AVCaptureDevice? {
+  #if os(iOS)
+    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+  #else
+    return AVCaptureDevice.default(for: .video)
+  #endif
+}
+
+#if os(iOS)
+import SwiftUI
+
+@MainActor
+private final class PromptModel: ObservableObject {
+  @Published var sentence = ""
+}
+
+private struct Prompt: View {
+  @ObservedObject var model: PromptModel
+  @State private var available = false
+
+  var body: some View {
+    let sentence = model.sentence
+    if #available(iOS 27.1, *) {
+      Text(available ? "Outer display available" : "Outer display unavailable")
+        .padding(6)
+        .background(.regularMaterial)
+        .sceneAccessory {
+          CameraCaptureAccessory {
+            Text(sentence).font(.largeTitle).padding()
+          }
+          .onAvailabilityChange { available = $0 }
+        }
+    }
+  }
+}
+#endif
+```
+
+Add these members inside `Surface`. Attach the hosting controller to the
+camera view's nearest controller while the preview is in a window.
+
+```swift
+  #if os(iOS)
+  let model = PromptModel()
+  lazy var prompt = UIHostingController(rootView: Prompt(model: model))
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    var node: UIResponder? = window == nil ? nil : next
+    while let current = node, !(current is UIViewController) { node = current.next }
+    let parent = node as? UIViewController
+    guard parent !== prompt.parent else { return }
+    if prompt.parent != nil {
+      prompt.willMove(toParent: nil)
+      prompt.view.removeFromSuperview()
+      prompt.removeFromParent()
+    }
+    if let parent {
+      parent.addChild(prompt)
+      prompt.view.backgroundColor = .clear
+      prompt.view.frame = bounds
+      prompt.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      addSubview(prompt.view)
+      prompt.didMove(toParent: parent)
+    }
+  }
+  #endif
+```
+
+In `Feed`, add this method. Each mount keeps one model and hosting
+controller. Changing the sentence leaves the availability observer in
+place. The installed `destroy()` requests that capture stop on its queue.
+
+```swift
+  #if os(iOS)
+  override func update(_ props: Props) {
+    surface.model.sentence = props.sentence
+  }
+  #endif
+```
+
+If a router keeps the camera screen mounted, set `active` to false
+when leaving it. In a recorder, mount the accessory on the existing
+camera view so both use one session.
+
+The simulator can check the inner screen and the unavailable state.
+Verify presentation on a fully open iPhone Duo with
+the app full screen on the inner display. Start the rear camera, press
+**Next** and check that only the sentence changes outside. Check that
+the prompt disappears when availability ends, on **Stop** and on leaving
+the screen.
+
 ## Ask for access
 
 Add a line such as `requires media.camera` inside the module section.
@@ -4322,16 +4813,19 @@ Registration events for these modules are deferred to 1.0. For one
 registration result on iOS or Android, remove the requirement, keep the app grant and call
 `subscribePush()` from [`@exact/notifications`](PACKAGES.md#exactnotifications).
 
-Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`,
-also for a [set time](PACKAGES.md#remind-at-a-set-time),
-with `notifications.deliver` or request authorization directly from
-`UNUserNotificationCenter` in your provider. A standalone Android app
-without collections can use `scheduleLocal` with the same grant.
-On Linux, use `scheduleLocal`
-with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). To post from your own
-Android provider, declare
-`android.permission.POST_NOTIFICATIONS` in the module's
+Local reminders need no push grant. In a standalone iOS, macOS or Android app
+without collections, use `scheduleLocal` with `notifications.deliver` to show a
+reminder now or at a [set time](PACKAGES.md#remind-at-a-set-time). On iOS,
+leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
+macOS, build from an Exact checkout.
+
+On Linux, use `scheduleLocal` with the same grant in an app that meets its
+[Linux requirements](PACKAGES.md#exactnotifications). `exact check` refuses a
+set time there.
+
+On iOS and macOS, your own provider can instead request authorization directly
+from `UNUserNotificationCenter`. To post from your own Android provider,
+declare `android.permission.POST_NOTIFICATIONS` in the module's
 `android/AndroidManifest.xml`, approve it in the app's `android.permissions`
 and request it from a foreground `present` operation.
 
@@ -4418,12 +4912,12 @@ closed](#read-new-health-samples-while-the-app-is-closed) on iOS, add
 `device.health-background`.
 
 A Swift provider that uses
-[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS declares
+[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS or macOS declares
 `requires device.cloudkit`, and the app adds `"device.cloudkit"` to `grants`.
 This needs no purpose text. The builder requests the CloudKit
 [service](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-services)
-and one container. Its name is `iCloud.` and the iOS bundle ID, which is
-`app.id` unless `host.ios.bundleId` names another. For another container, name
+and one container. Its name is `iCloud.` and the bundle ID. This defaults to
+`app.id`. Override it with `host.ios.bundleId` on iOS or `--bundle-id` on macOS. For another container, name
 it in the app's grant:
 
 ```json
@@ -4438,9 +4932,11 @@ An app has one CloudKit container. The
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
 Turn on iCloud for the App ID, assign it the container and
-regenerate the provisioning profile. Signing refuses a profile that does not
-allow the service, the container and the environment. The grant adds no push
-notifications. No other host accepts it: there, select
+regenerate the provisioning profile. On iOS, signing refuses a profile that
+does not allow the service, the container and the environment. On macOS, run
+`exact build macos --unsigned` and sign externally with a matching embedded
+profile. Add `--release` for `Production`. The grant adds no push
+notifications. On other hosts, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
 A new container requires a new native release.
@@ -4481,7 +4977,7 @@ On the Mac, a build compares the key with the container of its own bundle ID, an
 satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
-environment. On iOS the environment follows the signature. An iOS app can use both
+environment. On iOS the environment follows the signature. Both platforms accept both
 grants, with the same container or with two. To see what the build requests, run
 `exact build ios --plan --json` and read `entitlements`. Before you sign, turn
 on iCloud for the App ID, assign it the container and regenerate the
@@ -4722,8 +5218,8 @@ approve `geolocation` in the app's `grants` and supply a nonblank
 `apple.permissions.NSLocationWhenInUseUsageDescription`. Call
 `requestWhenInUseAuthorization()` and handle denial in the provider.
 
-**Recording while locked is unverified on a physical iPhone.** To test a
-recording that the user starts in the foreground, follow the
+For a recording that the user starts in the foreground and that goes on while
+the phone is locked, follow the
 [TrackProbe example](../apple/tool/tests/fixtures/track-probe/). Declare both
 requirements in the recording provider.
 
@@ -4767,6 +5263,21 @@ and read [`CLLocationUpdate.liveUpdates`](https://developer.apple.com/documentat
 while recording, as TrackProbe does. iOS then starts the app again if it ends
 the process during a recording. It does not for `startUpdatingLocation()`.
 Both types need `"minimumOS": "17.0"` under `host.ios`.
+
+Two things were tested, each on a different device:
+
+- **Recording while locked, on a physical iPhone.** In a report of 22 December
+  2026, an iPhone 17 with iOS 27.2.1 recorded for 14 minutes while locked, with
+  `startUpdatingLocation()` and a simulated route. In a second recording, with
+  `liveUpdates`, the app was killed and iOS started it again 3 to 4 seconds
+  later. That build had no `launch()`, so nothing was recorded until the user
+  opened the app.
+- **Resuming from `launch()`, on a simulator only.** With iOS 27.3, TrackProbe
+  went on recording in the background after it was killed. This has not been
+  tried on a locked iPhone.
+
+Before you rely on either, test your recorder on a phone with real movement,
+for as long as your users record.
 
 The mode applies to the whole app. Only the approved recorder should
 enable it. With `startUpdatingLocation()`, guard the assignment even when
@@ -4816,12 +5327,46 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. `exact check` refuses a module that requires it on other hosts.
+new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+`exact check` refuses a module that requires the grant on other hosts.
 
 The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
 `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
 without a host pack, which links a standalone app. [Sign a device
 build](#sign-externally) separately.
+
+### Run a module at launch on Android
+
+A crash reporter has to start before a page can fail. Declare
+`requires app.launch` in `module.contract`, approve `app.launch` in the app's
+`grants` and add a `launch` function to the module's Kotlin package:
+
+```kotlin
+package exact.local.reporter
+
+import android.app.Application
+import android.content.Context
+
+fun launch(app: Application) {
+    val next = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+        val saved = app.getSharedPreferences("reporter", Context.MODE_PRIVATE)
+        saved.edit().putString("last", failure.toString()).commit()
+        next?.uncaughtException(thread, failure)
+    }
+}
+```
+
+The app calls it once for each process, on the main thread, from
+[`Application.onCreate`](https://developer.android.com/reference/android/app/Application#onCreate())
+and before any activity. An activity that Android creates again does not call
+it again. Android also starts the process for a service or a push message, where
+no page may follow. If several modules require the grant, each one starts.
+
+Return quickly, because the first page waits. Write the module in Kotlin, and
+use one of its operations, streams or views in the app, because an unused module
+is not linked. Without the grant, `exact check android` refuses the app. A
+module that requires it and has no `launch(app)` does not compile.
 
 ### Read new health samples while the app is closed
 
@@ -4917,6 +5462,8 @@ export async function keepNights(): Promise<boolean> {
 
 [SleepProbe](../apple/tool/tests/fixtures/sleep-probe/) is the whole app. Its
 `read` returns the samples of the last day as JSON.
+Show “Access requested” when `allow()` returns because HealthKit skips
+the prompt if the person has already granted or denied access to sleep data.
 
 - Declare the handler in Contract as an iOS background task, as
   `contract/reference/APP-JSON.md` describes under "Background tasks on

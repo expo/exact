@@ -49,6 +49,9 @@ function activate(context, vscode = require('vscode')) {
   };
 
   const ours = (document) => document.languageId === LANGUAGE && document.uri.scheme === 'file';
+  // The server reads design tokens from open Forma files.
+  const sent = (document) => ours(document)
+    || (document.uri.scheme === 'file' && document.uri.toString().endsWith('.forma'));
   const args = (document) => [document.uri.toString(), document.version, document.getText()];
 
   // Every program the extension runs is one the workspace or its settings can choose.
@@ -73,7 +76,7 @@ function activate(context, vscode = require('vscode')) {
     });
     output.appendLine(`Starting ${program} lsp`);
     client.start();
-    for (const document of workspace.textDocuments) if (ours(document)) client.open(...args(document));
+    for (const document of workspace.textDocuments) if (sent(document)) client.open(...args(document));
   };
 
   // Restarts run one after another, so that none clears what the next server found.
@@ -138,9 +141,9 @@ function activate(context, vscode = require('vscode')) {
       provideCodeActions: (d, { start: from, end }) =>
         query.fixes(d, null, { range: { start: position(from), end: position(end) } }),
     }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
-    workspace.onDidOpenTextDocument((d) => { if (ours(d)) client?.open(...args(d)); }),
-    workspace.onDidChangeTextDocument(({ document: d }) => { if (ours(d)) client?.change(...args(d)); }),
-    workspace.onDidCloseTextDocument((d) => { if (ours(d)) client?.close(d.uri.toString()); }),
+    workspace.onDidOpenTextDocument((d) => { if (sent(d)) client?.open(...args(d)); }),
+    workspace.onDidChangeTextDocument(({ document: d }) => { if (sent(d)) client?.change(...args(d)); }),
+    workspace.onDidCloseTextDocument((d) => { if (sent(d)) client?.close(d.uri.toString()); }),
     workspace.onDidGrantWorkspaceTrust(restart),
     workspace.onDidChangeConfiguration((change) => change.affectsConfiguration('exactContract') ? restart() : undefined),
   );

@@ -9,6 +9,7 @@ void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, floa
 bool exact_session_open(void *, const uint8_t *, size_t);
 bool exact_session_receive_state(void *, const uint8_t *, size_t);
 int32_t exact_session_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);
+int32_t exact_session_placed_widgets(void *, const uint8_t *, size_t, const uint8_t *, size_t);
 bool exact_widget_settle(void *, const uint8_t *, size_t);
 bool exact_widget_choose(void *, const uint8_t *, size_t);
 bool exact_watch_clock(void *, double (*)(void));
@@ -66,6 +67,9 @@ const uint8_t *exact_snapshot_text(const void *, uint32_t, size_t *);
 const uint8_t *exact_snapshot_name(void *, uint32_t, size_t *);
 uint32_t exact_snapshot_role(const void *, uint32_t);
 bool exact_snapshot_inert(const void *, uint32_t);
+bool exact_snapshot_set_modal_panel(void *, uint32_t, bool);
+bool exact_snapshot_modal_dialog(const void *, uint32_t);
+bool exact_snapshot_dialog_can_open(const void *, uint32_t, bool);
 bool exact_snapshot_navigation_covered(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
 bool exact_snapshot_has_modal(const void *);
@@ -260,6 +264,7 @@ typedef struct {
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
 void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t));
+void exact_session_page_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 void exact_session_route_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 bool exact_session_reads_native_hierarchy(void *, bool routed);
 bool exact_session_viewport_cover(void *);

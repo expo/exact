@@ -33,6 +33,9 @@ impl Shaper for LateShaper {
         }
         m
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.with_shaper(|s| s.borrow_mut().primary(style))
+    }
     fn fallback(
         &mut self,
         text: &str,
@@ -500,6 +503,11 @@ pub(crate) fn encode_glyph_lines(
     exact_scene::exgl::encode_base64(&exact_scene::exgl::encode_v3(&doc))
 }
 
+/// A full last line need not be the end of the paragraph.
+pub(super) fn clamped(lines: &[LineRecord], limit: usize, end: impl FnOnce() -> usize) -> bool {
+    limit > 0 && lines.len() == limit && lines.last().is_some_and(|line| line.source.end < end())
+}
+
 impl CoreLayoutDriver {
     fn language(&self, language: exact_core::style_ir::Language) -> Lang {
         match &self.inline {
@@ -866,11 +874,7 @@ impl CoreLayoutDriver {
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
         Some(self.job.with_lines(lines_id, |records| {
-            let clamped_truncated = clamp_limit > 0
-                && records.len() == clamp_limit
-                && records
-                    .last()
-                    .is_some_and(|line| line.source.end < source_text.len());
+            let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
             let single_line_overflow = single_line_ellipsis
                 && width > 0.
                 && records.len() == 1
@@ -878,8 +882,11 @@ impl CoreLayoutDriver {
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let lang = self.language(meta.style.typography().language);
                 let style = text_style(meta.kind, &meta.style, lang);
-                let input = exact_text::shaping::block_ellipsis(&style, env_rev);
-                let run = shaper_rc.borrow_mut().shape(&input.request());
+                let mut input = exact_text::shaping::block_ellipsis(&style, env_rev);
+                let mut shaper = shaper_rc.borrow_mut();
+                // The style can name a family and a weight that only the shaper knows the face of.
+                input.font = shaper.primary(&style.font);
+                let run = shaper.shape(&input.request());
                 run.glyphs.first().map(|g| ClampedEllipsis {
                     face: run.font.0,
                     gid: u16::try_from(g.id).unwrap_or(0),

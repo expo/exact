@@ -233,6 +233,16 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     destroy();
   });
 
+  test("a photo from a view settles as soon as it is cancelled", async () => {
+    const camera = createCameraMediaSession(makeMediaEnv({ now: 0 }).env), call = new AbortController();
+    // The browser is asking for the camera.
+    camera.finders.add({ visible: () => true, photo: () => new Promise(() => {}) });
+    const photo = camera.takePhoto({}, call.signal).catch((error) => error.code);
+    call.abort();
+    expect(await Promise.race([photo, Bun.sleep(100)])).toBe("Cancelled");
+    camera.destroy();
+  });
+
   test("a photo cancelled while the camera delivers it closes the camera and leaves no URL", async () => {
     const harness = makeMediaEnv({ now: 0 }, { delayPhoto: true });
     const camera = createCameraMediaSession(harness.env), call = new AbortController();
@@ -294,10 +304,13 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     honestCamera.destroy();
   });
 
-  test("a camera the browser refuses or cannot find is CameraUnavailable, and a later photo still works", async () => {
+  test.each([
+    ["camera", createCameraMediaSession, "takePhoto", "CameraUnavailable"],
+    ["microphone", createAudioMediaSession, "startAudioRecording", "Unavailable"],
+  ])("a refused %s is PermissionDenied, a missing one is not, and a later call still works", async (_, create, call, missing) => {
     const { env, tracks } = makeMediaEnv({ now: 0 });
-    let refusal = "NotAllowedError";
-    const camera = createCameraMediaSession({
+    let refusal;
+    const session = create({
       ...env,
       mediaDevices: {
         async getUserMedia(constraints) {
@@ -306,11 +319,29 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
         },
       },
     });
-    await expect(camera.takePhoto()).rejects.toMatchObject({ code: "CameraUnavailable" });
-    refusal = "NotFoundError";
-    await expect(camera.takePhoto()).rejects.toMatchObject({ code: "CameraUnavailable" });
+    for (const [name, code] of [
+      ["NotAllowedError", "PermissionDenied"],
+      ["NotFoundError", missing],
+      ["NotReadableError", missing],
+      ["NotAllowedError", "PermissionDenied"],
+    ]) {
+      refusal = name;
+      await expect(session[call](), name).rejects.toMatchObject({ code });
+    }
     refusal = null;
-    expect(await camera.takePhoto()).toStartWith("blob:");
+    await session[call]();
+    expect(tracks).toHaveLength(1);
+    session.destroy();
+    expect(tracks[0].stopped).toBe(true);
+  });
+
+  test("a video element that may not play is not a refused camera", async () => {
+    const { env, tracks } = makeMediaEnv({ now: 0 });
+    const play = async () => { throw new DOMException("no gesture", "NotAllowedError"); };
+    const camera = createCameraMediaSession({
+      ...env, ImageCapture: undefined, document: { createElement: () => ({ play }) },
+    });
+    await expect(camera.takePhoto()).rejects.toMatchObject({ code: "CameraUnavailable" });
     expect(tracks[0].stopped).toBe(true);
     camera.destroy();
   });

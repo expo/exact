@@ -1,11 +1,13 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
 pub use exact_plan_analysis::device::ICLOUD_DOCUMENTS;
-use exact_plan_analysis::device::ICLOUD_GRANTS;
+pub use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../../packages/background/src/identity.rs"]
+pub mod background;
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
 #[path = "../../packages/clipboard/src/identity.rs"]
@@ -24,6 +26,8 @@ pub mod location;
 pub mod media;
 #[path = "../../packages/passkeys/src/identity.rs"]
 pub mod passkeys;
+#[path = "../../packages/photos/src/identity.rs"]
+pub mod photos;
 #[path = "../../packages/notifications/src/test_permission.rs"]
 pub mod test_permission;
 
@@ -78,6 +82,8 @@ struct Interface {
 pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/pencil/src/schema.rs"]
+pub mod pencil;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
 #[path = "../../packages/shader/src/schema.rs"]
@@ -88,7 +94,9 @@ pub use maps::PACKAGE_ID as MAPS;
 #[path = "../../packages/webview/src/schema.rs"]
 pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
+pub const MEDIA_PROVIDER: &str = "local/@exact/media";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+const PENCIL_PROVIDER: &str = "local/@exact/pencil";
 pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
 
 /// A standard view whose plan row pins the package's declaration as `schema:<slice>:<digest>`.
@@ -100,7 +108,19 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 2] = [
+const STANDARD_VIEWS: [StandardView; 4] = [
+    StandardView {
+        package: media::PACKAGE_ID,
+        provider: MEDIA_PROVIDER,
+        slice: media::CAMERA,
+        name: media::VIEW,
+    },
+    StandardView {
+        package: pencil::PACKAGE_ID,
+        provider: PENCIL_PROVIDER,
+        slice: "core",
+        name: "pencil-interaction",
+    },
     StandardView {
         package: webview::PACKAGE_ID,
         provider: BROWSER_PROVIDER,
@@ -135,19 +155,23 @@ impl StandardView {
     /// Whether the plan places the view, and it and its commands pin this declaration.
     fn placed(&self, plan: &exact_plan::Plan, declaration: &[u8]) -> bool {
         let expected = self.request(&crate::digest::sha256_hex(declaration));
+        self.matches_view(plan, &expected)
+            && plan
+                .modules
+                .iter()
+                .filter(|m| plan.str(m.package) == self.provider)
+                .all(|m| plan.str(m.request) == expected && m.send && !m.live)
+    }
+
+    fn matches_view(&self, plan: &exact_plan::Plan, expected: &str) -> bool {
         let mut views = plan
             .views
             .iter()
             .filter(|v| plan.str(v.package) == self.provider);
-        let mut calls = plan
-            .modules
-            .iter()
-            .filter(|m| plan.str(m.package) == self.provider);
         views.next().is_some_and(|v| {
             plan.str(v.extension) == expected
                 && plan.str(v.tag) == view_tag(self.provider, self.name)
         }) && views.next().is_none()
-            && calls.all(|m| plan.str(m.request) == expected && m.send && !m.live)
     }
 }
 
@@ -182,7 +206,10 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER) {
+    if matches!(
+        id,
+        MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER | MEDIA_PROVIDER | PENCIL_PROVIDER
+    ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -349,7 +376,7 @@ struct Workspace {
     bound: Option<PathBuf>,
 }
 
-/// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
+/// The named types a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
 fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>) {
     match ty {
         TypeRef::Named { name } => out.push(name),
@@ -360,11 +387,23 @@ fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>)
     }
 }
 
-fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(), String> {
+fn import_types(dst: &mut Interface, src: &Interface, name: &str) -> Result<(), String> {
     let mut todo = vec![name];
     let mut seen = BTreeSet::new();
     while let Some(n) = todo.pop() {
         if !seen.insert(n) {
+            continue;
+        }
+        let origin = src.origins.get(n).unwrap_or(&src.schema.package_id);
+        if let Some(declared) = src.schema.enums.iter().find(|e| e.name == n) {
+            if let Some(existing) = dst.schema.enums.iter().find(|e| e.name == n) {
+                if existing != declared || dst.origins.get(n) != Some(origin) {
+                    return Err(format!("ambiguous type {n}"));
+                }
+            } else {
+                dst.schema.enums.push(declared.clone());
+                dst.origins.insert(n.to_owned(), origin.clone());
+            }
             continue;
         }
         let shape = src
@@ -373,7 +412,6 @@ fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(),
             .iter()
             .find(|s| s.name == n)
             .ok_or_else(|| format!("{} exports no type {n}", src.schema.package_id))?;
-        let origin = src.origins.get(n).unwrap_or(&src.schema.package_id);
         if let Some(existing) = dst.schema.shapes.iter().find(|s| s.name == n) {
             if existing != shape || dst.origins.get(n) != Some(origin) {
                 return Err(format!("ambiguous type {n}"));
@@ -474,7 +512,7 @@ impl Workspace {
                         n.name
                     ));
                 }
-                import_shapes(&mut unit, other, &n.name)
+                import_types(&mut unit, other, &n.name)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
             }
         }
@@ -492,6 +530,7 @@ impl Workspace {
         unit.schema
             .validate()
             .map_err(|errors| format!("{}: {}", file.display(), errors[0]))?;
+        parse::named_defaults(&unit).map_err(|e| format!("{}: {e}", file.display()))?;
         self.stack.pop();
         self.cache.insert(id.into(), unit);
         Ok(())
@@ -566,6 +605,32 @@ pub fn android_permissions(
         }
     }
     Ok(names)
+}
+
+/// Whether an Android module records the location after the user leaves the app. The app grants
+/// that as it does on iOS.
+pub fn records_location(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[apple::RECORDING, "geolocation"])
+}
+
+/// Whether an Android module runs at each start of the process. The app grants that as on iOS.
+pub fn launches(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[LAUNCH])
+}
+
+/// Whether the module requires the first of these capabilities. The app must then approve each one
+/// that the module requires.
+fn approved_together(app: &Path, schema: &ModuleSchema, names: &[&str]) -> Result<bool, String> {
+    let grants = &schema.slices[0].grants;
+    let named = |grant: &GrantSpec, names: &[&str]| matches!(grant, GrantSpec::Capability { name } if names.contains(&name.as_str()));
+    if !grants.iter().any(|grant| named(grant, &names[..1])) {
+        return Ok(false);
+    }
+    let manifest = release::read_manifest(app)?;
+    for grant in grants.iter().filter(|grant| named(grant, names)) {
+        approved_capability(&manifest, &schema.package_id, grant)?;
+    }
+    Ok(true)
 }
 
 /// The archive entries that the app approves in `android.contributions`: each with the Maven
@@ -689,13 +754,37 @@ pub fn vapid_encoding(key: &str) -> bool {
 }
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
+
+impl ModuleSchema {
+    /// Use a slice-specific remedy when a target excludes several different features.
+    pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
+        let reason = row.refusal_for_slice(slice)?;
+        if self.package_id != local::NOTIFICATIONS || !row.supported {
+            return Some(reason);
+        }
+        Some(match slice {
+            "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
+            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
+            "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
+            "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
+            "push" => "Use iOS, Android or the web for push registration.",
+            "events" => "Remove pushEvents() or use Android or the web.",
+            _ => return Some(reason),
+        }.into())
+    }
+}
+
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
-/// The clipboard writes' options that only some hosts take. The compiler records their presence.
-pub const CLIPBOARD_OPTIONS: [&str; 2] = [clipboard::SENSITIVE, clipboard::EXPIRES_IN];
+/// The clipboard writes' options that only some hosts honor. The compiler records their presence.
+pub const CLIPBOARD_OPTIONS: [&str; 3] = [
+    clipboard::SENSITIVE,
+    clipboard::EXPIRES_IN,
+    clipboard::LOCAL_ONLY,
+];
 
 /// Whether only some hosts take this option of a package's calls, so that target admission needs
 /// its presence even when the app computes the value.
@@ -703,6 +792,7 @@ pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
         media::PACKAGE_ID => media::VIDEO_OPTIONS.contains(&option),
+        passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
         NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
         _ => false,
     }
@@ -740,10 +830,18 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
 }
 
+pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|m| {
+        provider_interface(plan.str(m.package)) == NOTIFICATIONS
+            && plan.str(m.declared) == SUBSCRIBE
+    })
+}
+
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
+const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
 
 /// A scoped name after `local/` is reserved for a linked provider.
@@ -756,6 +854,7 @@ pub fn provider_interface(id: &str) -> &str {
             | NOTIFICATIONS
             | MAPS
             | webview::PACKAGE_ID
+            | background::PACKAGE_ID
             | browser::PACKAGE_ID
             | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
@@ -765,6 +864,8 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | pencil::PACKAGE_ID
+            | photos::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
@@ -783,7 +884,8 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID
+            background::PACKAGE_ID
+            | browser::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
@@ -793,16 +895,20 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
+            photos::PACKAGE_ID if name == photos::PICK_MEDIA => Some((name, id)),
             media::PACKAGE_ID
-                if media::VIDEO_CALLS.contains(&name) || name == media::PLAYBACK_LEVEL =>
+                if media::VIDEO_CALLS.contains(&name)
+                    || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
             {
                 Some((name, id))
             }
-            clipboard::PACKAGE_ID
-                if matches!(name, clipboard::READ_TEXT | clipboard::HAS_WEB_URL) =>
-            {
-                Some((name, id))
+            // The host writes a text without options in every product.
+            clipboard::PACKAGE_ID if name == clipboard::WRITE_TEXT => {
+                let passed = |option: &&str| passes(plan.str(m.substitute), option);
+                let option = CLIPBOARD_OPTIONS.iter().any(|option| passed(&option));
+                option.then_some(("writeText with an option", id))
             }
+            clipboard::PACKAGE_ID => Some((name, id)),
             _ => None,
         }
     })
@@ -861,8 +967,10 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
+        (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
-        (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
+        (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
+        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
             matches!(target, "ios" | "android")
         }
@@ -870,23 +978,31 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-        | (local_network::PACKAGE_ID, local_network::CORE, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
         }
+        (local_network::PACKAGE_ID, local_network::CORE, _) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
+        }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+        | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
-            matches!(target, "android" | "linux")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
-        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => target == "linux",
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
+            matches!(target, "ios" | "macos" | "linux")
+        }
         (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
@@ -900,8 +1016,12 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
-            matches!(target, "ios" | "macos")
+            matches!(target, "ios" | "macos" | "linux")
         }
         _ => false,
     }
@@ -930,6 +1050,20 @@ fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>)
         .collect();
 }
 
+pub fn background_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(background::SYNC, background::CALLS)],
+        include_bytes!("../../registry/declarations/background.json"),
+    )
+}
+
 pub fn browser_provider(
     plan: &exact_plan::Plan,
     id: &str,
@@ -944,15 +1078,32 @@ pub fn browser_provider(
     )
 }
 
-/// Whether the plan's `writeHtml` runs in a linked provider, which calls the native sanitizer.
-pub fn writes_clipboard_html(plan: &exact_plan::Plan) -> bool {
+/// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
+/// native sanitizer.
+pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
     plan.modules.iter().any(|m| {
         let id = plan.str(m.package);
         id.starts_with("local/")
             && provider_interface(id) == clipboard::PACKAGE_ID
-            && plan.str(m.declared) == clipboard::WRITE_HTML
+            && plan.str(m.declared) == call
     })
 }
+
+/// The Swift files of `@exact/clipboard` that only some calls of a slice need, with those calls.
+const CLIPBOARD_FILES: [(&str, &[&str]); 5] = [
+    ("swift/ReadText.swift", &[clipboard::READ_TEXT]),
+    ("swift/Sanitizer.swift", &[clipboard::WRITE_HTML]),
+    (
+        "swift/Write.swift",
+        &[
+            clipboard::WRITE_TEXT,
+            clipboard::WRITE_HTML,
+            clipboard::WRITE_URL,
+        ],
+    ),
+    ("swift/WriteHtml.swift", &[clipboard::WRITE_HTML]),
+    ("swift/WriteText.swift", &[clipboard::WRITE_TEXT]),
+];
 
 /// Keeps only the calls of the plan. Each carries its own grant, because the calls of one slice
 /// need different ones.
@@ -967,6 +1118,7 @@ pub fn clipboard_provider(
         (CORE, READ_TEXT),
         (CORE, WRITE_TEXT),
         (CORE, WRITE_HTML),
+        (CORE, WRITE_PNG),
         (LINK, WRITE_URL),
         (KINDS, CHANGES),
         (DETECT, HAS_WEB_URL),
@@ -995,9 +1147,17 @@ pub fn clipboard_provider(
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
     for slice in &mut schema.slices {
-        let calls = schema.operations.iter().filter(|op| op.slice == slice.name);
-        let grants: BTreeSet<_> = calls.flat_map(|op| op.grants.iter().cloned()).collect();
+        let calls = || schema.operations.iter().filter(|op| op.slice == slice.name);
+        let grants: BTreeSet<_> = calls().flat_map(|op| op.grants.iter().cloned()).collect();
         slice.grants = grants.into_iter().collect();
+        for part in &mut slice.contributions {
+            if let BundleContribution::AdapterSources { paths, .. } = part {
+                paths.retain(|path| {
+                    let only = CLIPBOARD_FILES.iter().find(|(file, _)| file == path);
+                    only.is_none_or(|(_, only)| calls().any(|op| only.contains(&op.name.as_str())))
+                });
+            }
+        }
     }
     // Each call reads or replaces the whole clipboard at once, so none waits for another. Android's
     // calls run on a pool, so its writes do.
@@ -1020,6 +1180,20 @@ pub fn contacts_provider(
         schema,
         &[(contacts::CORE, &[contacts::SELECT])],
         include_bytes!("../../registry/declarations/contacts.json"),
+    )
+}
+
+pub fn photos_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(photos::PICKER, &[photos::PICK_MEDIA])],
+        include_bytes!("../../registry/declarations/photos.json"),
     )
 }
 
@@ -1089,18 +1263,45 @@ pub fn location_provider(
     )
 }
 
+pub fn immediate_passkeys(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|row| {
+        provider_interface(plan.str(row.package)) == passkeys::PACKAGE_ID
+            && plan.str(row.declared) == passkeys::GET
+            && passes(plan.str(row.substitute), passkeys::IMMEDIATE)
+    })
+}
+
 pub fn passkeys_provider(
     plan: &exact_plan::Plan,
     id: &str,
     schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
-    linked_slice(
+    let mut linked = linked_slice(
         plan,
         id,
         schema,
-        &[(passkeys::CORE, passkeys::CALLS)],
+        &[
+            (passkeys::CORE, passkeys::CALLS),
+            (passkeys::SUPPORT, &[passkeys::SUPPORTED]),
+            (passkeys::DETAILS, &[passkeys::SIGNAL]),
+            (passkeys::CAPABILITIES, &[passkeys::PROBE]),
+        ],
         include_bytes!("../../registry/declarations/passkeys.json"),
-    )
+    )?;
+    if !immediate_passkeys(plan) {
+        for part in linked.slices.iter_mut().flat_map(|s| &mut s.contributions) {
+            if let BundleContribution::AdapterSources { paths, .. } = part {
+                for path in paths {
+                    match path.as_str() {
+                        "swift/Immediate.swift" => *path = "swift/Standard.swift".into(),
+                        "android/Immediate.kt" => *path = "android/Standard.kt".into(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok(linked)
 }
 
 pub fn reminder_provider(
@@ -1115,7 +1316,10 @@ pub fn reminder_provider(
         &[
             ("local", &[SCHEDULE]),
             ("dismiss", &[CANCEL]),
+            BADGE,
+            ("settings", &[NOTIFICATION_SETTINGS]),
             ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+            ("events", &[PUSH_EVENTS]),
         ],
         include_bytes!("../../registry/declarations/notifications.json"),
     )
@@ -1136,14 +1340,20 @@ pub fn recording_schema(
     }
     if matches!(target, Target::Ios | Target::Android) {
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
+        allowed.push((media::CAMERA, &[media::PHOTO]));
     }
-    linked_slice(
+    let mut schema = linked_slice(
         plan,
         id,
         schema,
         &allowed,
         include_bytes!("../../registry/declarations/media.json"),
-    )
+    )?;
+    for view in &mut schema.views {
+        view.props
+            .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));
+    }
+    Ok(schema)
 }
 
 /// Verify the declaration before generating a decoder. A stored plan can only
@@ -1185,6 +1395,24 @@ fn linked_slice(
         }
         selected.insert(slice);
     }
+    if plan.views.iter().any(|v| plan.str(v.package) == id) {
+        let view = standard_view(id).ok_or_else(|| format!("Unexpected view for {id}"))?;
+        if !allowed.iter().any(|(slice, _)| *slice == view.slice)
+            || !view.matches_view(plan, &view.request(&format!("{digest:x}")))
+        {
+            return Err(format!(
+                "Recompile {id} with the installed {} schema",
+                view.slice
+            ));
+        }
+        selected.insert(view.slice);
+        schema.views.retain(|v| v.name == view.name);
+    } else {
+        if id == MEDIA_PROVIDER && selected.contains(media::CAMERA) {
+            return Err("Place a Viewfinder from @exact/media to call takePhoto.".into());
+        }
+        schema.views.clear();
+    }
     schema.slices.retain(|s| selected.contains(s.name.as_str()));
     schema.operations.retain(|op| {
         selected.contains(op.slice.as_str())
@@ -1196,6 +1424,5 @@ fn linked_slice(
         return Err(format!("No linked operations in {id}"));
     }
     schema.streams.retain(|s| streams.contains(s.name.as_str()));
-    schema.views.clear();
     Ok(schema)
 }

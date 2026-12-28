@@ -81,6 +81,13 @@ private class ShapedLines(
         return rtl(unitAt(glyphs.start))
     }
 
+    override fun lines(start: Int, end: Int) = doc.lines.indices
+
+    override fun line(index: Int, out: RectF) {
+        val line = doc.lines[index]
+        out.set(line.originX * density, line.originY * density, (line.originX + line.used) * density, (line.originY + line.height) * density)
+    }
+
     override fun highlight(start: Int, end: Int, out: Path) {
         out.reset()
         val boxes = GlyphTextRenderer.selectionRects(doc, byteAt(start), byteAt(end), ::edge)

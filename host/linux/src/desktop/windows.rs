@@ -342,6 +342,12 @@ where
     glib::set_prgname(Some(&app.id));
     glib::set_application_name(&app.name);
     gtk4::init().map_err(|e| e.to_string())?;
+    #[cfg(feature = "tray")]
+    let mut tray = tray::Spec::read(&app.id, &plan);
+    #[cfg(feature = "tray")]
+    if let Some(spec) = &mut tray {
+        spec.launches = entry.launches();
+    }
     let catalogue = vector::decode(&app)?;
     let routes = if exact_core_link::plan_uses_open_window(&plan) {
         Some((exact_core_plan::ROUTES.launch)(&plan, entry.url())?.0)
@@ -411,13 +417,14 @@ where
                     surfaces: surface::App::new(&app),
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
+                    slider: exact_core_plan::needs_slider(&plan),
                     dev: dev && id == 1,
                     hint_delays: app.hint_delays,
                     ..Default::default()
                 };
                 #[cfg(feature = "tray")]
                 if id == 1 {
-                    options.tray = tray::Spec::read(&app.id, &plan);
+                    options.tray = tray.take();
                 }
                 options.motion::<MOTION>(&plan);
                 let reorder = options.reorder;

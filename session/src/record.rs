@@ -24,6 +24,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             next_turn: self.engine.next_turn_index(),
             now_ms: self.engine.read_engine().now_ms(),
             position,
+            platform: self.mode.platform().map(str::to_owned),
         }
     }
 
@@ -257,6 +258,9 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::View(sent)) => Input::Other {
                 kind: format!("emit {} {}", label(sent.node), sent.event),
             },
+            Cause::Event(Event::Pan { node, by }) => Input::Other {
+                kind: format!("drag {} {by:?}", label(*node)),
+            },
             Cause::Event(Event::Reveal { node }) => Input::Reveal {
                 target: label(*node),
             },
@@ -270,6 +274,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Pick { node, wire }) => Input::Pick {
                 target: label(*node),
                 cancel: wire.is_none(),
+                failed: wire.as_ref().is_some_and(String::is_empty),
             },
             Cause::Event(Event::Press { node } | Event::MousePress { node, .. }) => Input::Press {
                 target: label(*node),
@@ -726,11 +731,13 @@ pub(super) fn shown_node<'a>(scene: &'a [Mounted], test_id: &str) -> Option<(u32
 }
 
 fn commit(verdict: Verdict, refusal: Option<String>) -> Commit {
+    let explained = refusal.is_some();
     let cause = || refusal.unwrap_or_else(|| verdict.fix().into());
     match verdict {
         Verdict::Accepted => Commit::Accepted,
         Verdict::ReplyRefused => Commit::ReplyRefused { cause: cause() },
         Verdict::CommitRefused | Verdict::AppRefused => Commit::Refused { cause: cause() },
+        Verdict::Dropped if explained => Commit::Refused { cause: cause() },
         v => Commit::Door {
             verdict: format!("{v:?}"),
         },

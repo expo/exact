@@ -20,6 +20,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
+import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
@@ -178,6 +179,10 @@ private class Module(root: File, private val server: StandIn) {
     private fun remove(login: String, id: String) = call("removeNote", { boolean() }, value(id), value(login))
     private fun choose() = call("choosePhoto", { text() })
     private fun photos(login: String) = call("listPhotos", { list(1000) { text() } }, value(login))
+    private fun address(login: String, name: String) = call("photoUrl", { text() }, value(login), value(name))
+    /** The bytes that an image gets, or null when the server refuses it. */
+    private fun shown(address: String) = (URL(address).openConnection() as HttpsURLConnection)
+        .run { if (responseCode == 200) inputStream.readBytes() else null }
     private fun photo(operation: String, login: String, name: String) =
         call(operation, { boolean() }, value(login), value(name))
     private fun summarize(login: String) = call("summarizeNotes", { text() }, value(login))
@@ -199,6 +204,7 @@ private class Module(root: File, private val server: StandIn) {
         images(first)
         launches(first)
         renewal()
+        link()
     }
 
     private fun tables(login: String, stranger: StandIn.Row) {
@@ -261,6 +267,17 @@ private class Module(root: File, private val server: StandIn) {
         refused(0) { photo("uploadPhoto", login, photo) }
         check(photos(login) == listOf(photo) && describe(login, photo) == "image/jpeg, 200000 bytes")
 
+        val plain = "https://project.supabase.co/storage/v1/object"
+        val user = server.photos.keys.single().substringBefore('/')
+        for (open in listOf("photos", "public/photos")) check(shown("$plain/$open/$user/$photo") == null)
+        val address = address(login, photo)
+        check(shown(address).contentEquals(stored.bytes)) { "the address does not show the photo" }
+        server.links.clear()
+        check(shown(address) == null)
+        val renewed = address(login, photo)
+        check(renewed != address && shown(renewed).contentEquals(stored.bytes))
+        refused(1) { address(login, "0".repeat(64) + ".jpg") }
+
         val brands = listOf("heic", "heix", "hevc", "hevx", "mif1", "msf1")
         val types = mapOf("\u0089PNG\r\n\u001a\n" to "png", "RIFF\u0001\u0002\u0003\u0004WEBP" to "webp") +
             brands.associate { "\u0000\u0000\u0000\u0018ftyp$it" to "heic" }
@@ -279,6 +296,7 @@ private class Module(root: File, private val server: StandIn) {
             refused(0) { photo("uploadPhoto", login, name) }
             refused(0) { photo("removePhoto", login, name) }
             refused(0) { describe(login, name) }
+            refused(0) { address(login, name) }
         }
         refused(1) { describe(login, "0".repeat(64) + ".jpg") }
         check(photos(login) == listOf(photo))
@@ -294,6 +312,28 @@ private class Module(root: File, private val server: StandIn) {
         list(login)
         val sent = listOf("POST /auth/v1/token", "POST /rest/v1/notes", "GET /rest/v1/notes")
         check(server.requests == sent) { server.requests }
+    }
+
+    private fun link() {
+        fun link(login: String, token: String) =
+            call("linkApple", { boolean() }, value(token), value(login), value("test-nonce"))
+        val login = open(false)
+        check(!link(login, "taken"))
+        check(open(false) == login && list(login).single().body == "renewed")
+        for (token in listOf("wrong", "blocked", "unnamed", "changed")) refused(1) { link(login, token) }
+        check(open(false) == login && list(login).single().body == "renewed")
+        server.lifetime = 30
+        check(link(login, "available"))
+        session.close()
+        session = ExactModuleContext(androidContext = device)
+        server.lifetime = 3600
+        server.requests.clear()
+        check(open(false) == login)
+        repeat(2) { check(call("renewSession", { boolean() }, value(login))) }
+        check(server.requests == listOf("POST /auth/v1/token"))
+        check(list(login).single().body == "renewed")
+        check(signOut(login))
+        refused(0) { link(login, "available") }
     }
 
     private fun launches(login: String) {

@@ -220,8 +220,9 @@ pub fn binding_uses_menu_placement(plan: &Plan, binding: &BindingsRow, token: &s
     if !binding.is_prop(PropId::MenuPlacement) {
         return false;
     }
+    // The compiler computes only the placement of a selection action that comes and goes.
     let Some(value) = literal_string(plan, binding.expr) else {
-        return true;
+        return matches!(token, "selection" | "only");
     };
     // A custom title can itself contain a placement token.
     let (before, after) = match value.split_once("menu(") {
@@ -540,6 +541,38 @@ pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     0
 }
 
+/// A page's stops belong to the declaration that requested a sheet. Two
+/// visits to the same route can mount different declarations.
+pub fn page_detents<'a>(plan: &'a Plan, node: &NodesRow) -> Option<&'a str> {
+    use crate::sites::literal_text;
+    let stops = literal_text(plan, node, PropId::NavigationDetent)?;
+    (node.node_type == NodeType::View as u8
+        && !stops.trim().is_empty()
+        && literal_text(plan, node, PropId::NavigationPresentation) == Some("modal")
+        && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
+        && !crate::sites::dialog_block(plan, node))
+    .then_some(stops)
+}
+
+pub(crate) fn page_fits(plan: &Plan, node: &NodesRow) -> bool {
+    page_detents(plan, node).is_some_and(|words| {
+        words
+            .split_ascii_whitespace()
+            .any(|word| word == "fit-content")
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub fn page_stops(plan: &Plan) -> impl Iterator<Item = (u32, Vec<String>)> + '_ {
+    plan.nodes.iter().enumerate().filter_map(|(i, node)| {
+        let words = page_detents(plan, &node)?;
+        Some((
+            i as u32,
+            words.split_ascii_whitespace().map(str::to_owned).collect(),
+        ))
+    })
+}
+
 pub fn needs_sheet_headers(plan: &Plan) -> bool {
     !crate::tags::sheet_headers(plan).is_empty()
 }
@@ -697,6 +730,7 @@ native_readers! {
         "kept-window" => [kept_window],
         "full-screen" => [full_screen],
         "pointer-events" => [pointer_events],
+        "intersections" => [intersections],
         "frame-moves" => [frame_moves],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
@@ -789,6 +823,8 @@ impl NativeTables {
             | "handlers.event.pointermove"
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
+            #[cfg(feature = "intersections")]
+            "handlers.event.intersect" => self.intersections,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -899,6 +935,13 @@ impl NativeTables {
     #[cfg(feature = "pointer-events")]
     pub const fn with_pointer_events(mut self) -> Self {
         self.pointer_events = true;
+        self
+    }
+
+    /// A portable presenter that tells an element when it enters or leaves its viewport.
+    #[cfg(feature = "intersections")]
+    pub const fn with_intersections(mut self) -> Self {
+        self.intersections = true;
         self
     }
 
@@ -1061,18 +1104,21 @@ fn check_sheet(
     };
     use crate::AdmissionHost::{Portable, UIKit};
     // A portable document keeps its popover and validates the optional sheet metadata.
-    let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
-    let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
-        || panel && adaptive_panel(plan, node);
+    let panel = (sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable))
+        && adaptive_panel(plan, node);
+    let dialog = panel || supports_sheets(sheet_host) && sheet_dialog(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
         && crate::route_sheets(plan);
-    if !dialog && !routed {
+    let page = matches!(sheet_host, UIKit | Portable) && page_detents(plan, node).is_some();
+    if !dialog && !routed && !page {
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;
     } else if crate::code::binding_closed_values(plan, binding, |v| {
-        valid(v.as_str()?).then_some(())
+        let word = v.as_str()?;
+        (valid(word) || panel && binding.is_prop(PropId::NavigationDetent) && word == "auto")
+            .then_some(())
     })
     .is_none()
     {
@@ -1152,6 +1198,14 @@ pub(super) fn editor(plan: &Plan, node: &NodesRow, single_line: bool) -> bool {
     node.node_type == NodeType::TextInput as u8
         && (single_line
             || crate::sites::literal_text(plan, node, PropId::SemanticTag) == Some("textarea"))
+}
+
+/// Whether the drag of a `textarea` can put its keyboard away (`keyboardDismissMode`).
+pub fn textarea_dismissal(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        editor(plan, &node, false)
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::KeyboardDismissMode))
+    })
 }
 
 /// Whether `node_type` is a `<scroll>` or `<list>` node eligible for pull-to-refresh.

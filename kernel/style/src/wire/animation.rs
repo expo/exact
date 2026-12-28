@@ -59,7 +59,10 @@ impl Reader<'_> {
                     let code = self.u8()?;
                     if code == TRANSFORM {
                         let list = TransformList::parse(self.string()?);
-                        transform = Some(list.ok_or(DecodeError::BadAnimation)?);
+                        if list.is_none() || transform.is_some() {
+                            return Err(DecodeError::BadAnimation);
+                        }
+                        transform = list;
                         continue;
                     }
                     let p = Property::from_wire(code).ok_or(DecodeError::BadAnimation)?;

@@ -13,16 +13,18 @@
   },
   // Scroll a windowed list to the row with this key. `true` once the row is mounted there.
   revealRow(node,key){
-    const list=typeof windowLists==='undefined'?undefined:windowLists.get(node);
+/*windows{*/    const list=windowLists.get(node);
     const index=list?.next.findIndex(row=>{
       const item=windowItemKey(row.key);
       return item&&String(JSON.parse(item.slice(0,item.lastIndexOf(':'))))===key;
     })??-1;
-    if(index<0)return 'no virtualized list here has a row with the key '+JSON.stringify(key);
-    const slot=list.slots.get(index),{port,rail}=list;
-    if(slot)slot.scrollIntoView({block:'nearest',behavior:'instant'});
-    else port.scrollTop+=rail.getBoundingClientRect().top-(port===node?node.getBoundingClientRect().top:0)+list.offsetAt(index);
-    return !!slot;
+    if(index>=0){
+      const slot=list.slots.get(index),{port,rail}=list;
+      if(slot)slot.scrollIntoView({block:'nearest',behavior:'instant'});
+      else port.scrollTop+=rail.getBoundingClientRect().top-(port===node?node.getBoundingClientRect().top:0)+list.offsetAt(index);
+      return !!slot;
+    }
+/*}else{*//*}windows*/    return 'no virtualized list here has a row with the key '+JSON.stringify(key);
   },
   open:hostOpen,
   frame:()=>({at:{applied:hostApplied,presented:hostPresented},url:hostURL(),verdict,

@@ -10,6 +10,8 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
+pub const DROP_REPAIR: &str = "On Linux, `dropAccept` is one type of your app, such as `x-exact/card`. It takes no list. Give a drag source in the same app that type. A window takes no files, text or links from other apps.";
+
 /// These windows take only the commands of their game or their activities.
 pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     if exact_core_link::plan_closes_window(plan) {
@@ -18,10 +20,21 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust modules or queries, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+
+/// Whether an element handles a pointer event.
+pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
+    events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
+}
+
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
+
+pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
@@ -30,6 +43,30 @@ pub const READER: &str = "+reader";
 
 pub const READER_REPAIR: &str =
     "This presenter was built without `iframe`. Install it again with the `reader` Cargo feature.";
+
+/// Ends the protocol of a presenter that links the clock of a window with requests or sample rows.
+pub const CLOCK: &str = "+clock";
+
+pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
+
+/// Ends the protocol of a presenter that links context menus.
+pub const CONTEXT: &str = "+context";
+
+pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
+
+/// Whether context menus are an optional part of the app's presenter.
+pub fn context_part(app: &App, plan: &Plan) -> bool {
+    app.provider(plan).queries() && context_menus(plan)
+}
+
+/// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
+/// clock has a presenter of its own.
+pub fn clock(app: &App, plan: &Plan) -> bool {
+    app.payload.is_none()
+        && app.regions.is_none()
+        && (app.binding.is_some() || !plan.fetches.is_empty())
+        && super::origin::needs_clock(plan)
+}
 
 pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let names = missing
@@ -43,6 +80,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
@@ -62,8 +100,19 @@ pub(super) struct Commands {
     pub open_window: bool,
 }
 
+/// Whether an action hears from the window's own editors.
+pub(super) fn editor_answers(plan: &Plan) -> bool {
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            name.starts_with(exact_plan::SELECTION_THEN)
+        })
+}
+
 pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands::default();
+    let mut found = Commands {
+        editor: exact_core_plan::uses_range_frame(plan),
+        ..Default::default()
+    };
     exact_core_plan::any_command(plan, |name, _| {
         found.editor |= exact_core_plan::text_method(name).is_some();
         found.open_window |= name == "openWindow";
@@ -89,11 +138,20 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider != Provider::Plain && commands(plan).editor {
         protocol.push_str("-editor");
     }
+    if editor_answers(plan) {
+        protocol.push_str("-answers");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
+    }
+    if exact_core_plan::pointer_events(plan) {
+        protocol.push_str("-pointers");
+    }
+    if clock(app, plan) {
+        protocol.push_str("-clock");
     }
     protocol
 }
@@ -138,6 +196,8 @@ pub fn field_groups(plan: &Plan) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionWindow {
     Commands,
+    /// A device-local collection, whose boxes move without a gesture.
+    Origin,
     Local,
     Reads,
     Sends,
@@ -156,6 +216,11 @@ impl MotionWindow {
                 Provider::Commands,
                 "commands-motion-v4",
                 "exact-linux-commands-motion",
+            ),
+            Self::Origin => (
+                Provider::OriginCommands,
+                "origin-motion-v1",
+                "exact-linux-origin-motion",
             ),
             Self::Local => (
                 Provider::LocalCommands,
@@ -208,6 +273,8 @@ pub enum DataWindow {
     Local,
     Reads,
     Sends,
+    #[cfg(feature = "script")]
+    Script,
     /// An app.ts that sends requests, whose replies can be files of the app.
     #[cfg(feature = "script")]
     ScriptHttp,
@@ -230,6 +297,12 @@ impl DataWindow {
                 MotionWindow::Sends,
                 "sends-transfer-v3",
                 "exact-linux-sends-transfer",
+            ),
+            #[cfg(feature = "script")]
+            Self::Script => (
+                MotionWindow::Script,
+                "script-transfer-v1",
+                "exact-linux-script-transfer",
             ),
             #[cfg(feature = "script")]
             Self::ScriptHttp => (
@@ -261,6 +334,7 @@ impl Provider {
         matches!(
             self,
             Self::ScriptHttp
+                | Self::OriginScriptHttp
                 | Self::MotionWindow(MotionWindow::ScriptHttp)
                 | Self::DataTransfer(DataWindow::ScriptHttp)
         )
@@ -269,7 +343,7 @@ impl Provider {
     pub fn base(self) -> Self {
         match self {
             #[cfg(feature = "script")]
-            Self::OriginScript => Self::Origin,
+            Self::OriginScript | Self::OriginScriptHttp => Self::Origin,
             Self::OriginCommands => Self::Origin,
             #[cfg(all(feature = "account", feature = "script"))]
             Self::AccountScript => Self::Account,
@@ -319,8 +393,24 @@ impl Provider {
         )
     }
 
-    /// Whether this presenter opens context menus, and puts status items in a panel.
+    /// Whether this presenter answers the resources of an app with its Rust crate.
+    pub(super) fn queries(self) -> bool {
+        match self {
+            #[cfg(feature = "queries")]
+            Self::Queries => true,
+            #[cfg(feature = "query-clock")]
+            Self::TimedQueries => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn context_menus(self) -> bool {
+        self.queries() || self.status_items()
+    }
+
+    /// Whether this presenter puts status items in a panel. Each such presenter also opens
+    /// context menus.
+    pub(super) fn status_items(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
@@ -331,6 +421,18 @@ impl Provider {
         }
         match self.base() {
             Self::Commands => true,
+            #[cfg(feature = "script")]
+            Self::Script | Self::Documents => true,
+            base => base.data_commands(),
+        }
+    }
+
+    /// Whether this presenter links the pointer events.
+    pub(super) fn sends_pointers(self) -> bool {
+        match self.base() {
+            Self::Commands => true,
+            #[cfg(feature = "wall-clock")]
+            _ if self == Self::TimedCommands => true,
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
             base => base.data_commands(),
@@ -368,7 +470,7 @@ impl Provider {
     pub fn protocol(self) -> String {
         let flavor = match self {
             #[cfg(feature = "providers")]
-            Self::Providers => "rust-module-v3",
+            Self::Providers => "rust-module-v4",
             #[cfg(feature = "activities")]
             Self::Activities => "local-activities-v1",
             #[cfg(feature = "activity-queries")]
@@ -378,7 +480,7 @@ impl Provider {
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => "timed-facts-v1",
             #[cfg(feature = "wall-clock")]
-            Self::TimedCommands => "timed-commands-v1",
+            Self::TimedCommands => "timed-commands-v2",
             #[cfg(feature = "facts")]
             Self::Facts => "embedded-facts-v1",
             #[cfg(feature = "signed-live")]
@@ -389,16 +491,18 @@ impl Provider {
             Self::TimedQueries => "timed-rust-queries-v1",
             Self::Regions => "private-regions-v1",
             Self::World(world) => &world.protocol(),
-            Self::Origin => "origin-v1",
+            Self::Origin => "origin-v2",
             #[cfg(feature = "script")]
-            Self::OriginScript => "origin-script-v2",
-            Self::OriginCommands => "origin-commands-v7",
+            Self::OriginScript => "origin-script-v3",
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => "origin-script-http-v1",
+            Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v1",
+            Self::Account => "account-v2",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v2",
+            Self::AccountScript => "account-script-v3",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v7",
+            Self::AccountCommands => "account-commands-v8",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
@@ -419,7 +523,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v19/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v20/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST
@@ -453,6 +557,8 @@ impl Provider {
             Self::Origin => "exact-linux-origin",
             #[cfg(feature = "script")]
             Self::OriginScript => "exact-linux-origin-script",
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => "exact-linux-origin-script-http",
             Self::OriginCommands => "exact-linux-origin-commands",
             #[cfg(feature = "account")]
             Self::Account => "exact-linux-account",
@@ -502,17 +608,19 @@ impl App {
             #[cfg(feature = "activity-queries")]
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
-            Some(Payload::Facts(_)) if services::needs_clock(plan) => {
+            Some(Payload::Facts(_)) => {
                 let needs = interactions(plan, false);
                 let window =
                     needs.collection_commands || needs.other_commands || pointed_menus(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
-                } else {
+                } else if services::needs_clock(plan) {
                     Provider::TimedFacts
+                } else {
+                    Provider::Facts
                 };
             }
-            #[cfg(feature = "facts")]
+            #[cfg(all(feature = "facts", not(feature = "wall-clock")))]
             Some(Payload::Facts(_)) => return Provider::Facts,
             #[cfg(feature = "signed-live")]
             Some(Payload::Live(_)) => return Provider::Live,
@@ -521,18 +629,27 @@ impl App {
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
                 let motion = interactions(plan, false).motion;
-                if !super::script::sends(module) {
-                    return MotionWindow::Script.presenter(motion);
-                }
+                let window = match super::script::sends(module) {
+                    true => DataWindow::ScriptHttp,
+                    false => DataWindow::Script,
+                };
                 let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
-                return DataWindow::ScriptHttp.presenter(motion, transfer);
+                return window.presenter(motion, transfer);
             }
             #[cfg(feature = "script")]
             Some(Payload::Documents(..)) => {
                 return MotionWindow::Documents.presenter(interactions(plan, false).motion)
             }
             #[cfg(feature = "script")]
-            Some(Payload::DeviceScript(..)) => return Provider::OriginScript,
+            Some(Payload::DeviceScript(_, module)) => {
+                return match super::script::sends(module) {
+                    true => Provider::OriginScriptHttp,
+                    false => Provider::OriginScript,
+                }
+            }
+            Some(Payload::Device(_)) if super::motion::used(plan) => {
+                return MotionWindow::Origin.presenter(true)
+            }
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
@@ -544,6 +661,7 @@ impl App {
             motion,
             collection_commands,
             other_commands,
+            ..
         } = interactions(plan, false);
         let window = collection_commands
             || other_commands
@@ -582,7 +700,11 @@ impl App {
         };
         if self.binding.is_some() {
             select(Provider::Local, DataWindow::Local)
-        } else if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
+        } else if plan
+            .fetches
+            .iter()
+            .any(|f| !matches!(plan.str(f.method), "GET" | "socket"))
+        {
             select(Provider::Sends, DataWindow::Sends)
         } else {
             select(Provider::Reads, DataWindow::Reads)

@@ -1,6 +1,6 @@
 #[test]
-#[ignore = "builds the AppKit editor and reader on both session owners"]
-fn selection_commands_on_appkit() {
+#[ignore = "checks multiline input records on both session owners"]
+fn multiline_input_on_appkit() {
     for worker in [false, true] {
         super::exercise_list_fixture(
             worker,
@@ -8,6 +8,13 @@ fn selection_commands_on_appkit() {
             include_str!("multiline-input.contract"),
             include_str!("MultilineInput.swift"),
         );
+    }
+}
+
+#[test]
+#[ignore = "builds the AppKit editor and reader on both session owners"]
+fn selection_commands_on_appkit() {
+    for worker in [false, true] {
         super::exercise_list_fixture(
             worker,
             "Replacement",
@@ -308,5 +315,61 @@ fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() {
         "Inks",
         include_str!("../../../../apple/tool/tests/appearance/glyph-inks.contract"),
         include_str!("InksWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "clicks a wrapped button inside a shaped paragraph in an AppKit window"]
+fn a_shaped_paragraph_keeps_the_button_among_its_words() {
+    super::exercise_list_fixture(
+        false,
+        "ShapedLinks",
+        include_str!("shaped-links.contract"),
+        include_str!("ShapedLinksWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "edits a grouped list without moving the field when its footer disappears"]
+fn marked_input_updates_the_group_footer() {
+    super::exercise_list_fixture(
+        true,
+        "MarkedFooter",
+        r#"component App:
+  state name = ""
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          input bind=name aria-label="Deck name" testId="deck"
+        footer:
+          if name == "":
+            text "Enter a deck name" testId="hint"
+      section:
+        row:
+          text "Review settings" testId="settings"
+"#,
+        include_str!("MarkedFooter.swift"),
+    );
+}
+
+#[test]
+#[ignore = "presses Markdown task boxes in a native AppKit window"]
+fn markdown_task_boxes_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Tasks",
+        r#"component App:
+  state draft = "🌊\n- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\n  continuation"
+  state edits = 0
+  action edit(value: string):
+    draft = value
+    edits = edits + 1
+  view:
+    column width="100%" height="100%":
+      textarea testId="draft" value=draft input=edit markup="markdown" aria-label="Page" width=240 height=180
+      text edits testId="edits"
+"#,
+        include_str!("TasksWindow.swift"),
     );
 }

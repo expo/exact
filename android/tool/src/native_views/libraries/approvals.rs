@@ -1,10 +1,11 @@
 use super::{Requests, ANDROID};
+use crate::native_views::car;
 use exact_module_schema::android::Component;
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidComponent, AndroidFeature, AndroidMetadata, AndroidPermission,
-    AndroidQueryAction, AndroidQueryPackage,
+    AndroidQueryAction, AndroidQueryPackage, AndroidQueryProvider,
 };
-use roxmltree::Node;
+use roxmltree::{Attribute, Node};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const APP: &str = "android/AndroidManifest.xml";
@@ -30,14 +31,45 @@ pub(super) struct Approvals {
     pub(super) pending_sdk: bool,
     /// The slug of the local module whose manifest is read.
     pub(super) module: String,
+    /// The local module that records the location after the user leaves the app.
+    pub(super) recorder: Option<String>,
 }
 
-/// Whether a component is a service in the Kotlin of a local module or a standard package.
-pub(super) fn module_service(c: &Component) -> bool {
-    c.element == "service"
-        && ["exact.local.", "exact.modules."]
-            .iter()
-            .any(|package| c.name.starts_with(package))
+/// Whether this attribute of a build tool changes nothing: the merge that is the default, or a note
+/// that only lint reads.
+fn idle(a: &Attribute) -> bool {
+    a.namespace() == Some(TOOLS)
+        && match a.name() {
+            "node" => a.value() == "merge",
+            "ignore" | "targetApi" => true,
+            _ => false,
+        }
+}
+
+/// How many attributes of this element the build has to understand.
+fn attributes(node: Node) -> usize {
+    node.attributes().filter(|a| !idle(a)).count()
+}
+
+fn location_service(c: &Component) -> bool {
+    let types = c.attributes.get("foregroundServiceType");
+    c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
+}
+
+/// The type of a component whose class is in the Kotlin of a local module or a standard
+/// package. Only a standard package can have a receiver of its own.
+pub(super) fn module_type(c: &Component) -> Option<&'static str> {
+    if car::is_service(c) {
+        return Some(car::BASE);
+    }
+    let standard = c.name.starts_with("exact.modules.");
+    let module = standard || c.name.starts_with("exact.local.");
+    match c.element.as_str() {
+        "service" if module => Some("android.app.Service"),
+        "provider" if module => Some("android.content.ContentProvider"),
+        "receiver" if standard => Some("android.content.BroadcastReceiver"),
+        _ => None,
+    }
 }
 
 pub(super) fn playback_permission(item: &BundleContribution) -> bool {
@@ -121,6 +153,15 @@ impl Approvals {
     }
 
     pub(super) fn check(&mut self, package: &str, errors: &mut Vec<String>) {
+        if let Some(id) = self.recorder.take().filter(|_| !self.pending_sdk) {
+            let unapproved = self.unapproved.values().map(|(element, _)| element);
+            if !self.shared.values().chain(unapproved).any(location_service) {
+                errors.push(format!(
+                    "{id} requires geolocation.background-updates, and Android stops the location updates of an app in the background without a foreground service. Declare a <service> with android:foregroundServiceType=\"location\" in modules/{}/android/AndroidManifest.xml and approve it in {APP}.",
+                    id.trim_start_matches("local/")
+                ));
+            }
+        }
         let shared = std::mem::take(&mut self.shared);
         self.selected
             .extend(shared.into_values().map(AndroidComponent));
@@ -190,15 +231,17 @@ impl Approvals {
         if archive.is_some() && !package.is_empty() {
             self.packages.insert(package.into());
         }
-        if parent == "queries/" && node.tag_name() != "package".into() {
+        if parent == "queries/" && !matches!(node.tag_name().name(), "package" | "provider") {
             if node.tag_name() != "intent".into() {
-                return Err("Use an intent with one action or a package in queries.".into());
+                return Err(
+                    "Use an intent with one action, a package or a provider in queries.".into(),
+                );
             }
             let action = node
                 .first_element_child()
                 .ok_or("Expected a query action.")?;
             if action.tag_name() != "action".into()
-                || node.attributes().len() != 0
+                || attributes(node) != 0
                 || action.next_sibling_element().is_some()
             {
                 return Err("Use one literal action per library query intent.".into());
@@ -227,7 +270,7 @@ impl Approvals {
                         | "service"
                         | "uses-library"
                 )
-                | ("queries/", "action" | "package")
+                | ("queries/", "action" | "package" | "provider")
         );
         let unsupported = || {
             let remedy = if removable && archive.is_some() {
@@ -239,8 +282,15 @@ impl Approvals {
                 && node.attribute((ANDROID, "exported")) == Some("true")
                 && !node.has_attribute((ANDROID, "permission"));
             let child = refused_child(node).filter(|_| parent == "application/");
+            let directive = node.attributes().find(|a| {
+                let removal = app && matches!(a.name(), "node" | "selector");
+                a.namespace() == Some(TOOLS) && !idle(a) && !removal
+            });
             let reason = if open {
                 " It is exported without a permission.".into()
+            } else if let Some(a) = directive {
+                let value = a.value().escape_debug();
+                format!(" Its tools:{}=\"{value}\" is not supported.", a.name())
             } else if let Some(child) = child {
                 format!(" {child}")
             } else {
@@ -248,7 +298,9 @@ impl Approvals {
             };
             format!("unsupported Android contribution {key}.{reason} {remedy} or use a library without it (LLP 1172.008.003 D2–D3).")
         };
-        let named = if parent == "application/" {
+        let named = if kind == ("queries/", "provider") && !node.has_attribute((ANDROID, "name")) {
+            true
+        } else if parent == "application/" {
             class_name(name)
         } else {
             own.is_some() || identifier(name)
@@ -386,6 +438,12 @@ impl Approvals {
                 if c != expected {
                     return false;
                 }
+                let mut c = c;
+                if c.element == "service" {
+                    // The app can say more about how its service runs than a library does.
+                    c.attributes.clone_from(&approved.attributes);
+                    c.properties.clone_from(&approved.properties);
+                }
                 self.shared
                     .entry(key.into())
                     .and_modify(|whole| join(whole, c.clone()))
@@ -423,8 +481,8 @@ fn own_permission(node: Node) -> Option<BundleContribution> {
     let name = node.attribute((ANDROID, "name"))?;
     let level = node.attribute((ANDROID, "protectionLevel"));
     let valid = match node.tag_name().name() {
-        "permission" => level == Some("signature") && node.attributes().len() == 2,
-        "uses-permission" => node.attributes().len() == 1,
+        "permission" => level == Some("signature") && attributes(node) == 2,
+        "uses-permission" => attributes(node) == 1,
         _ => false,
     };
     let own = name
@@ -467,7 +525,7 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         return None;
     }
     let mut attrs = BTreeMap::new();
-    for attr in node.attributes() {
+    for attr in node.attributes().filter(|a| !idle(a)) {
         if attr.namespace() != Some(ANDROID)
             || matches!(attr.value(), "EXACT_PACKAGE" | "EXACT_APP_NAME")
             || !attr
@@ -479,7 +537,11 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         }
         attrs.insert(attr.name(), attr.value().to_owned());
     }
-    let name = attrs.remove("name")?;
+    let name = if kind == ("queries/", "provider") {
+        attrs.remove("name").unwrap_or_default()
+    } else {
+        attrs.remove("name")?
+    };
     let contribution = match kind {
         ("", "uses-permission") => AndroidPermission { name },
         ("", "uses-feature") => AndroidFeature {
@@ -490,6 +552,10 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         },
         ("queries/", "action") => AndroidQueryAction { name },
         ("queries/", "package") => AndroidQueryPackage { name },
+        ("queries/", "provider") => AndroidQueryProvider {
+            name,
+            authorities: attrs.remove("authorities").filter(|v| address(v))?,
+        },
         ("application/", "uses-library") => {
             let required = attrs.remove("required").unwrap_or("true".into());
             if !matches!(required.as_str(), "true" | "false") {
@@ -551,16 +617,15 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     let mut attributes = BTreeMap::new();
     let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
     let words = |value: &str| value.split('|').all(word);
-    for a in node.attributes() {
+    for a in node.attributes().filter(|a| !idle(a)) {
         let value = a.value();
         let boolean = matches!(value, "true" | "false");
         let valid = match (a.namespace()?, a.name()) {
-            (TOOLS, "node") if value == "merge" => continue,
-            // Only lint reads these.
-            (TOOLS, "ignore" | "targetApi") => continue,
             (ANDROID, "name") => continue,
             // The default of every component.
             (ANDROID, "enabled") if value == "true" => continue,
+            // The process of the app, which is the default too.
+            (ANDROID, "process") if value.is_empty() => continue,
             // Android reads it from a view or a theme, not from an activity's declaration.
             (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => continue,
             (ANDROID, "exported" | "enabled") if boolean => true,
@@ -583,7 +648,10 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             (ANDROID, "configChanges") if tag == "activity" => words(value),
             (ANDROID, "launchMode") if tag == "activity" => word(value),
             (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
-            (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",
+            (ANDROID, "grantUriPermissions") if tag == "provider" => {
+                value == "false"
+                    || value == "true" && node.attribute((ANDROID, "exported")) == Some("false")
+            }
             (ANDROID, "authorities") if tag == "provider" => address(value),
             (ANDROID, "targetActivity") if tag == "activity-alias" => class_name(value),
             (ANDROID, "theme") if tag == "activity" => identifier(
@@ -653,7 +721,7 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         let value = child.attribute((ANDROID, "value"))?;
         if name != SPECIAL_USE
             || !types.split('|').any(|word| word == "specialUse")
-            || child.attributes().len() != 2
+            || attributes(child) != 2
             || child.first_element_child().is_some()
             || !literal(value)
         {
@@ -708,7 +776,7 @@ fn literal(value: &str) -> bool {
 
 fn filter(node: Node) -> Option<String> {
     let priority = node.attribute((ANDROID, "priority"));
-    if node.attributes().len() != usize::from(priority.is_some()) {
+    if attributes(node) != usize::from(priority.is_some()) {
         return None;
     }
     let mut xml = match priority {
@@ -725,7 +793,7 @@ fn filter(node: Node) -> Option<String> {
         }
         let tag = child.tag_name().name();
         match tag {
-            "action" | "category" if child.attributes().len() == 1 => {
+            "action" | "category" if attributes(child) == 1 => {
                 let name = child.attribute((ANDROID, "name"))?;
                 if !identifier(name)
                     || matches!(
@@ -738,7 +806,7 @@ fn filter(node: Node) -> Option<String> {
                 action |= tag == "action";
                 xml.push_str(&format!(r#"<{tag} android:name="{name}"/>"#));
             }
-            "data" if child.attributes().len() == 2 => {
+            "data" if attributes(child) == 2 => {
                 let scheme = child.attribute((ANDROID, "scheme"))?;
                 let host = child.attribute((ANDROID, "host"))?;
                 if !exact_module_schema::local::valid_scheme(scheme) || !address(host) {

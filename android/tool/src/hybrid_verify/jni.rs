@@ -43,13 +43,73 @@ pub(super) fn product(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
-    bridges(plan, calls, false, dex, symbols)
+/// The view and the calls of an app's own surfaces are in that app alone.
+pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
+    let fix = if required { "add" } else { "remove" };
+    for class in [super::APP_SURFACE_CLASS, "exact.android.SurfaceNative"] {
+        if dex.contains(class) != required {
+            return Err(format!(
+                "{fix} DEX class {class} for the surfaces of app.json"
+            ));
+        }
+    }
+    for method in ["takeShown", "report"] {
+        let name = format!("Java_exact_android_SurfaceNative_{method}");
+        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+        if exports.any(super::exports(&name)) != required {
+            return Err(format!(
+                "{fix} JNI export {name} for the surfaces of app.json"
+            ));
+        }
+    }
+    Ok(())
 }
 
-pub(super) fn bridges(
+/// The reader of `event_streams` is in an app that carries `rows` for it, and in no other. Its
+/// WebSocket client is in an app with a row that ends in `socket`, and in no other. `declared` has
+/// the rows of `app.json`, when the check knows the app's folder.
+pub(crate) fn streams(
+    rows: Option<&crate::verify::Entry>,
+    declared: Option<&str>,
+    dex: &HashSet<String>,
+    symbols: &str,
+) -> Result<()> {
+    let required = rows.is_some();
+    let mut text = Vec::new();
+    if let Some(rows) = rows {
+        rows.extract(&mut text)?;
+        reject_if!(text.is_empty() => "{} is empty", rows.name);
+    }
+    reject_if!(declared.is_some_and(|rows| rows.as_bytes() != text) =>
+        "assets/event-streams disagrees with app.json. Rebuild the APK.");
+    let sockets = (text.split(|&byte| byte == b'\n')).any(|row| row.ends_with(b" socket"));
+    for (name, required) in [("StreamNative", required), ("SocketStream", sockets)] {
+        let class = format!("exact.android.{name}");
+        if dex.contains(&class) != required {
+            let fix = if required { "add" } else { "remove" };
+            return Err(format!("{fix} DEX class {class} for event_streams"));
+        }
+    }
+    let fix = if required { "add" } else { "remove" };
+    for method in ["declare", "take", "input"] {
+        let name = format!("Java_exact_android_StreamNative_{method}");
+        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+        if exports.any(super::exports(&name)) != required {
+            return Err(format!("{fix} JNI export {name} for event_streams"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
+    bridges(plan, &[], calls, false, dex, symbols)
+}
+
+/// `widgets` has the plans of the home screen widgets, which can draw a progress the app does not.
+pub(crate) fn bridges(
     plan: &Plan,
+    widgets: &[Plan],
     calls: bool,
     all_features: bool,
     dex: &HashSet<String>,
@@ -61,6 +121,9 @@ pub(super) fn bridges(
     let wall_clock = exact_core_link::plan_uses_android_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let sounds = exact_core_plan::sounds_required(plan);
+    let progress =
+        (std::iter::once(plan).chain(widgets)).any(exact_core_link::plan_uses_android_progress);
+    let widgets = dex.contains(super::widgets::NATIVE);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);
@@ -68,20 +131,22 @@ pub(super) fn bridges(
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
-        (
-            "ProgressKt",
-            exact_core_link::plan_uses_android_progress(plan),
-            &[],
-        ),
+        ("ProgressKt", progress, &[]),
         ("ProgressStubKt", false, &[]),
         ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
         ("TogglesStubKt", false, &[]),
+        ("StateWordsKt", exact_core_plan::two_states(plan), &[]),
+        ("StateWordsStubKt", false, &[]),
         ("SliderKt", exact_core_plan::needs_slider(plan), &[]),
         ("SliderStubKt", false, &[]),
         ("SpinbuttonKt", exact_core_plan::own_spinbutton(plan), &[]),
         ("SpinbuttonStubKt", false, &[]),
         ("ButtonValueKt", exact_core_plan::button_value(plan), &[]),
         ("ButtonValueStubKt", false, &[]),
+        ("InterestKt", exact_core_plan::interest_hints(plan), &[]),
+        ("InterestStubKt", false, &[]),
+        ("DescriptionKt", exact_core_plan::descriptions(plan), &[]),
+        ("DescriptionStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("TimePickerKt", needs_time_picker(plan), &[]),
@@ -91,7 +156,7 @@ pub(super) fn bridges(
         (
             "KeyframesNative",
             exact_core_link::plan_uses_entry_keyframes(plan),
-            &["play"],
+            &["play", "fill"],
         ),
         ("KeyframesStubKt", false, &[]),
         (
@@ -116,9 +181,17 @@ pub(super) fn bridges(
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),
+        // It holds the only PNG encoder of the host.
+        (
+            "CanvasCaptures",
+            exact_core_plan::uses_canvas_capture(plan),
+            &[],
+        ),
+        ("CanvasCaptureStubKt", false, &[]),
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
+        ("VideoPartStubKt", false, &[]),
         ("PictureNative", picture, &["unavailable"]),
         ("VideoPictureStubKt", false, &[]),
         ("VideoPosterStubKt", false, &[]),
@@ -142,6 +215,8 @@ pub(super) fn bridges(
         ("SoundNative", sounds, &["take", "files"]),
         ("SoundOutput", sounds, &[]),
         ("SoundsStubKt", false, &[]),
+        ("WidgetValuesNative", widgets, &["read"]),
+        ("WidgetValuesStubKt", false, &[]),
         (
             "OpenUrlNative",
             open_url_required(plan) || share_required(plan),
@@ -169,22 +244,27 @@ pub(super) fn bridges(
             }
         }
     }
-    let html = exact_module_schema::local::writes_clipboard_html(plan);
+    let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(plan, call);
+    let html = sanitizes(exact_pkg_clipboard::WRITE_HTML);
+    let png = sanitizes(exact_pkg_clipboard::WRITE_PNG);
     let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
-    let fix = if html { "add" } else { "remove" };
-    if dex.contains(class) != html {
+    let fix = |needed| if needed { "add" } else { "remove" };
+    if dex.contains(class) != (html || png) {
+        let fix = fix(html || png);
         return Err(format!("{fix} DEX class {class}"));
     }
-    if let Some(symbol) = exports.iter().find(|s| {
-        s.starts_with("exact_clipboard_")
-            || **s == "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng"
-    }) {
+    if let Some(symbol) = exports.iter().find(|s| s.starts_with("exact_clipboard_")) {
         return Err(format!("remove unused clipboard export {symbol}"));
     }
-    for method in ["sanitizeHtml", "plainText"] {
+    for (method, needed) in [
+        ("sanitizeHtml", html),
+        ("plainText", html),
+        ("sanitizePng", png),
+    ] {
         let symbol =
             format!("Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_{method}");
-        if exports.contains(symbol.as_str()) != html {
+        if exports.contains(symbol.as_str()) != needed {
+            let fix = fix(needed);
             return Err(format!("{fix} JNI export {symbol}"));
         }
     }

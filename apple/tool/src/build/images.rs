@@ -2,7 +2,7 @@ use super::*;
 pub use contract::uses_image_data;
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
-use exact_schema::{PropId, StyleId};
+use exact_schema::StyleId;
 
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
@@ -38,7 +38,38 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
     selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
-pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
+pub fn emit_edges(
+    boxes: bool,
+    images: bool,
+    companion: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if boxes || images {
+        *swift += include_str!("../../../image-pipeline/EdgeBands.swift");
+    }
+    if images {
+        *swift += include_str!("../../../image-pipeline/ImageEdges.swift");
+    }
+    if !boxes {
+        return;
+    }
+    let prefix = if companion { "exact_images_" } else { "exact_" };
+    *header += &format!("uint32_t {prefix}snapshot_box_edges(const void *, uint32_t);\n");
+    if companion {
+        *swift += "let exact_snapshot_box_edges = exact_images_snapshot_box_edges\n";
+    }
+    *swift += r#"
+func boxEdges(_ scene: Snapshot, _ id: UInt32) -> UInt32 {
+  if #available(iOS 26, tvOS 26, visionOS 26, macOS 26, *) {
+    return exact_snapshot_box_edges(scene.raw, id)
+  }
+  return 0
+}
+
+"#;
+    *swift += include_str!("../../../image-pipeline/BoxEdges.swift");
+}
 
 pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
     use StyleId::*;
@@ -48,7 +79,7 @@ pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
-    selection::native_property(plan, &[PropId::SafeAreaExtend])
+    selection::image_edges(plan)
 }
 
 pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
@@ -61,12 +92,41 @@ pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_images(
+        &self,
+        config: &CoreArchivePlan,
+        admission: bool,
+        account_images: bool,
+        header: &mut String,
+        registry: &mut String,
+    ) -> Result<()> {
+        if account_images {
+            *header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+            *registry += core_product::CORE_IMAGE_SHIMS;
+            *registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
+        }
+        if self.image_companion {
+            let (image_header, image_swift) = image_api(admission, config.modal_panels)?;
+            *header += &image_header;
+            *registry += &image_swift;
+        }
+        emit_edges(
+            config.box_edges,
+            self.image_edges,
+            self.image_companion,
+            header,
+            registry,
+        );
+        Ok(())
+    }
+
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_cache_only =
             self.images && (reloadable || contract::cache_only_image(plan).is_some());
         self.image_edges = self.images && (reloadable || uses_edges(plan));
         self.symbol_paint = self.images && (reloadable || uses_symbol_paint(plan));
+        self.symbol_replace = self.images && (reloadable || selection::symbol_replace(plan));
     }
 }
 
@@ -150,7 +210,7 @@ const IMAGE_FAILED: &str = "\
 pub(super) fn refresh_assets(
     bundle: &Path,
     app_dir: &Path,
-    map: &contract::SourceMap,
+    (plan, map): (&exact_plan::Plan, &contract::SourceMap),
     copy: bool,
 ) -> Result<()> {
     let assets = bundle.join("assets");
@@ -161,6 +221,7 @@ pub(super) fn refresh_assets(
     }
     if copy && app_dir.join("assets").is_dir() {
         copy_assets(&app_dir.join("assets"), &assets)?;
+        contract::Manifest::read(app_dir)?.omit_assets(app_dir, "ios", bundle, plan)?;
         exact_apple_stamp::stamp::bake_svg_images(bundle, map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
@@ -170,10 +231,10 @@ pub(super) fn refresh_assets(
 const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
 
 /// The image consumer has the same C surface, selected by its generated host registry.
-pub(super) fn image_api(admission: bool) -> Result<(String, String)> {
-    image_api_from(SESSION_HEADER, admission)
+pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
+    image_api_from(SESSION_HEADER, admission, modal_panels)
 }
-fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
+fn image_api_from(source: &str, admission: bool, modal_panels: bool) -> Result<(String, String)> {
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -213,6 +274,16 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>
             "image export {name} must have one declaration; restore Session.h");
+        if !modal_panels
+            && matches!(
+                name,
+                "exact_snapshot_set_modal_panel"
+                    | "exact_snapshot_modal_dialog"
+                    | "exact_snapshot_dialog_can_open"
+            )
+        {
+            continue;
+        }
         let image = name.replacen("exact_", "exact_images_", 1);
         let declaration = line.replace(name, &image);
         header += &if name.ends_with("_header") {
@@ -235,7 +306,9 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
 /// Whether app.json names assets, or widgets and Live Activities that can draw them.
 pub(super) fn declared(manifest: &contract::Manifest) -> bool {
     let declares = |key: &str| manifest.json[key].get(0).is_some();
-    manifest.json.get("assets").is_some() || declares("widgets") || declares("live_activities")
+    let own = &manifest.json["host"]["ios"]["assets"];
+    let listed = manifest.json.get("assets").is_some() || own.is_array();
+    listed || declares("widgets") || declares("live_activities")
 }
 
 pub(super) fn copy_assets(from: &Path, to: &Path) -> Result<()> {

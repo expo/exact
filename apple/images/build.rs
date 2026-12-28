@@ -1,7 +1,17 @@
 mod export;
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_box_edges)");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    for name in ["snapshot", "revision", "observation", "language"] {
+    for name in [
+        "snapshot",
+        "revision",
+        "observation",
+        "box_edges",
+        "language",
+        "sliders",
+        "suggestions",
+        "text_sizes",
+    ] {
         let source = format!("../src/{name}.rs");
         println!("cargo:rerun-if-changed={source}");
         let text = std::fs::read_to_string(source).unwrap();

@@ -137,13 +137,15 @@ pub(super) fn payload(
     if event != EventKind::Dragleave {
         let allowed = with_drop_policy(props, |accepted, rejected| {
             if external {
-                return accepted == "x-exact/file";
+                return exact_core_plan::file_drop_filter(accepted);
             }
             accepts(accepted, rejected, kind, || {
                 exact_route::encode_uri_component(data)
             })
         });
-        if !allowed.unwrap_or(event != EventKind::Drop) {
+        // Native dispatch has already resolved the live listener. An unfiltered
+        // receiver may take a local item, but a file always needs an explicit filter.
+        if !allowed.unwrap_or(event != EventKind::Drop || cfg!(exact_native) && !external) {
             return None;
         }
     }

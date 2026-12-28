@@ -32,7 +32,7 @@ The first test run uses your shared files. The [Windows target](../testing.md#ru
 
 ## Install the tools
 
-On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for five programs, one of which it copies into each app. Install them from the clone.
+On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for six programs, one of which it copies into each app. Install them from the clone.
 
 ```sh
 cargo install --locked --path host/windows/app --bin exact-windows-plain
@@ -40,9 +40,10 @@ cargo install --locked --path host/windows/app --bin exact-windows-standard --fe
 cargo install --locked --path host/windows/app --bin exact-windows-script --features script
 cargo install --locked --path host/windows/app --bin exact-windows-web --features web
 cargo install --locked --path host/windows/app --bin exact-windows-streams --features streams
+cargo install --locked --path host/windows/app --bin exact-windows-sockets --features sockets
 ```
 
-`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). Both run `app.ts`, as `exact-windows-script` does. Building these three needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip them if your apps have no `app.ts`, no `iframe` and no stream: `exact setup` then names them as missing, and other apps still build.
+`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). All three run `app.ts`, as `exact-windows-script` does. Building these four needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip them if your apps have no `app.ts`, no `iframe` and no stream: `exact setup` then names them as missing, and other apps still build.
 
 Building an app copies one of these programs and compiles nothing in C++ or Rust, unless the app [calls Win32](#call-win32) itself.
 
@@ -402,7 +403,7 @@ $to.Dispose(); $copy.Dispose()
 
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
-| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, spacing, underline and line limits | `text-transform`, named fonts |
+| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline and line limits | `text-transform`, and a `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | Radio buttons, and `details` missing `open` or `toggle` |
@@ -413,12 +414,32 @@ $to.Dispose(); $copy.Dispose()
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
-| Keys | [`keydown`](../interactions.md#keyboard) and `aria-keyshortcuts` | `keyup`, `keycapture`, `tabindex`, `stopPropagation()` |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
+| Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture`, `stopPropagation()` |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md) | Native views and `@exact/` packages |
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
+
+If a picture needs a token, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = `net.fetch https://photos.example.com
+fs.write app:/data/photos`;
+
+export function cover(token: string): string {
+  const reply = fetch("https://photos.example.com/thumbs/1", {
+    headers: { Authorization: "Bearer " + token },
+    exactBodyTo: "app:/data/photos/7/1.png"
+  });
+  if (!reply.exactBodyTo) throw new Error("Could not load the cover");
+  return reply.exactBodyTo.path;
+}
+```
+
+Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
 
 ## Show large photos
 
@@ -689,7 +710,7 @@ component App:
         image shown alt="The lake at dawn"
 ```
 
-The module numbers its files, because the page does not notice a change under the same name. The address `app:/data/modules/photo/` is the folder of its `data_dir()` on Windows only. An `image` takes a PNG of up to 32 MiB, 16 megapixels and 8192 pixels on a side, so reduce a larger photo before you save it.
+The module numbers its files, because the page does not notice a change under the same name. The address `app:/data/modules/photo/` is the folder of its `data_dir()` on Windows and Linux. An `image` takes a PNG of up to 32 MiB, 16 megapixels and 8192 pixels on a side, so reduce a larger photo before you save it.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 

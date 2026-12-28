@@ -13,8 +13,17 @@ struct WindowReads<'a> {
 impl exact_core_regions::template::Sole for WindowReads<'_> {
     fn keeps(&self, p: &Plan, region: u32, needs_parent: bool) -> bool {
         !needs_parent
-            && self.section.is_some()
-            && List::section_rows(p, self.region, region).is_some()
+            && self.section.as_ref().is_some_and(|section| {
+                List::section_rows(p, self.region, region).is_some_and(|card| section.takes(card))
+            })
+    }
+
+    fn beside(&self, _: u32) -> bool {
+        true
+    }
+
+    fn keeps_each(&self) -> bool {
+        true
     }
 
     fn tracks_owned(&self) -> bool {
@@ -65,7 +74,7 @@ impl exact_core_regions::template::Sole for WindowReads<'_> {
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, usize), Trap> {
-        // A loop inside one of the section's rows is not the section's own.
+        // A loop inside one of the section's rows is not one of the section's own.
         let mut section = self.section.take().expect("section rows");
         let card = List::section_rows(p, self.region, site.region).expect("section card");
         let rows = section.render(self, &site, card, p, scope, writes, live);
@@ -143,7 +152,7 @@ impl List {
         })
     }
 
-    /// Read the rows of a section's loop without building one.
+    /// Read the rows of a section's loops without building one.
     pub(super) fn read_rows(
         &self,
         i: usize,
@@ -177,7 +186,7 @@ impl List {
         let mut live = Instances::default();
         let hook = &mut Some(&mut window as &mut dyn exact_core_regions::template::Sole);
         (program.links.occurrence)(program.program, &row, scope, &mut live, hook)?;
-        Ok(window.section.and_then(|section| section.built))
+        Ok(window.section.and_then(section::Slice::finish))
     }
 
     pub(super) fn render(
@@ -232,7 +241,13 @@ impl List {
                 if let Some(space) = self.section_space.filter(|space| space.places(i)) {
                     let section = r.nodes.first_mut().ok_or(Trap::Malformed { pc: 0 })?;
                     let ends = (i == 0, i + 1 == self.len());
-                    space.place(p, section.declaration, ends, section.fields.iter_mut());
+                    space.place(
+                        p,
+                        section.declaration,
+                        ends,
+                        section.fields.iter_mut(),
+                        &mut section.children,
+                    );
                 }
                 #[cfg(exact_list_selection)]
                 self.project_selection(p, scope, i, initial, &mut r.nodes, &mut r.reads)?;
@@ -249,7 +264,7 @@ impl List {
         });
         Ok(RenderedChild {
             node: nodes::view(self, child, children),
-            section: window.section.and_then(|section| section.built),
+            section: window.section.and_then(section::Slice::finish),
             facts: RowFacts {
                 style,
                 reads,

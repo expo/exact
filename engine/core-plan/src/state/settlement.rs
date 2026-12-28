@@ -1,5 +1,6 @@
 //! Prepare the graph, work and mounted scene in the same core turn.
 use super::*;
+use exact_core::SmallSort;
 use exact_core_data::cell;
 use exact_core_eval::ResourcePart;
 
@@ -22,6 +23,13 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
     }
 }
 
+pub(super) fn mode_pin(field: Field) -> bool {
+    matches!(
+        field,
+        Field::Style(exact_core::style_ir::StylePropId::MODE, _)
+    )
+}
+
 impl StyleTarget {
     pub(super) fn publish(
         &self,
@@ -33,6 +41,11 @@ impl StyleTarget {
         refused: &crate::field::RefusedStyle,
     ) -> Result<(), CoreFault> {
         let Self(site, field, forms, view, binding) = self;
+        // A refused pin inherits the enclosing mode, even when every
+        // authored alternative pins an axis.
+        if value.is_none() && mode_pin(*field) {
+            return turn.set_style_value(*site, exact_core::style_ir::StylePropId::MODE, None);
+        }
         let value = value.ok_or(CoreFault::TypeMismatch)?;
         let result = forms.publish(
             value,
@@ -205,6 +218,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut previous_locale = None;
         #[cfg(exact_locale_choice)]
         let mut locale_choice = None;
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        let mut forgotten = Vec::new();
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
@@ -295,6 +310,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_list_selection)]
                 opened,
                 mut writes,
+                #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                    forgotten: removed,
                 mut journal,
                 mut demands,
                 sends,
@@ -312,6 +329,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 result,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            {
+                forgotten = removed;
+            }
             #[cfg(not(exact_core_no_std))]
             if !state.pending_direct_slots.is_empty() {
                 let mut merged = state.pending_direct_slots.clone();
@@ -544,6 +565,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             last_writes(&mut writes);
             for (id, value) in writes {
+                #[cfg(exact_localized)]
+                if Some(id) == self.plan.locale && state.graph.slots[id.0 as usize].value != value {
+                    let tag = value.as_str().ok_or(CoreFault::TypeMismatch)?;
+                    locale::restyle(turn, &self.plan, &self.mounted, tag)?;
+                }
                 if self.plan.slot(id).owner.is_none() {
                     staging.stage(turn, id.0 as usize, value)?;
                 } else {
@@ -678,7 +704,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let (value, pc) = match outcome {
                         Err(e)
                             if e.refused()
-                                && matches!(binding.target, Destination::Property(_, f, _) if f.unsets_on_refusal()) =>
+                                && match &binding.target {
+                                    Destination::Property(_, f, _) => f.unsets_on_refusal(),
+                                    Destination::Style(style) => mode_pin(style.1),
+                                    _ => false,
+                                } =>
                         {
                             (None, 0)
                         }
@@ -725,14 +755,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Destination::Style(..) if SELECT & crate::BOUND_STYLE == 0 => {
                             return Err(CoreFault::InvalidPlan);
                         }
-                        Destination::Style(ref style) => style.publish(
-                            &self.plan,
-                            paint_rows,
-                            turn,
-                            value.as_ref(),
-                            &mut journal,
-                            &refused_style,
-                        )?,
+                        Destination::Style(ref style) => {
+                            style.publish(
+                                &self.plan,
+                                paint_rows,
+                                turn,
+                                value.as_ref(),
+                                &mut journal,
+                                &refused_style,
+                            )?;
+                            #[cfg(exact_localized)]
+                            if matches!(
+                                style.1,
+                                Field::Style(exact_core::style_ir::StylePropId::DIRECTION, _)
+                            ) {
+                                locale::restore_direction(turn, style.0, &staging)?;
+                            }
+                        }
                         Destination::Derive(slot, ty, id) => {
                             let v = value.ok_or(CoreFault::TypeMismatch)?;
                             check_derive(&self.plan, ty, id, &v, pc)
@@ -799,7 +838,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let mut region_reads = None;
             if let Some(region) = &state.region {
                 use exact_core_regions::template::Sole;
-                let mut changed: BTreeSet<usize> = candidate.changes.keys().copied().collect();
+                let mut changed = exact_core::small_set(candidate.changes.keys().copied());
                 if clock_changed {
                     changed.insert(clock);
                 }
@@ -1294,8 +1333,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     store.save(&self.plan, slot, &tag);
                 }
             }
+            #[cfg(not(exact_core_product))]
+            {
+                // A later assignment of another value is a choice, which is saved.
+                forgotten
+                    .retain(|(id, initial)| state.graph.slots[id.0 as usize].value == *initial);
+                for (id, initial) in &forgotten {
+                    store.forget(&self.plan, *id, initial);
+                }
+            }
             for &id in &written {
                 let row = self.plan.slot(id);
+                #[cfg(not(exact_core_product))]
+                if forgotten.iter().any(|(forgotten, _)| *forgotten == id) {
+                    continue;
+                }
                 if row.persist && row.owner.is_none() {
                     store.save(&self.plan, id, &state.graph.slots[id.0 as usize].value);
                 }
@@ -1346,6 +1398,6 @@ pub(super) fn region_refusal(plan: &Plan, e: Trap) -> ActionError {
 pub(super) fn last_writes(writes: &mut Vec<(SlotsId, Value)>) {
     // Stable sorting keeps the final write first within each slot.
     writes.reverse();
-    writes.sort_by_key(|&(id, _)| id);
+    writes.small_sort_by_key(|&(id, _)| id);
     writes.dedup_by_key(|(id, _)| *id);
 }

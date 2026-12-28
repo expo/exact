@@ -167,22 +167,31 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
+            file_drops: mask & 8 != 0,
             gestures: mask & 1 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
             live_options: false,
+            suggestions: false,
+            text_size_limit: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
+            pointer_events: mask & 256 != 0,
+            pointer_samples: mask & 512 != 0,
             context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
             access_options: false,
             access_focus: false,
             press_detail: mask & 2048 != 0,
+            layout_pan: mask & 4096 != 0,
+            apple_backdrop: false,
+            modal_panels: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,
+            box_edges: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
@@ -212,6 +221,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .iter()
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
+        assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert_eq!(flags.contains("exact_app_download"), selected.app_download);
@@ -267,10 +277,22 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         );
         assert_eq!(flags.contains("exact_key_routes"), selected.key_routes);
         assert_eq!(
+            flags.contains("exact_pointer_samples"),
+            selected.pointer_samples
+        );
+        assert_eq!(
+            flags.contains("exact_pointer_events"),
+            selected.pointer_events
+        );
+        assert_eq!(
             flags.contains("exact_context_events"),
             selected.context_events
         );
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
+        assert_eq!(
+            flags.contains("exact_layout_pan"),
+            selected.layout_pan || selected.development
+        );
         assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(flags.contains("exact_page"), selected.page);
@@ -357,9 +379,13 @@ fn resident_rust_flags_match_the_uikit_host() {
         let recipe = Recipe::new(kind);
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
+            assert!(flags.contains("exact_layout_pan"));
+            assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
+            assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_popover_anchor"));
+            assert!(flags.contains("exact_popovers"));
             assert!(flags.contains("exact_advisory"));
             assert!(flags.contains("exact_access_focus"));
             assert_eq!(flags.contains("exact_ios_development"), development);
@@ -375,6 +401,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             );
             assert_eq!(flags.contains("'exact_switch_control'"), !kind.draws());
             assert_eq!(flags.contains("'exact_live_options'"), !kind.draws());
+            assert_eq!(flags.contains("'exact_suggestions'"), !kind.draws());
             assert_eq!(flags.contains("'exact_grouped_rows'"), !kind.draws());
             assert_eq!(
                 flags.contains("'exact_select_control'"),
@@ -401,7 +428,8 @@ fn a_development_archive_covers_reads_in_the_embedded_plan_or_an_update() {
     assert!(SessionArchive::for_plan(&plan, false, development_app)
         .is_some_and(|archive| archive.development));
     let staged = contract::compile(&DELIVERY.replace("production", "staged")).unwrap();
-    assert!(SessionArchive::for_plan(&staged, false, development_app).is_none());
+    assert!(SessionArchive::for_plan(&staged, false, development_app)
+        .is_some_and(|archive| archive.layout_pan));
     std::fs::write(dir.path().join("delivery.json"), "{}").unwrap();
     assert!(SessionArchive::for_plan(&staged, false, development_app)
         .is_some_and(|archive| archive.development));
@@ -574,6 +602,36 @@ fn markdown_labels_select_native_run_records_and_the_reader() {
 }
 
 #[test]
+fn only_a_dialog_with_popover_selects_modal_state() {
+    use crate::build::{core_product::Selected, swift_link, BuildAction};
+    let app = crate::root().join("apps/hello");
+    for (tag, selected) in [("column", false), ("dialog", true)] {
+        let source = format!("component App:\n  view:\n    {tag} popover=\"manual\" id=\"panel\":\n      text \"Review\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = Vec::new();
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ModalPanels.swift")),
+            selected,
+            "{tag}"
+        );
+        for flag in ["exact_popovers", "-modal-panels"] {
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                selected,
+                "{tag} {flag}"
+            );
+        }
+    }
+}
+
+#[test]
 fn popover_side_selects_the_session_publisher() {
     let named = r#"position-anchor="--word""#;
     for (area, selected) in [
@@ -642,7 +700,7 @@ fn share_handler_has_its_own_archive_and_device_size_flags() {
 }
 
 #[test]
-fn a_context_click_links_only_what_the_app_reads() {
+fn pointer_and_context_handlers_link_only_what_the_app_reads() {
     use crate::build::{swift_hooks::SwiftHooks, swift_link::context_sources};
     let link = "link \"Item\" href=\"/\" contextmenu=run contextPopover=\"menu\"\n      column id=\"menu\" popover=\"auto\" role=\"menu\":\n        button \"Save\" press=save";
     for (event, view, expected) in [
@@ -652,6 +710,7 @@ fn a_context_click_links_only_what_the_app_reads() {
             &["ContextClick"][..],
         ),
         ("", link, &[]),
+        ("", "box pointercancel=run", &["PointerInput"]),
         ("", "text \"Some text\"", &[]),
         (
             "e: PointerEvent",
@@ -674,23 +733,78 @@ fn a_context_click_links_only_what_the_app_reads() {
         ))
         .unwrap();
         let events = crate::selection::context_events(&plan);
+        let pointer_events = exact_core_plan::pointer_events(&plan);
         let archive = SessionArchive::for_plan(&plan, false, None);
         assert_eq!(
             archive.is_some_and(|archive| archive.context_events),
             events
         );
+        assert_eq!(
+            archive.is_some_and(|archive| archive.pointer_events),
+            pointer_events
+        );
         let hooks = SwiftHooks {
+            pointer_events,
             context_events: events,
             ..Default::default()
         };
         let mut sources = Vec::new();
-        assert_eq!(hooks.needs_native_hints(&plan), events);
+        assert_eq!(hooks.needs_native_hints(&plan), events || pointer_events);
         context_sources(&mut sources, &hooks, plan.names_character(), false);
         let names: Vec<_> = sources
             .iter()
             .map(|path| path.file_stem().unwrap().to_str().unwrap())
             .collect();
         assert_eq!(names, expected, "{view}");
+    }
+}
+
+#[test]
+fn only_reading_the_sample_list_links_the_touch_history() {
+    use crate::build::{
+        core_product::{registered_product, Own, Selected},
+        swift_hooks::SwiftHooks,
+        swift_link::context_sources,
+    };
+    for (event, field, samples) in [
+        ("pointermove", "offsetX", false),
+        ("pointermove", "samples.length", true),
+        ("contextmenu", "offsetX", false),
+        ("contextmenu", "samples.length", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Pad:\n  state n = 0\n  action read(e: PointerEvent):\n    n = e.{field}\n  view:\n    view {event}=read\n"
+        )).unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.select_plan_readers(&plan, &Selected::default(), false);
+        let mut files = Vec::new();
+        context_sources(&mut files, &hooks, false, false);
+        let moves = event == "pointermove";
+        assert_eq!(
+            files
+                .iter()
+                .any(|p| p.ends_with("swift/PointerInput.swift")),
+            moves
+        );
+        assert_eq!(
+            files
+                .iter()
+                .any(|p| p.ends_with("pointer/PointerSamples.swift")),
+            moves && samples
+        );
+        let core = registered_product(&plan, Own::Core, true, true);
+        let flags = core.config.product_rustflags();
+        assert_eq!(
+            flags.contains(&"exact_pointer_samples"),
+            samples,
+            "{event} {field}"
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_pointer_samples")),
+            samples
+        );
     }
 }
 

@@ -708,6 +708,37 @@ fn every_change_of_login_shows_a_new_mount_and_a_retired_one_is_refused() {
     );
 }
 
+/// The scene of an app that takes shares reads where the signed-out view is before each pump
+/// (`apple/share/AccountShare.swift`): the pump that commits a login takes that view away, and the
+/// login shows its own later.
+#[test]
+fn the_pump_that_commits_a_login_takes_the_signed_out_view_away() {
+    let world = World::local();
+    let mut host = signed_out_cold(&world);
+    let before = host.origin.mount();
+    host.carrier.pick("acct-a");
+    post(host.engine(), "sign-in", None);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut seen = Vec::new();
+    while seen
+        .last()
+        .is_none_or(|(_, mount)| [0, before].contains(mount))
+    {
+        assert!(Instant::now() < deadline, "no view came: {seen:?}");
+        host.origin.pump();
+        let state = host.origin.snapshot().unwrap().state;
+        seen.push((state, host.origin.mount()));
+        seen.dedup();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    use exact_auth_oauth::AccountState::{SignedIn, SignedOut};
+    let after = seen.last().unwrap().1;
+    assert_eq!(
+        seen,
+        [(SignedOut, before), (SignedIn, 0), (SignedIn, after)]
+    );
+}
+
 /// A retired mount's requests in flight: the ids held as it retired, the ids the origin
 /// cancelled, and how many the carrier still holds.
 fn retired_in_flight(world: &World) -> (Vec<u64>, Vec<u64>, usize) {
@@ -1423,4 +1454,32 @@ fn app_source_globals_are_local_to_the_login() {
     host.sign_in(ACCOUNTS[1]);
     assert_eq!(host.account().1, ACCOUNTS[1]);
     check(&mut host);
+}
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+#[test]
+fn a_preference_follows_its_account_across_restarts() {
+    use exact_plan::Value;
+    let world = World::with_theme();
+    let mut keys = Vec::new();
+    let mut host = signed_out_cold(&world);
+    let check = |host: &mut Host, expected: &str| {
+        assert_eq!(host.engine().slot("theme"), Some(&Value::str(expected)));
+    };
+    for (account, chosen) in [("acct-a", "dark"), ("acct-b", "light")] {
+        host.sign_in(account);
+        keys.push(ClearTheme(host.origin.partition().unwrap()));
+        check(&mut host, "auto");
+        host.type_draft(chosen);
+        host.press("choose");
+        check(&mut host, chosen);
+        drop(host);
+        world.let_go();
+        host = world.launch(Startup::Active);
+        check(&mut host, chosen);
+        host.press("sign-out");
+        check(&mut host, "auto");
+    }
+    host.sign_in("acct-a");
+    check(&mut host, "dark");
 }

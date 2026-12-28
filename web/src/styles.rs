@@ -114,7 +114,7 @@ pub(crate) fn node_styles(
             crate::mode::view_mode(plan, site, &scope)
                 .and_then(|(_, tuples)| crate::mode::leaf(plan, &binding, &value, &tuples, census))
                 .map(|(css, _)| {
-                    census.paired_paint |= css.paired;
+                    census.sides |= css.sides;
                     css.text
                 })
         } else {
@@ -211,8 +211,7 @@ impl super::Page {
         self.dialog_display |= dialog && display(true);
         if dialog && props::literal(plan, site, AccessibilityRole).as_deref() == Some("alertdialog")
         {
-            let rules = include_str!("alert.css").lines().skip(1).collect();
-            plan.facts.part_rules.borrow_mut().insert(rules);
+            add_alert_rules(plan);
         }
         if !props::has_prop(plan, site, Popover) {
             return;
@@ -224,6 +223,11 @@ impl super::Page {
             || super::nodes::plan_element(plan, &node)
                 .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
     }
+}
+
+pub(crate) fn add_alert_rules(plan: &crate::plan::Plan) {
+    let rules = include_str!("alert.css").lines().skip(1).collect();
+    plan.facts.part_rules.borrow_mut().insert(rules);
 }
 
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
@@ -415,43 +419,92 @@ pub(crate) fn root_value(style: &StyleProps) -> bool {
 }
 
 pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
-    paired_value(style.get(StyleId::BoxShadow))
+    sides(style.get(StyleId::BoxShadow)).pair
 }
 
-/// Whether the CSS of a colour has a side for each scheme. The document answers for `AccentColor`.
-/// The default colour of a link and CSS's system colours must not turn a page dark that chose no
-/// other pair.
-fn paired(color: ColorValue) -> bool {
-    use exact_kernel_style::style::{roles, wide::wide};
-    match roles::painted_override(color).unwrap_or(color) {
-        ColorValue::LightDark(..) => true,
-        ColorValue::Wide(id) => wide(id).is_some_and(|v| v.dark.is_some()),
-        ColorValue::Platform(id) => roles::platform(id).is_some_and(|p| match &p.web {
-            Some(css) => css.contains("light-dark("),
-            None => paired(p.fallback),
-        }),
-        ColorValue::Role(id) => {
-            roles::role_of(id).is_some_and(|r| !roles::is_css_system(r) && !roles::web_accent(r))
-        }
-        _ => false,
+/// What the colours of a page say about its scheme. A page follows the system when a colour has a
+/// `pair`, or when it takes `system` colours and none is `fixed`. A fixed colour was chosen for a
+/// light page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Sides {
+    pub pair: bool,
+    pub system: bool,
+    pub fixed: bool,
+}
+
+impl std::ops::BitOrAssign for Sides {
+    fn bitor_assign(&mut self, other: Self) {
+        self.pair |= other.pair;
+        self.system |= other.system;
+        self.fixed |= other.fixed;
     }
 }
 
-pub(crate) fn paired_value(value: RowValue<'_>) -> bool {
+impl Sides {
+    fn of(color: ColorValue) -> Self {
+        use exact_kernel_style::style::{roles, wide::wide};
+        let none = Self::default();
+        let pair = Self { pair: true, ..none };
+        let system = Self {
+            system: true,
+            ..none
+        };
+        let fixed = Self {
+            fixed: true,
+            ..none
+        };
+        match roles::painted_override(color).unwrap_or(color) {
+            ColorValue::LightDark(..) => pair,
+            ColorValue::Wide(id) if wide(id).is_some_and(|v| v.dark.is_some()) => pair,
+            ColorValue::Platform(id) => match roles::platform(id) {
+                Some(p) => match &p.web {
+                    Some(css) if css.contains("light-dark(") => pair,
+                    Some(css) if roles::role(css).is_some() => system,
+                    Some(_) => fixed,
+                    None => Self::of(p.fallback),
+                },
+                None => none,
+            },
+            ColorValue::Role(id) => match roles::role_of(id) {
+                Some(r) if roles::is_css_system(r) || roles::web_accent(r) => system,
+                Some(_) => pair,
+                None => none,
+            },
+            ColorValue::Fixed(color) if color.a() == 0 => none,
+            _ => fixed,
+        }
+    }
+}
+
+pub(crate) fn sides(value: RowValue<'_>) -> Sides {
     use exact_kernel_style::svg::{Paint, PaintFallback};
+    let mut sides = Sides::default();
+    let mut add = |color| sides |= Sides::of(color);
     match value {
-        RowValue::ColorValue(color) => paired(color),
+        RowValue::ColorValue(color) => add(color),
         RowValue::Paint(Paint::Color(color) | Paint::Url(_, PaintFallback::Color(color))) => {
-            paired(*color)
+            add(*color);
         }
-        RowValue::BoxShadow(shadows) => shadows.shadows().iter().any(|shadow| paired(shadow.color)),
-        RowValue::TextShadow(value) => value.shadow().and_then(|s| s.color).is_some_and(paired),
-        RowValue::BackgroundImage(image) | RowValue::MaskImage(image) => image
-            .layers()
-            .iter()
-            .any(|layer| layer.stops.iter().any(|stop| paired(stop.color))),
-        _ => false,
+        RowValue::BoxShadow(shadows) => shadows.shadows().iter().for_each(|s| add(s.color)),
+        RowValue::TextShadow(value) => value
+            .shadow()
+            .and_then(|s| s.color)
+            .into_iter()
+            .for_each(add),
+        RowValue::BackgroundImage(image) | RowValue::MaskImage(image) => {
+            let stops = image.layers().iter().flat_map(|layer| layer.stops.iter());
+            stops.for_each(|stop| add(stop.color));
+        }
+        _ => {}
     }
+    sides
+}
+
+/// The sides of one row. The system colour that the compiler gives an unstyled link chooses nothing.
+pub(crate) fn row_sides(style: &StyleProps, id: StyleId, written: bool) -> Sides {
+    let mut sides = sides(style.get(id));
+    sides.system &= written;
+    sides
 }
 
 /// How a printed row's value becomes CSS text.
@@ -540,7 +593,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
         S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
-        | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolVariant | S::AllowsTightening | S::SymbolValue
+        | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolVariant | S::AllowsTightening | S::MaxTextSize | S::SymbolValue
         | S::SymbolEffect | S::Mode | S::SafeArea => Behaviour(NATIVE),
         S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour("a button's symmetric hit target extends through its ::before box"),
         S::Fill | S::Stroke | S::StopColor | S::FloodColor | S::LightingColor
@@ -658,6 +711,10 @@ pub(crate) const STYLES: [(StyleId, &str, Printer); printed()] = {
 };
 
 pub(crate) fn unsupported(id: StyleId) -> String {
+    if id == StyleId::MaxTextSize {
+        return "Remove -exact-max-text-size on the web. Only iOS stops text from growing there."
+            .into();
+    }
     if matches!(id, StyleId::AllowsTightening | StyleId::SymbolVariant) {
         for (name, _, target) in STYLE_NAMES {
             if matches!(target, AttrTarget::Styles([row]) if *row == id) {
@@ -739,6 +796,10 @@ pub(crate) fn own_declaration(
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
     }
+    if id == StyleId::Fit && crate::text_fit::SCRIPT.selected(plan) {
+        let limit = text.trim_start_matches("shrink ").trim_end_matches('%');
+        css.push_str(&format!("--exact-text-fit:{limit};"));
+    }
     if id == StyleId::FontSmoothing {
         // On macOS Firefox calls WebKit's antialiased setting grayscale.
         let moz = if text == "antialiased" {
@@ -774,13 +835,18 @@ pub(crate) fn value(
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();
+        let font_math = matches!(
+            relative,
+            exact_kernel_style::style::relative::Unit::FontMath(_)
+        );
         let hairline = Some("var(--exact-hairline, 1px)");
-        return if exact_kernel_style::style::css::relative_into(&mut out, relative, value, hairline)
-        {
-            Ok(out)
-        } else {
-            Err(format!("relative style {} projection", id.name()))
-        };
+        if !exact_kernel_style::style::css::relative_into(&mut out, relative, value, hairline) {
+            return Err(format!("relative style {} projection", id.name()));
+        }
+        if font_math {
+            return comparison_css(plan, id, out);
+        }
+        return Ok(out);
     }
     let refused = || format!("style {} value projection", id.name());
     Ok(match (printer, style.get(id)) {

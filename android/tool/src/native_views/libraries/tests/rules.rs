@@ -69,7 +69,7 @@ fn resolve_with(
     // The host's own runtime would only add its classes to the rules.
     let staged = finish(
         Command::new("python3")
-            .args(["-I", "-c", STAGE, work, KOTLIN, ""])
+            .args(["-I", "-c", STAGE, work, KOTLIN, "", "false"])
             .current_dir(&out)
             .env_remove("KOTLIN_STDLIB"),
     );
@@ -765,4 +765,46 @@ fn seeded_r8_accepts_a_library_without_an_optional_androidx_class() {
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shrink("Broken")));
     let refusal = refused.unwrap_err().downcast::<String>().unwrap();
     assert!(refusal.contains("Missing class other.Node"), "{refusal}");
+}
+
+#[test]
+#[ignore = "requires javac, java, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_keeps_only_the_sanitizers_that_an_app_calls() {
+    let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
+    let all = ["sanitizeHtml", "plainText", "sanitizePng"];
+    for called in [&all[2..], &all[..2], &all[..]] {
+        let calls: String = called
+            .iter()
+            .map(|name| format!("{class}.{name}(new byte[0]);"))
+            .collect();
+        let main =
+            format!("public class Main {{ public static void main(String[] args) {{ {calls} }} }}");
+        let natives = all.map(|name| format!("public static native byte[] {name}(byte[] bytes);"));
+        let sanitizer = format!(
+            "public class ExactClipboardSanitizer {{ {} }}",
+            natives.concat()
+        );
+        let code = Sources::new(&[
+            ("exact/android/Main.java", &main),
+            (
+                "exact/modules/exact_clipboard/ExactClipboardSanitizer.java",
+                &sanitizer,
+            ),
+        ]);
+        let dir = code.dir.path();
+        fs::create_dir(dir.join("out")).unwrap();
+        fs::write(
+            dir.join("provider.jar"),
+            code.jar(&["exact/modules/exact_clipboard/"], ""),
+        )
+        .unwrap();
+        let rules = include_str!("../../../../../hybrid/app/proguard-rules.pro");
+        let kept = code.shrink(&code.jar(&["exact/android/"], ""), rules);
+        assert!(kept.contains(&class.into()), "{called:?}: {kept:?}");
+        let members = code.members(class);
+        for name in all {
+            let has = members.contains(&format!(" {name}(byte[])"));
+            assert_eq!(has, called.contains(&name), "{name}, {called:?}: {members}");
+        }
+    }
 }

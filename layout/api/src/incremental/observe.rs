@@ -549,6 +549,15 @@ impl ObservedNode {
         }
         self.clone()
     }
+    fn without_questions(&self, arena: &FragmentArena) -> Self {
+        if let Some(id) = self.accepted() {
+            arena.retain(id);
+        }
+        Self {
+            questions: ObservedQuestions::Empty,
+            ..*self
+        }
+    }
     pub(crate) fn clear_questions(&mut self, arena: &FragmentArena) {
         self.questions.drain_from(0, arena);
         self.standing = 0;
@@ -676,7 +685,35 @@ impl crate::job::JobState {
             return Some(mark.serial);
         }
         let &serial = self.txn.isolated.get(&node)?;
-        (self.arena.with(layout, |f| f.key.1) == tree.epoch(node)).then_some(serial)
+        let made = self.arena.with(layout, |f| f.key.1) == tree.epoch(node);
+        #[cfg(debug_assertions)]
+        if made {
+            self.assert_below(node, layout, serial);
+        }
+        made.then_some(serial)
+    }
+
+    /// Each child recorded for `run` was asked what its layout in `layout` answers. It may have
+    /// answered that twice.
+    #[cfg(debug_assertions)]
+    fn assert_below(&self, node: NodeKey, layout: FragmentId, run: u64) {
+        let children: Vec<_> = self.arena.with(layout, |f| {
+            f.children.iter().map(|child| child.fragment).collect()
+        });
+        let answer = |id| self.arena.with_space(id, |f, space| (f.size, *space));
+        for id in children {
+            let child = self.arena.with(id, |f| f.node);
+            let Some(obs) = self.caches.observation(&child) else {
+                continue;
+            };
+            assert!(
+                obs.parent() != Some(node)
+                    || obs.parent_run != run
+                    || obs.missed != Missed::Nothing
+                    || obs.layouts().any(|asked| answer(asked) == answer(id)),
+                "{node:?} takes a run that asked {child:?} for another layout"
+            );
+        }
     }
     /// The serial a layout run of `node` for `caller` shares with the runs whose layouts
     /// `caller` still holds: the records of the children then cover them all.
@@ -769,6 +806,11 @@ impl crate::job::JobState {
             };
             // Nobody reads the boxes inside a measure.
             let measure = kind == CacheKind::Measure;
+            // Where only a layout run asked those for it, they lose that at the next run. From the
+            // cache, it would be taken for a measure of its own, which they hold on to.
+            if measure && !self.holds_measured(node, asked) {
+                continue;
+            }
             let answer = if asked == old || measure {
                 let answer = if asked == old { new } else { asked };
                 arena.retain(answer);
@@ -798,6 +840,18 @@ impl crate::job::JobState {
         if let Some(mark) = self.bookmarks.get_mut(&node).filter(|m| m.fragment == old) {
             mark.fragment = new;
         }
+    }
+
+    /// Whether the children in `measure`, an answer of `node`, hold what a measuring run asked.
+    fn holds_measured(&self, node: NodeKey, measure: FragmentId) -> bool {
+        self.arena.with(measure, |f| {
+            f.children.iter().all(|child| {
+                let child = self.arena.with(child.fragment, |f| f.node);
+                let obs = self.caches.observation(&child);
+                child.is_anonymous_text()
+                    || obs.is_some_and(|obs| obs.parent() == Some(node) && obs.standing != 0)
+            })
+        })
     }
 
     /// `layout` with what each child now answers to the same question, for the caller to
@@ -1011,7 +1065,13 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 }
             }
         }
-        let first = self.state.save_observed_for_txn(node);
+        let first = self.state.txn.saves_observed(node);
+        let mut earlier = None;
+        if first {
+            if let Some(obs) = self.state.caches.observation(&node) {
+                earlier = Some(Box::new(obs.without_questions(&self.state.arena)));
+            }
+        }
         let pending = self.state.txn.pending_obs.remove(&node);
         let layout = match (kind, answer) {
             (
@@ -1020,6 +1080,10 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
             ) => Some((id, ck == CacheKind::Layout)),
             _ => None,
         };
+        // A run of the box has asked its children again.
+        if layout.is_some() && node_run.is_some() && !self.state.txn.isolated.is_empty() {
+            self.state.txn.isolated.remove(&node);
+        }
         // The run that made the layout, where it is known.
         let made = layout
             .and_then(|(id, _)| node_run.or_else(|| self.state.saved_by(self.tree, node, id)));
@@ -1058,6 +1122,24 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
             }
         }
         obs.set_mixed(mixed);
+        if first {
+            if let Some(earlier) = &mut earlier {
+                if left == 0 {
+                    obs.standing = 0;
+                    core::mem::swap(&mut earlier.questions, &mut obs.questions);
+                } else {
+                    for entry in obs.questions.iter() {
+                        entry.retain(arena);
+                    }
+                    earlier.questions = obs.questions.clone();
+                }
+            }
+            let undo = TxnUndo::Observed {
+                key: node,
+                old: earlier,
+            };
+            self.state.txn.undo.push(undo);
+        }
         match caller {
             None => {
                 obs.set_parent(None);

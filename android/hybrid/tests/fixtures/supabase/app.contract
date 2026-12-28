@@ -1,8 +1,11 @@
-use openSession, signOut, listNotes, updateNote, saveNotes, removeNote, Note from "local/supabase"
-use choosePhoto, uploadPhoto, listPhotos, removePhoto from "local/supabase"
+use openSession, renewSession, signOut, listNotes, updateNote, saveNotes, removeNote, Note from "local/supabase"
+use choosePhoto, uploadPhoto, listPhotos, photoUrl, removePhoto from "local/supabase"
 use summarizeNotes, describePhoto from "local/supabase"
 
+type Page = { visibilityState: string }
+
 component App:
+  resource page = exactPage() as shape Page
   state login: string? = none
   state status = "Opening"
   state editing = ""
@@ -10,9 +13,11 @@ component App:
   state deleting: Note? = none
   state removed: Note? = none
   state photo = ""
+  state renewed: string[100] = []
   derive user = login ?? ""
   resource notes = listNotes(login=user) when user != "" as shape Note[] else empty()
   resource photos = listPhotos(login=user) when user != "" as shape string[] else empty()
+  resource addresses = photoUrl(login=user, photo=name) for name in photos as shape string
   mutation opened as shape string then ready
     on failed(e):
       status = "Could not open the session"
@@ -40,10 +45,19 @@ component App:
   mutation answer as shape string then answered
     on failed(e):
       status = "The function did not answer. Try again."
+  mutation checked as shape bool
   mutation ended as shape bool then cleared
     on failed(e):
       status = "Could not confirm sign-out"
   derive busy = pending(sent) || pending(updated) || pending(deleted) || pending(restored) || pending(chosen) || pending(uploaded) || pending(erased) || pending(answer)
+  derive active = user != "" && page.visibilityState == "visible"
+  task foreground when page.visibilityState == "visible":
+    after(1, renew)
+  task periodic when active key=user:
+    every(30000, renew)
+  action renew:
+    if active && !pending(checked) && !pending(ended):
+      send checked = renewSession(login=user)
   task start mount:
     after(1, restore)
   action restore:
@@ -99,6 +113,13 @@ component App:
     send erased = removePhoto(login=user, photo=name)
   action photoRemoved:
     status = (erased ?? false) ? "Removed the photo" : "That photo is gone"
+  // An address ends after an hour. Ask for others, once until the photo has loaded again.
+  action expired(name: string, message: string):
+    if !renewed.includes(name):
+      renewed = renewed.concat([name]).slice(-100)
+      refresh addresses
+  action loaded(name: string):
+    renewed = renewed.filter(n => n != name)
   action summarize:
     status = "Asking"
     send answer = summarizeNotes(login=user)
@@ -111,6 +132,7 @@ component App:
     send ended = signOut(login=user)
   action cleared:
     login = some("")
+    renewed = []
     editing = ""
     removed = none
     photo = ""
@@ -118,6 +140,8 @@ component App:
   view:
     column height="100%" box-sizing="border-box" padding=24 gap=12:
       text status role="status" testId="status"
+      if active && failed(checked):
+        text "Could not renew the session. Retrying." testId="renewal-failed"
       if !pending(opened) && !pending(ended):
         if login == some(""):
           button "Start a new guest session" press=startAgain testId="start"
@@ -151,8 +175,13 @@ component App:
                     button "Delete" press=drop(note) disabled=busy testId=`delete-${note.id}`
               if failed(photos):
                 text "Could not load the photos" testId="photos-failed"
-              for name in photos key=name:
+              for name, i in photos key=name:
                 row gap=12 align-items="center":
+                  match addresses.at(i):
+                    some(address):
+                      image address width=64 height=64 object-fit="cover" alt="Photo" load=loaded(name) error=expired(name) testId=`image-${name}`
+                    none:
+                      box width=64 height=64
                   text `Photo ${name.slice(0, 8)}` flex=1 testId=`photo-${name}`
                   button "Describe" press=describe(name) disabled=busy testId=`describe-${name}`
                   button "Remove" press=erase(name) disabled=busy testId=`remove-${name}`

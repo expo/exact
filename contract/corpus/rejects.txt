@@ -270,6 +270,33 @@ component A
   view
     text "a"
 ---
+== syntax-forget-target
+component A:
+  state units = "C"
+  action reset:
+    forget units
+  view:
+    button units press=reset
+---
+== syntax-forget-target
+component A:
+  state units = "C" persist
+  derive label = units
+  action reset:
+    if units != "C":
+      forget label
+  view:
+    button label press=reset
+---
+== syntax-forget-name
+component A:
+  state start = 1
+  state count = start + 1 persist
+  action reset(start: number):
+    forget count
+  view:
+    button count.toString() press=reset(2)
+---
 == syntax-persist-derive
 component A:
   state x = 1
@@ -357,6 +384,20 @@ component Card:
     after(3000, show, wait=idle)
   view:
     text (shown ? "Hint" : "Hidden")
+---
+== lower-component-style
+component App:
+  view:
+    column:
+      Card() key=1:
+        text "Price"
+component Card:
+  slot
+  state tone = "red"
+  view:
+    column:
+      with style(color=tone):
+        children
 ---
 == analyze-task-delay-clock
 component App:
@@ -2456,6 +2497,15 @@ component A
   view
     iframe "https://example.com" id="page" partition="work"
     button "back" press=back
+---
+== lower-frame-command
+# LLP 1020.002 D7: a picture is of an iframe or a canvas.
+component A
+  action snap
+    captureScreenshot("ink", "app:/tmp/ink.png")
+  view
+    column id="ink"
+      button "snap" press=snap
 ---
 == lower-frame-capture-path
 # LLP 1020.002 D7: a capture writes under the app's own roots.

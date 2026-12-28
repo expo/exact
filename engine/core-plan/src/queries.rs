@@ -11,9 +11,14 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
-/// Whether an action moves a video or an audio with `fastSeek`.
+/// Whether an action moves a video or an audio with `fastSeek`, or an audio binds `currentTime`.
 pub fn uses_media_seek(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "fastSeek")
+    any_command(plan, |name, _| name == "fastSeek") || crate::native_tables::moves_audio(plan)
+}
+
+/// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
+pub fn uses_canvas_capture(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "captureScreenshot")
 }
 
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.
@@ -23,8 +28,21 @@ pub fn uses_motion_transaction(plan: &Plan) -> bool {
 
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
-    crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
+    use EventKind::{Key, Keycapture, Keyup};
+    if crate::key_surfaces(p, &[Key, Keyup]).next().is_some()
         || any_command(p, |name, _| name == "stopPropagation")
+    {
+        return true;
+    }
+    let mut index = crate::ComponentCache::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
+    crate::text_fields(p).any(|field| {
+        [Key, Keyup, Keycapture]
+            .into_iter()
+            .any(|event| crate::handles(p, &field, event))
+            || (mounts.ancestors(&field).into_iter())
+                .any(|id| crate::handles(p, &p.node(id), Keycapture))
+    })
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
@@ -43,7 +61,7 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
         (
             "navigate" | "traverseHistory" | "reload" | "replyMessage",
             2
-        ) | ("stopLoading", 1)
+        ) | ("stopLoading" | "clearStorageData", 1)
     )
 }
 

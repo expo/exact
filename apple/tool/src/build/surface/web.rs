@@ -1,6 +1,7 @@
 //! The WebAssembly module of an app's surfaces, for `gpu/surface/web` (LLP 1009 D17).
 use super::super::world::{linked, Linked};
 use super::*;
+use exact_module_schema::local::rust;
 
 /// The browser compiles the WGSL, so [`bake`] checks it alone.
 pub(super) const TARGET: &str = "web";
@@ -68,8 +69,8 @@ pub fn module(root: &Path, app_dir: &Path, rows: &Rows, given: &Given) -> Result
             fs::write(out.join(file), text)?;
         }
     }
-    if let Some(lock) = lock.as_ref().filter(|_| !out.join("Cargo.lock").exists()) {
-        fs::copy(lock, out.join("Cargo.lock"))?;
+    if let Some(lock) = &lock {
+        refresh_lock(lock, out)?;
     }
     bake(root, (rows, given), &dirs, lock.as_deref(), TARGET, out)?;
     let output = cargo(root)?
@@ -95,12 +96,17 @@ pub fn module(root: &Path, app_dir: &Path, rows: &Rows, given: &Given) -> Result
     })
 }
 
-/// The folders of the surfaces' crates, or none if the app does not list one of them.
-pub fn crates(root: &Path, app_dir: &Path, rows: &Rows) -> Vec<PathBuf> {
-    let dirs = linked(root, app_dir, rows).map_or_else(|_| BTreeMap::new(), |linked| linked.dirs);
-    dirs.values()
-        .filter_map(|dir| dir.canonicalize().ok())
-        .collect()
+/// The files and folders that can repair the surfaces' crates: the crates, the local crates that
+/// they take and those that the app puts in place of others. None if the app does not list one of
+/// the surfaces' crates.
+pub fn repairs(root: &Path, app_dir: &Path, rows: &Rows) -> BTreeSet<PathBuf> {
+    let Ok(linked) = linked(root, app_dir, rows) else {
+        return BTreeSet::new();
+    };
+    let patches = linked.patches.values().filter_map(toml::Value::as_table);
+    let patches = patches.flat_map(|table| table.values());
+    let patches = patches.filter_map(|patch| Some(PathBuf::from(patch.get("path")?.as_str()?)));
+    rust::repairs(linked.dirs.into_values().chain(patches).collect())
 }
 
 fn files(out: &Path, wasm: &Path) -> Result<BTreeMap<String, Vec<u8>>> {

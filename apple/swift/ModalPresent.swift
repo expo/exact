@@ -10,12 +10,14 @@ import UIKit
 #endif
 
 #if BACK_GUARDS
+  private func backIdentifierBar<T: UIView>(_: T.Type) -> UINavigationBar.Type? { nil }
+
   class GuardedNavigationController: RouteStack {
     let outlet: UInt32
 
     init(outlet: UInt32) {
       self.outlet = outlet
-      super.init(nibName: nil, bundle: nil)
+      super.init(navigationBarClass: backIdentifierBar(SessionView.self), toolbarClass: nil)
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -387,6 +389,7 @@ import UIKit
     _ desired: [(group: UInt32, outlet: UInt32)], above presenter: UIViewController?,
     animated: Bool = false,
     make: (Int, UINavigationController?) -> UINavigationController,
+    onPresented: () -> Void = {},
     onDisplaced: (@MainActor (UInt32, UINavigationController) -> Void)? = nil,
     onSettled: (@MainActor () -> Void)? = nil,
     retry: @escaping @MainActor () -> Void
@@ -458,6 +461,7 @@ import UIKit
           desired[index...].map(\.group).forEach(keep)
           break
         }
+        onPresented()
       }
       navigation[item.group] = nav
       outlets[item.group] = item.outlet

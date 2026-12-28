@@ -22,12 +22,37 @@ const FRUIT: &str = r#"component App:
         option "Pear" value="pear"
 "#;
 
+/// A field of `kind` that can hold `value`, with that value as its suggestion.
+fn chosen(kind: &str, value: &str) -> String {
+    FRUIT
+        .replace("input list", &format!("input type=\"{kind}\" list"))
+        .replace("bind=fruit", "value=fruit")
+        .replace("\"Apple\"", &format!("value=\"{value}\""))
+        .replace("fruit = \"\"", &format!("fruit = \"{value}\""))
+}
+
 #[test]
 fn a_host_without_suggestions_refuses_the_list_by_name() {
     let path = std::path::Path::new("app.contract");
+    let button = "show a `button` for each suggestion";
+    let [day, time, moment, ink] = [
+        ("date", "2026-12-24"),
+        ("time", "09:00"),
+        ("datetime-local", "2026-12-24T09:00"),
+        ("color", "#112233"),
+    ]
+    .map(|(kind, value)| chosen(kind, value));
     for (source, hosts, instead) in [
-        (GOAL, &["web", "linux"][..], "the slider moves by `step`"),
-        (FRUIT, &["web"][..], "show a `button` for each suggestion"),
+        (
+            GOAL,
+            &["web", "linux", "windows"][..],
+            "the slider moves by `step`",
+        ),
+        (FRUIT, &["web", "ios", "macos"][..], button),
+        (&day, &["web", "ios"][..], button),
+        (&time, &["web"][..], button),
+        (&moment, &["web"][..], button),
+        (&ink, &["web"][..], button),
     ] {
         let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
         for host in contract::MODULE_TARGETS {
@@ -95,8 +120,8 @@ fn a_list_names_one_datalist_of_its_component() {
         ),
         (
             r#"type="range" min=5 max=25 step=5 list="goals" bind=goal"#,
-            r#"type="date" value="2026-01-05" list="goals""#,
-            "not on `type=\"date\"`",
+            r#"type="checkbox" list="goals""#,
+            "not on `type=\"checkbox\"`",
         ),
     ] {
         refused(GOAL, from, to, says);
@@ -111,7 +136,7 @@ fn a_list_names_one_datalist_of_its_component() {
         r#"input type=(fruit == "" ? "text" : "password") list="missing""#,
         "not on `type=\"password\"`",
     );
-    for kind in ["color", "COLOR", "hidden", "PASSWORD"] {
+    for kind in ["checkbox", "hidden", "PASSWORD"] {
         for list in ["fruits", "missing"] {
             let typed = format!(r#"input type="{kind}" list="{list}""#);
             refused(FRUIT, bound, &typed, &format!("not on `type=\"{kind}\"`"));
@@ -127,9 +152,130 @@ fn a_list_names_one_datalist_of_its_component() {
 }
 
 #[test]
+fn two_datalists_with_one_id_never_stand_together() {
+    let list = |indent: &str, name: &str| {
+        format!("{indent}datalist id=\"fruits\":\n{indent}  option \"{name}\"\n")
+    };
+    let source = |lists: &str| {
+        let (field, _) = FRUIT.split_once("      datalist").unwrap();
+        format!("{field}{lists}")
+    };
+    let [inner, plum] = [list("        ", "Pear"), list("        ", "Plum")];
+    let fruit = "      if fruit == \"\":\n";
+    for lists in [
+        list("      ", "Pear") + &list("      ", "Plum"),
+        format!("{fruit}{inner}") + &list("      ", "Plum"),
+        format!("{fruit}{inner}      if fruit != \"\":\n{plum}"),
+    ] {
+        let error = contract::compile(&source(&lists)).unwrap_err();
+        assert_eq!(error.span.line, 5, "{lists}");
+        let says = "two datalists can have that id at once. Give each its own id.";
+        assert!(error.to_string().contains(says), "{lists}: {error}");
+    }
+    contract::compile(&source(&format!("{fruit}{inner}      else:\n{plum}"))).unwrap();
+}
+
+#[test]
 fn a_suggestion_needs_only_a_value() {
     let written = r#"option "5" value="5""#;
     contract::compile(&GOAL.replace(written, r#"option value="5""#)).unwrap();
     let error = contract::compile(&GOAL.replace(written, "option")).unwrap_err();
     assert!(error.to_string().contains("`value`"), "{error}");
+}
+
+#[test]
+fn only_ios_can_limit_dates_to_the_list() {
+    let source = r#"component App:
+  state day = "2026-03-08"
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  view:
+    column:
+      input type="date" list="days" -exact-list-only=true bind=day aria-label="Day"
+      datalist id="days":
+        for d in history key=d:
+          option value=d
+"#;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    assert!(contract::unheeded_uses(&plan, "ios").is_empty());
+    for host in contract::MODULE_TARGETS {
+        for sites in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, sites, path);
+            if *host == "ios" {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .iter()
+                        .any(|e| e.message.contains("Remove `-exact-list-only`")),
+                    "{host}"
+                );
+            }
+        }
+    }
+    for invalid in [
+        source.replace(r#"list="days""#, ""),
+        source.replace(r#"type="date""#, r#"type="time""#),
+        source.replace("only=true", r#"only="true""#),
+    ] {
+        let error = contract::compile(&invalid).unwrap_err();
+        assert!(error.to_string().contains("-exact-list-only"), "{error}");
+    }
+}
+
+#[test]
+fn only_ios_binds_multiple_dates() {
+    let source = r#"component App:
+  state days: string[] = []
+  view:
+    input type="date" multiple=true bind=days aria-label="Days off" height=360
+"#;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in contract::MODULE_TARGETS {
+        for sites in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, sites, path);
+            if *host == "ios" {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .iter()
+                        .any(|e| e.message.contains("Remove `multiple`")),
+                    "{host}"
+                );
+            }
+        }
+    }
+    let explicit = source
+        .replace(
+            "  view:",
+            "  action choose(next: string[]):\n    days = next\n  view:",
+        )
+        .replace("bind=days", "value=days change=choose");
+    contract::compile(&explicit).unwrap();
+    for source in [source, explicit.as_str()] {
+        let bare = source.replace("multiple=true", "multiple");
+        let plan = contract::compile(&bare).unwrap();
+        assert!(exact_core_plan::multiple_dates(&plan), "{bare}");
+    }
+    contract::compile(&explicit.replace("value=days", "value=[]")).unwrap();
+    for (value, given) in [("\"2026-03-08\"", "string"), ("[1, 2]", "number[]")] {
+        let invalid = explicit.replace("value=days", &format!("value={value}"));
+        let error = contract::compile(&invalid).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("is a `string[]` of days, given `{given}`")),
+            "{error}"
+        );
+    }
+    for invalid in [
+        source.replace("multiple=true", "multiple=false"),
+        source.replace("multiple=true", "multiple multiple=false"),
+        source.replace("multiple=true", "multiple=true list=\"marked\""),
+        source.replace("string[] = []", "string = \"\""),
+    ] {
+        assert!(contract::compile(&invalid).is_err(), "{invalid}");
+    }
 }

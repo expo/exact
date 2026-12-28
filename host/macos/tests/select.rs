@@ -1073,6 +1073,10 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
         "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.firstDayOfWeek}`\n",
     )
     .unwrap();
+    let hours = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+    )
+    .unwrap();
     let config = MacosAppConfig::defaults_for("locale");
     for release in [false, true] {
         for (plan, expected) in [
@@ -1081,6 +1085,7 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
             (&localized, true),
             (&formatted, true),
             (&weekly, true),
+            (&hours, true),
         ] {
             let (selected, args) =
                 exact_macos::build::preview_recipe_args(plan, &config, release).unwrap();
@@ -1136,5 +1141,57 @@ fn a_selection_action_links_without_the_menu_host() {
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("class MacSelectionOffer"), action, "{menu}");
         assert_eq!(swift.contains("MacMenuHost()"), host, "{menu}");
+    }
+}
+
+#[test]
+fn marked_input_links_only_the_observed_draft() {
+    let config = MacosAppConfig::defaults_for("Draft");
+    let app = tempfile::tempdir().unwrap();
+    for (handler, extra, observes, record) in [
+        ("change=save", "", false, false),
+        (
+            "change=save",
+            r#"input type="color" input=edit aria-label="Tint""#,
+            false,
+            false,
+        ),
+        ("bind=draft", "", true, false),
+        ("input=edit", "", true, true),
+        (
+            "bind=draft",
+            r#"input type="range" min=1 max=5 value=2 input=slide aria-label="Level""#,
+            true,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state draft = ""
+  action save(value: string):
+    draft = value
+  action edit(value: string, e: InputEvent):
+    draft = e.value
+  action slide(value: number, e: InputEvent):
+    draft = e.value
+  view:
+    column:
+      input aria-label="Draft" {handler}
+      {extra}
+"#
+        ))
+        .unwrap();
+        admit_plan(&plan, app.path(), false).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(selected.marked_input, observes);
+        assert_eq!(links.contains("class MacComposition:"), observes);
+        assert_eq!(links.contains("struct MacComposition {"), !observes);
+        assert_eq!(links.contains("func postComposition("), record);
+        assert_eq!(
+            links.contains(include_str!("../swift/CompositionEventsStub.swift")),
+            observes && !record
+        );
+        assert_eq!(selected.archive_plan.composition, record);
     }
 }

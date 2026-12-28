@@ -8,20 +8,37 @@ mod pickers;
 mod captions;
 #[path = "composition.rs"]
 mod composition;
+#[path = "dialogs.rs"]
+mod dialogs;
+#[cfg(feature = "commands")]
 #[path = "dials.rs"]
 mod dials;
+#[path = "faces.rs"]
+mod faces;
+#[path = "fitting.rs"]
+mod fitting;
 #[path = "gestures.rs"]
 mod gestures;
 #[path = "ground_fills.rs"]
 mod ground_fills;
+#[path = "held.rs"]
+mod held;
 #[path = "hints.rs"]
 mod hints;
 #[path = "hover.rs"]
 mod hover;
+#[path = "intersect.rs"]
+mod intersect;
+#[path = "lines.rs"]
+mod lines;
 #[path = "motion.rs"]
 mod motion;
+#[path = "offsets.rs"]
+mod offsets;
 #[path = "opacity.rs"]
 mod opacity;
+#[path = "pointers.rs"]
+mod pointers;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]
@@ -737,12 +754,21 @@ fn replies_with<const MOTION: bool>(
     actions: impl IntoIterator<Item = Action>,
     options: Options,
 ) -> Vec<Frame> {
+    replies_showing::<MOTION>(host, actions, options, api::Images::default())
+}
+
+fn replies_showing<const MOTION: bool>(
+    host: Host<(), impl Http>,
+    actions: impl IntoIterator<Item = Action>,
+    options: Options,
+    images: api::Images,
+) -> Vec<Frame> {
     worker_frames(options, actions, |channels| {
         drive::<MOTION, _>(
             host,
             Interactions::default(),
             HashMap::new(),
-            api::Images::default(),
+            images,
             16.,
             Instant::now(),
             channels,
@@ -772,7 +798,7 @@ fn worker_frames(
         #[cfg(feature = "event-streams")]
         streams: String::new(),
         settings: options.settings,
-        system: Default::default(),
+        seen: Default::default(),
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),
@@ -1031,6 +1057,8 @@ fn moving_shapes() {
 fn seeded_first_font_is_prepared_only_for_text_and_fields() {
     let font = text::Font {
         row: 27.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -1372,87 +1400,4 @@ fn seeded_virtual_list_reserves_the_mounted_control_pairs() {
     let before = controls.capacity();
     reserve_list(&mut controls, usize::MAX);
     assert_eq!(controls.capacity(), before);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn a_range_hears_the_start_and_one_end_of_each_press() {
-    use exact_engine_api::ContactEdge::{Cancel, Down, Up};
-    let plan = contract::compile(
-        r#"component App:
-  state log = "log: "
-  state off = false
-  action down(e: PointerEvent):
-    log = log + `down ${e.pointerType} ${e.offsetX} ${e.clientX} ${e.buttons} ${e.pressure} ${e.shiftKey}, `
-  action up(e: PointerEvent):
-    log = log + `up ${e.buttons}, `
-  action cancel:
-    log = log + "cancel, "
-  action lock:
-    off = true
-  view:
-    column:
-      input type="range" pointerdown=down pointerup=up pointercancel=cancel disabled=off aria-label="Page" testId="page"
-      input type="range" pointerdown=down pointerup=up aria-label="Volume" testId="volume"
-      button "Lock" press=lock testId="lock"
-      text log
-"#,
-    )
-    .unwrap();
-    let policy = commands::Policy::read(&plan);
-    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::GTK);
-    let host: Host = Host::boot_product(plan, "/", (), (), (320, 200), links).unwrap();
-    let [page, volume, lock] = ["page", "volume", "lock"].map(|id| target(&host, id));
-    let replaced = Target {
-        generation: page.generation + 1,
-        ..page
-    };
-    let contact = |target, edge| {
-        let at = exact_engine_api::MouseRelease {
-            client: [30., 9.],
-            border: Some([10., 5.]),
-            modifiers: 1,
-            detail: 1,
-        };
-        let contact = exact_engine_api::Contact {
-            edge,
-            at,
-            pointer: exact_engine_api::PointerType::Pen,
-            pressure: 0.25,
-        };
-        Action::Contact(target, Box::new(contact))
-    };
-    let frames = replies_with::<true>(
-        host,
-        [
-            Action::Presented(1),
-            contact(page, Down),
-            Action::Presented(2),
-            contact(page, Cancel),
-            Action::Presented(3),
-            // Without a `pointercancel` handler the press ends with `pointerup`.
-            contact(volume, Cancel),
-            Action::Presented(4),
-            contact(lock, Down),
-            Action::Press(lock),
-            Action::Presented(5),
-            // A disabled range starts no press, and ends the one it had.
-            contact(page, Down),
-            contact(replaced, Up),
-            contact(page, Up),
-            Action::Presented(6),
-            Action::End,
-        ],
-        Options {
-            commands: Some(policy),
-            ..Default::default()
-        },
-    );
-    let last = frames.last().unwrap();
-    let log = last.controls.iter().find(|c| c.title.starts_with("log: "));
-    assert_eq!(
-        log.unwrap().title,
-        "log: down pen 10 30 1 0.25 true, cancel, up 0, up 0,"
-    );
 }

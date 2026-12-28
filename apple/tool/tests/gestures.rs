@@ -44,6 +44,16 @@ fn an_indicator_fades_under_the_finger_that_swipes_a_card() -> Result<()> {
 }
 
 #[test]
+#[ignore = "grades a card with swipe feedback on and off on an owned iOS simulator"]
+fn swipe_feedback_keeps_both_release_actions() -> Result<()> {
+    drag_test(
+        "../../../apps/apple-gestures/review",
+        "review-cues",
+        "testReviewCues",
+    )
+}
+
+#[test]
 #[ignore = "swipes a card and the page behind it with real touches on an owned simulator"]
 fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
     drag_test("gestures/swipe-back", "swipe-back", "testSwipeBack")
@@ -89,7 +99,66 @@ fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "taps a button and types in a field in a release app on an owned simulator"]
+fn event_facts_in_a_release_app() -> Result<()> {
+    drag_test("gestures/event-facts", "event-facts", "testEventFacts")
+}
+
+#[test]
+#[ignore = "samples the mounted photo and gesture layers on an owned simulator"]
+fn gesture_timing_follows_the_current_style() -> Result<()> {
+    let source = root().join("apple/tool/tests/gestures/gesture-timing/app.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "gesture-timing", &source)?;
+    let mut device = Simulator::named(&format!("gesture-timing-{}", std::process::id()))?;
+    let result = device
+        .install(&product)
+        .and_then(|_| device.launch_once(&product, "timing.json", &["--gesture-timing-suite"]));
+    device.delete()?;
+    let samples = result?;
+    eprintln!("{samples}");
+    assert_eq!(samples["mounted"], 50.0);
+    assert_eq!(samples["competing"], false);
+    assert_eq!(samples["fade"], true);
+    assert!((samples["midpoint"].as_f64().unwrap() - 100.).abs() < 2.);
+    assert_eq!(samples["stopped"], 50.0);
+    assert_eq!(samples["card"], 150.0);
+    assert_eq!(samples["swipe"], serde_json::json!([150, 150, 40, 160]));
+    Ok(())
+}
+
+#[test]
+#[ignore = "drives two fingers, a scroll and a sheet on an owned iOS simulator"]
+fn a_pointer_hold_has_one_end() -> Result<()> {
+    drag_test("gestures/pointer", "pointer", "testPointer")
+}
+
+#[test]
+#[ignore = "draws two strokes on a fresh iPad simulator"]
+fn a_pointer_pad_separates_two_strokes() -> Result<()> {
+    drag_test_on(
+        "gestures/strokes",
+        "strokes",
+        "testPointerPad",
+        Simulator::pad,
+    )
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
+    drag_test_on(dir, app, test, Simulator::named_for_automation)
+}
+
+fn drag_test_on(
+    dir: &str,
+    app: &str,
+    test: &str,
+    create: fn(&str) -> Result<Simulator>,
+) -> Result<()> {
     let source = root()
         .join("apple/tool/tests")
         .join(dir)
@@ -103,7 +172,7 @@ fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     let observer =
         include_str!("gestures/Drags.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
     let name = format!("{app}-{}", std::process::id());
-    let mut device = Simulator::named_for_automation(&name)?;
+    let mut device = create(&name)?;
     let result = device
         .install(&product)
         .and_then(|_| ui::run_xctest(&device, test, &observer));

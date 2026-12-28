@@ -55,7 +55,16 @@ impl AdmissionHost {
 
     /// Whether this host shows a press on the element itself and on the children it names.
     pub fn plays_press(self) -> bool {
-        matches!(self.presenter(), Self::UIKit | Self::AndroidCanvas)
+        matches!(
+            self.presenter(),
+            Self::UIKit | Self::AndroidCanvas | Self::Gtk
+        )
+    }
+
+    /// Whether this host keeps a `position="fixed"` box in place while content scrolls.
+    #[cfg(not(exact_core_no_std))]
+    pub(crate) fn pins_fixed(self) -> bool {
+        self.presenter() == Self::Gtk
     }
 
     // UIKit shares web metrics. A portable host can request iOS layout in a test.

@@ -28,6 +28,7 @@ pub(crate) enum Printer {
     Image,
     Media,
     Href,
+    Frame,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
@@ -140,9 +141,13 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
+        P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
+        P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
+        P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
-        P::SmartQuotes | P::SmartDashes | P::TextReplacement =>
+        P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
         P::Min => Attribute("min", Printer::String, Target::Input),
@@ -281,9 +286,9 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
         P::ToolbarPlacement => Inert("the browser lays out the authored toolbar row where it is written"),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
-        P::SwipeContent => Behaviour("swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeLeading => Behaviour("swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeTrailing => Behaviour("swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"),
+        P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
+        P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
+        P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
         P::SharedElement => Behaviour("the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
@@ -304,6 +309,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
@@ -323,9 +329,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
         P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
-        P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::Severity | P::Alpha |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -390,6 +395,12 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.
+///
+/// A new scroller starts at its offsets, whatever its `scroll-behavior`. A slide from 0 would also
+/// displace the next jump: Chromium adds a frame of a slide to a jump made before the slide's first
+/// `scroll` event. Both axes move in one `scrollTo`, because a second one ends the slide of the first.
+/// The next frame of another smooth scroll can move this scroller too, so it is placed again there
+/// (`gliding` in `focus-turn.js`).
 pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     let source = concat!("\n", include_str!("scroll-offsets.js"));
     crate::page_scroll::select(plan, "page", source)
@@ -456,6 +467,8 @@ fn own_attribute(id: PropId, tag: &str) -> Option<(&'static str, Printer)> {
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
     if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
         match id {
+            PropId::Src if tag == "iframe" => return Ok(("src", Printer::Frame)),
+            // `preview.js` reads the source as written.
             PropId::Src => return Ok(("src", Printer::String)),
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
@@ -562,7 +575,10 @@ impl Printer {
         value: &str,
         namespace: &str,
     ) -> Result<String, String> {
-        if !matches!(self, Self::Tokens | Self::Image | Self::Media | Self::Href) {
+        if !matches!(
+            self,
+            Self::Tokens | Self::Image | Self::Media | Self::Href | Self::Frame
+        ) {
             return Ok(value.into());
         }
         if let Ok(text) = serde_json::from_str::<String>(value) {
@@ -574,6 +590,8 @@ impl Printer {
             Self::Image => plan.facts.live_rows.borrow_mut().image(value),
             Self::Media => plan.facts.live_rows.borrow_mut().media(value),
             Self::Href => plan.facts.live_rows.borrow_mut().href(value),
+            // Only a literal source has a plain `iframe` (`preview::managed`).
+            Self::Frame => value.into(),
             _ => unreachable!(),
         })
     }
@@ -595,6 +613,7 @@ impl Printer {
                 browser_url(&text, sink)?;
                 return Ok(text);
             }
+            Self::Frame => return Ok(crate::preview::local_document(&text).unwrap_or(text)),
             Self::Image => image_url(&text)?,
             Self::Media => media_url(&text)?,
             _ => return Ok(text),
@@ -1036,18 +1055,20 @@ fn image_attributes(
     out
 }
 
-/// Record up to 2 visible literal `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// Record up to 2 visible `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// A `fixed` one is literal: a build cannot know an address that state or an answer gives.
 pub(crate) fn record_hero_preload(
     plan: &Plan,
     site: usize,
     tag: &str,
     node: &exact_core_engine::SsrNode<'_>,
+    fixed: bool,
     preloads: &mut Vec<String>,
 ) {
     if tag != "img"
         || preloads.len() >= 2
         || node.props.str(PropId::Fetchpriority) != Some("high")
-        || literal(plan, site, PropId::ImageSource).is_none()
+        || fixed && literal(plan, site, PropId::ImageSource).is_none()
     {
         return;
     }
@@ -1190,11 +1211,17 @@ pub(crate) fn attribute_at(
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
         let text = value.as_str().ok_or("id references need text")?;
+        idref::check_spaces(plan, site, id, name, text)?;
         if printer == Printer::Reference && text.split_ascii_whitespace().count() > 1 {
             return Err(format!("property {} needs one id", id.name()));
         }
         if plan.facts.mounted_refs {
-            return Ok(html_attribute(&format!("data-exact-ref-{name}"), text));
+            let mut out = html_attribute(&format!("data-exact-ref-{name}"), text);
+            let constant = literal(plan, site, id);
+            if let Some(copies) = idref::invoked_copies(plan, site, id, constant.as_deref()) {
+                out.push_str(&html_attribute("data-exact-copy", &copies));
+            }
+            return Ok(out);
         }
         let resolved = text
             .split_ascii_whitespace()
@@ -1261,14 +1288,27 @@ pub(crate) fn attribute_at(
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::image_runtime_js, "$imageAssets")
+    let blob = plan.facts.modules.enabled() || plan.has_pictures();
+    asset_runtime(
+        plan,
+        crate::sanitize::image_runtime_js,
+        "$imageAssets",
+        blob,
+    )
 }
 pub(crate) fn media_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::media_runtime_js, "$mediaAssets")
+    let blob = plan.facts.modules.enabled();
+    asset_runtime(
+        plan,
+        crate::sanitize::media_runtime_js,
+        "$mediaAssets",
+        blob,
+    )
 }
-/// A web module can create object URLs for picked files and media streams.
-fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> String {
-    let base = guard(pick(plan.facts.modules.enabled(), &["blob"]));
+/// `blob` lets object URLs through: a web module can create them for picked files and media
+/// streams, and the page for the pictures of sources.
+fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bool) -> String {
+    let base = guard(pick(blob, &["blob"]));
     if plan.facts.asset_urls.is_empty() {
         return base;
     }

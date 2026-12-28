@@ -6,6 +6,8 @@ use exact_core_engine::ibex_carrier::LocalCall;
 use exact_core_engine::Capability;
 use exact_engine_api::{CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use std::collections::BTreeMap;
+#[cfg(exact_event_streams)]
+use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(crate) struct LocalCalls {
@@ -14,6 +16,11 @@ pub(crate) struct LocalCalls {
     active: BTreeMap<u64, Capability>,
     sequences: BTreeMap<u64, u64>,
     account_change: Option<u64>,
+    #[cfg(exact_event_streams)]
+    account_reads: Vec<u64>,
+    /// What the streams brought while the account is being read.
+    #[cfg(exact_event_streams)]
+    pub(crate) heard: VecDeque<crate::streams::Heard>,
     /// The mount that each pressed call stays with, as a node and its generation.
     #[cfg(feature = "app-modules")]
     mounts: BTreeMap<u64, (u32, u32)>,
@@ -128,9 +135,11 @@ impl Session {
             let mut progressed = self.drain_app_http();
             #[cfg(not(exact_app_http))]
             let mut progressed = false;
-            let _ = self
-                .loader
-                .pump(&mut self.engine, &mut self.transport, now_ms);
+            let _ = self.loader.pump(
+                crate::core_engine::core(&mut self.engine),
+                &mut self.transport,
+                now_ms,
+            );
             #[cfg(feature = "app-modules")]
             let calls = self.engine.take_module_calls(false);
             #[cfg(not(feature = "app-modules"))]
@@ -169,6 +178,16 @@ impl Session {
                     );
                     if call.source != "exactAccount" {
                         self.local_calls.account_change = Some(id);
+                    }
+                    #[cfg(exact_event_streams)]
+                    if call.source == "exactAccount" {
+                        let LocalCalls {
+                            account_reads,
+                            active,
+                            ..
+                        } = &mut self.local_calls;
+                        account_reads.retain(|id| active.contains_key(id));
+                        account_reads.push(id);
                     }
                     continue;
                 }
@@ -215,6 +234,11 @@ impl Session {
                 } else {
                     unavailable()
                 };
+                #[cfg(exact_rust_sources)]
+                if exact_core_plan::app_source_names(plan).any(|name| name == call.source) {
+                    self.source_calls.pending.push(call);
+                    continue;
+                }
                 #[cfg(not(feature = "ibex-carrier"))]
                 let reply = unavailable();
                 if !self.engine.sync_auth_fence() {
@@ -226,6 +250,15 @@ impl Session {
                 break;
             }
         }
+    }
+
+    /// Whether the app still shows the account from before a sign-in or a sign-out.
+    #[cfg(exact_event_streams)]
+    pub(crate) fn reads_account(&self) -> bool {
+        let calls = &self.local_calls;
+        (calls.account_reads.iter())
+            .filter_map(|id| calls.active.get(id))
+            .any(|cap| self.engine.check_reply_admitted(cap).is_ok())
     }
 
     /// The nearest mount around a press that its own turn left in place. That turn can

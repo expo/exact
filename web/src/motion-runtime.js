@@ -42,7 +42,6 @@ function tapPosition(el, e) {
 
 function touchActionCss(mask) {
   const m = mask & 0x3f;
-  if (m === 0) return 'none';
   if (m === 0x3f) return 'auto';
   if (m === 0x1f) return 'manipulation';
   const horizontal = ['', 'pan-left', 'pan-right', 'pan-x'][m & 3];
@@ -51,10 +50,7 @@ function touchActionCss(mask) {
 }
 
 function defaultInertAncestor(el) {
-  for (let cur = el; cur; cur = cur.parentElement) {
-    if (cur.inert || cur.getAttribute?.('inert') != null) return true;
-  }
-  return false;
+  return !!(el.closest && el.closest('[inert]'));
 }
 
 function transformValues({style}) {
@@ -71,9 +67,7 @@ function translationAxis(px, percent) {
 function defaultController(views) {
   const active = new Map();
   function cancel(key) {
-    const anim = active.get(key);
-    if (!anim) return;
-    try { anim.cancel(); } catch {}
+    try { active.get(key)?.cancel(); } catch {}
     active.delete(key);
   }
   return {
@@ -168,7 +162,6 @@ export async function engine({
     visObserver.observe(el);
   };
   const unwatchVis = (id) => {
-    if (!visObserver) return;
     const el = views.get(id);
     if (el && observedEls.delete(el)) visObserver.unobserve(el);
     else for (const [k, v] of observedEls) if (v === id) { observedEls.delete(k); visObserver.unobserve(k); }
@@ -247,7 +240,17 @@ export async function engine({
     w.m_height(id, h, now() / 1000);
   };
 
-  const readGpEvents = () => {
+  /*surface{*/// The page plays its own height transition. The engine takes the new height and ends a return to the old one.
+  const placeHeight = (id, el) => {
+    el.$height = el.style.height;
+    const height = parseFloat(el.$height);
+    if (!Number.isFinite(height)) return;
+    heights.set(id, [height, el.style.transition || null]);
+    observeHeight(id, heights.get(id));
+    api.animate?.({op: 'animate', id, property: 'height', delay: 0, duration: 0, values: []});
+    applyBatch(lower().filter(op => op.id !== id || op.property !== 'height'));
+  };
+  /*}else{*//*}surface*/const readGpEvents = () => {
     const n = w.m_gp_events?.() ?? 0;
     if (!n || !w.m_gp_events_out) return [];
     const f = new Float64Array(w.memory.buffer, w.m_gp_events_out(), n), out = [];
@@ -301,8 +304,16 @@ export async function engine({
     } else if (prop === 'scale') el.style.scale = `${val[0]}`;
     else if (prop === 'rotate') el.style.rotate = `${val[0]}deg`;
     else if (prop === 'opacity') el.style.opacity = `${val[0]}`;
-    else if (prop === 'height') el.style.height = `${val[0]}px`;
+    else if (prop === 'height') {
+      el.style.height = `${val[0]}px`;
+      /*surface{*/el.$height = el.style.height;/*}else{*//*}surface*/
+    }
   };
+  /*surface{*/// The finger places the element. A transition of the page would show it behind the finger.
+  const stopTransition = (el, prop) => {
+    for (const animation of el.getAnimations()) if (animation.transitionProperty === prop) animation.cancel();
+  };
+  /*}else{*//*}surface*/
 
   const gpResult = (status = 0) => ({ status, events: status & 2 ? readGpEvents() : [] });
 
@@ -331,7 +342,92 @@ export async function engine({
     scope.addEventListener('pointerdown', endTaken, true);
   };
   /*}else{*//*}surface*/
-  /*percent{*/// The module takes a knee as a number. The default one stands until a press measures the element.
+  const canAct = el => el?.isConnected && !inertAncestor(el) && !el.closest?.(':is([disabled],:disabled):not(fieldset)');
+  /*pinch{*/const pinchDeltaOf = dsl => {
+    const clause = dsl.match(/\bpinch\b\s*(\([^)]*)?/);
+    return clause ? +(clause[1]?.match(/\bmin-delta\s*=\s*([^\s,)]+)/)?.[1] ?? 0.05) : undefined;
+  };
+  // The module recognizes two fingers. A trackpad sends no pointers, so its pinch is measured here.
+  const hearPinches = (el, delta, fingers) => {
+    const listeners = new AbortController(), active = {passive: false, signal: listeners.signal};
+    // `owner` is what the app hears: 'touch', 'wheel' or 'safari'. `began` is whose gesture Safari reports.
+    let owner = null, last, frame = 0, scale = 1, rest, began;
+    const finish = (values = last) => {
+      owner = null;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      el.$pinchrelease?.(...values);
+    };
+    const move = (by, values) => {
+      if (owner && owner !== by) finish();
+      owner = by;
+      last = values;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        if (canAct(el)) el.$pinch?.(...last);
+      });
+    };
+    el.$pinched = (values, ended) => {
+      if (!ended) {
+        began = 'touch';
+        move('touch', values);
+      } else if (owner === 'touch') finish(values);
+    };
+    // The page can change the declaration from an action or a patch, so the release waits for it.
+    el.$interrupt = () => {
+      if (!owner) return;
+      const [, x, y] = last, key = el.getAttribute('data-k');
+      owner = null;
+      queueMicrotask(() => {
+        if (el.isConnected && el.getAttribute('data-k') === key) el.$pinchrelease?.(1, x, y);
+      });
+    };
+    const heard = () => (el.$pinch || el.$pinchrelease) && canAct(el);
+    // A browser that scrolls with both fingers would cancel their pointers.
+    el.addEventListener('touchmove', e => {
+      if (e.touches?.length > 1) began ??= 'touch';
+      if (fingers() > 1 && e.cancelable && (owner === 'touch' || heard())) e.preventDefault();
+    }, active);
+    const zoom = (by, next, e) => {
+      scale = next;
+      if (owner === by || Math.abs(scale - 1) >= delta) move(by, [scale, e.clientX, e.clientY]);
+    };
+    // Browsers send a trackpad's pinch as a wheel with Control and do not say when it ends.
+    el.addEventListener('wheel', e => {
+      if (!e.ctrlKey || e.defaultPrevented || !heard()) return;
+      e.preventDefault();
+      if (owner && owner !== 'wheel') return;
+      clearTimeout(rest);
+      rest = setTimeout(() => {
+        scale = 1;
+        if (owner === 'wheel') finish();
+      }, 250);
+      const by = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      zoom('wheel', scale * Math.exp(-Math.min(25, Math.max(-25, by)) / 100), e);
+    }, active);
+    // Safari sends events of its own, also for two fingers on the screen. Their end can follow the last pointer.
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) el.addEventListener(type, e => {
+      const ends = type === 'gestureend';
+      if (type === 'gesturestart') began = null;
+      if (fingers()) began ??= 'touch';
+      if (e.defaultPrevented || !(heard() || ends && owner)) return;
+      e.preventDefault();
+      if (!ends) began ??= 'safari';
+      if (began !== 'safari' || owner === 'touch') return;
+      zoom('safari', e.scale, e);
+      if (!ends) return;
+      began = null;
+      scale = 1;
+      if (owner === 'safari') finish();
+    }, active);
+    return () => {
+      listeners.abort();
+      el.$pinched = el.$interrupt = null;
+      clearTimeout(rest);
+      cancelAnimationFrame(frame);
+    };
+  };
+  /*}else{*//*}pinch*//*percent{*/// The module takes a knee as a number. The default one stands until a press measures the element.
   const withKnee = (dsl, width) => dsl.replace(/(\bknee\s*=)([^,)%]*)%/g, (text, name, percent) =>
     percent > 0 && percent <= 100 ? name + (percent * width / 100 || 64) : text);
   /*}else{*//*}percent*//*rules{*/// The module does not know `cancel-press` or `haptic`. Each node keeps the rules of its swipes, by program.
@@ -361,8 +457,9 @@ export async function engine({
   const crossings = (rule, x) => {
     const past = rule.sides.map(side => side * x - rule.knee);
     // 2 is past the knee and -2 short of it. 1 and -1 are the same for a drag that crossed
-    // and has not gone 4 px on. A drag that began that near is at 0.
-    const zone = (d, was) => d > 4 ? 2 : d < -4 ? -2 : was === -2 && d >= 0 ? 1 : was === 2 && d <= 0 ? -1 : was;
+    // and has not gone `slack` on. A drag that began that near is at 0.
+    const slack = Math.min(4, rule.knee / 2);
+    const zone = (d, was) => d > slack ? 2 : d < -slack ? -2 : was === -2 && d >= 0 ? 1 : was === 2 && d <= 0 ? -1 : was;
     const before = rule.zones ?? past.map(d => zone(d, 0));
     rule.zones = past.map((d, i) => zone(d, before[i]));
     return rule.zones.filter((now, i) => now * before[i] < 0).length;
@@ -408,7 +505,7 @@ export async function engine({
       /*rules{*/rules.delete(node);
       /*}else{*//*}rules*/return gpResult(w.m_gp_cancel_node?.(node));
     },
-    attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding } = {}) {
+    attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding/*pinch{*/, pinchDelta/*}else{*//*}pinch*/ } = {}) {
       const id = handleBinding?.node ?? viewId(el);
       if (id == null) return () => {};
       const prevTouchAction = el.style?.touchAction ?? '';
@@ -438,17 +535,22 @@ export async function engine({
           const targetEl = views.get(ev.node) ?? (ev.node === id ? el : null);
           if (ev.type === 'lifecycle') {
             if (ev.kind === 'began') {
-              /*knee{*/// A captured pointer sends its click here, and not to a button inside. The knee captures it.
-              const waits = rules.get(ev.node)?.get(ev.programId)?.takesPress;
-              /*}else{*//*}knee*/if (move?.isTrusted && ev.node === id/*knee{*/ && !waits/*}else{*//*}knee*/) el.setPointerCapture(move.pointerId);
               /*surface{*/
               // The surface inside another one can be the first to hear of the other's drag.
+              // That one can hold the pointer, and taking it would cancel its gesture.
               const surface = ev.node === id ? el : targetEl;
-              if (surface/*knee{*/ && !waits/*}else{*//*}knee*/) surface.$began = true;
+              el.$captures ||= surface === el && !!move;
+              if (surface) {
+                /*knee{*/// The knee takes the press.
+                if (!rules.get(ev.node)?.get(ev.programId)?.takesPress) /*}else{*//*}knee*/surface.$began = true;
+                surface.$eases = globalThis.getComputedStyle?.(surface).transitionDuration?.split(',').some(parseFloat);
+              }
               /*}else{*//*}surface*/
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
               /*surface{*/for (const p in targetEl.$live) if (targetEl.$live[p][0] === ev.programId) delete targetEl.$live[p];
+              // The release action can write the style again. With reduced motion the final value takes effect at once.
+              if (targetEl.$eases && preference?.matches) queueMicrotask(() => stopTransition(targetEl, ev.property));
               /*}else{*//*}surface*/
               if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
                 applyLiveProp(targetEl, ev.property, [0, 1, 2, 3].map(i => w.m_scratch(i)));
@@ -456,20 +558,26 @@ export async function engine({
                 applyLiveProp(targetEl, ev.property, ev.committedTarget);
               }
             }
-            /*haptic{*/const rule = rules.get(ev.node)?.get(ev.programId);
-            if (rule && ev.kind === 'began') rule.zones = null;
-            /*}else{*//*}haptic*/onEvent?.(ev, { ancestorScrollAxes });
+            /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
+            // A swipe begins with the authored place that its knee counts from.
+            if (rule && ev.kind === 'began') {
+              rule.origin = ev.committedTarget[0];
+              /*haptic{*/rule.zones = null;
+              /*}else{*//*}haptic*/
+            }
+            /*}else{*//*}rules*/onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
             if (targetEl) applyLiveProp(targetEl, ev.property, ev.value);
-            /*surface{*/if (targetEl) (targetEl.$live ??= {})[ev.property] = [ev.programId, targetEl.style[ev.property]];/*}else{*//*}surface*/
+            /*surface{*/if (targetEl?.$eases) stopTransition(targetEl, ev.property);
+            if (targetEl) (targetEl.$live ??= {})[ev.property] = [ev.programId, targetEl.style[ev.property]];/*}else{*//*}surface*/
             /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
             /*knee{*/// The release can be the first sample past the knee. Its click can land outside the element.
-            if (sample?.isTrusted && targetEl && rule?.takesPress && rule.sides.some(side => side * ev.value[0] >= rule.knee)) {
+            if (sample?.isTrusted && targetEl && rule?.takesPress && rule.sides.some(side => side * (ev.value[0] - rule.origin) >= rule.knee)) {
               if (move && ev.node === id) el.setPointerCapture(move.pointerId);
               if (targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
             }
             /*}else{*//*}knee*//*haptic{*/// A silent swipe still keeps its place, for a choice that changes under the finger.
-            for (let n = rule ? crossings(rule, ev.value[0]) : 0; n && rule.haptic === 'both'; n--) {
+            for (let n = rule ? crossings(rule, ev.value[0] - rule.origin) : 0; n && rule.haptic === 'both'; n--) {
               vibrate('impact-light');
               onHaptic?.({ type: 'haptic', node: ev.node, kind: 'impact-light' });
             }
@@ -482,8 +590,7 @@ export async function engine({
             else if (choice) continue;
             /*}else{*//*}haptic*/onHaptic?.(ev);
           } else if (ev.type === 'commit') {
-            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.(':is([disabled],:disabled):not(fieldset)');
-            if (ok) {
+            if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 78 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
               if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
@@ -500,7 +607,8 @@ export async function engine({
                 }
               }
               else if (ev.wireKind === 15) /*surface{*/takeClick(targetEl), /*}else{*//*}surface*/targetEl.$longpress?.();
-              else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
+              /*pinch{*/else if (ev.wireKind === 77 || ev.wireKind === 78) targetEl.$pinched?.(v.slice(0, 3), ev.wireKind === 78);
+              /*}else{*//*}pinch*/else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
               onCommit?.(ev);
             }
           }
@@ -522,9 +630,11 @@ export async function engine({
       // Track the contact beyond the hit box without taking the child's click.
       const scope = el.ownerDocument?.defaultView ?? el;
       let contacts;
-      /*percent{*/el.$held = () => contacts;
+      /*pinch{*/// For each contact that an element inside this one also follows, whether that one still does.
+      const inner = new Map();
+      /*}else{*//*}pinch*//*percent{*/el.$held = () => contacts;
       /*}else{*//*}percent*/// A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
-      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)) e.preventDefault(); };
+      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)/*pinch{*/ && el.style.touchAction !== 'pan-x pan-y'/*}else{*//*}pinch*/) e.preventDefault(); };
       const stopTracking = () => {
         scope.removeEventListener('dragstart', keepPointer, true);
         for (const type of GP_SAMPLES) scope.removeEventListener(type, onPointer, true);
@@ -552,7 +662,7 @@ export async function engine({
           }
           /*}else{*//*}percent*//*surface{*/if (e.isPrimary) {
             el.$press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
-            el.$began = false;
+            el.$began = el.$captures = false;
           }
           /*}else{*//*}surface*/if (!contacts) {
             contacts = new Set();
@@ -578,24 +688,42 @@ export async function engine({
           }
         }
         /*}else{*//*}tap*/
-        const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
+        /*pinch{*/// One element gives each sample. The innermost knows its own tap position and captures its pointer.
+        let given = false;
+        if (!handleBinding) {
+          if (phase === 0) {
+            const within = e.$follows;
+            inner.set(pointer, within);
+            e.$follows = () => contacts?.has(pointer) || within?.();
+          }
+          given = e.$given || inner.get(pointer)?.();
+          e.$given ||= !given;
+          if (phase >= 2) inner.delete(pointer);
+        }
+        /*}else{*//*}pinch*/const batch = /*pinch{*/given ? gpResult() : /*}else{*//*}pinch*/gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/
-        // An unsteady press moves a little.
+        // An unsteady press moves a little. Until the drag takes it, its click belongs to the button inside.
+        // A captured pointer sends the click here. One that is let go in this event can click outside `el`.
         if (e.isTrusted && el.$began && pointer === el.$press?.pointer &&
-            Math.hypot(e.clientX - el.$press.x, e.clientY - el.$press.y) >= 10) takeClick(el, el);
+            Math.hypot(e.clientX - el.$press.x, e.clientY - el.$press.y) >= 10) {
+          if (phase === 1 && el.$captures) el.setPointerCapture(pointer);
+          takeClick(el, phase === 1 && el);
+        }
         /*}else{*//*}surface*/
         handleBinding?.afterSample(e, phase);
         scheduleDeadline(timeS);
       };
       el.addEventListener('pointerdown', onPointer);
-      let detached = false;
+      /*pinch{*/const endPinches = pinchDelta === undefined ? null : hearPinches(el, pinchDelta, () => contacts?.size);
+      /*}else{*//*}pinch*/let detached = false;
       const detach = () => {
         if (detached) return;
         detached = true;
         if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
         el.removeEventListener('pointerdown', onPointer);
-        if (contacts) stopTracking();
+        /*pinch{*/endPinches?.();
+        /*}else{*//*}pinch*/if (contacts) stopTracking();
         /*surface{*/if (!handleBinding) el.$touchAction = el.$live = undefined;
         /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
@@ -631,11 +759,17 @@ export async function engine({
       // has no spaces, so it differs even when the page writes the very place where the finger is.
       const written = el.getAttribute('style') !== style.cssText;
       if (style.touchAction !== own) style.touchAction = own;
+      // During a drag the last authored height can differ from the one under the finger.
+      const id = viewId(el);
+      if (gpHeightNodes.has(id) && (live?.height
+          ? written && parseFloat(style.height) !== heights.get(id)?.[0]
+          : style.height !== el.$height)) placeHeight(id, el);
       if (style.translate === el.$translate && !(written && Object.keys(live ?? {}).length)) return;
       // The page plays its own transitions. The engine only ends a return to the old place.
-      observe(viewId(el), transformValues(el), 'environment');
+      observe(id, transformValues(el), 'environment');
       for (const prop in live) style[prop] = live[prop][1];
       el.$translate = style.translate;
+      el.$height = style.height;
       applyBatch(lower());
     },
     /*}else{*//*}surface*/
@@ -653,7 +787,8 @@ export async function engine({
     gesture(el, dsl, opts) {
       if (!w.m_gp_register_dsl) return null;
       if (el.$gestureDsl === dsl && el.$gestureDetach) return el.$gestureDetach;
-      if (el.$gestureDetach) { el.$gestureDetach(); el.$gestureDetach = null; el.$gestureDsl = null; }
+      /*pinch{*/el.$interrupt?.();
+      /*}else{*//*}pinch*/if (el.$gestureDetach) { el.$gestureDetach(); el.$gestureDetach = null; el.$gestureDsl = null; }
       if (!dsl) return null;
       const id = viewId(el);
       if (id == null) return null;
@@ -665,7 +800,7 @@ export async function engine({
         gpHeightNodes.add(id);
         if (heights.has(id)) observeHeight(id, heights.get(id));
       }
-      const rawDetach = gestureProgram.attachProgram(el, pid, { ...opts, cancelNodeOnDetach: true });
+      const rawDetach = gestureProgram.attachProgram(el, pid, { ...opts, cancelNodeOnDetach: true/*pinch{*/, pinchDelta: pinchDeltaOf(dsl)/*}else{*//*}pinch*/ });
       const detach = () => {
         if (el.$gestureDetach === detach) { el.$gestureDetach = null; el.$gestureDsl = null; }
         if (bindsHeight) gpHeightNodes.delete(id);
@@ -832,7 +967,8 @@ export async function mountMotion(root, options = {}) {
     const record = records.get(el);
     if (!record) return;
     /*photo{*/record.disconnect?.();/*}else{*//*}photo*/
-    el.$gestureDetach?.();
+    /*pinch{*/if (!closed && root.contains(el) && el.getAttribute('data-k') === record.key) el.$interrupt?.();
+    /*}else{*//*}pinch*/el.$gestureDetach?.();
     mo.gone(record.id);
     records.delete(el);
     views.delete(record.id);
@@ -891,13 +1027,14 @@ export async function mountMotion(root, options = {}) {
     if (name) { updatePhoto(el, name, key, record); return; }
     /*}else{*//*}photo*/
     /*haptic{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) record.dsl = dsl;
-    /*}else{*//*}haptic*/if (record && (dsl !== record.dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
+    /*}else{*//*}haptic*/if (record && (!dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
       retire(el);
       record = undefined;
     }
     if (!dsl) return;
     const known = record;
     if (!record) record = register(el, el, dsl, key);
+    else record.dsl = dsl;
     const h = parseFloat(el.style?.height);
     if (Number.isFinite(h)) mo.height(record.id, [h, el.style?.transition || null]);
     /*surface{*/if (known) mo.restyle(el);

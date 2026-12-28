@@ -29,6 +29,7 @@
     "blank-tab-top",
     "box-swallows-press",
     "button-applier-highlight",
+    "button-dims-inert",
     "button-ignores-colour",
     "button-intrinsic-frame",
     "button-keeps-enabled-face",
@@ -536,22 +537,22 @@
       "replace": "          {\n            let revisit = self.seeded(\"hidden-rewalks-mounted\")\n            var pending = self.seeded(\"hidden-visits-retained\") ? scene.all : changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) || revisit { pending.append(contentsOf: scene.children(id)) }\n            }\n"
     },
     {
-      "file": "App.swift",
+      "file": "../accessibility/NavigationAccessibility.swift",
       "seeds": [
         "back-reads-last"
       ],
       "infrastructure": false,
-      "find": "          return bars + page()\n        }\n",
-      "replace": "          return seeded(\"back-reads-last\") ? page() + bars : bars + page()\n        }\n"
+      "find": "      return bars + page()\n    }\n",
+      "replace": "      return seeded(\"back-reads-last\") ? page() + bars : bars + page()\n    }\n"
     },
     {
-      "file": "App.swift",
+      "file": "../accessibility/FlatAccessibility.swift",
       "seeds": [
         "drops-viewless-accessibility"
       ],
       "infrastructure": false,
-      "find": "          if let view = views[id] { return view }\n          guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n            return nil\n",
-      "replace": "          if let view = views[id] { return view }\n          guard !seeded(\"drops-viewless-accessibility\"), let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n            return nil\n"
+      "find": "      if let view = views[id] { return view }\n      guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n        return nil\n",
+      "replace": "      if let view = views[id] { return view }\n      guard !seeded(\"drops-viewless-accessibility\"), let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n        return nil\n"
     },
     {
       "file": "Applier.swift",
@@ -740,31 +741,32 @@
     {
       "file": "ApplierApply.swift",
       "seeds": [
+        "button-dims-inert",
         "button-keeps-enabled-face"
       ],
       "infrastructure": false,
-      "find": "          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }\n        }\n      #endif\n",
-      "replace": "          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }\n        }\n      #endif\n      #if BUTTON\n        if seeded(\"button-keeps-enabled-face\"), let c = view as? UIButton { c.isEnabled = true }\n      #endif\n"
+      "find": "        if control.isEnabled != showEnabled { control.isEnabled = showEnabled }\n      }\n",
+      "replace": "        if control.isEnabled != showEnabled { control.isEnabled = showEnabled }\n      }\n      #if BUTTON\n        if seeded(\"button-dims-inert\"), let c = view as? UIButton { c.isEnabled = enabled }\n        if seeded(\"button-keeps-enabled-face\"), let c = view as? UIButton { c.isEnabled = true }\n      #endif\n"
     },
     {
-      "file": "Applier.swift",
+      "file": "../scroll/ScrollExtents.swift",
       "seeds": [
         "keeps-scroll-extent",
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "        var size = scroll.contentSize\n",
-      "replace": "        if seeded(\"keeps-scroll-extent\") || seeded(\"stops-scroll-at-view\") { continue }\n        var size = scroll.contentSize\n"
+      "find": "      var size = scroll.contentSize\n",
+      "replace": "      if seeded(\"keeps-scroll-extent\") || seeded(\"stops-scroll-at-view\") { continue }\n      var size = scroll.contentSize\n"
     },
     {
-      "file": "Applier.swift",
+      "file": "../scroll/ScrollExtents.swift",
       "seeds": [
         "keeps-scroll-extent",
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "        var size = snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n",
-      "replace": "        if seeded(\"keeps-scroll-extent\") { continue }\n        func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n          ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n            let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n            let inner =\n              n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n              ? .zero : extent(snapshot.children(n.node), f.origin)\n            return CGSize(\n              width: max(size.width, f.maxX, inner.width),\n              height: max(size.height, f.maxY, inner.height))\n          }\n        }\n        var size = seeded(\"stops-scroll-at-view\")\n          ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n"
+      "find": "      var size = snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n",
+      "replace": "      if seeded(\"keeps-scroll-extent\") { continue }\n      func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n        ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n          let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n          let inner =\n            n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n            ? .zero : extent(snapshot.children(n.node), f.origin)\n          return CGSize(\n            width: max(size.width, f.maxX, inner.width),\n            height: max(size.height, f.maxY, inner.height))\n        }\n      }\n      var size = seeded(\"stops-scroll-at-view\")\n        ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n"
     },
     {
       "file": "ApplierMount.swift",
@@ -1030,8 +1032,8 @@
         "chrome-bar"
       ],
       "infrastructure": false,
-      "find": "    let hidden =\n      syncChromeBackBindings(for: entries)\n      && !(results != nil && nav.topViewController === results)\n",
-      "replace": "    let hidden = (\n      syncChromeBackBindings(for: entries)\n      && !(results != nil && nav.topViewController === results)) != (column && seeded(\"chrome-bar\"))\n"
+      "find": "    let hidden = hidesBar(\n      nav,\n      syncChromeBackBindings(for: entries)\n        && !(results != nil && nav.topViewController === results))\n",
+      "replace": "    let hidden = hidesBar(\n      nav,\n      (syncChromeBackBindings(for: entries)\n        && !(results != nil && nav.topViewController === results)) != (column && seeded(\"chrome-bar\")))\n"
     },
     {
       "file": "Chrome.swift",
@@ -1106,8 +1108,8 @@
         "banner-repeats-announcement"
       ],
       "infrastructure": false,
-      "find": "      !(controller.viewIfLoaded is Banner && stands(id)),\n",
-      "replace": "      !(controller.viewIfLoaded is Banner && stands(id)\n        && host?.seeded(\"banner-repeats-announcement\") != true),\n"
+      "find": "      !(existing?.viewIfLoaded is Banner && stands(id)),\n",
+      "replace": "      !(existing?.viewIfLoaded is Banner && stands(id)\n        && host?.seeded(\"banner-repeats-announcement\") != true),\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1157,8 +1159,8 @@
         "presents-dialog-twice"
       ],
       "infrastructure": false,
-      "find": "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if stands(node) { close(node, timing: .afterPostedTurn) }\n",
-      "replace": "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if stands(node) {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
+      "find": "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          show(node, invoker: source == 0 ? nil : source, invokerGen: mount, modal: code == 1)\n        } else {\n          removePendingShow(node)\n          if stands(node) { close(node, timing: .afterPostedTurn) }\n",
+      "replace": "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          show(node, invoker: source == 0 ? nil : source, invokerGen: mount, modal: code == 1)\n        } else {\n          removePendingShow(node)\n          if stands(node) {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1186,7 +1188,7 @@
       "replace": "          writeReadings(stackReadings, witness)\n        }\n      #else\n        open.withUnsafeBufferPointer { publishDialogStack(session, $0.baseAddress, $0.count) }\n      #endif\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "steals-inline-dialog"
       ],
@@ -2059,8 +2061,8 @@
         "resets-tab-stack"
       ],
       "infrastructure": false,
-      "find": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      stacks[outlet] = group.map { modalEntryController($0, forcesBackTitle: true) }\n    }\n",
-      "replace": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      stacks[outlet] = group.map { modalEntryController($0, forcesBackTitle: true) }\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
+      "find": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      stacks[outlet] = withChoices(group.map { modalEntryController($0, forcesBackTitle: true) }, on: navigation[outlet])\n    }\n",
+      "replace": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      stacks[outlet] = withChoices(group.map { modalEntryController($0, forcesBackTitle: true) }, on: navigation[outlet])\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
     },
     {
       "file": "BackStack.swift",
@@ -2225,8 +2227,8 @@
         "root-paint-clears-nonfill"
       ],
       "infrastructure": false,
-      "find": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n          let backingEntry = destination\n          for entry in nav.viewControllers {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n",
-      "replace": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n            || (backing != nil && seeded(\"root-paint-clears-nonfill\"))\n          let backingEntry =\n            seeded(\"keeps-outgoing-backing\") ? nav.topViewController : destination\n          for entry in nav.viewControllers\n          where entry === backingEntry || !seeded(\"keeps-covered-backing\") {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n"
+      "find": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n          let backingEntry = destination\n          for entry in nav.viewControllers where routePage(entry) === entry {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n",
+      "replace": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n            || (backing != nil && seeded(\"root-paint-clears-nonfill\"))\n          let backingEntry =\n            seeded(\"keeps-outgoing-backing\") ? nav.topViewController : destination\n          for entry in nav.viewControllers\n          where routePage(entry) === entry\n            && (entry === backingEntry || !seeded(\"keeps-covered-backing\"))\n          {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n"
     },
     {
       "file": "Navigation.swift",
@@ -2545,8 +2547,8 @@
         "keeps-first-spoken"
       ],
       "infrastructure": false,
-      "find": "      Self.clear(element)\n",
-      "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(element) }\n"
+      "find": "      Self.clear(mark.element, automatic: !host.accessCustom.contains(id))\n",
+      "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(mark.element, automatic: !host.accessCustom.contains(id)) }\n"
     },
     {
       "file": "CompositionEnd.swift",

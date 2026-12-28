@@ -28,7 +28,7 @@ impl Intrinsic {
     ) -> Result<Self, UnitDiagnostic> {
         let space = input.content_space();
         let style = ctx.tree.style(node);
-        let c = Container::new(style, &space, ctx.tree.calc_table())?;
+        let c = Container::new(style, &space, ctx.tree.calc_table())?.on_page(ctx.tree, node);
         input.max_content_only &= c.main == 1
             || style.flex_wrap == FlexWrap::Nowrap
             || !has_negative_margin(ctx.tree, ctx.tree.children(node));
@@ -558,7 +558,16 @@ fn simple_flex_intrinsic(
     mut cost: Option<&mut u32>,
     depth: u8,
 ) -> Option<MinMaxSizes> {
-    let memoizable = percent_basis_x.is_none() && !ignore_inline_bounds;
+    let tree = ctx.tree;
+    // Only the container's own padding and limits read the width around it. A first layout asks
+    // once for each such width, so only turns keep the answer.
+    let reads_width = || {
+        let s = tree.style(node);
+        let own = [s.padding[1], s.padding[3], s.min_size[0], s.max_size[0]];
+        own.iter().any(|v| v.reads_basis(tree.calc_table()))
+    };
+    let memoizable = !ignore_inline_bounds
+        && (percent_basis_x.is_none() || (cold.resizes() || cold.edits()) && !reads_width());
     if memoizable {
         if let Some((max_only, sizes)) = cold.intrinsic_memos.get(&node) {
             // Without the exact minimum, it holds one that is not less.
@@ -574,7 +583,6 @@ fn simple_flex_intrinsic(
             }
         }
     }
-    let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
     let is_row = !s.flex_direction.is_column();
@@ -731,7 +739,7 @@ fn simple_flex_intrinsic(
                     let edges = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
                     let height = resolve_border_axis(cs.size[1], None, cs.box_sizing, edges, calc)?;
                     let known = [None, height.map(|height| height - edges)];
-                    let [width, _] = measure_image(src.as_ref(), known)?;
+                    let [width, _] = measure_image(cs, src.as_ref(), known)?;
                     MinMaxSizes::fixed(clamp_c(width + cedges))
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
@@ -779,7 +787,7 @@ fn simple_flex_intrinsic(
                 writing: Writing::default(),
                 epoch: cinfo.epoch,
                 env,
-                ignore_preferred_inline_size: auto_min && csize.is_some(),
+                ignore_preferred_inline_size: auto_min && (csize.is_some() || cs.fits_content()),
                 ignore_inline_bounds: auto_min
                     && cbasis.is_none()
                     && (!cs.min_size[0].is_auto() || !cs.max_size[0].is_auto()),

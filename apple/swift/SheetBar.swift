@@ -10,7 +10,11 @@ import UIKit
     ground.cgColor.alpha == 1,
     ground != .systemBackground, ground != .systemGroupedBackground
   else { return nil }
-  let ink = barInk(ground, bar.traitCollection)
+  let ink = barInk(ground, barTraits(host, node, bar))
   let fills = opaque && entry.modal_group != 0
   return fills || ink != nil ? BarGround(color: fills ? ground : nil, ink: ink) : nil
 }
+
+@MainActor private func barTraits(_: some UIView, _: UInt32, _ bar: UINavigationBar)
+  -> UITraitCollection
+{ bar.traitCollection }

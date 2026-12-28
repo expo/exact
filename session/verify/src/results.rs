@@ -222,7 +222,9 @@ impl Checks {
             .push("late, duplicate, and newer-first delivery through the one-shot door".into());
         let mut detail = format!("{} late schedules, {} duplicate deliveries, {} newer-first pairs and {} retired-capability deliveries", self.late, self.duplicates, self.pairs, self.retired);
         if calls || self.app.ran() {
-            let reply = if calls {
+            let reply = if ctx.native.is_some() {
+                "app.ts with a fresh native model"
+            } else if calls {
                 "the kept carrier reply"
             } else {
                 "a refusal, because the walk runs no native code"
@@ -341,7 +343,7 @@ fn sample(plan: &Plan, ty: TypesId, earlier: bool, remaining: &mut usize) -> Opt
 
 impl Restart {
     fn replay(&self, app: TestApp<'_>, ctx: &walk::Context<'_>) -> Result<Option<String>, String> {
-        let mode = exact_session::test_driver::CompileMode::Verification;
+        let mode = app.verification();
         replay::with_session(app, (None, mode), |client| {
             let call = |op| client.call(op).map_err(|r| r.message);
             call(Op::Outstanding)?;

@@ -64,4 +64,17 @@ pub trait StyledPlatform {
     fn measure_bare_field(&self, request: &Measurement<'_>) -> crate::Metrics {
         self.measure_field(request)
     }
+
+    /// Whether the platform measures the room that the text of a run can start with, between two
+    /// U+FDD0. The core writes it for every host on Linux.
+    #[cfg(target_os = "linux")]
+    fn measures_room(&self) -> bool {
+        false
+    }
+
+    /// The height of the platform's slider, or 0 for the height that layout gives one.
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> f32 {
+        0.
+    }
 }

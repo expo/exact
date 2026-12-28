@@ -1,5 +1,7 @@
 use super::*;
-use crate::local::rust::{inputs, left_out, lock_folder, named, selected, staged_manifest};
+use crate::local::rust::{
+    inputs, left_out, lock_folder, named, repairs, selected, staged_manifest,
+};
 
 const ID: &str = "local/barcode";
 const PROVIDER: &str = "apps/shop/modules/barcode/rust";
@@ -77,6 +79,24 @@ opt-level = "s"
         repository.file(path, text);
     }
     repository
+}
+
+#[test]
+fn rustc_paths_are_relative_to_the_remapped_root() {
+    let repo = repository();
+    let dir = repo.0.join(PROVIDER);
+    let files = inputs(dir.parent().unwrap()).unwrap();
+    let provider = crate::local::rust::build::Provider::new(dir, files).unwrap();
+    let expected = Path::new("modules/barcode/rust/lib.rs");
+    for name in [
+        r"\apps\shop\modules\barcode\rust\lib.rs",
+        "/apps/shop/modules/barcode/rust/lib.rs",
+    ] {
+        assert_eq!(provider.source(name).as_deref(), Some(expected));
+    }
+    let reader = dunce::canonicalize(repo.0.join("crates/reader/src/lib.rs")).unwrap();
+    assert_eq!(provider.source("crates/reader/src/lib.rs"), Some(reader));
+    assert_eq!(provider.source("entry.rs"), None);
 }
 
 fn record(repository: &Path) -> Release {
@@ -352,7 +372,7 @@ fn the_build_moves_a_provider_with_its_dependencies_and_profile() {
 }
 
 #[test]
-fn a_rust_provider_answers_async_and_read_operations_only() {
+fn a_rust_provider_answers_calls_and_streams() {
     let repository = repository();
     let app = repository.0.join("apps/shop");
     let generate = |declaration: &str, target| {
@@ -381,10 +401,6 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
             "  present decode(text: string) -> bool\n",
             "Change `present decode`",
         ),
-        (
-            "  stream codes: string latest-value\n",
-            "sends streams on Android, Linux and Windows alone, so ios refuses `stream codes`",
-        ),
         ("  value ready: boolean\n", "ios refuses `value ready`"),
         (
             "  view barcode-view:\n    prop paused: boolean = false\n",
@@ -412,19 +428,27 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
             "-> Result<Option<Vec<Vec<u8>>>, String>",
         ),
     ] {
-        for target in [Target::Ios, Target::Macos, Target::Linux, Target::Windows] {
+        for target in [Target::Linux, Target::Windows] {
             let error = generate(declaration, target).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
-        let api = generate(declaration, Target::Android).unwrap();
-        assert!(api.contains(field), "{api}");
+        for target in [Target::Ios, Target::Macos, Target::Android] {
+            let api = generate(declaration, target).unwrap();
+            assert!(api.contains(field), "{api}");
+        }
     }
     let error = generate("  async decode(at: Line) -> string\n", Target::Android);
     let expected = "argument decode.at. Use bool, number, string, bytes or Id<T>";
     assert!(error.unwrap_err().contains(expected));
 
     let codes = "  stream codes(from: string): Codes lossless(3)\n";
-    for target in [Target::Android, Target::Linux, Target::Windows] {
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Android,
+        Target::Linux,
+        Target::Windows,
+    ] {
         let api = generate(codes, target).unwrap();
         for part in [
             "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
@@ -476,6 +500,28 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
 mod runtime;
 
 #[test]
+fn a_thread_that_cannot_start_answers_with_the_system_error() {
+    use runtime::{later, Json};
+    use std::{io, sync::mpsc};
+
+    struct Reply(mpsc::Sender<Result<Json, String>>);
+    impl later::Reply for Reply {
+        fn cancelled(&self) -> bool {
+            false
+        }
+        fn give(self: Box<Self>, result: Result<Json, String>) {
+            self.0.send(result).unwrap();
+        }
+    }
+
+    let (sender, answer) = mpsc::channel();
+    let error = io::Error::from(io::ErrorKind::WouldBlock);
+    let reason = error.to_string();
+    later::dispatch(Box::new(Reply(sender)), |_| Err(error));
+    assert_eq!(answer.recv().unwrap(), Err(reason));
+}
+
+#[test]
 fn a_provider_reads_only_the_canonical_text_of_bytes() {
     use runtime::Json;
     let read = |text: &str| Json::String(text.into()).to_bytes();
@@ -511,6 +557,34 @@ fn a_crate_that_a_workspace_excludes_has_its_own_lock() {
     assert_eq!(folder(), root);
     repository.file("Cargo.toml", "[workspace]\nexclude = [\"data\"]\n");
     assert_eq!(folder(), root.join("data"));
+}
+
+#[test]
+fn a_broken_or_missing_crate_can_be_repaired_with_those_beyond_it() {
+    let repository = App::new();
+    for (path, text) in [
+        ("Cargo.toml", "[workspace"),
+        ("meter/Cargo.toml", "[workspace]\n[dependencies]\nscale = { path = \"../scale\" }\nticks = { path = \"../ticks\" }\n[dev-dependencies]\nother = { path = \"../other\" }\n"),
+        // Its workspace cannot be read.
+        ("scale/Cargo.toml", "[dependencies]\nlines = { workspace = true }\n"),
+        ("other/Cargo.toml", ""),
+    ] {
+        repository.file(path, text);
+    }
+    let root = repository.0.canonicalize().unwrap();
+    let found = repairs(vec![root.join("meter")]);
+    let found: Vec<_> = found
+        .iter()
+        .filter(|path| path.starts_with(&root))
+        .collect();
+    let ticks = root.join("meter").join("../ticks");
+    let expected = [
+        root.join("Cargo.toml"),
+        root.join("meter"),
+        ticks,
+        root.join("scale"),
+    ];
+    assert_eq!(found, expected.iter().collect::<Vec<_>>());
 }
 
 /// The part of the Linux host that the bindings of a view name.
@@ -551,11 +625,13 @@ pub struct Provider;
 impl Operations for Provider {
     fn r#move(&mut self, _: &Context, args: MoveArgs) -> Result<Moved, String> {
         let rest = vec![args.card.clone(), ExactId_Card(args.card.0.clone() + "0")];
-        Ok(moved(args.card, args.destination, rest))
+        let mut moved = moved(args.card, args.destination, rest);
+        moved.side = match args.side { Side::FaceUp => Side::Down, Side::Down => Side::FaceUp };
+        Ok(moved)
     }
 }
 fn moved(card: ExactId_Card, deck: ExactId_Deck, rest: Vec<ExactId_Card>) -> Moved {
-    Moved { card, deck, last: None, rest }
+    Moved { card, deck, last: None, rest, side: Side::Down }
 }
 "#;
 
@@ -591,14 +667,18 @@ fn main() {
     let text = |text: &str| Json::String(text.into());
     let stop = Default::default();
     let context = Context::new("data".as_ref(), &stop);
-    let fields = Fields::from([("card".into(), text("01")), ("destination".into(), text("d1"))]);
+    let fields = Fields::from([("card".into(), text("01")), ("destination".into(), text("d1")), ("side".into(), text("face-up"))]);
     let moved = implementation::Provider.invoke(&context, "move", &fields).unwrap();
     assert_eq!(moved, Json::Object(Fields::from([
         ("card".into(), text("01")),
         ("deck".into(), text("d1")),
         ("last".into(), Json::Option(None)),
         ("rest".into(), Json::List(vec![text("01"), text("010")])),
+        ("side".into(), text("down")),
     ])));
+    let mut unknown = fields.clone();
+    unknown.insert("side".into(), text("up"));
+    assert_eq!(implementation::Provider.invoke(&context, "move", &unknown), Err("invalid module field".into()));
     SHOW
 }
 "#;
@@ -610,19 +690,19 @@ const SHOW: &str = r#"
     assert_eq!(selected, Ok(Json::Null));
     let mut undo = |strokes| view.dispatch("undo", &Fields::from([("strokes".into(), Json::Number(strokes))]));
     let Ok(Json::Object(undone)) = undo(1.0) else { panic!("undo answers with a record") };
-    assert_eq!((undone.len(), &undone["deck"]), (4, &text("d1")));
+    assert_eq!((undone.len(), &undone["deck"]), (5, &text("d1")));
     assert_eq!(undo(2.0), Err("one stroke".into()));
     assert_eq!(view.dispatch("top", &Fields::new()), Ok(Json::Option(None)));
 "#;
 
 #[test]
-fn rust_refuses_swapped_ids_and_carries_each_as_its_string() {
+fn rust_refuses_swapped_ids_and_carries_ids_and_choices_as_strings() {
     use std::process::Command;
 
-    let source =
-        "type Moved = { card: Id<Card>, deck: Id<Deck>, last: Id<Card>?, rest: Id<Card>[] }
+    let source = "enum Side = \"face-up\" | \"down\"
+type Moved = { card: Id<Card>, deck: Id<Deck>, last: Id<Card>?, rest: Id<Card>[], side: Side }
 module:
-  async move(card: Id<Card>, destination: Id<Deck>) -> Moved
+  async move(card: Id<Card>, destination: Id<Deck>, side: Side) -> Moved
 ";
     let panel = "  view card-panel:
     prop card: Id<Card>
@@ -673,4 +753,44 @@ module:
             });
         }
     });
+}
+
+#[test]
+fn choices_with_names_of_the_rust_prelude_compile() {
+    let source = "enum Option = \"some\" | \"none\"
+enum From = \"here\" | \"there\"
+type Chosen = { choice: Option, from: From }
+module:
+  async choose(choice: Option, from: From) -> Option
+  async describe(choice: Option) -> Chosen
+";
+    let app = App::new();
+    let api =
+        crate::codegen::generate_rust_provider(&meter_schema(source), Target::Android).unwrap();
+    app.file("api.rs", &api);
+    app.file(
+        "implementation.rs",
+        "use super::api::*;
+pub struct Provider;
+impl Operations for Provider {
+    fn choose(&mut self, _: &Context, args: ChooseArgs) -> Result<Option, String> { Ok(args.choice) }
+    fn describe(&mut self, _: &Context, args: DescribeArgs) -> Result<Chosen, String> {
+        Ok(Chosen { choice: args.choice, from: From::Here })
+    }
+}
+",
+    );
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-runtime/module.rs");
+    app.file(
+        "main.rs",
+        &format!("#![allow(dead_code)]\nmod api;\nmod implementation;\n#[path = {runtime:?}]\nmod module;\n"),
+    );
+    let output = std::process::Command::new("rustc")
+        .current_dir(&app.0)
+        .args(["--edition", "2021", "--crate-type", "lib"])
+        .args(["--emit", "metadata", "main.rs"])
+        .output()
+        .unwrap();
+    let reason = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{reason}");
 }

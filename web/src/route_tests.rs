@@ -87,9 +87,44 @@ component App:
     assert!(html.contains("[data-exact-material=glass]"));
 }
 
+/// Two labels run one action, whose body then stands in a function of its own.
+#[test]
+fn seeded_label_presses_share_an_action_on_a_page_with_a_route_condition() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab other "/other"
+component App:
+  state n = 0
+  state on = false
+  state log = ""
+  action add:
+    n = n + 1
+    log = log + "add,"
+  action flip(value: bool):
+    on = value
+  view:
+    column:
+      if top(nav).name == "home":
+        text "Home"
+      label role="button" press=add:
+        text "One"
+        input type="checkbox" checked=on change=flip
+      label role="button" press=add:
+        text "Two"
+        input type="checkbox" checked=on change=flip
+      text log
+"#;
+    let (_temp, mut request) = regressions_tests::fixture(source);
+    request.development = false;
+    let site = prepare(&request).unwrap_or_else(|error| panic!("{error:?}"));
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // The click that the browser sends on is dropped before it opens a turn.
+    let guard = "e=>{e.stopPropagation();{const l=e.target.closest('label')";
+    assert_eq!(html.matches(guard).count(), 2, "{html}");
+}
+
 /// The document of a live reader or an editor carries a policy, also when it has no inline
-/// script. The editor's small page keeps early presses, because it is painted before its file
-/// arrives.
+/// script. A shell keeps early presses at any size, because it is painted before its file arrives.
 #[test]
 fn seeded_client_shell_with_live_markdown_names_its_script_under_its_policy() {
     let lines: String = (0usize..600)
@@ -129,7 +164,7 @@ component App:
       button `Add ${n}` press=add
       textarea value=draft input=edit markup="markdown" aria-label="Draft"
 "#;
-    for (app, lines, queue) in [(reader, lines.as_str(), false), (editor, "", true)] {
+    for (app, lines) in [(reader, lines.as_str()), (editor, "")] {
         let source = format!("routes nav:\n  home \"/\"\n    item \"/items/:id\"\n{app}{lines}");
         let (_temp, mut request) = regressions_tests::fixture(&source);
         request.development = false;
@@ -146,15 +181,15 @@ component App:
         assert!(html.contains(&format!(
             r#"<script src="/{path}" integrity="sha256-{integrity}"></script>"#
         )));
-        assert_eq!(html.contains("const q=r._log=[];"), queue);
+        assert!(html.contains("const q=r._log=[];"));
         let script = std::str::from_utf8(script).unwrap();
-        assert_eq!(script.contains("function drain("), queue);
+        assert!(script.contains("function drain("));
         let policies = site.reader_policies.unwrap().0;
         let policy = policies["index.html"].as_str().expect("a policy");
         assert!(policy.starts_with("script-src 'self' "), "{policy}");
         let inline = html.matches("<script").count() - 1;
         assert_eq!(policy.matches("'sha256-").count(), inline);
-        assert_eq!(inline, usize::from(queue));
+        assert_eq!(inline, 1);
         assert!(!policy.contains(&integrity));
     }
 }
@@ -763,4 +798,42 @@ component App:
     routes::script(&plan, &mut page, &mut census::Census::default()).unwrap();
     assert!(page.activation.contains("function routeOpenWindow("));
     assert!(!page.activation.contains("browserCommands"));
+}
+
+/// A release rewrites each caller of `label`. Its threads find the calls as one thread does.
+#[test]
+fn threads_share_a_function_whose_callers_a_release_rewrites() {
+    let routes: String = (1..16)
+        .map(|n| format!("  r{n} \"/r{n}\" render=build\n"))
+        .collect();
+    let source = format!(
+        r#"fn label(name: string, n: number) -> string =
+  n > 10 ? `${{name}} has more than ten items in the list` : `${{name}} has ${{n.toFixed(2)}} items in the list`
+routes nav:
+  home "/" render=build
+{routes}component App:
+  state n = 0
+  derive size = "tiny"
+  action more:
+    n = n + 1
+  view:
+    main:
+      button "More" press=more
+      text label("north", n) + size
+      text label("south", n + 1) + size
+      text label("east", n * 2) + size
+"#
+    );
+    let (_temp, mut request) = super::regressions_tests::fixture(&source);
+    request.development = false;
+    let page = |threads| {
+        let mut census = census::Census::default();
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.available_threads = Some(threads);
+        let mut site = prepare_recorded(&request, &mut census).unwrap();
+        String::from_utf8(site.files.remove("index.html").unwrap().to_vec()).unwrap()
+    };
+    let one = page(1);
+    assert_eq!(one.matches("more than ten").count(), 1, "{one}");
+    assert_eq!(page(4), one);
 }

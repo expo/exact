@@ -695,7 +695,7 @@ impl CoreLayoutDriver {
         system_spacing! { let style = self.spaced(id, style); }
         let space = meta.root_space().unwrap_or_default();
         let mut solved = self.solve_uncached(id, kind, &style, space)?;
-        if self.tables.is_some() && kind.is_table_part() {
+        if cfg!(exact_grid_solver) && self.tables.is_some() && kind.is_table_part() {
             let mut out = match solved {
                 Some(out) => out,
                 None => self.box_style(kind, &style)?,
@@ -1093,6 +1093,24 @@ impl LayoutDriver for CoreLayoutDriver {
         Ok(Some(shared))
     }
 
+    fn move_box(
+        &mut self,
+        id: SlotId,
+        from: &ComputedStyle,
+        to: &Rc<ComputedStyle>,
+    ) -> Result<bool, CoreFault> {
+        unmounted!(self, "move_box");
+        let Some((key, solved)) = self.moved(id, from, to) else {
+            return Ok(false);
+        };
+        self.save_meta(id);
+        self.nodes.find_mut(&slot_key(id)).unwrap().style = to.clone();
+        system_spacing! { self.mark_spacing(id); }
+        self.set_solver_style(key, Rc::new(solved));
+        self.table_on_style(id, LayoutKind::Container);
+        Ok(true)
+    }
+
     #[cfg(any(
         not(exact_core_product),
         exact_native,
@@ -1278,6 +1296,10 @@ impl LayoutDriver for CoreLayoutDriver {
         self.settled_padding(id).unwrap_or_default()
     }
 
+    fn pane_size(&self, id: SlotId) -> Option<(i32, Option<i32>)> {
+        self.observations.as_ref()?.containers.get(&id).copied()
+    }
+
     fn set_owner(
         &mut self,
         id: SlotId,
@@ -1378,6 +1400,11 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn glyph_lines_styled(&self, id: SlotId, default_decorations: u8) -> Option<String> {
         (self.inline.as_ref()?.glyph_lines)(self, id, default_decorations)
+    }
+
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn cuts_text(&self, id: SlotId) -> bool {
+        self.text_is_cut(id)
     }
 
     fn set_env_revision(&mut self, rev: u64) {

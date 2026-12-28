@@ -9,8 +9,8 @@ use crate::Span;
 use std::collections::BTreeSet;
 
 mod refused;
-pub use refused::asks_guards;
-use refused::{guards_around, names_read, not_refused};
+pub use refused::{asks_guards, names_read};
+use refused::{guards_around, not_refused};
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
@@ -44,7 +44,8 @@ pub fn declared_router(file: &File) -> Option<&RoutesDecl> {
 pub fn is_stack_list(list: &Expr, slot: &str) -> bool {
     match list {
         Expr::Call(f, args, _) => {
-            f == "stack" && matches!(args.as_slice(), [Expr::Ident(name, _)] if name == slot)
+            let router = |name: &str| name == slot || name == super::page_router(slot);
+            f == "stack" && matches!(args.as_slice(), [Expr::Ident(name, _)] if router(name))
         }
         Expr::Member(_, field, _) => field == "stack",
         _ => false,
@@ -372,6 +373,58 @@ fn build_outlet(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
     inner
 }
 
+/// Find the page below the first declared modal group, including pushes inside it.
+/// Appending true makes the end of a stack without a sheet the slice boundary.
+fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
+    let sheets: Vec<_> = routes
+        .rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.presentation.as_deref(),
+                Some("modal" | "fullscreen" | "inspector")
+            )
+        })
+        .map(|row| Expr::Str(row.name.clone(), span))
+        .collect();
+    if sheets.is_empty() {
+        return top_is(routes, name, span);
+    }
+    let call = |op: &str, args| Expr::Call(op.into(), args, span);
+    let stack = || call("stack", vec![Expr::Ident(routes.slot.clone(), span)]);
+    let page = || {
+        Expr::Member(
+            Box::new(Expr::Ident("@page".into(), span)),
+            "name".into(),
+            span,
+        )
+    };
+    let is_sheet = Expr::Arrow {
+        params: vec!["@page".into()],
+        body: Box::new(call("includes", vec![Expr::List(sheets, span), page()])),
+        span,
+    };
+    let flags = call("map", vec![stack(), is_sheet]);
+    let end = call(
+        "concat",
+        vec![flags, Expr::List(vec![Expr::Bool(true, span)], span)],
+    );
+    let first = call("indexOf", vec![end, Expr::Bool(true, span)]);
+    let pages = call("slice", vec![stack(), Expr::Number(0., span), first]);
+    Expr::Match {
+        subject: Box::new(call("at", vec![pages, Expr::Number(-1., span)])),
+        var: "@page".into(),
+        some: Box::new(Expr::Binary(
+            BinOp::Eq,
+            Box::new(page()),
+            Box::new(Expr::Str(name.into(), span)),
+            span,
+        )),
+        none: Box::new(Expr::Bool(false, span)),
+        span,
+    }
+}
+
 fn build_split_empty_nodes(
     routes: &RoutesDecl,
     tabbed: bool,
@@ -393,20 +446,7 @@ fn build_split_empty_nodes(
         }) else {
             continue;
         };
-        let top_is_row = Expr::Binary(
-            BinOp::Eq,
-            Box::new(Expr::Member(
-                Box::new(Expr::Call(
-                    "top".into(),
-                    vec![Expr::Ident(routes.slot.clone(), span)],
-                    span,
-                )),
-                "name".into(),
-                span,
-            )),
-            Box::new(Expr::Str(row.name.clone(), span)),
-            span,
-        );
+        let top_is_row = split_page_is(routes, &row.name, span);
         let cond = if tabbed {
             Expr::Binary(
                 BinOp::And,

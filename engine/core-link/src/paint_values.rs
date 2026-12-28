@@ -167,6 +167,13 @@ pub fn plan_uses_box_shadow(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::BoxShadow]).next().is_some()
 }
 
+/// Android's optional canvas shadow reader handles both boxes and glyphs.
+pub fn plan_uses_canvas_shadow(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::BoxShadow, StyleId::TextShadow])
+        .next()
+        .is_some()
+}
+
 pub fn plan_uses_alpha_shadow(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::TextShadow]).next().is_some()
         || uses_filter(p, |filters| {
@@ -289,6 +296,7 @@ pub(super) fn timeline(
 ) -> Option<super::super::paint::Timeline> {
     use super::super::paint::Timeline;
     use exact_kernel_style::timeline::{self, Offset, RangeEdge, TimelineScope};
+    use exact_scene::motion::{VIEW_X, VIEW_Y};
     timeline::link();
     let mut patch = StyleProps::default();
     let id = super::set_binding_style(&mut patch, binding, value, p).ok()?;
@@ -297,12 +305,26 @@ pub(super) fn timeline(
         parts
             .position(found)
             .and_then(|i| u32::try_from(i + 1).ok())
+            .filter(|&id| id < VIEW_Y.min(VIEW_X))
     };
     let key = |name: &str| position(&|s| s.trim() == name);
     Some(match id {
         StyleId::AnimationTimeline => {
             let t = &patch.rare.animation_timeline;
-            if t.anonymous().is_some() || t.clock().is_some() {
+            if let Some(anonymous) = t.anonymous() {
+                let timeline::Anonymous::View { axis, inset } = anonymous else {
+                    return None;
+                };
+                if inset != Default::default() {
+                    return None;
+                }
+                return Some(Timeline::Consumer(if timeline::reads_x(axis) {
+                    VIEW_X
+                } else {
+                    VIEW_Y
+                }));
+            }
+            if t.clock().is_some() {
                 return None;
             }
             Timeline::Consumer(match t.name() {
@@ -587,6 +609,8 @@ fn parse_row(
         }
         (F::ZIndex, _) => Some(PaintOp::z_index(patch.z_index)),
         (F::Opacity, _) => Some(PaintOp::opacity(patch.opacity.clamp(0., 1.).to_bits())),
+        (F::SymbolEffect, RowValue::Enum("replace")) => Some(PaintOp::symbol_replace(1)),
+        (F::SymbolEffect, RowValue::Enum("none")) => Some(PaintOp::symbol_replace(0)),
         (F::SymbolRendering, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_rendering(patch.symbol_rendering as u32))
         }
@@ -623,6 +647,9 @@ fn parse_row(
                 }
                 ColorValue::Role(role) => {
                     let pair = resolve_role_pair(p, role)?;
+                    if field == F::PressBackgroundColor && allow_roles == Roles::Scene {
+                        return Some(PaintOp::press_background_role(role + 1, pair));
+                    }
                     if supports_roles && dims(p, role) {
                         return match field {
                             F::Background => Some(PaintOp::accent_background(pair)),

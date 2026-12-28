@@ -8,7 +8,7 @@ pub(crate) mod multiple;
 mod native_rows;
 mod text_axis;
 use face::{badges, sizing_titles_edit};
-pub(crate) use face::{face_counts, is_badge};
+pub(crate) use face::{face_counts, is_badge, shown};
 use multiple::{check_multiple, MULTIPLE_OWNER};
 pub(crate) use native_rows::{always_empty, literals, native_row};
 use native_rows::{button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
@@ -239,33 +239,70 @@ pub(crate) fn check_link_interactions(
 
 const NEUTRAL_VALUE: &str = "-exact-neutral-value";
 
-pub(crate) fn check_neutral_value(
+pub(crate) fn check_slider_values(
     control: Option<&str>,
     attrs: &[contract_syntax::Attr],
 ) -> Result<(), LowerError> {
-    let Some(a) = attrs.iter().find(|a| a.name == NEUTRAL_VALUE) else {
-        return Ok(());
-    };
-    if control != Some("range") {
-        return err(
-            "lower-attr-tag",
-            "use `-exact-neutral-value` on an `input type=\"range\"`, whose fill starts there",
-            a.span,
-        );
-    }
-    let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
-    if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
-        return err(
-            "lower-attr-value",
-            "`-exact-neutral-value` takes a number between `min` and `max`",
-            a.span,
-        );
+    for a in attrs.iter().filter(|a| {
+        matches!(
+            a.name.as_str(),
+            NEUTRAL_VALUE | "-exact-enabled-min" | "-exact-enabled-max"
+        )
+    }) {
+        if control != Some("range") {
+            return err(
+                "lower-attr-tag",
+                format!("use `{}` on an `input type=\"range\"`", a.name),
+                a.span,
+            );
+        }
+        let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
+        if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
+            return err(
+                "lower-attr-value",
+                format!("`{}` takes a number", a.name),
+                a.span,
+            );
+        }
     }
     Ok(())
 }
 
-/// HTML's `list` names suggestions for a range or a text field, and does not apply to a password or
-/// a hidden input. A browser offers them for a date, a time or a colour too, which is not admitted.
+/// A `select` that asks for the pushed list, without the request where no host pushes one.
+pub(crate) fn pushed_select(
+    tag: &str,
+    attrs: &[contract_syntax::Attr],
+    ios_target: bool,
+) -> Result<Option<Vec<contract_syntax::Attr>>, LowerError> {
+    const REQUEST: &str = "navigationPresentation";
+    let Some(a) = attrs.iter().find(|a| tag == "select" && a.name == REQUEST) else {
+        return Ok(None);
+    };
+    if !matches!(&a.value, Expr::Str(word, _) if word == "push") {
+        return err(
+            "lower-attr-value",
+            "`navigationPresentation` on a `select` is `\"push\"`, which opens its options as a page of the navigation stack on iOS; leave it out for the pop-up menu",
+            a.span,
+        );
+    }
+    if let Some(bar) = attrs.iter().find(|a| a.name == "toolbarPlacement") {
+        return err(
+            "lower-attr-value",
+            "a `select` in the search bar shows its options as segments; remove `navigationPresentation` or `toolbarPlacement`",
+            bar.span,
+        );
+    }
+    Ok((!ios_target).then(|| {
+        attrs
+            .iter()
+            .filter(|a| a.name != REQUEST)
+            .cloned()
+            .collect()
+    }))
+}
+
+/// HTML's `list` does not apply to a password, a hidden input or a checkbox
+/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-list>).
 pub(crate) fn check_suggestions(
     tag: &str,
     control: Option<&str>,
@@ -274,7 +311,7 @@ pub(crate) fn check_suggestions(
     // `control` has no name for these: the compiler reads each as a text field.
     fn without(value: &Expr) -> Option<&str> {
         match value {
-            Expr::Str(kind, _) => ["password", "hidden", "color"]
+            Expr::Str(kind, _) => ["password", "hidden"]
                 .iter()
                 .any(|k| kind.eq_ignore_ascii_case(k))
                 .then_some(kind),
@@ -292,9 +329,9 @@ pub(crate) fn check_suggestions(
         _ if tag != "input" => {
             format!("`list` names the `datalist` of an `input`, not of `{tag}`")
         }
-        Some("range") => return Ok(()),
+        Some("range" | "date" | "time" | "datetime-local") => return Ok(()),
         Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
-        Some(kind) => format!("`list` works on a text field and on `input type=\"range\"`, not on `type=\"{kind}\"`"),
+        Some(kind) => format!("`list` works on a text, range, date, time or colour field, not on `type=\"{kind}\"`"),
         None => return Ok(()),
     };
     err("lower-attr-tag", why, a.span)
@@ -488,7 +525,7 @@ pub(crate) fn control(
         file_input(attrs)?;
     } else if let Some(a) = attrs.iter().find(|a| {
         matches!(a.name.as_str(), "accept" | "capture")
-            || (a.name == "multiple" && !email_input(attrs))
+            || (a.name == "multiple" && control != Some("date") && !email_input(attrs))
     }) {
         return err(
             "lower-attr-tag",
@@ -499,6 +536,14 @@ pub(crate) fn control(
             },
             a.span,
         );
+    }
+    if control == Some("date") {
+        if let Some(word) = attrs.iter().find(|a| a.name == "multiple") {
+            if !matches!(word.value, Expr::Bool(true, _)) || attrs.iter().any(|a| a.name == "list")
+            {
+                return err("lower-attr-tag", "Use literal `multiple=true` on a date input without `list`, or remove `multiple` to pick one day.", word.span);
+            }
+        }
     }
     Ok(control)
 }
@@ -512,7 +557,7 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
 /// A filter for this input only (LLP 1069.002 D1).
 pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On the web, use a comma-separated list of extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*`, `files` for any file, `text/plain` and `text/uri-list`.";
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On macOS and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
 
 pub(crate) fn drop_token(token: &str) -> bool {
     let token = token.to_ascii_lowercase();
@@ -716,7 +761,15 @@ pub(crate) fn range_attrs(
     // negative or positive. Its `value` stays its text: the field edits text,
     // and `1.` is on the way to `1.5`.
     let names: &[&str] = match control {
-        Some("range") => &["value", "min", "max", "step", NEUTRAL_VALUE],
+        Some("range") => &[
+            "value",
+            "min",
+            "max",
+            "step",
+            NEUTRAL_VALUE,
+            "-exact-enabled-min",
+            "-exact-enabled-max",
+        ],
         None if tag == "input" => &["min", "max", "step"],
         None if tag == "progress" => &["value", "max"],
         _ => &[],
@@ -1111,7 +1164,7 @@ impl Lowerer<'_> {
             );
         }
         let faces = face_counts(self, children, panel_tab)?;
-        // Before the counts below, which miss the titles in a `match` on patterns.
+        // Before the counts below, whose edits say nothing of the titles.
         if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
             if let Some(edit) = sizing_titles_edit(children, &faces) {
                 return err(

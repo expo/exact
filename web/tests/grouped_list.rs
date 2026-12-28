@@ -279,6 +279,48 @@ fn grouped_list_browser_products() {
                 text `Item ${s}.${i}`
 "#;
         emit(format!("window-{development}"), window.into());
+        let design = app.join("app.forma");
+        std::fs::write(
+            &design,
+            "forma notes
+
+axes
+  density = roomy | compact
+
+theme
+  noteGap = 50px
+    when density=compact: 10px
+  edge = 50px
+    when density=compact: 0px
+",
+        )
+        .unwrap();
+        let mut margins = String::from(
+            "component App:\n  state compact = true\n  view:\n    column width=400:\n",
+        );
+        for footer in [
+            "margin-bottom=50",
+            "margin-bottom=10",
+            r#"margin-bottom=50 display="none""#,
+            r#"margin-bottom="noteGap" -exact-mode="density=compact""#,
+            r#"margin-bottom="edge" -exact-mode=(compact ? "density=compact" : "density=roomy")"#,
+            r#"margin-bottom="calc(60px - 20%)""#,
+        ] {
+            for window in ["", " virtualized=true estimated-item-height=120"] {
+                margins.push_str(&format!(
+                    r#"      list listStyle="inset-grouped"{window} height=180:
+        for day in range(2) key=day:
+          section:
+            row min-height=98:
+              text "Day"
+            footer {footer}:
+              text "Note"
+"#
+                ));
+            }
+        }
+        emit(format!("footer-margin-{development}"), margins);
+        std::fs::remove_file(design).unwrap();
         for kind in ["whole", "window"] {
             // Only a virtualized list scrolls to a row by key.
             let (window, jump) = if kind == "window" {
@@ -294,6 +336,10 @@ fn grouped_list_browser_products() {
                     r#"component App:
   state selected = 0
   state days = 60
+  state added = 0
+  action add:
+    added = 3
+    selected = -1
   action choose(day: number):
     selected = day
   action jump(day: number):
@@ -305,11 +351,15 @@ fn grouped_list_browser_products() {
       button "Jump" press=jump(45) testId="jump"
       button "Fewer" press=count(20) testId="fewer"
       button "More" press=count(70) testId="more"
+      button "Add" press=add testId="add"
       list id="list" listStyle="inset-grouped"{window} height=500 testId="list":
         for day in range(days) key=day:
           section testId=`day-${{day}}`:
 {head}            row:
               button `Day ${{day + 1}}` press=choose(day) testId=`choose-${{day}}`
+            for i in range(day == 3 ? added : 0) key=i:
+              row:
+                text `Entry ${{i}}`
 {label}            footer:
               if selected == day:
                 text "Includes new cards"
@@ -418,6 +468,16 @@ component App:
           link href="/notes" testId="badge":
             text "Drafts" flex=1 min-width=0
             Badge(label="0", tint=none)
+          link href="/notes" testId="own" text-decoration-line="underline":
+            text "Own"
+          row:
+            text "See" flex=1
+            link "Guide" href="/notes" testId="guide"
+          scroll swipeContent="mail" swipeTrailing=SwipeActions(ids=["read"]):
+            link href="/notes" id="mail" width="100%" flex-shrink=0 testId="swiped":
+              text "Mail"
+              Count(value=3)
+            button "Read" id="read" width=80 flex-shrink=0 press=change
 "#
             .into(),
         );

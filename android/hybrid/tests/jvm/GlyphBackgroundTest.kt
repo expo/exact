@@ -220,8 +220,15 @@ internal fun testGlyphBackgrounds() {
         requireHybridEquals(listOf(Triple(3, 0, 1)), ranges, "covered run before link, UTF-8=$utf8")
     }
 
-    report(31)
     try {
+        report(30)
+        val fallback = Tier2Shaper(density = 1.5f).makePaint("sans-serif", 24f, 400, "")
+        check(!fallback.isSubpixelText && !fallback.isLinearText) { "match StaticLayout at display density" }
+        report(31)
+        val shaper = Tier2Shaper(density = 1.5f)
+        val paint = shaper.makePaint("sans-serif", 16f, 400, "")
+        check(paint.isSubpixelText && paint.isLinearText) { "a glyph of 9.6 dp takes 9.6 dp" }
+
         // One collapsed space covers bytes 1 to 3, every letter is followed by 5 of letter spacing
         // that its advance leaves out, and an ellipsis without a source stands for the last run.
         fun spaced(y: Int) = glyphBackgrounds(
@@ -240,6 +247,18 @@ internal fun testGlyphBackgrounds() {
         )
         val line = ExglWire.DecodedLine(10f, 5.2f, 13f, 40f, 20f, listOf(glyphs))
         val doc = ExglWire.DecodedDocument(3, listOf(line), "A  B", false)
+        val docs = Tier2Host::class.java.getDeclaredField("nodeDocs").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        (docs.get(scene.tier2) as MutableMap<Int, ExglWire.DecodedDocument>)[paragraph.id] = doc
+        val link = GlyphTextRenderer.selectionRects(doc, 0, 1).first()
+        paragraph.width = link.right
+        paragraph.height = link.bottom + 10f
+        for (side in listOf(1, 3)) {
+            paragraph.motion = CanvasMotion(0, 0, (2f.toBits() shl 1) or (side shl 6) or 4, 0f, 0f, 1f, null)
+            val hit = CanvasHitResult()
+            check(hit.pressInline(scene, paragraph, 0f, 0f, link.right - 1f, link.bottom - 1f, link.bottom))
+            check(hit.hasPan) { "Inline link missed band $side" }
+        }
         val second = GlyphTextRenderer.selectionRects(doc, 2, 4)
         requireHybridEquals(40f, second.first().left, "second link cannot claim the red space")
 

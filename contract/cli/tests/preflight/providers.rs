@@ -489,7 +489,8 @@ fn a_nested_typescript_import_resolves_from_its_importer() {
     let (plan, map) = compiled.compiled.0.unwrap();
     let path = app.0.join("app.plan");
     let bytes = plan.encode();
-    let sidecar = contract::saved_package_admission(&bytes, map.as_ref().unwrap(), None);
+    let sidecar =
+        contract::saved_package_admission(&bytes, map.as_ref().unwrap(), None, Default::default());
     std::fs::write(&path, &bytes).unwrap();
     std::fs::write(contract::package_admission_path(&path), &sidecar).unwrap();
     let plan = exact_plan::Plan::decode(&bytes).unwrap();
@@ -979,12 +980,11 @@ component App:
     let compile = || {
         contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").map(drop)
     };
-    for host in ["ios", "macos", "android"] {
+    for host in ["ios", "macos", "android", "linux"] {
         contract::preflight(&app.0, Some(host)).unwrap();
     }
     for (host, words) in [
         ("web", "A page cannot search the local network"),
-        ("linux", "the device's address"),
         ("windows", "the device's address"),
         ("tvos", "the device's address"),
     ] {
@@ -1078,7 +1078,9 @@ component App:
     );
     manifest["config"] = json!({});
     app.manifest(&manifest);
-    check("web").unwrap();
+    for target in ["web", "android"] {
+        check(target).unwrap();
+    }
     assert!(check("ios")
         .unwrap_err()
         .iter()
@@ -1092,7 +1094,7 @@ component App:
 }
 
 #[test]
-fn app_surfaces_are_drawn_on_every_host_but_android_and_windows() {
+fn app_surfaces_pass_preflight_on_each_host() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -1102,18 +1104,8 @@ fn app_surfaces_are_drawn_on_every_host_but_android_and_windows() {
         "app": {"id": "example.meter", "name": "Meter"},
         "surfaces": {"meter": "meter_view::Meter"}
     }));
-    for host in ["ios", "macos", "linux", "web"] {
+    for host in ["ios", "macos", "linux", "web", "android", "windows"] {
         contract::preflight(&app.0, Some(host)).unwrap();
-    }
-    for (host, name) in [("android", "Android"), ("windows", "Windows")] {
-        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
-        let expected = format!("{name} does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.");
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.pointer == "/surfaces" && e.remedy == expected),
-            "{errors:?}"
-        );
     }
 }
 
@@ -1230,4 +1222,29 @@ fn an_app_can_name_two_packages_of_one_short_name_and_link_one() {
     app.build("web", ["beacon", "@acme/beacon"], placed, 0);
     let other = "use sun from \"@vendor/beacon\"\nuse glow from \"@acme/lamp\"\ncomponent App\n  resource a = sun() as shape string\n  resource b = glow() as shape string\n  view\n    text `${a}${b}`\n";
     app.build("web", ["@vendor/beacon", "@acme/lamp"], other, 0);
+}
+
+#[test]
+fn a_saved_plan_with_a_viewfinder_is_admitted_and_needs_the_camera_grant() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "use Viewfinder as camera-view from \"@exact/media\"\ncomponent App:\n  view:\n    camera-view width=320 height=320\n",
+    );
+    let mut manifest = json!({"app":{"id":"example.finder","name":"Finder"},
+        "host":{"web":{}}, "packages":["@exact/media"], "grants":["media.camera"]});
+    app.manifest(&manifest);
+    app.run(BUILD, 0);
+    let path = app.0.join("app.plan");
+    let bytes = std::fs::read(&path).unwrap();
+    let plan = exact_plan::Plan::decode(&bytes).unwrap();
+    let replay = || contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]);
+    replay().unwrap();
+    manifest["grants"] = json!([]);
+    app.manifest(&manifest);
+    let errors = replay().err().unwrap();
+    assert!(
+        refused(&errors, "manifest-grant-missing", "media.camera"),
+        "{errors:?}"
+    );
 }

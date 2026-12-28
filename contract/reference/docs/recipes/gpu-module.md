@@ -4,9 +4,16 @@ An app can draw a `canvas` in Rust with its own WGSL shaders: a meter, a wavefor
 terminal. You write a type that implements `Surface` and name it in `app.json`. The build
 compiles the shaders and links the type into the app.
 
-macOS, [Linux](#build-for-linux), [the web](#build-for-the-web) and
+macOS, Android, Windows, [Linux](#build-for-linux), [the web](#build-for-the-web) and
 [standalone iOS builds](../../../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app)
-have this today. `exact check` refuses `surfaces` for Android and Windows.
+support app surfaces.
+
+On Windows x64, build from an Exact checkout with Cargo, the Windows SDK and the
+C++ build tools. Put `spirv-val` from SPIRV-Tools 2025.1 on the path and run
+`exact build windows`. Distribute `surface.dll` beside the program and `app.exact`.
+Each canvas needs a Vulkan driver even when the window paints in software.
+Use `error=` to tell the person when the device cannot open. Windows draws glyphs from
+installed fonts in a single colour, including emoji.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -140,6 +147,18 @@ Exact checkout, with the other features that [your apps use](../../../../docs/si
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,surfaces,wayland-desktop --bins
 ```
 
+If a resource of the app calls [your Rust crate](../../../../docs/site/pages/rust-data.md), install the two
+presenters for it as well:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,surfaces --bin exact-linux-queries --bin exact-linux-timed-queries
+```
+
+Add `context-menus` to the features if the app has `contextmenu` or `contextPopover`.
+
+An app with [its own modules](../../../../modules/AUTHORING.md) needs no other presenter, because its build
+links one.
+
 The build checks your shaders with `spirv-val` of SPIRV-Tools 2025.1. Put it on the `PATH` or its path in
 `EXACT_SPIRV_VAL`. On Ubuntu 24.04, this installs that version for one shell, from your Exact checkout:
 
@@ -152,9 +171,10 @@ shell, because that one uses a software driver. The build writes your crate and 
 `surface.so`. Keep that file beside `app` when you copy the app; the package that `--release` writes
 holds it already.
 
-The app draws with Vulkan 1.3 in a GTK window. An app with a collection, an account, Rust packages or
-queries, live activities, build facts, signed updates, server regions or a game cannot have such a
-canvas on Linux. `exact dev linux` builds the crate too, and starts the app again after an edit to it.
+The app draws with Vulkan 1.3 in a GTK window. An app with an account, live activities, build facts,
+signed updates, server regions or a game cannot have such a canvas on Linux. An app with a
+[device collection](../../../../docs/site/pages/data.md#check-which-hosts-run-it) can. `exact dev linux`
+builds the crate too, and starts the app again after an edit to it.
 
 ## When each method runs
 
@@ -179,7 +199,7 @@ All methods run on the surface's own thread. The state lives as long as the `can
 including while it is hidden, and nothing saves it.
 
 An `Err` ends the surface and leaves the rest of the app running. The reason goes to the action
-that `error=` names on the `canvas`, to the system log on iOS and to standard error on macOS and Linux.
+that `error=` names on the `canvas`, to the system log on iOS and Android and to standard error on macOS, Linux and Windows.
 On the web a panic does the same:
 
 ```text
@@ -288,7 +308,6 @@ in its colours.
 - **Font:** set `grid.family`, `grid.size` in points and `grid.weight`. The family is `ui-monospace`,
   `system-ui`, the name of a [`font` declaration](../../../../docs/site/pages/styles.md#bundled-fonts)
   in your Contract, or a font that the device has. A name that is none of these draws in `system-ui`.
-  Linux does not load the files of `font` declarations yet, so such a name needs an installed font there.
 - **Bold and italic:** a family that has no such face draws them in the nearest one, so declare a file
   for each style that your text uses:
 
@@ -317,10 +336,14 @@ in its colours.
 
 | Direction | With | What it is for |
 |---|---|---|
-| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number` or `Arg::string`, and the `canvas` passes all of them by name. |
+| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number`, `Arg::string` or `Arg::boolean`, and the `canvas` passes all of them by name. |
 | In | `postMessage(text, "meter")` | An event, which arrives as `Input::Message`. Send it once the canvas is on the screen; a message sent earlier is dropped. |
 | Out | `cx.send(text)`, or `waker.send(text)` from another thread | An event. Each text runs the action that `message=` names, in the order sent. |
 | Out | `cx.publish(json)` | The current state: one JSON object of up to 64 KiB, which `exactSurface("meter")` reads. The app sees the newest object. |
+
+For `canvas surface=term(focused=true)`, declare `Arg::boolean("focused")` in `ARGS` and read
+`args.boolean("focused")?` in `Surface::args`. In a stage test, pass
+`Args::default().with_boolean("focused", true)`.
 
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
@@ -335,6 +358,20 @@ small events such as a new title or an ended session.
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key. |
 | `Focus(on)` | Whether the window takes input. |
+| `Visibility(shown)` | Whether the host shows the surface. |
+
+Start visible. Pause a cursor timer on `Input::Visibility(false)` and restart it on
+`Input::Visibility(true)`. Held keys and contacts end before the surface hides. When two
+conditions hide it, it stays hidden until both clear.
+
+- iOS reports scene backgrounding and removal from the window.
+- macOS reports a hidden app, a minimized or fully covered window, and removal from the window.
+- Android reports activity stop and loss of the drawing window.
+- Linux reports GTK unmapping the canvas.
+- The web reports a hidden document and a canvas outside the viewport, including after a scroll.
+
+Native hosts do not track scrolling past a canvas. Covering a mounted canvas with another
+page in the same window sends no event unless the host also hides or detaches it.
 
 Wheel and pinch steps that come before a frame arrive as one, with their sum or product. Every
 contact ends with `Up` or `Cancel`.
@@ -342,6 +379,11 @@ contact ends with `Up` or `Cancel`.
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
 sides, and `auto` both.
+
+On Windows, click the canvas to give it the keyboard. Tab and Shift+Tab go to the drawer,
+so a terminal can complete a command. Ctrl+Tab moves to the next control and Ctrl+Shift+Tab
+to the previous one. The canvas's `keydown` and pointer handlers also run. A canvas that
+fails releases the keyboard and stops taking input.
 
 In a browser the canvas hears keys while it has the focus, which a tap or Tab gives it. Tab also
 leaves it, and the browser keeps its own shortcuts, so do not count on a key with Control or Command.
@@ -367,16 +409,17 @@ On Linux, the screen reader reads both when the canvas has no elements inside it
 
 ## Show several at once
 
-On iOS and macOS, up to four of these canvases can run at a time, as the panes of a terminal. Each
-has its own thread and GPU device, and removing one leaves the others as they are. One more shows
+On Android, iOS, macOS, Linux and Windows, up to four of these canvases can run at a time, as the panes of a terminal.
+Each has its own thread and GPU device, and removing one leaves the others as they are. One more shows
 nothing, and its `error=` hears why:
 
 ```text
 At most 4 app surfaces can be mounted at a time. Remove one before showing "terminal".
 ```
 
-A canvas on a page behind the one in front still counts. Linux runs one at a time. On the web each
-canvas has a worker of its own, and several at once have not been tried.
+A canvas on a page behind the one in front still counts, also while a new page moves in. One more is
+refused at once and stays stopped when the other page leaves. On the web each canvas has a worker of its
+own, and several at once have not been tried.
 
 Canvases can share a name. Some things then belong to each canvas, and some to the name:
 
@@ -491,6 +534,32 @@ fn a_new_level_moves_the_bar_once() {
 `stage.message()` takes the oldest message that the surface sent, and `stage.description()` its last
 described text. Call `stage.lose()` to check
 that `device` makes everything again.
+
+## On Android
+
+- The default is Android 13 (API 33). For Android 11 or 12 set `host.android.minSdkVersion` to 30. The device needs Vulkan 1.1.
+- Place the surface’s `canvas` on the main page. Android cannot show it in a sheet or dialog.
+  The page draws the surface in paint order and clips it to the canvas’s rounded corners.
+  Scrolling clips the picture without resizing it. A hidden or empty canvas keeps its state.
+  Each dimension must fit the device’s texture limit and be at most 8192 pixels. A larger
+  canvas ends the surface and raises `error=` once. To start again after an error, remove
+  the canvas and mount it again. Resizing it alone leaves it stopped.
+- The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
+  values. A press gives it physical keys while the page has focus. The soft keyboard and
+  text composition are unavailable. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- Back, a hidden window, and a page, dialog or sheet over the canvas end each contact with
+  `Cancel`. A key that is down when the focus leaves the surface ends then too.
+- Give the canvas an `aria-label`. TalkBack reads that name and the latest `cx.describe`
+  text on one node. While an accessibility service runs, `grid.upload` supplies the
+  visible lines. Return its `Next` so the reader can hear changes while the grid rests.
+- `cx.glyphs()` uses Android’s fonts and your Contract’s `font` declarations. The grid measures
+  `0` at the display density. Each `grid.upload` draws up to 64 new clusters. Return its
+  `Next` from `draw` so the grid can finish filling the atlas on later frames.
+- Up to four surfaces can run at once. A fifth raises `error=` and stays stopped until remounted.
+- Choose either `surfaces` or `worlds`. An app with surfaces cannot use Android signed updates.
+- `exact check android` checks the manifest and canvas names. The build links the surface crate
+  and checks the names and types of the arguments against `ARGS`.
+- The build needs SPIRV-Tools 2025.1. Set `EXACT_SPIRV_VAL` to its `spirv-val`.
 
 ## When the build refuses
 

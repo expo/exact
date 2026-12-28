@@ -379,7 +379,7 @@ pub(super) struct TurnLog {
     pub(super) frames: Option<Box<Frames>>,
     /// Diagnostics by recorded turn index, in commit order.
     pub(super) refused: Vec<(u64, refusal::Reason)>,
-    /// The refusals by the step limit that a device host has logged.
+    /// The lines of `next_limit` that a device host has logged.
     #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
     pub(super) limits: alloc::collections::BTreeSet<String>,
     /// The solver's refusal of the last resize, if one refused it.
@@ -593,13 +593,14 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         scene: Scene,
         generation: u32,
         sites: publication::Sites<SELECT>,
+        _plan: &exact_plan::Plan,
         _used: &exact_core_plan::Counts,
     ) -> Self {
         Self {
             scene,
             generation,
             #[cfg(not(exact_core_no_std))]
-            moves: crate::terminal_motion::declared(_used),
+            moves: crate::terminal_motion::declared(_plan, _used),
             #[cfg(not(exact_core_no_std))]
             fades: _used.contains_key("style.opacity"),
             sites,

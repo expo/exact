@@ -41,6 +41,9 @@ extension CALayer {
   }
 }
 
+private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: UIEvent?) -> UIView?
+{ hit }
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
@@ -120,7 +123,7 @@ final class SceneScroll: SceneScrollBase {
     }
   }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    sceneHit(self, point, event)
+    sharePagePan(self, point, sceneHit(self, point, event), event)
   }
   private var searchesForFocus: Bool {
     hasReorderGrips(self)
@@ -179,6 +182,12 @@ class SceneBox: UIView {
   weak var host: SessionView?
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
+  }
+  // UIKit searches for focus again when views come and go. Empty boxes cannot take it. UIKit logs
+  // each view that overrides `focusItems(in:)`, so a box has no container instead.
+  override var focusItemContainer: (any UIFocusItemContainer)? {
+    let bare = subviews.allSatisfy { type(of: $0) == SceneBox.self && $0.subviews.isEmpty }
+    return bare ? nil : super.focusItemContainer
   }
 }
 #if !VISUAL_STYLE
@@ -293,7 +302,8 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   func ignoresTouch(_ node: ExactSceneNode) -> Bool {
     !(inside && !clipped && hasMenuInteraction(view))
       && node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-      && !hasGestureBridge(view) && !contextBox(view, node, event) && !takesKeyFocus(view)
+      && !hasGestureBridge(view) && !hasPointer(view) && !contextBox(view, node, event)
+      && !takesKeyFocus(view)
   }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
@@ -463,7 +473,7 @@ extension SessionView {
   func clip(_ id: UInt32, _ view: UIView) {
     let r: ExactSceneClipRect? = snapshot?.row(id, .cliprect)
     let scroll = view as? SceneScroll
-    let layer = view.layer
+    let layer = boxEdgeContent(view).layer
     // Glyphs draw in the paragraph's own backing store, which ends at the same bounds.
     let boundsClipping =
       view is SceneBox || isGlyphTextHook(self, view) || isVectorViewHook(self, view)
@@ -626,7 +636,9 @@ extension SessionView {
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
     defer { refreshDirectPaint(id) }
-    defer { syncGradient(self, id, snapshot) }
+    #if !CANONICAL
+      defer { syncGradient(self, id, snapshot) }
+    #endif
     defer { boxShadowFaceHook(self, id) }
     let z = applyPaintOrder(id, snapshot)
     if let view = views[id] {
@@ -647,9 +659,10 @@ extension SessionView {
     }
     func directBackground(_ color: UIColor?, _ radius: CGFloat = 0) {
       guard let view = views[id], view is SceneBox || view is UILabel else { return }
-      let layer = view.layer
+      let target = boxEdgeFace(view)
+      let layer = target.layer
       if view is SceneBox {
-        if view.backgroundColor != color { view.backgroundColor = color }
+        if target.backgroundColor != color { target.backgroundColor = color }
         if color == nil {
           if layer.backgroundColor != nil { layer.backgroundColor = nil }
           return
@@ -669,6 +682,12 @@ extension SessionView {
       if views[id] != nil { removePaintLayer(id) }
       return clipPaintCorners(id, nil)
     }
+    #if CANONICAL
+      if !CanonicalPages.isGround(self, id, p) {
+        guard let view = views[id] else { return removePaintLayer(id) }
+        if CanonicalPages.draws(view) { p.removeInk() }
+      }
+    #endif
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)
@@ -681,7 +700,7 @@ extension SessionView {
     #endif
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
       !separateTextPaint(self, view), !(view is UILabel && castsTextShadow(snapshot, id)),
-      view.layer.mask == nil,
+      boxEdgeContent(view).layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
         && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
         && p.top_left_x == p.top_right_y && p.top_left_x == p.bottom_right_x
@@ -691,7 +710,7 @@ extension SessionView {
       removePaintLayer(id)
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
       directBackground(fill ?? dynamicColor(p.background_light, p.background_dark), r)
-      clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
+      clipMaterialCornersHook(self, id, r > 0 ? boxEdgeFace(view).layer : nil)
       return
     }
     directBackground(nil)
@@ -741,7 +760,7 @@ extension SessionView {
       if layer.cornerCurve != curve { layer.cornerCurve = curve }
     }
     shape(layers[id])
-    shape(views[id]?.layer)
+    if let view = views[id] { shape(boxEdgeFace(view).layer) }
   }
 
   private func clipPaintCorners(_ id: UInt32, _ layer: CALayer?) {
@@ -1041,6 +1060,8 @@ private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
 private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
+private func boxEdgeFace(_ view: some UIView) -> UIView { view }
+private func boxEdgeContent(_ view: some UIView) -> UIView { view }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
 private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { .circular }
 private func scrollGroundHook(_: some UIView, _: UInt32) {}
@@ -1091,6 +1112,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   width
 }
 @MainActor private func hasMenuInteraction(_: some UIView) -> Bool { false }
+@inline(__always) private func hasPointer(_: some UIView) -> Bool { false }
 @inline(__always) private func contextBox(_: some UIView, _: ExactSceneNode, _: UIEvent?) -> Bool {
   false
 }

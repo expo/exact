@@ -34,9 +34,6 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **Refusing an undescribed image or dialog on every host** (LLP 1172.024 V11).
-  Every target checks both. The web refuses the app, and the other hosts warn
-  so that existing apps keep building.
 - **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -165,13 +162,15 @@ than the beta still needs that reason answered.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
-- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
+- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. The owner waiver of 2026-12-23 covers reporting account name changes, preferring immediately available credentials and returning typed failure details. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
-- **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS and Android, and talk to it in plain HTTP from `app.ts`. Announcing a service, Linux and Windows stay out.
+- **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS, Android and Linux, and talk to it in plain HTTP from `app.ts`. On Linux the request comes from a module of the app. Announcing a service and Windows stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. Android and the web draw the points of a GeoJSON file in clusters. iOS and macOS refuse them for now. The owner released `map-user` on the web for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
+- **The Car App Library service of an Android app** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). A charging app can name a Kotlin service of its module in `host.android.carAppService`, and the host checks who binds it. Car screens written in Contract and CarPlay stay out.
+
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. The owner released clustered GeoJSON points on all four hosts. The owner released `map-user` on all four hosts for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -250,9 +249,16 @@ than the beta still needs that reason answered.
   admit the paired grants for the port of a shipped track recorder under
   When In Use authorization. The owner waiver of 2026-12-23 releases
   relaunch: a provider granted `app.launch` may rejoin a recording that
-  the user started. Always access and background starts remain deferred.
-  Recording on a locked physical iPhone is unverified. Withhold the
-  support announcement until D7 passes and revert the waiver at beta
+  the user started. It also admits the paired grants on Android, where the
+  app approves the location service itself. Always access and background
+  starts remain deferred.
+  A report of 2026-12-22 covers a physical iPhone with iOS 27.2.1: it
+  recorded a simulated route for 14 minutes while locked. After a kill, iOS
+  started the app again within 3 to 4 seconds, but that build had no
+  `launch()` and recorded nothing until the app was opened. Resuming from
+  `launch()` has run on a simulator only. The two-hour run with real
+  movement and a resume on a locked iPhone remain to be qualified. Withhold
+  the support announcement until D7 passes and revert the waiver at beta
   exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
@@ -273,7 +279,7 @@ than the beta still needs that reason answered.
   app port uses 369 clip paths. The owner released local static linear and
   radial gradients on UIKit on 2026-12-23. The standing waiver of the same
   day admits transitions and a bound dash offset on UIKit, and keyed loops
-  on UIKit and AppKit, which were requested. It also admits a transition of
+  on UIKit, AppKit, Android, Linux and Windows, which were requested. It also admits a transition of
   `stroke-dashoffset` on Android. Other motion on the other hosts,
   keyframes in a drawing, computed lists on its elements, external
   references, bounding-box content units, translucent masks, repeated
@@ -344,20 +350,34 @@ than the beta still needs that reason answered.
   the web, AppKit, UIKit, Android, Linux and Windows. A press without a
   pointer sequence has a click count of zero.
 
+- **What an event was meant for and what sent it** (LLP 1190 C10,
+  LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
+  `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
+  On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
+  movement and the lock keys of a `PointerEvent`. The other hosts refuse a
+  read at check. The same waiver covers `PointerEvent.samples` on iOS
+  and the web, and the movement and the lock keys on Linux.
+
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
   pending the owner's ratification. An app-owned provider on iOS or the web may read,
   retry and discard a finished `@exact/media` recording through the
   session's temporary app files. Speech recognition and persistent storage
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
-  iOS providers that read or remove a file input’s temporary copy, including
-  read-only access for the duration of one async operation.
+  iOS and macOS providers that borrow a read-only URL for one async
+  operation and release a picked file passed to the call. This includes
+  Finder drops on macOS. A macOS provider can also read a finished voice
+  note again until the session ends. General temporary writes stay
+  unavailable on macOS.
 
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
   Android app, with the camera, size, frame rate and length that an app
-  chooses. A preview, muting on Android, and the options on other hosts
-  remain outside this waiver.
+  chooses. The owner released still capture from a live `Viewfinder` on iOS,
+  Android and the web under the same waiver. This includes
+  `object-fit` and `zoom` on the web. A preview during video recording,
+  muting on Android and the options on other hosts remain outside it.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -385,8 +405,11 @@ than the beta still needs that reason answered.
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
   editor can use the panel’s typed colors in `::backdrop`, inline or in a
-  reusable style, so a scheme change preserves the open draft. Native
-  backdrop painting remains deferred.
+  reusable style, so a scheme change preserves the open draft.
+
+- **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
+  releases `::backdrop` with blur on painted iOS panels, macOS panel previews
+  and Android, and the color on Linux. Windows still refuses the part.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
@@ -446,7 +469,8 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
-  The same waiver covers declared WebSocket streams on iOS and macOS.
+  The same waiver covers declared WebSocket streams on iOS, macOS, Android, Linux and
+  Windows.
   Keep ordinary app output unchanged. Streaming source results, CRDTs and
   rich-text editing keep their prior milestones.
 
@@ -559,17 +583,23 @@ than the beta still needs that reason answered.
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
-  so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
+  so do both elements in an Android app. A standalone iOS or Mac app can also listen for
+  `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
-  a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS and
+  Android apps. The same waiver covers these times on standalone iOS `audio`.
+  It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
+  On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
+  `currentTime`. The same waiver covers `seeked` for video in standalone iOS and macOS apps.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
   with single-source `background_tasks` manifest declarations, opt-in iOS pre-scene
   `BGTaskScheduler` registration and bundled zero-argument handler dispatch, Android `WorkManager`
   scheduling, macOS `NSBackgroundActivityScheduler` coordination, and the Windows/Linux
-  `AppBackgroundScheduler` / `DesktopBackgroundHost` state machine, preserving `+0 B` and zero
+  `AppBackgroundScheduler` / `DesktopBackgroundHost` state machine. The owner waiver of 2026-12-23
+  also covers scheduling and stopping these tasks from Contract on iOS. All of it preserves `+0 B` and zero
   background plist keys or symbols on plain apps (`P9`, `P12`).
 
 ## Named debt carried past M2

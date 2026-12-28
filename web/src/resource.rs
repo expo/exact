@@ -141,10 +141,12 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
+        || plan.has_pictures()
         || sources::tracks_inputs(plan)
         // Two reads with fixed arguments trade an answer when a gate opens.
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
+        || sources::failures(plan).message
         || plan
             .resources
             .iter()
@@ -285,6 +287,7 @@ impl<'a> NodeContext<'a> {
         crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
+        census.sides.pair |= crate::live_replies::pairs_face_colors(plan, id);
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
         let mut style_parts = crate::bindings::styles::Parts::default();
         let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
@@ -299,7 +302,7 @@ impl<'a> NodeContext<'a> {
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
         if let Some((name, paint)) = census.pointer.marker(id as u32) {
-            census.paired_paint |= paint.paired;
+            census.sides |= paint.sides;
             attrs.push(format!("'{name}':{}", site_expr()));
         }
         let mut pin = String::new();
@@ -420,6 +423,9 @@ impl<'a> NodeContext<'a> {
         };
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
+        }
+        if crate::text_fit::wraps(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::text_fit::ATTRIBUTE));
         }
         if crate::scroll_clip::margin(plan, &node).is_some() {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
@@ -611,6 +617,14 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
+                        if split::asks_over_loops(plan, node_site)
+                            && (!split || plan.route_splits.is_empty())
+                        {
+                            // The key can be another text than the visit's id, such as its URL.
+                            let entry = split::visit_entry(plan, scope, node.arm);
+                            let id = entry.map_or_else(|| key.into(), |item| format!("{item}[0]"));
+                            attrs.push(format!("'data-exact-visit':{id}"));
+                        }
                         let covered = format!("{key}!=={top}");
                         inert = format!(",inert:{covered}");
                         always_shown = outlet_literal
@@ -866,6 +880,14 @@ impl<'a> NodeContext<'a> {
                 let authored = props::idref::field::authored(plan);
                 capture = props::idref::field::read_authored(authored.clone(), &early);
                 body = props::idref::field::read_authored(authored, &prefix) + &body;
+            }
+            if h.event == EventKind::Press {
+                let label = crate::press_keys::label(plan, &node);
+                if shape.is_some() {
+                    body.insert_str(0, label);
+                } else {
+                    capture.insert_str(0, label);
+                }
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
@@ -1263,7 +1285,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         .iter()
         .map(|r| {
             plan.fetch_named(plan.str(r.source))
-                .ok_or("resource needs a declared source")
+                .ok_or(sources::UNDECLARED)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let simple_get = fetches.iter().all(|f| {
@@ -1364,8 +1386,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         page.cold.sent() + crate::preview::attached(plan),
         crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
+        page.cold.inert,
     )?;
-    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     if plan
         .nodes
         .iter()

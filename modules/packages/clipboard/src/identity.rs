@@ -11,10 +11,12 @@ pub const READ_TEXT: &str = "readText";
 pub const HAS_WEB_URL: &str = "hasProbableWebURL";
 pub const WRITE_TEXT: &str = "writeText";
 pub const WRITE_HTML: &str = "writeHtml";
+pub const WRITE_PNG: &str = "writePng";
 pub const WRITE_URL: &str = "writeUrl";
 pub const CHANGES: &str = "clipboardKinds";
 pub const SENSITIVE: &str = "sensitive";
 pub const EXPIRES_IN: &str = "expiresIn";
+pub const LOCAL_ONLY: &str = "localOnly";
 /// The code of a write that Android cannot hand to the system.
 pub const TOO_LARGE: &str = "TooLarge";
 /// The most UTF-8 text that a native host reads from the clipboard.

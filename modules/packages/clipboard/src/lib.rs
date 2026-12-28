@@ -31,10 +31,10 @@ use std::path::PathBuf;
 
 mod identity;
 use identity::{
-    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, KINDS, LINK, READ_TEXT, SENSITIVE, TOO_LARGE,
-    WRITE_TEXT,
+    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, KINDS, LINK, LOCAL_ONLY, READ_TEXT, SENSITIVE,
+    TOO_LARGE, WRITE_TEXT,
 };
-pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_URL};
+pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_PNG, WRITE_URL};
 
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
 
@@ -46,7 +46,7 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     if calls(READ_TEXT) {
         sources.push(("ReadText.kt", include_str!("../android/ReadText.kt")));
     }
-    if calls(WRITE_TEXT) || calls(WRITE_HTML) {
+    if [WRITE_TEXT, WRITE_HTML, WRITE_PNG].into_iter().any(calls) {
         sources.push(("Write.kt", include_str!("../android/Write.kt")));
         sources.push((
             "WriteOptions.kt",
@@ -58,9 +58,31 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     }
     if calls(WRITE_HTML) {
         sources.push(("WriteHtml.kt", include_str!("../android/WriteHtml.kt")));
+    }
+    if calls(WRITE_PNG) {
+        sources.push(("WritePng.kt", include_str!("../android/WritePng.kt")));
+    }
+    if calls(WRITE_HTML) || calls(WRITE_PNG) {
         sources.push(("Sanitizer.kt", include_str!("../android/Sanitizer.kt")));
     }
     sources
+}
+
+/// The provider of `WritePng.kt`. Android lends the address of a copied picture to the app that pastes it.
+pub fn android_pictures() -> exact_module_schema::android::Component {
+    let attributes = [
+        ("authorities", "${applicationId}.exact-clipboard"),
+        ("exported", "false"),
+        ("grantUriPermissions", "true"),
+    ];
+    exact_module_schema::android::Component {
+        element: "provider".into(),
+        name: format!("{KOTLIN_PACKAGE}.ClipboardPictures"),
+        attributes: attributes.map(|(k, v)| (k.into(), v.into())).into(),
+        metadata: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        filters: vec![],
+    }
 }
 
 /// Manages clipboard spill temp files cleaned on TTL expiry and `destroy()` (LLP 1172.008.000 §3.7).
@@ -112,7 +134,7 @@ impl ClipboardTempTracker {
 }
 
 /// The options that both writes take.
-fn write_options() -> [FieldDecl; 2] {
+fn write_options() -> [FieldDecl; 3] {
     [
         FieldDecl {
             name: SENSITIVE.into(),
@@ -129,15 +151,24 @@ fn write_options() -> [FieldDecl; 2] {
             optional: true,
             doc: "Milliseconds until the system removes the content.".into(),
         },
+        FieldDecl {
+            name: LOCAL_ONLY.into(),
+            ty: TypeRef::Bool,
+            optional: true,
+            doc: "Keep the content off the person's other devices.".into(),
+        },
     ]
 }
 
-/// `Module.swift` holds the class that each call extends.
-fn apple_sources(call: &str) -> Vec<BundleContribution> {
+/// `Module.swift` holds the class that each call extends. A host links only the files that the
+/// calls of its plan need (`exact_module_schema::local::clipboard_provider`).
+fn apple_sources(files: &[&str]) -> Vec<BundleContribution> {
+    let files = ["Module"].iter().chain(files);
+    let paths: Vec<_> = files.map(|name| format!("swift/{name}.swift")).collect();
     [Target::Ios, Target::Macos]
         .map(|target| BundleContribution::AdapterSources {
             target,
-            paths: vec!["swift/Module.swift".into(), call.into()],
+            paths: paths.clone(),
         })
         .into()
 }
@@ -195,15 +226,21 @@ pub fn schema() -> ModuleSchema {
             shared_rust_core: Some("exact_pkg_clipboard".into()),
             host_services: vec![],
             grants: vec![],
-            // The reader. The Apple hosts link the writer themselves.
-            contributions: apple_sources("swift/ReadText.swift"),
+            // The Apple hosts write plain text themselves.
+            contributions: apple_sources(&["ReadText", "Sanitizer", "Write", "WriteHtml", "WriteText"]),
             required_config_keys: vec![],
             doc: "Text, sanitized HTML, and sanitized PNG/APNG clipboard read/write.".into(),
         },
-        slice(LINK, "exact_clipboard_link", "Write an address."),
-        slice(KINDS, "exact_clipboard_kinds", "Follow the kinds of content on the clipboard."),
         SliceDecl {
-            contributions: apple_sources("swift/WebURL.swift"),
+            contributions: apple_sources(&["Address", "Write", "WriteUrl"]),
+            ..slice(LINK, "exact_clipboard_link", "Write an address.")
+        },
+        SliceDecl {
+            contributions: apple_sources(&["Kinds"]),
+            ..slice(KINDS, "exact_clipboard_kinds", "Follow the kinds of content on the clipboard.")
+        },
+        SliceDecl {
+            contributions: apple_sources(&["WebURL"]),
             ..slice(DETECT, "exact_clipboard_detect", "What the clipboard probably holds, without its contents.")
         }],
         providers: vec![ProviderDecl {
@@ -230,13 +267,10 @@ pub fn schema() -> ModuleSchema {
                             Some(vec![CORE, LINK]),
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
-                        Target::Ios | Target::Macos => (
-                            Some(vec![CORE, DETECT]),
-                            Some("writeUrl works on Linux and the web, and clipboardKinds on Linux."),
-                        ),
+                        Target::Ios | Target::Macos => (None, None),
                         _ => (
                             Some(vec![CORE]),
-                            Some("writeUrl works on Linux and the web, clipboardKinds on Linux, and hasProbableWebURL on iOS and macOS."),
+                            Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };
                     TargetSupport {
@@ -412,7 +446,7 @@ pub fn schema() -> ModuleSchema {
                 doc: "Write an address that other apps take as a link.".into(),
             },
             OperationDecl {
-                name: "writePng".into(),
+                name: WRITE_PNG.into(),
                 slice: "core".into(),
                 affinity: ExecutionAffinity::Pool,
                 sync_from_owner: false,
@@ -556,7 +590,7 @@ impl L1Reducer for ClipboardReducer {
                     })
                     .map_err(str::to_owned)
             }
-            "writePng" => {
+            WRITE_PNG => {
                 let bytes: Option<Vec<u8>> =
                     args.get("png").and_then(Json::as_array).and_then(|values| {
                         values

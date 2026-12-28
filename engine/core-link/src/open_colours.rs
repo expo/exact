@@ -58,6 +58,14 @@ pub(crate) fn open_roles(
     Some(())
 }
 
+/// Whether an animation follows its own element through a scroller.
+pub fn follows_view(declaration: &Declaration) -> bool {
+    use exact_core_plan::paint::Timeline::Consumer;
+    use exact_scene::motion::{VIEW_X, VIEW_Y};
+    let mut modes = declaration.in_modes().iter();
+    modes.any(|d| matches!(d, Declaration::Timeline(Consumer(VIEW_X | VIEW_Y))))
+}
+
 /// Reads a style value for Android.
 ///
 /// Android resolves a system caret at the field, where the palette and
@@ -85,7 +93,7 @@ pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Opti
     // The canvas blurs a picture. It draws no shadow of what a picture covers.
     let shadow = binding.is_style(StyleId::Filter)
         && (declaration.in_modes().iter()).any(|d| matches!(d, Declaration::Shadows(_)));
-    (!shadow).then_some(declaration)
+    (!shadow && !follows_view(&declaration)).then_some(declaration)
 }
 
 fn caret_role(plan: &Plan, word: &str) -> Option<u8> {

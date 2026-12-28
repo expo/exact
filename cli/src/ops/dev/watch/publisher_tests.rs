@@ -301,14 +301,24 @@ fn surface_admission_rebuilds_on_creation_repair_and_removal() {
     let shells = app.join(".shells");
     fs::create_dir(&shells).unwrap();
     let declarations = shells.join("surfaces.json");
-    fs::write(&declarations, "[]").unwrap();
-    assert_eq!(run(false), [false], "a malformed declaration refuses");
-    fs::write(&declarations, "{}").unwrap();
-    assert_eq!(run(false), [true], "repair clears the refusal");
-    fs::remove_file(declarations).unwrap();
-    assert_eq!(run(false), [true], "removal restores absent declarations");
-    fs::write(shells.join("other.json"), "[]").unwrap();
-    assert!(run(false).is_empty(), "unrelated build files are ignored");
+    // Every save falls in one step of the file system's clock.
+    let step = SystemTime::now();
+    let save = |path: &Path, text: &str| {
+        fs::write(path, text).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(step).unwrap();
+    };
+    for _ in 0..2 {
+        save(&declarations, "[]");
+        assert_eq!(run(false), [false], "a malformed declaration refuses");
+        save(&declarations, "{}");
+        assert_eq!(run(false), [true], "repair clears the refusal");
+        assert!(run(false).is_empty(), "the repair publishes once");
+        fs::remove_file(&declarations).unwrap();
+        assert_eq!(run(false), [true], "removal restores absent declarations");
+        save(&shells.join("other.json"), "[]");
+        assert!(run(false).is_empty(), "unrelated build files are ignored");
+    }
 }
 
 #[test]
@@ -346,12 +356,10 @@ fn follows_an_edit(address: &str, file: &str) {
 }
 
 #[test]
-fn a_surface_crate_beside_the_app_is_watched_from_a_first_build_that_failed() {
+fn the_crates_of_a_surface_are_watched_from_a_first_build_that_failed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let (app, source) = (root.join("app"), root.join("meter/src/lib.rs"));
-    fs::create_dir(&app).unwrap();
-    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    let app = root.join("app");
     for (file, text) in [
         (
             "app/app.json",
@@ -365,16 +373,33 @@ fn a_surface_crate_beside_the_app_is_watched_from_a_first_build_that_failed() {
             "app/Cargo.toml",
             "[dependencies]\nmeter = { path = \"../meter\" }\n",
         ),
-        // No compiler runs for a manifest that cannot be read.
-        ("meter/Cargo.toml", "[package"),
+        (
+            "meter/Cargo.toml",
+            "[package]\nname = \"meter\"\nversion = \"0.1.0\"\n[dependencies]\nscale = { path = \"../scale\" }\n",
+        ),
         ("meter/src/lib.rs", ""),
+        // No compiler runs for a manifest that cannot be read.
+        ("scale/Cargo.toml", "[package"),
+        ("scale/src/lib.rs", ""),
+        ("other/Cargo.toml", "[package"),
+        ("other/src/lib.rs", ""),
     ] {
-        fs::write(root.join(file), text).unwrap();
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
     }
     let mut watch = InputWatch::new(&app);
     let mut server = DevServer::bind(app, Some(0), false).unwrap();
     rebuild(&mut watch, &mut server, true);
     assert!(rebuild(&mut watch, &mut server, false).is_empty());
-    fs::write(source, "// Edited.").unwrap();
-    assert_eq!(rebuild(&mut watch, &mut server, false), [false]);
+    for (file, builds) in [
+        ("meter/src/lib.rs", 1),
+        ("scale/src/lib.rs", 1),
+        ("scale/Cargo.toml", 1),
+        ("other/src/lib.rs", 0),
+    ] {
+        fs::write(root.join(file), "# Edited.").unwrap();
+        let built = rebuild(&mut watch, &mut server, false);
+        assert_eq!(built, vec![false; builds], "{file}");
+    }
 }

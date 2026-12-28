@@ -418,7 +418,7 @@ pub struct Host<
     asks: Vec<(String, asks::Ask)>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
-    editor: Option<Editing>,
+    editor: Option<Box<Editing>>,
     blur: Option<Editor>,
     closed: bool,
     /// Whether the app last asked to show its window or to hide it.
@@ -441,7 +441,7 @@ pub struct Host<
     /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
     /// The text the system's keyboard opened on, while it is up.
-    typing: Option<String>,
+    typing: Option<Box<typing::Asked>>,
     /// What the system does when Back has no step left.
     leave: Option<Leave>,
     /// Which keys the display's keyboard is, and the modifier keys held on it.
@@ -461,7 +461,7 @@ pub struct Host<
     #[cfg(feature = "places")]
     places: bool,
     #[cfg(feature = "dialogs")]
-    dialogs: dialogs::Dialogs,
+    dialogs: Option<Box<dialogs::Dialogs>>,
     /// The finger on the display.
     contact: Option<pointer::Contact>,
 }
@@ -549,6 +549,22 @@ impl<
             Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;
         host.settle()?;
         Ok(host)
+    }
+
+    #[cfg(feature = "app-surfaces")]
+    pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
+        &mut self.engine
+    }
+
+    #[cfg(feature = "app-surfaces")]
+    pub fn surface_picture(&mut self, node: u32, generation: u32, picture: Option<Picture>) {
+        let key = crate::paint::canvas_source(node, generation);
+        if let Some(picture) = picture {
+            self.given.insert(key, picture);
+            self.stale = true;
+        } else {
+            self.stale |= self.given.remove(&key).is_some();
+        }
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -666,18 +682,6 @@ impl<
         self.stale = true;
     }
 
-    /// Answer `prefers-reduced-motion` in the app's styles.
-    pub fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
-        let preferences = self.engine.viewport_sample().preferences;
-        if (preferences & 1 != 0) == reduced {
-            return Ok(());
-        }
-        self.engine
-            .resize_preferences(preferences & !1 | u32::from(reduced));
-        self.stale = true;
-        self.settle()
-    }
-
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
     /// what their actions ask of the host, and apply the revision they publish, which is
     /// acknowledged when its frame is presented ([`Host::present`]). This is the one place
@@ -763,6 +767,8 @@ impl<
                     self.calls.write_text(text);
                 });
             }
+            #[cfg(feature = "app-surfaces")]
+            self.engine.collect_surface_messages();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
@@ -796,10 +802,11 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    Mail::Typed(field, text) => {
-                        if let Some((old, text)) = self.typing.take().zip(text) {
-                            self.type_within_limit(field, &old, text);
-                        }
+                    Mail::Typed(text) => {
+                        self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
+                            asked.reply = Some(text);
+                            asked
+                        });
                     }
                 }
             }
@@ -846,7 +853,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // `take` leaves later changes in the engine while a frame waits.
+            let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
+            if current {
+                self.type_reply();
+            }
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
                     self.show_dialogs();
@@ -854,7 +866,9 @@ impl<
                 #[cfg(feature = "dialogs")]
                 {
                     self.follow_dialogs();
-                    self.dialogs.closed.clear();
+                    if let Some(dialogs) = &mut self.dialogs {
+                        dialogs.closed.clear();
+                    }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
@@ -964,11 +978,7 @@ impl<
             answer
         };
         #[cfg(feature = "script-worker")]
-        let answer = {
-            let mut answer = answer;
-            answer.target = Some((call.target.clone(), call.capability.info().kind));
-            answer
-        };
+        let answer = answer.issued_for(call.target.clone(), call.capability.info().kind);
         let mut reader = exact_plan::bytes::Reader::new(&call.args);
         let decoded = match Value::decode(&mut reader) {
             Ok(value) => value,
@@ -1091,7 +1101,7 @@ impl<
         let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)))?;
+            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), 0)?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
@@ -1226,11 +1236,15 @@ impl<
         };
         let nodes = self.companion.nodes.values();
         let mut held: Vec<&str> = nodes.filter_map(|m| m.image_source.as_deref()).collect();
+        #[cfg(feature = "app-surfaces")]
+        let canvas = |source: &str| source.starts_with("\0canvas/");
+        #[cfg(not(feature = "app-surfaces"))]
+        let canvas = |_: &str| false;
         held.sort_unstable();
         held.dedup();
         let before = self.given.len();
         self.given
-            .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
+            .retain(|source, _| canvas(source) || held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
         #[cfg(feature = "artwork")]
         let artwork = self.artwork.as_deref();
@@ -1261,18 +1275,6 @@ impl<
         self.leave = Some(leave);
     }
 
-    /// Ok on the field `field`: put the system's keyboard up for it, titled with the
-    /// field's name. The keys are the keyboard's until it gives its text.
-    fn ask_keyboard(&mut self, field: u32) {
-        let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
-            return;
-        };
-        let title = self.snapshot.name(field).unwrap_or_default();
-        let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
-        self.typing = Some(text.to_string());
-        keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
-    }
-
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
@@ -1296,6 +1298,13 @@ impl<
             .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
     }
 
+    fn moves_observers(&self, _node: u32) -> bool {
+        #[cfg(feature = "desktop")]
+        return self.engine.scroll_moves_observers(_node);
+        #[cfg(not(feature = "desktop"))]
+        false
+    }
+
     fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
         // A queued offset can already be covered by the latest refill.
         // A second, shorter step could otherwise retire visible rows.
@@ -1303,7 +1312,11 @@ impl<
             .scroll_quiet_interval(node)
             .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
         {
-            return false;
+            // The rows stay, and what reads the offset still follows it.
+            let moved = self.engine.move_quiet_window(node, position.offset);
+            if moved || !self.moves_observers(node) {
+                return false;
+            }
         }
         self.engine.post(Event::Scroll {
             node,
@@ -1380,20 +1393,25 @@ impl<
     /// Tell the app whether its window fills the display.
     #[cfg(feature = "full-screen")]
     pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
-        use exact_engine_api::{InsetViewport, WindowInsets};
-        let now = self.engine.viewport_sample();
-        let told = WindowInsets {
-            fullscreen: Some(full),
-            ..Default::default()
-        };
-        let told = self
-            .engine
-            .resize_with_window_insets(now.viewport(), now.safe_area, told);
-        match told {
-            Verdict::Idle => Ok(()),
-            Verdict::Accepted => self.settle(),
-            refused => Err(format!("full screen: {refused:?}")),
+        let now = self.engine.viewport_sample().preferences;
+        // The display mode of `exact_plan`'s viewport preferences: 0 is a window, 2 the full screen.
+        let next = now & !(7 << 11) | u32::from(full) << 12;
+        if next == now {
+            return Ok(());
         }
+        self.engine.resize_preferences(next);
+        self.settle()
+    }
+
+    /// Answer `exactViewport()` and the media queries of the app's styles.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        let now = self.engine.viewport_sample().preferences;
+        let Some(next) = facts.news(now) else {
+            return Ok(());
+        };
+        self.engine.resize_preferences(next);
+        self.settle()
     }
 
     #[cfg(any(feature = "place", feature = "kept-window"))]
@@ -1420,6 +1438,41 @@ impl<
             self.settle()?;
         }
         Ok(())
+    }
+}
+
+/// What a window tells its app beside its size.
+#[cfg(any(feature = "desktop", feature = "frames"))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WindowFacts {
+    /// The window fills its display.
+    pub full: bool,
+    /// The desktop asks for dark windows, whatever scheme the app chose for itself.
+    pub dark: bool,
+    pub reduced: bool,
+}
+
+#[cfg(any(feature = "desktop", feature = "frames"))]
+impl WindowFacts {
+    /// The preferences to give an engine that has `now`; none when it knows these facts already.
+    pub fn news(self, now: u32) -> Option<u32> {
+        // The bits of `exact_plan`'s viewport preferences. `fullscreen` is display mode 2.
+        const MASK: u32 = 1 | 1 << 4 | 7 << 11;
+        let facts =
+            u32::from(self.reduced) | u32::from(self.dark) << 4 | u32::from(self.full) << 12;
+        (now & MASK != facts).then_some(now & !MASK | facts)
+    }
+
+    /// Whether the collection's engine learned something, and must settle.
+    #[cfg(feature = "origin")]
+    pub fn tell(self, engine: &mut exact_engine_origin::Collecting) -> bool {
+        let now = engine.engine().viewport_sample().preferences;
+        // `measured` runs the replies that wait, so only a caller that settles may call it.
+        let news = self.news(now);
+        news.is_some_and(|next| {
+            engine.measured(|engine| engine.resize_preferences(next));
+            true
+        })
     }
 }
 

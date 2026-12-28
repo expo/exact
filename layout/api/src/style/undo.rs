@@ -3,7 +3,10 @@ use super::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{fills_column, is_full_height, keeps_item_full, may_read_basis, own_reads_block_basis};
+use crate::{
+    fills_column, is_full_height, keeps_item_full, may_read_basis, own_reads_block_basis,
+    reads_block_basis_beside_height,
+};
 use admission::BitmapEdit;
 use alloc::rc::Rc;
 
@@ -29,8 +32,8 @@ struct HeightReaders {
     /// The box, or one inside it, may read the height of a box above it. Hidden and absolute
     /// boxes inside it count too.
     inside: bool,
-    /// The same, but not where the box has a height in pixels that its flex basis replaces:
-    /// that box may have been taken for one that ends the reading.
+    /// The same, but not where the box is a grid or has a height in pixels that its flex basis
+    /// replaces: it may have been taken for one that ends the reading.
     counted: bool,
     /// It is a growing item of a column: beside it, no other is excused.
     grows: bool,
@@ -144,15 +147,15 @@ fn is_flex_column(s: &BoxStyle) -> bool {
     matches!(s.display, Display::Flex | Display::InlineFlex) && s.flex_direction.is_column()
 }
 
-/// Whether a box as tall as its content passes that on to its items, so that one of them can
-/// have each excuse from reading its height.
-fn excuses(s: &BoxStyle) -> [bool; 2] {
+/// What keeps the boxes in a box as tall as its content from reading its height: whether one of
+/// its items can have each excuse, and whether it is a block or a row.
+fn excuses(s: &BoxStyle) -> [bool; 3] {
     let fills = is_flex_column(s)
         && s.flex_wrap == FlexWrap::Nowrap
         && (s.flex_basis.is_auto() || s.flex_basis.is_percentage())
-        && (s.size[1].is_auto() || is_full_height(s))
         && s.max_size[1].is_auto();
-    [fills, fills && keeps_item_full(s)]
+    let ends = matches!(s.display, Display::Block | Display::Flex) && !is_flex_column(s);
+    [fills, fills && keeps_item_full(s), ends]
 }
 
 /// True when `new_s` differs from `old_s` solely in interior container properties that
@@ -402,6 +405,21 @@ impl SimpleTree {
         }
     }
 
+    /// Take a style that changes only where `k` is placed. `false` changes nothing.
+    fn place_only(&mut self, k: NodeKey, style: &alloc::rc::Rc<BoxStyle>, local: bool) -> bool {
+        let parent = self.parent(k);
+        let Some(p) = parent.filter(|&p| self.is_placement_only(k, p, style)) else {
+            return false;
+        };
+        let turn = self.turn;
+        let node = self.node_mut(k);
+        node.style = style.clone();
+        node.style_epoch = turn;
+        self.touch_mode(p, local);
+        self.bump_natural_gen();
+        true
+    }
+
     #[inline]
     fn adjust_maybe_crossed(
         &mut self,
@@ -437,7 +455,7 @@ impl SimpleTree {
             Excuse::None
         } else if is_full_height(s) {
             Excuse::Full
-        } else if fills_column(s, &self.calc) && !own_reads_block_basis(s, false, &self.calc) {
+        } else if fills_column(s, &self.calc) && !reads_block_basis_beside_height(s, &self.calc) {
             Excuse::Fills
         } else {
             Excuse::None
@@ -447,7 +465,7 @@ impl SimpleTree {
             own,
             excuse,
             inside,
-            counted: inside && !s.size[1].is_nonneg_finite_px(),
+            counted: inside && !s.size[1].is_nonneg_finite_px() && s.display != Display::Grid,
             grows: column.is_some() && s.flex_grow > 0.,
             offset: s.position == Position::Relative
                 && [s.inset[0], s.inset[2]]
@@ -730,9 +748,17 @@ impl SimpleTree {
             }
             return StyleChangeKind::AffectsParent;
         }
+        // Pixel insets read no basis, so a box that only moved has the dependencies it had.
+        let pixels = |v: LengthValue| matches!(v, LengthValue::Px(_));
+        let moved = core::iter::zip(self.style(k).inset, style.inset)
+            .all(|(a, b)| a == b || pixels(a) && pixels(b));
+        if moved && self.place_only(k, &style, local) {
+            return StyleChangeKind::PlacementOnly;
+        }
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
-        let kept = local && (0..2).any(|i| excused[i] && !excuses(&style)[i]);
+        let left = excuses(&style);
+        let kept = local && core::iter::zip(excused, left).any(|(had, has)| had && !has);
         let basis_height = local && self.has_basis_height(k);
         let turned = local
             && is_flex_column(self.style(k)) != is_flex_column(&style)
@@ -742,18 +768,8 @@ impl SimpleTree {
             && self.calc.expressions.is_empty())
         .then(|| self.style_meta(&style));
         let new = cached_meta.map_or_else(|| style.dependencies(&self.calc), |m| m.0);
-        if old == new {
-            if let Some(p) = self.parent(k) {
-                if self.is_placement_only(k, p, &style) {
-                    let turn = self.turn;
-                    let node = self.node_mut(k);
-                    node.style = style;
-                    node.style_epoch = turn;
-                    self.touch_mode(p, local);
-                    self.bump_natural_gen();
-                    return StyleChangeKind::PlacementOnly;
-                }
-            }
+        if old == new && !moved && self.place_only(k, &style, local) {
+            return StyleChangeKind::PlacementOnly;
         }
         let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h =
@@ -1181,6 +1197,7 @@ impl SimpleTree {
             | (u8::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
             | (u8::from(matches!(s.display, Display::Flex | Display::InlineFlex))
                 * SubtreeHints::NODE_NO_OWN_BLOCK_OFFER)
+            | (u8::from(s.is_wrapper()) * SubtreeHints::NODE_WRAPPER)
             | s.cold_flex_flags()
     }
 

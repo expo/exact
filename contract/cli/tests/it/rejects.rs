@@ -181,6 +181,7 @@ const SECTIONS: &[Section] = &[
         &[
             "android-",
             "character-range-",
+            "event-field-",
             "event-stream-",
             "focus-",
             "image-load-",
@@ -215,6 +216,7 @@ const SECTIONS: &[Section] = &[
 const NOT_DIAGNOSTICS: &[&str] = &[
     "app-param",
     "app-token",
+    "background-color",
     "button-context",
     "forma-check",
     "forma-dtcg",
@@ -441,11 +443,6 @@ fn the_compiler_diagnostic_page_is_current() {
         "lower-resource-keep-method",
         "without a read-only GraphQL query document",
         None,
-    );
-    check_message(
-        "grant-device-missing",
-        "unless the app grants",
-        Some("answers only under one of"),
     );
     check_message("grant-missing", "answers only under one of", None);
     check_message("snapshot-border", "`…`: use one border", None);

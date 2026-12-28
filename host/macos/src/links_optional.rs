@@ -131,6 +131,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
             "@inline(__always) func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}\n@inline(__always) func captureAppListRows(_ host: SessionView, _ revision: Revision) {}\n@inline(__always) func reportAppLists(_ host: SessionView, above pictures: some Sequence<UInt32>) -> Bool { true }\n",
         );
     }
+    swift_sources!(swift; selected.archive_plan.images && selected.symbol_replace => [
+        include_str!("../swift/SymbolReplace.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_paint => [
         exact_scene_images::SYMBOL_INK_SWIFT,
         include_str!("../../../apple/image-pipeline/SymbolPaint.swift")
@@ -154,6 +157,8 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
 "#] else r#"@inline(__always) func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
 @inline(__always) func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {}
 "#);
+    swift_sources!(swift; selected.key_target => ["struct MacKeyFocus { let id: UInt32? }\n"]
+        else "struct MacKeyFocus { init(id: UInt32?) {}\n  var id: UInt32? { nil } }\n");
     swift_sources!(swift; selected.key_releases => [
         include_str!("../swift/KeyRelease.swift"),
         r#"let macKeyFlags = SceneFlag.fieldKey | SceneFlag.keyCapture
@@ -170,6 +175,7 @@ let macKeyFlags = SceneFlag.fieldKey
 "#);
     swift_sources!(swift; true => [
         "let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown",
+        optional(selected.archive_plan.scroll_drags, ", .scrollWheel"),
         optional(selected.key_releases, ", .keyUp"),
         optional(selected.modifier_keys, ", .flagsChanged"),
         "]\n"
@@ -547,10 +553,12 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 }
 "#);
     swift_sources!(swift; selected.file_drops => [
+        include_str!("../../../apple/motion/FileDropFilter.swift"),
         include_str!("../swift/FinderDrop.swift")
     ] else r#"struct MacFileDrops {
   @inline(__always) func close() {}
   @inline(__always) func begin() {}
+  @inline(__always) func ended(_ sender: NSDraggingInfo) {}
   @inline(__always) func exit(_ sender: NSDraggingInfo?) {}
   @inline(__always) func route(_ sender: NSDraggingInfo, on host: SessionView, commit: Bool) -> Bool? { nil }
 }
@@ -1096,6 +1104,8 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
   return MacButtonFaceSpec(
     style: row.style, controlSize: row.control_size,
+    circlePaddingDifference: row.corner_style == 7
+      ? (row.inset_left + row.inset_right) - (row.inset_top + row.inset_bottom) : nil,
     imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
 }"#], "nil";
     }
@@ -1119,8 +1129,12 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
   @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
 }
-@inline(__always) func newMacButtonCell() -> NSButtonCell { NSButtonCell(textCell: "") }
+typealias MacTitleCell = NSButtonCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
+"#);
+    swift_sources!(swift; button_face && selected.shrinking_titles => [include_str!("../swift/ButtonFit.swift")]
+        else r#"@inline(__always) func newMacButtonCell() -> NSButtonCell { MacTitleCell(textCell: "") }
+@inline(__always) func shrinkMacTitle(_: MacButtonFace, _: Snapshot, _: UInt32) {}
 "#);
     if selected.material && selected.native_hints {
         emit_materials(swift);

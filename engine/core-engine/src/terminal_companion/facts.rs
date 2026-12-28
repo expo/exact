@@ -242,6 +242,8 @@ pub struct TerminalNodeMeta {
     pub placeholder: Option<String>,
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
+    /// One plus the index of `buttonStyle` in `BUTTON_STYLES`, or 0 for none.
+    pub button_style: u8,
     pub popover: Option<Box<terminal_menus::Popover>>,
     /// A popover can name this box.
     pub anchor_name: bool,
@@ -271,7 +273,8 @@ pub struct TerminalNodeMeta {
     pub sticky: bool,
     pub has_key: bool,
     pub has_submit: bool,
-    pub negative_tab_index: bool,
+    /// The authored `tabindex`.
+    pub tab_index: Option<i64>,
     pub retain_focus: bool,
     pub border_style: [u8; 4],
     pub opacity: f32,
@@ -289,6 +292,12 @@ pub struct TerminalNodeMeta {
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
     pub motion: Option<Box<crate::MotionStyle>>,
+    /// The declaration gives this node a color of its own, which can equal the one around it.
+    /// Read only in an app with motion.
+    pub own_ink: bool,
+    /// The looks with the keyboard's focus and while pressed. Their rows name no node.
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub held: Option<Box<HeldLooks>>,
     /// The place of this element in an app's own list, tree or grid.
     pub widget: Option<Box<carried::WidgetFacts>>,
 }
@@ -301,6 +310,15 @@ pub struct PointerHandlers {
     pub moves: bool,
     pub up: bool,
     pub cancel: bool,
+    /// `touch-action="none"`: a finger on the element scrolls nothing.
+    pub keeps_touch: bool,
+}
+
+#[cfg(feature = "pointer-events")]
+impl PointerHandlers {
+    pub fn any(self) -> bool {
+        self.down || self.moves || self.up || self.cancel
+    }
 }
 
 /// A mouse over an element, in layout pixels.
@@ -337,6 +355,11 @@ impl TerminalNodeMeta {
         self.preferences.as_ref()?.max_length
     }
 
+    /// Whether Tab passes the element. A press and `focus()` still reach it.
+    pub fn negative_tab_index(&self) -> bool {
+        self.tab_index.is_some_and(|n| n < 0)
+    }
+
     /// An opaque box omitted from a sparse display.
     pub fn plain() -> Self {
         Self {
@@ -359,10 +382,33 @@ pub struct AudioTrack {
 pub enum AudioEvent {
     Ended,
     Error,
-    RateChanged,
+    RateChanged(f64),
     RateRefused,
     TimeUpdate(f64),
     DurationChange(f64),
+}
+
+/// The source of a Markdown text. A host reads it only when it draws the text.
+#[cfg(feature = "markdown-pieces")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkdownText {
+    source: String,
+    transform: u8,
+}
+
+#[cfg(feature = "markdown-pieces")]
+impl MarkdownText {
+    pub(super) fn new(row: &TextNode, style: &exact_core::style_ir::ComputedStyle) -> Self {
+        Self {
+            source: row.text.with_str(|text| text.into()),
+            transform: style.text_transform(),
+        }
+    }
+
+    /// The styled runs that the text shows.
+    pub fn pieces(&self) -> Vec<exact_markdown::Piece> {
+        carried::markdown_pieces(&self.source, self.transform)
+    }
 }
 
 /// Companion snapshot locked to a specific `exact_scene::Revision` sequence number.
@@ -380,6 +426,9 @@ pub struct TerminalCompanion {
     /// Requested speed for elements with an explicit playbackRate.
     #[cfg(feature = "desktop-audio")]
     pub audio_rate: BTreeMap<u32, f64>,
+    /// Each Markdown text. Its `Text` row holds the words it shows without their looks.
+    #[cfg(feature = "markdown-pieces")]
+    pub markdown: BTreeMap<u32, MarkdownText>,
     pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
 }
@@ -387,6 +436,11 @@ pub struct TerminalCompanion {
 impl TerminalCompanion {
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub fn held(&self, node: u32) -> Option<&HeldLooks> {
+        self.nodes.get(&node)?.held.as_deref()
     }
 
     /// Resolve neutral scene roles identically for a host and its drawing requests.
@@ -435,6 +489,15 @@ pub(super) fn carried_str(row: &TextNode, prop: PropId) -> Option<String> {
     carried::owned_text(&row.properties, prop)
 }
 
+pub(super) fn button_style(row: &TextNode) -> u8 {
+    let set = row.properties.carried();
+    carried::style_index(
+        set.as_deref(),
+        PropId::ButtonStyle,
+        exact_schema::BUTTON_STYLES,
+    ) as u8
+}
+
 pub(super) fn menu_action(row: &TextNode) -> Option<(Option<String>, bool)> {
     let set = row.properties.carried()?;
     let text = |key| carried::column_text(set.as_ref(), key);
@@ -451,10 +514,6 @@ pub(super) fn carried_int(row: &TextNode, prop: PropId) -> Option<i64> {
         Column::Int(n) => Some(*n),
         _ => None,
     }
-}
-
-pub(super) fn negative_tab_index(row: &TextNode) -> bool {
-    carried_int(row, PropId::TabIndex).is_some_and(|n| n < 0)
 }
 
 #[cfg(feature = "desktop-audio")]
@@ -541,7 +600,7 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     meta.height_drag = carried_str(row, PropId::HeightDragFor).is_some();
     meta.head_title = carried_str(row, PropId::HeadTitle);
     meta.aria_keyshortcuts = carried_str(row, PropId::AccessibilityKeyShortcuts);
-    meta.negative_tab_index = negative_tab_index(row);
+    meta.tab_index = carried_int(row, PropId::TabIndex);
     meta.retain_focus = carried_bool(row, PropId::RetainFocus);
     meta.aria_busy = carried_bool(row, PropId::AccessibilityBusy);
     meta.markup_markdown = carried::markdown_in(Some(set.as_ref()));
@@ -549,6 +608,7 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     meta.dialog_command =
         carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
     meta.destructive = carried_bool(row, PropId::Destructive);
+    meta.button_style = button_style(row);
     meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true

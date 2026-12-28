@@ -1,5 +1,6 @@
 //! One native menu item per displayed option (LLP 1231.000 D22).
 use super::*;
+pub(super) mod color;
 pub(super) mod files;
 pub(super) mod picker;
 use exact_core_engine::forms::{Choice, Choices};
@@ -255,6 +256,7 @@ fn sections(choices: &Choices) -> gio::ListModel {
 }
 
 use exact_core_engine::forms::{ControlEdit, FormState};
+use exact_core_engine::PointerHandlers;
 use exact_engine_api::{Contact, ContactEdge, PointerType};
 
 pub(super) fn input(
@@ -296,17 +298,18 @@ pub(super) enum Kept {
 
 impl Kept {
     pub fn new(
-        kind: Kind,
-        target: Target,
+        c: &Control,
         tx: &Sender<Action>,
         applying: &LazyCell<Rc<Cell<bool>>>,
     ) -> Option<Self> {
-        match kind {
+        let target = c.target;
+        match c.kind {
             Kind::Select => Some(Self::Select(Select::new(target, tx.clone()))),
             Kind::Range => Some(Self::Range(Slide::new(
                 target,
                 tx.clone(),
                 Rc::clone(applying),
+                c.meta.pointer,
             ))),
             _ => None,
         }
@@ -327,9 +330,7 @@ enum Holder {
     Touch(gdk::EventSequence),
 }
 
-/// The least distance between two marks of a slider, and how much shorter than the slider the
-/// line of its marks is, in pixels.
-const MARK_GAP: f64 = 8.;
+/// How much shorter than the slider the line of its marks is, in pixels.
 const MARK_INSET: f64 = 30.;
 
 /// What a checkbox, a switch or a slider shows.
@@ -356,14 +357,31 @@ pub(super) struct Slide {
     marks: RefCell<Vec<f64>>,
     padding: RefCell<native::Background>,
     drag: RefCell<Option<Drag>>,
+    pub trail: Rc<contacts::Trail>,
+    hears: PointerHandlers,
     target: Target,
     tx: Sender<Action>,
 }
 
+fn scale() -> gtk4::Scale {
+    let scale = gtk4::Scale::new(gtk4::Orientation::Horizontal, None::<&gtk4::Adjustment>);
+    scale.set_draw_value(false);
+    scale
+}
+
+/// The height that the theme gives a slider.
+pub(super) fn slider_height() -> f32 {
+    scale().measure(gtk4::Orientation::Vertical, -1).0 as f32
+}
+
 impl Slide {
-    pub fn new(target: Target, tx: Sender<Action>, applying: Rc<Cell<bool>>) -> Rc<Self> {
-        let widget = gtk4::Scale::new(gtk4::Orientation::Horizontal, None::<&gtk4::Adjustment>);
-        widget.set_draw_value(false);
+    pub fn new(
+        target: Target,
+        tx: Sender<Action>,
+        applying: Rc<Cell<bool>>,
+        hears: PointerHandlers,
+    ) -> Rc<Self> {
+        let widget = scale();
         widget.set_round_digits(-1);
         // Leave scrolling to the list containing the range.
         for c in widget
@@ -380,6 +398,8 @@ impl Slide {
             marks: RefCell::default(),
             padding: RefCell::default(),
             drag: RefCell::new(None),
+            trail: Rc::default(),
+            hears,
             target,
             tx,
         });
@@ -421,9 +441,9 @@ impl Slide {
             };
             match event.event_type() {
                 ButtonPress | TouchBegin => slide.press(event),
-                MotionNotify | TouchUpdate => slide.follow(event),
+                MotionNotify | TouchUpdate => slide.follow(event, true),
                 ButtonRelease | TouchEnd if slide.held_by(event) => {
-                    slide.follow(event);
+                    slide.follow(event, false);
                     slide.release();
                 }
                 TouchCancel if slide.held_by(event) => lose(true),
@@ -437,20 +457,18 @@ impl Slide {
     }
 
     /// Mark the suggestions while each has room beside the next one.
-    fn mark(&self, marks: &[f64], [min, max]: [f64; 2], width: f64) {
-        let gap = MARK_GAP * (max - min) / (width - MARK_INSET).max(1.);
-        let crowded = marks.windows(2).any(|pair| pair[1] - pair[0] < gap);
-        let marks = if crowded { &[] } else { marks };
+    fn mark(&self, form: &Form, width: f64) {
+        let marks = form.state.spaced(&form.marks, width - MARK_INSET);
         if *self.marks.borrow() != marks {
             self.widget.clear_marks();
             for &at in marks {
                 self.widget.add_mark(at, gtk4::PositionType::Bottom, None);
             }
-            // Marks make the slider taller, and layout gives it the height of a plain one.
+            // Put the spare padding above the thumb. The marks already leave room below it.
             let padding = if marks.is_empty() {
                 ""
             } else {
-                "padding-top: 2px; padding-bottom: 2px;"
+                "padding-top: 4px; padding-bottom: 0;"
             };
             self.padding
                 .borrow_mut()
@@ -489,7 +507,7 @@ impl Slide {
         }
     }
 
-    fn follow(&self, event: &gdk::Event) {
+    fn follow(&self, event: &gdk::Event, tells: bool) {
         let mut drag = self.drag.borrow_mut();
         let Some(drag) = drag.as_mut() else { return };
         // A motion names no button. Another finger on the slider moves no thumb.
@@ -498,19 +516,18 @@ impl Slide {
             None => matches!(drag.holder, Holder::Button(_)),
         };
         if let Some(at) = drag.contact.as_mut().filter(|_| follows) {
+            let before = at.at.client;
             *at = contact(self.widget.upcast_ref(), event).unwrap_or(*at);
+            if tells && at.at.client != before {
+                self.tell(Some(*at), ContactEdge::Move);
+            }
         }
     }
 
     fn tell(&self, contact: Option<Contact>, edge: ContactEdge) {
         if let Some(contact) = contact {
-            let pressure = f32::from(edge == ContactEdge::Down) * contact.pressure;
-            let contact = Contact {
-                edge,
-                pressure,
-                ..contact
-            };
-            let _ = (self.tx).send(Action::Contact(self.target, Box::new(contact)));
+            let contact = Contact { edge, ..contact };
+            (self.trail).tell(self.hears, self.target, &self.tx, contact);
         }
     }
 
@@ -551,8 +568,8 @@ fn holder(event: &gdk::Event) -> Option<Holder> {
 }
 
 /// The pointer of an event, pressed.
-fn contact(slider: &Widget, event: &gdk::Event) -> Option<Contact> {
-    let at = native::aim::place(slider, event, 1)?;
+pub(super) fn contact(widget: &Widget, event: &gdk::Event) -> Option<Contact> {
+    let at = native::aim::place(widget, event, 1)?;
     let pen = event
         .device()
         .is_some_and(|device| device.source() == gdk::InputSource::Pen);
@@ -562,12 +579,16 @@ fn contact(slider: &Widget, event: &gdk::Event) -> Option<Contact> {
         _ => PointerType::Mouse,
     };
     // A device without a sensor reports half (https://www.w3.org/TR/pointerevents3/#dom-pointerevent-pressure).
-    let pressure = event.axis(gdk::AxisUse::Pressure);
+    // GTK can give zero for a mouse.
+    let pressure = event
+        .axis(gdk::AxisUse::Pressure)
+        .filter(|_| pointer != PointerType::Mouse);
     Some(Contact {
         edge: ContactEdge::Down,
         at,
         pointer,
         pressure: pressure.map_or(0.5, |p| p.clamp(0., 1.) as f32),
+        moved: [0.; 2],
     })
 }
 
@@ -597,7 +618,7 @@ pub(super) fn apply(w: &Widget, form: &Form, width: i32, kept: Option<&Kept>) {
                 .widget
                 .adjustment()
                 .configure(value, min, max, step, step * 10., 0.);
-            slide.mark(&form.marks, [min, max], width.into());
+            slide.mark(form, width.into());
         }
     }
 }

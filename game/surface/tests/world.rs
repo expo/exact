@@ -49,6 +49,7 @@ impl<const ARGUED: bool> Surface for Counter<ARGUED> {
     }
     fn input(&mut self, input: surface::Input<'_>, cx: &mut Cx) {
         match input {
+            surface::Input::Visibility(visible) => cx.send(visible.to_string()).unwrap(),
             surface::Input::Message("sizes") => cx
                 .publish(format!("{{\"sizes\":{:?}}}", self.sizes))
                 .unwrap(),
@@ -140,6 +141,20 @@ impl Host {
             generation: 0,
             body,
         }]);
+    }
+}
+
+#[test]
+fn a_hidden_surface_waits_for_both_the_window_and_the_app() {
+    let mut host = Host::new();
+    for (event, message) in [
+        (Event::Hide, Some("false")),
+        (Event::Interrupt, None),
+        (Event::Show, None),
+        (Event::Restore, Some("true")),
+    ] {
+        host.world.state(event, WallTime(0)).unwrap();
+        assert_eq!(host.link.take_message().as_deref(), message);
     }
 }
 
@@ -286,4 +301,19 @@ fn arguments_that_a_surface_refuses_end_it() {
     };
     let why = host.world.frame(clock, &mut host.frame).unwrap_err();
     assert_eq!(why.why.0, "no room");
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn physical_keys_keep_their_code_and_direction() {
+    for down in [true, false] {
+        let key = exact_game_session::DeviceEvent::Key("ArrowUp".into(), down);
+        assert_eq!(
+            key.input(),
+            Some(surface::Input::Key(surface::Key {
+                code: "ArrowUp",
+                down
+            }))
+        );
+    }
 }

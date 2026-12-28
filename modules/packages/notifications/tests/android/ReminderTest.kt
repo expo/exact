@@ -72,7 +72,7 @@ private class Session(val android: Activity = Activity()) {
         return call(ExactModuleContext(androidContext = android), "cancelLocal", arguments)
     }
 
-    private fun call(context: ExactModuleContext, operation: String, arguments: ByteArray): Result<ByteArray> {
+    fun call(context: ExactModuleContext, operation: String, arguments: ByteArray): Result<ByteArray> {
         val invoke = suspend {
             calls.invoke(context, ID, operation, arguments) { _, _, _, _ -> error("view") }
         }
@@ -99,7 +99,7 @@ fun main() {
     open.send("a", body = "House 12", tapUrl = "/alarms/12?from=post", ask = true).getOrThrow()
     val first = open.post("a")
     first.opens("/alarms/12?from=post")
-    check(first.title == "Police" && first.body == "House 12" && first.large == "House 12" && first.icon != 0)
+    check(first.title == "Police" && first.body == "House 12" && first.large == "House 12" && first.icon == android.R.drawable.ic_popup_reminder)
     check(open.asked.isEmpty()) { "asked for a permission that the app has" }
     check(open.post("a").channel == "default" && open.manager.channels.getValue("default").name == "Ring")
     open.send("loud", channel = "alarms").getOrThrow()
@@ -195,6 +195,26 @@ fun main() {
         val shown = press.manager.shown.keys.map { it.removePrefix("exact.reminder.") }.toSet()
         check(shown == setOf("press", "trip")) { "shows $shown" }
     }
+
+    fun Session.reads(status: String, alerts: String) {
+        val answer = call(ExactModuleContext(androidContext = android), "notificationSettings", Answer().apply { list(emptyList<Unit>(), 1) {} }.finish())
+        val text = String(answer.getOrThrow(), Charsets.ISO_8859_1)
+        check(status in text && alerts in text) { "reads $text" }
+    }
+    val settings = off(false)
+    settings.reads("undetermined", "disabled")
+    check(settings.asked.isEmpty()) { "a read asked for the permission" }
+    off(null).run {
+        send("a", ask = true)
+        reads("undetermined", "disabled")
+    }
+    settings.send("a", ask = true)
+    settings.reads("denied", "disabled")
+    settings.manager.enabled = true
+    settings.reads("authorized", "enabled")
+    settings.send("a").getOrThrow()
+    settings.manager.channels.values.forEach { it.importance = NotificationManager.IMPORTANCE_NONE }
+    settings.reads("authorized", "disabled")
 
     // Android 12 has no permission to ask for.
     Build.VERSION.SDK_INT = 32

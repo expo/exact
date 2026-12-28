@@ -42,6 +42,30 @@ fn a_share_that_a_mutation_sends_has_the_checks_of_the_statement() {
     }
 }
 
+/// Every entry point for a source text reads the built-in calls as a file's loader does.
+#[test]
+fn each_source_text_compiler_names_the_built_in_calls() {
+    type Compile = fn(&str) -> Result<exact_plan::Plan, contract::CompileError>;
+    let compilers: [(&str, Compile); 4] = [
+        ("tier", |src| {
+            contract::compile_at_tier(src, contract::ComponentTier::Defs)
+        }),
+        ("inline", contract::compile_inline),
+        ("warned", |src| contract::compile_warned(src).0),
+        ("terminal", contract::compile_terminal),
+    ];
+    let app = APP.replace(SHARE, r#"share(url="https://example.com/word")"#);
+    for (name, compile) in compilers {
+        let plan = compile(&app).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(sources(&plan), [(exact_plan::SHARE_SEND, 5)], "{name}");
+        let error = compile(&app.replace("url=", "link=")).unwrap_err();
+        assert_eq!(error.id, "type-share-argument", "{name}: {error:?}");
+        let placed = "component App:\n  resource placed = placedWidgets(\"word\") as shape string\n  view:\n    text \"Word\"\n";
+        let error = compile(placed).unwrap_err();
+        assert_eq!(error.id, "placed-widgets", "{name}: {error:?}");
+    }
+}
+
 /// An app can have a function named `share`, which takes its arguments in order.
 #[test]
 fn an_app_keeps_its_own_share() {
@@ -141,4 +165,38 @@ fn a_send_beside_an_own_share_names_the_file_that_declares_it() {
     let head = format!("use send from \"local/post\"\n{card}");
     let plan = compiled(&head, "send(url=\"a\")").unwrap();
     assert!(sources(&plan).contains(&(exact_plan::SHARE_SEND, 5)));
+}
+
+#[test]
+fn copy_image_names_one_element_on_apple() {
+    let path = std::path::Path::new("app.contract");
+    let source = r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    button "Copy" id="chart" press=copy
+"##;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "web", "android", "windows", "linux"] {
+        for sites in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, sites, path);
+            if matches!(host, "ios" | "macos") {
+                result.unwrap();
+            } else {
+                let errors = result.unwrap_err();
+                let error = &errors[0];
+                assert!(
+                    error.message.contains("copyImage") && error.message.contains("copyText"),
+                    "{error}"
+                );
+                if sites.is_some() {
+                    assert_eq!(error.span.line, 3);
+                }
+            }
+        }
+    }
+    for arg in ["", "1", r#""chart""#, r##""#""##, r##""#other""##] {
+        let error = contract::compile(&source.replace(r##""#chart""##, arg)).unwrap_err();
+        assert!(error.message.contains("copyImage"), "{error}");
+    }
 }

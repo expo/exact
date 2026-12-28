@@ -1,6 +1,6 @@
 //! A frame can inspect the engine. Only its backend can drive a turn.
 use super::*;
-use crate::{navigation::Navigation, paint::View, Host, Key, Painted};
+use crate::{host::WindowFacts, navigation::Navigation, paint::View, Host, Key, Painted};
 use exact_core_engine::CoreEngine;
 use exact_image_api::ImageSize;
 
@@ -69,8 +69,8 @@ pub(super) trait Backend {
     fn take_screen(&mut self) -> Option<bool> {
         None
     }
-    /// Tell the app whether its window fills the display. Only the app of a [`Host`] can read it.
-    fn follow_screen(&mut self, _full: bool) -> Result<(), String> {
+    /// Tell the app what its window reports. A game and a drawing cannot read it.
+    fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
     }
     /// What actions asked of the page in an `iframe`, by its node.
@@ -97,10 +97,6 @@ pub(super) trait Backend {
     }
 
     fn appearance(&mut self, _dark: bool, _accent: Option<u32>) -> Result<(), String> {
-        Ok(())
-    }
-    /// `prefers-reduced-motion`, from the desktop's own setting.
-    fn reduce_motion(&mut self, _reduced: bool) -> Result<(), String> {
         Ok(())
     }
     fn advance_height(&mut self, _ms: f64) -> Result<(), String> {
@@ -217,8 +213,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_screen(&mut self) -> Option<bool> {
         self.take_screen()
     }
-    fn follow_screen(&mut self, full: bool) -> Result<(), String> {
-        self.follow_screen(full)
+    fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        self.follow_window(facts)
     }
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
@@ -280,9 +276,6 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             self.settle()
         }
     }
-    fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
-        self.reduce_motion(reduced)
-    }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)
     }
@@ -336,13 +329,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             #[cfg(feature = "tray")]
-            Action::Status(node, generation) => self.press_placed(node, generation),
+            Action::Status(_, node, generation) => self.press_placed(node, generation),
             #[cfg(feature = "tray")]
             Action::Kept(kept, restores) => self.follow_kept(!kept, kept, restores),
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
                 reminders::open(&mut self.engine, &url);
-                self.settle()
+                self.finish_link(url.split_once('#').map(|(_, part)| part.to_owned()))
             }
             #[cfg(feature = "commands")]
             Action::Open(_, url) => {
@@ -395,13 +388,23 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Gesture(t, _, kind) => self.gesture(t.node, t.generation, kind),
             Action::Hover(t, entered) => self.hover(t.node, entered),
+            Action::Intersect(t, seen) => {
+                (self.engine).terminal_intersect(t.node, seen.inside, seen.ratio)?;
+                self.settle()
+            }
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
             Action::Dismiss(_, _, depth) => {
                 self.dismiss_menu(depth);
                 Ok(())
             }
             #[cfg(feature = "context-menus")]
-            Action::Context(t, anchor) => self.ask_context(t.node, anchor),
+            Action::Context(t, anchor, text) => {
+                let free = self.ask_context(t.node, anchor)?;
+                if let Some(text) = text {
+                    let _ = text.send(free);
+                }
+                Ok(())
+            }
             Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
                 self.press_with(t.node, release.press(t.node))
             }
@@ -426,6 +429,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
                 self.engine.choose(t.node, &choice)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
+            Action::Selected(ticket, outcome) => {
+                self.engine.terminal_selected(ticket, &outcome);
                 self.settle()
             }
             Action::Submit(t, _) => self.submit(t.node),

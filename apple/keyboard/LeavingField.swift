@@ -18,6 +18,12 @@ import UIKit
 @MainActor func holdLeavingField(
   _ host: SessionView, _ whole: Bool, _ replaced: [UInt32], _ removed: [UInt32]
 ) {
+  // When the first field of a form leaves the window, UIKit offers to save what the secure fields
+  // hold. A code is no password, so its field is emptied first.
+  for case let field as UITextField in removed.map({ host.views[$0] })
+  where field.isSecureTextEntry && ![.password, .newPassword].contains(field.textContentType) {
+    field.text = ""
+  }
   if whole { return host.endLeavingField() }
   let focused = { (id: UInt32) in host.views[id]?.isFirstResponder == true }
   guard let id = replaced.first(where: focused) ?? removed.first(where: focused),

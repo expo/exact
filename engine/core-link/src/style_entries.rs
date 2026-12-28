@@ -86,6 +86,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();
+    let mut nonnegative_lengths = BTreeSet::new();
     let mut templates = BTreeSet::new();
     let mut insets = false;
     let mut font_math = false;
@@ -184,8 +185,11 @@ pub(super) fn style_entries<const EMIT: bool>(
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
         // A mounted box takes a new text size only through the body reader.
-        if let Some(Declaration::Set(StyleValue::Rem(_))) =
-            literal.as_ref().and_then(|v| parse_fn(p, &b, v))
+        if (host == AdmissionHost::UIKit && id == StyleId::MaxTextSize)
+            || matches!(
+                literal.as_ref().and_then(|v| parse_fn(p, &b, v)),
+                Some(Declaration::Set(StyleValue::Rem(_)))
+            )
         {
             body = true;
             record(index, "body", None)?;
@@ -261,6 +265,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::ZIndex, V::Index(z)) => format!("z_index({z:?})"),
                         (F::VectorMetric(i), V::Points(n)) => format!("vector_metric({i},{n})"),
                         (F::Opacity, V::Opacity(bits)) => format!("opacity({bits})"),
+                        (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
@@ -313,7 +318,12 @@ pub(super) fn style_entries<const EMIT: bool>(
                             format!("press_opacity_to({bits})")
                         }
                         (F::PressScale, V::Points(n)) => format!("press_scale({n})"),
-                        (F::PressBackgroundColor, V::Pair(p)) => {
+                        (F::PressBackgroundColor, V::RolePair(role, p))
+                            if host == AdmissionHost::Gtk =>
+                        {
+                            format!("press_background_role({role}, {p:?})")
+                        }
+                        (F::PressBackgroundColor, V::Pair(p) | V::RolePair(_, p)) => {
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),
@@ -334,6 +344,8 @@ pub(super) fn style_entries<const EMIT: bool>(
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
+                #[cfg(not(exact_core_product))]
+                Declaration::TransformList(_) => unreachable!("no product draws a list"),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
@@ -588,6 +600,16 @@ pub(super) fn style_entries<const EMIT: bool>(
                     open_scalar = true;
                     record(index, "bind", None)?;
                     record(index, "open style", None)?;
+                    if style::is_length(id) && exact_kernel_style::style::calc::nonnegative_row(id)
+                    {
+                        let name = id.name().replace('_', "-");
+                        let arm = format!(
+                            "({}, {}) => exact_core_plan::Declaration::negative_length({name:?}, v),",
+                            b.id, b.written
+                        );
+                        record(index, &arm, None)?;
+                        nonnegative_lengths.insert(arm);
+                    }
                     // Regional rows need the mounted table even without baked constants.
                     if id.codec() == exact_kernel_style::StyleCodec::Dimension
                         && !id.refuses_percent()
@@ -610,16 +632,35 @@ pub(super) fn style_entries<const EMIT: bool>(
                         }
                         arm(&v, d)?;
                     }
-                    for (prefix, suffix, source) in lengths.terms {
+                    for style::Term {
+                        pieces,
+                        sum,
+                        source,
+                    } in lengths.terms
+                    {
                         table_choices.insert(binding);
                         record(
                             index,
-                            &format!("input {prefix:?} {suffix:?}"),
+                            &format!(
+                                "input {}",
+                                pieces
+                                    .iter()
+                                    .map(|p| format!("{p:?}"))
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            ),
                             Some(&source),
                         )?;
                         let root = u16::try_from(link_math(source, &mut insets)?).ok()?;
+                        let read = match &pieces[..] {
+                            [prefix, between, suffix] => format!(
+                                "math_px_sum(v, {prefix:?}, {between:?}, {suffix:?}, &{sum:?})"
+                            ),
+                            [prefix, suffix] => format!("math_px(v, {prefix:?}, {suffix:?})"),
+                            _ => return None,
+                        };
                         open_values.insert(format!(
-                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {suffix:?}) {{ return Some(Set(MathPx({root}, px))); }} }}",
+                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::{read} {{ return Some(Set(MathPx({root}, px))); }} }}",
                             b.id, b.written
                         ));
                     }
@@ -641,7 +682,12 @@ pub(super) fn style_entries<const EMIT: bool>(
         if id == StyleId::Display {
             let block = forms.iter().any(|(v, _)| v.as_str() == Some("block"));
             bound_block |= block;
-            bound_display |= !block;
+            // The flow check covers a panel's guard. A text's needs the scope reader.
+            let text = |n: exact_plan::NodesRow| {
+                n.node_type == exact_kernel_style::NodeType::Text as u8
+                    && n.bindings.iter().any(|id| id == binding)
+            };
+            bound_display |= !block || p.nodes.iter().any(text);
         }
         if id == StyleId::Filter {
             indirect_filter |= paint::direct_filter_calls(p, &b).is_none();
@@ -653,6 +699,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         paints |= paint;
         bound_paint |= paint;
         for (v, d) in forms {
+            lengths |= matches!(d, Declaration::Set(StyleValue::LengthRamp(_)));
             if !baked
                 && !p.regions.is_empty()
                 && operand.is_some_and(|prop| exact_core_plan::baked::needs_table(prop, &v, &d))
@@ -749,7 +796,12 @@ pub(super) fn style_entries<const EMIT: bool>(
         } else {
             "parse_scalar_open_with"
         };
-        let parse = format!("exact_core_plan::{reader}::<{open_srgb}>(p, b, v)");
+        let mut parse = format!("exact_core_plan::{reader}::<{open_srgb}>(p, b, v)");
+        if !nonnegative_lengths.is_empty() {
+            parse.push_str(".or_else(|| match (b.id, b.written) {");
+            parse.extend(nonnegative_lengths);
+            parse.push_str("_ => None, })");
+        }
         if open_values.is_empty() {
             write!(out, "        _ => {parse}, }} }}, bind: ").unwrap();
         } else {
@@ -917,7 +969,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     );
     let font_math = selected(
         font_math,
-        "Some(|id, px, vp, body, parent| MATH_TABLE.font(id, px, vp, body, parent))",
+        "Some(|id, px, bases| MATH_TABLE.font(id, px, bases))",
     );
     let insets = selected(insets, "Some(exact_core::layout_seam::enable_insets)");
     let typography = typography_fn.map_or_else(|| "None".into(), |f| format!("Some({f})"));

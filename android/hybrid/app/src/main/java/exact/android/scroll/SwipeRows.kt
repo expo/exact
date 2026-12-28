@@ -8,8 +8,6 @@ internal const val SWIPE_ROWS = true
 
 internal fun swipeRows(view: ExactCanvasView, scene: SceneState) = SwipeRows(view, scene)
 
-private val SceneNode.isSwipeRow get() = kind == KIND_SCROLL && flags and FLAG_SWIPE_ROW != 0
-
 /**
  * Closes a row's swipe actions when the person drags another row or taps elsewhere (LLP 1263.004 D14).
  * A row closes on a scroller of its own, because the finger can move another row meanwhile.
@@ -54,6 +52,7 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
             finishRows()
             // The row can still glide to a stop. The place where that ends is no rest.
             if (view.movingScroll == row.id) view.stopScroll(held = true)
+            if (SCROLL_SNAP) view.settles?.take(row)
             view.reports.slid(row, rested = false)
             closing = ScrollOwner(row)
             at = row.scrollX

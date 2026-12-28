@@ -205,7 +205,8 @@ pub enum Event {
     KeyboardHeight {
         points: Option<f32>,
     },
-    /// An authored file selection in the native metadata format. None cancels the picker.
+    /// An authored file selection in the native metadata format. None cancels the picker, and an
+    /// empty `wire` reports that the files could not be copied.
     #[cfg(not(exact_core_no_std))]
     Pick {
         node: Node,
@@ -235,6 +236,12 @@ pub enum Event {
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Reveal {
         node: Node,
+    },
+    /// Move a scroller's content along both axes, as a finger in an authored test does.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Pan {
+        node: Node,
+        by: [f64; 2],
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
@@ -290,7 +297,7 @@ pub enum FieldAction {
     Blur(Option<(Node, u32)>),
     Submit,
     Control(ControlEdit),
-    /// The start or the end of a press on a shown range.
+    /// The pointer over a shown element.
     #[cfg(feature = "contact-input")]
     Contact(Box<Contact>),
     Choose(Box<FieldChoice>),
@@ -299,10 +306,17 @@ pub enum FieldAction {
     Files(Option<String>),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
-    Hover(bool),
+    /// The viewport box under the pointer, or None on leave.
+    Hover(Option<[f32; 4]>),
     /// A secondary click or a menu key on a shown element of any kind.
     #[cfg(feature = "context-input")]
     ContextMenu,
+    /// An element entered or left its viewport. `ratio` is the part of it that shows.
+    #[cfg(feature = "intersect-input")]
+    Intersect {
+        inside: bool,
+        ratio: f64,
+    },
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
@@ -311,9 +325,26 @@ pub struct MouseRelease {
     pub client: [f32; 2],
     /// Present when the host places the control itself, relative to its border box.
     pub border: Option<[f32; 2]>,
-    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta, bits 4 and 5 the [`PointerType`], and
+    /// bits 6 and 7 Caps Lock and Num Lock.
     pub modifiers: u8,
     pub detail: u32,
+}
+
+impl Contact {
+    /// Whether `next` is a move that can stand for this one too.
+    pub fn joins(&self, next: &Self) -> bool {
+        matches!(self.edge, ContactEdge::Move | ContactEdge::Over)
+            && (self.edge, self.pointer, self.at.modifiers)
+                == (next.edge, next.pointer, next.at.modifiers)
+    }
+}
+
+impl ContactEdge {
+    /// Whether the press is over.
+    pub fn ends(self) -> bool {
+        matches!(self, Self::Up | Self::Cancel)
+    }
 }
 
 impl MouseRelease {
@@ -326,7 +357,7 @@ impl MouseRelease {
 
     pub fn valid(self) -> bool {
         self.detail > 0
-            && self.modifiers <= 15
+            && self.modifiers >> 4 & 3 <= PointerType::Pen as u8
             && self.client.into_iter().all(f32::is_finite)
             && self
                 .border
@@ -334,7 +365,7 @@ impl MouseRelease {
     }
 }
 
-/// The start or the end of a press that a host tells an app.
+/// The pointer over an element, as a host tells it to an app.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Contact {
     pub edge: ContactEdge,
@@ -342,11 +373,17 @@ pub struct Contact {
     pub pointer: PointerType,
     /// From 0 to 1.
     pub pressure: f32,
+    /// How far it is from its last event.
+    pub moved: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContactEdge {
     Down,
+    /// It moved during the press.
+    Move,
+    /// It moved with no button down.
+    Over,
     Up,
     /// The system or the app ended the press.
     Cancel,
@@ -904,8 +941,9 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
-    /// The next refusal by the step limit that the host has not logged, each value's only once.
-    /// A reply causes most of them, and a refused reply shows nothing but `failed` on the screen.
+    /// The next line for a development log that the host has not logged, each only once: a refusal
+    /// by the step limit, or a `visibleKeys` whose list has keys of another type. A reply causes
+    /// most of the refusals, and a refused reply shows nothing but `failed` on the screen.
     fn next_limit(&mut self) -> Option<String> {
         None
     }

@@ -61,6 +61,8 @@ fn web_links() -> impl Fn(String) + Send {
 pub(super) fn font(theme: Option<pango::FontDescription>) -> text::Font {
     text::Font {
         row: LINE_HEIGHT as f32,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme,
     }
@@ -91,7 +93,10 @@ pub(super) fn run(
         #[cfg(feature = "event-streams")]
         streams: options.streams,
         settings: options.settings,
-        system,
+        seen: appearance::Seen {
+            system,
+            ..Default::default()
+        },
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: false,
@@ -165,7 +170,7 @@ struct Model {
     fingers: momentum::Track,
     pointer: Option<(f32, f32)>,
     /// The boxes under the pointer that asked to hear about it.
-    hovered: Vec<Target>,
+    hovered: Vec<(Target, Rect)>,
     /// A tool of the title bar someone chose.
     tool: Option<display::Tool>,
     selection: Option<Selection>,

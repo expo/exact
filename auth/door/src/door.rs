@@ -209,6 +209,8 @@ where
     pub(crate) id: u128,
     pub(crate) config: DoorConfig,
     pub(crate) windows: W,
+    #[cfg(exact_root_settings)]
+    settings: Option<crate::windows::OpenSettings>,
     directories: Directories<D>,
     pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     /// The inner plan: the shapes of the account sources' rows.
@@ -216,6 +218,8 @@ where
     name: String,
     /// The door's generation, which every fence of the shown engine reads.
     live: Arc<AtomicU64>,
+    #[cfg(feature = "stream-retirement")]
+    pub(crate) streams: Vec<std::rc::Weak<dyn Fn()>>,
     /// The committed login generation the shown engine opened under.
     login: u64,
     /// The committed record's persisted revision as of which the controller's snapshot was
@@ -344,7 +348,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         let opened = match &mut self.stage {
             Stage::Inside(started, key) => {
                 let kept = read_account_kept(&self.config.base, key);
-                let account = Account { key, kept: &kept };
+                let account = Account {
+                    key,
+                    kept: &kept,
+                    #[cfg(exact_root_settings)]
+                    settings: self.settings,
+                };
                 self.windows.inside(&mut started.engine, &select, &account)
             }
             Stage::Outside(engines, _) => {
@@ -375,7 +384,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         if self.windows.vacant() && !self.leaving() {
             #[cfg(test)]
             if self.seed == Seed::FencesLast {
-                self.live.fetch_add(1, SeqCst);
+                self.raise_generation();
             }
             self.leave();
         }
@@ -480,9 +489,13 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             name: opened.declaration().name.clone(),
             config,
             windows,
+            #[cfg(exact_root_settings)]
+            settings: None,
             directories,
             wake,
             live: Arc::new(AtomicU64::new(0)),
+            #[cfg(feature = "stream-retirement")]
+            streams: Vec::new(),
             login: 0,
             stage: Stage::Failed,
             leaving: None,
@@ -506,6 +519,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         };
         door.stage = door.enter_stage();
         Ok(door)
+    }
+
+    /// Select a store for each partition before pumping or opening any windows.
+    #[cfg(exact_root_settings)]
+    pub fn set_account_settings(&mut self, open: crate::windows::OpenSettings) {
+        self.settings = Some(open);
     }
 
     pub fn snapshot(&self) -> &AccountSnapshot {
@@ -954,7 +973,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     pub(crate) fn conclude(&mut self, source: &str, call: &Capability, outcome: &AuthOutcome) {
         let moving = self.moving();
         if moving {
-            self.live.fetch_add(1, SeqCst);
+            self.raise_generation();
         }
         let reply = self.reply(source, |p, t| account::outcome_value(p, t, outcome));
         #[cfg(test)]
@@ -987,7 +1006,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         {
             let _ = self.verify();
             if self.contended {
-                self.live.fetch_add(1, SeqCst);
+                self.raise_generation();
                 self.depart();
             }
         }
@@ -1034,10 +1053,18 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         }
     }
 
+    fn raise_generation(&mut self) {
+        self.live.fetch_add(1, SeqCst);
+        #[cfg(feature = "stream-retirement")]
+        for stop in self.streams.drain(..).filter_map(|weak| weak.upgrade()) {
+            stop();
+        }
+    }
+
     /// Retire the shown engine. The generation rises before anything else: whatever the old
     /// engine posts, is answered or sends from now on is refused, on the writer's thread too.
     fn retire(&mut self) {
-        self.live.fetch_add(1, SeqCst);
+        self.raise_generation();
         if W::LEAVES_FIRST {
             return self.depart();
         }
@@ -1131,6 +1158,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let fence = self.fence();
         let mut started = started.with_door(move |writer| Fenced::new(writer, fence));
         let account = Account {
+            #[cfg(exact_root_settings)]
+            settings: self.settings,
             kept: &read_account_kept(&self.config.base, &key),
             key: &key,
         };

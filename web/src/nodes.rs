@@ -243,6 +243,13 @@ const SEMANTIC: &[&str] = &[
     "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
 ];
 
+/// Why the web refuses a canvas whose surface has no drawer. The document and its script both ask.
+pub(crate) fn undrawn(plan: &crate::plan::Plan, node: &NodesRow) -> Option<String> {
+    let surface = plan.surface(node.surface?);
+    let drawn = plan.facts.drawings.admits(plan, node) || plan.facts.worlds.admits(plan, node);
+    (!drawn).then(|| contract::surfaces::undrawn(plan.str(surface.name)))
+}
+
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
     super::props::editor_scope(
         kind == NodeType::Control
@@ -395,7 +402,10 @@ pub(crate) fn input_attributes(
     if tag == "iframe" {
         emit("referrerpolicy", "no-referrer");
     } else if tag == "exact-preview" && plan.node(id).node_type == NodeType::WebView as u8 {
-        emit("data-exact-preview", "");
+        emit(
+            "data-exact-preview",
+            crate::preview::marker(plan, &plan.node(id)),
+        );
     }
     crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
@@ -572,10 +582,11 @@ impl LiveRows {
 pub(crate) fn specialize(
     plan: &crate::plan::Plan,
     page: &mut super::Page,
+    lazy_lists: bool,
     dom: &mut String,
 ) -> Result<(), String> {
     runtime(plan, dom)?;
-    plan.facts.motion.wire_exits(plan, dom)?;
+    plan.facts.motion.wire_exits(plan, lazy_lists, dom)?;
     page.boot.rows = plan.facts.live_rows.take();
     page.row_helpers = page.boot.rows.helpers(plan, LiveRows::default(), false);
     Ok(())
@@ -823,6 +834,9 @@ pub(crate) fn plan_element_in(
     } else {
         kind
     };
+    if let Some(why) = undrawn(plan, node) {
+        return Err(why);
+    }
     let (tag, ns) = element(kind, &props)?;
     Ok((tag.into(), if ns == SVG { SVG } else { HTML }))
 }

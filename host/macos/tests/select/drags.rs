@@ -71,13 +71,36 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
             false,
             "MacPointerInput",
         ),
+        (
+            r#"gesture="tap(taps=2)" pan=shift panrelease=shift"#,
+            "",
+            false,
+            false,
+            "MacPointerInput",
+        ),
         (swipe, "", true, false, "MacSwipeInput"),
+        (
+            r#"gesture="swipe(left, haptic=none)" swipeleft=done"#,
+            "",
+            true,
+            false,
+            "MacSwipeInput",
+        ),
+        (
+            r#"gesture="swipe(left, haptic=both)" swipeleft=done"#,
+            "",
+            true,
+            false,
+            "MacSwipeInput",
+        ),
         ("", grip, false, true, "GestureSessionHost"),
         (swipe, grip, true, true, "MacSwipeInput"),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state tasks = ["a", "b"]
+  action shift(x: number, y: number):
+    tasks = []
   action done:
     tasks = []
   action over(inside: bool):
@@ -98,6 +121,10 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
         assert_eq!(selected.archive_plan.gestures, swipes || reorders);
         assert_eq!(selected.archive_plan.mac_swipes, swipes);
         assert_eq!(swift.contains("class MacSwipeInput"), swipes);
+        assert_eq!(
+            swift.contains("NSHapticFeedbackManager.defaultPerformer"),
+            row.contains("haptic=both")
+        );
         assert_eq!(swift.contains("class ReorderPreview"), reorders);
         assert_eq!(
             swift.contains("macSwipes(snapshot"),
@@ -142,6 +169,7 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         ("".to_string(), false, false),
         ("springload=true".to_string(), true, false),
         (drag.to_string(), false, true),
+        (r#"draggable=true dataTransfer=DataTransfer(files=["app:/tmp/a.pdf"], names=["A.pdf"])"#.to_string(), false, true),
         (format!("springload=true {drag}"), true, true),
     ] {
         let plan = contract::compile(&format!(
@@ -154,6 +182,8 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         assert!(!links.contains("class MacLinkControl:"));
         assert_eq!(links.contains("NSDraggingSource"), lift);
         assert_eq!(links.contains("struct LinkOffer"), lift);
+        assert_eq!(links.contains("fclonefileat"), attr.contains("files="));
+        assert_eq!(links.contains("NSFilePromiseProvider"), attr.contains("files="));
         assert!(!links.contains("as? LinkSource"));
     }
 }
@@ -241,7 +271,13 @@ component App:
     assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
 
     // The engine reads the list of files only for an app with a file target.
-    for (accepted, linked) in [("x-exact/file", true), ("x-exact/landmark", false)] {
+    for (accepted, linked) in [
+        ("x-exact/file", true),
+        ("text/csv,.csv", true),
+        ("image/*", true),
+        ("files", true),
+        ("x-exact/landmark", false),
+    ] {
         let source = format!(
             r#"
 component App:

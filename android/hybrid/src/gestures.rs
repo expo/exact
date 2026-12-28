@@ -4,46 +4,15 @@
 
 use exact_motion::gesture::{
     EdgeDistances, GestureCommit, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime,
-    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ReorderAvailableActions,
-    ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
-    REORDER_OFFSET_NODE_BIT,
+    HapticCue, HapticKind, KneePress, PlatformFeel, PointerPhase, PointerSample,
+    ReorderAvailableActions, ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot,
+    ReorderStepAction, ScrollAxes, REORDER_OFFSET_NODE_BIT,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
-pub(crate) fn android_transition(
-    property: TransitionProperty,
-    curve: i32,
-    duration: f64,
-    delay: f64,
-    parameters: [f64; 4],
-) -> Option<Transition> {
-    use exact_motion::{Easing, SpringConfig};
-    let timing = match curve {
-        0 => TimingFunction::Easing(Easing::Linear),
-        1 => TimingFunction::Easing(Easing::Ease),
-        2 => TimingFunction::Easing(Easing::EaseIn),
-        3 => TimingFunction::Easing(Easing::EaseOut),
-        4 => TimingFunction::Easing(Easing::EaseInOut),
-        5 => TimingFunction::Spring(SpringConfig {
-            stiffness: parameters[0],
-            damping: parameters[1],
-            mass: parameters[2],
-        }),
-        6 => {
-            let [x1, y1, x2, y2] = parameters;
-            TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
-        }
-        _ => return None,
-    };
-    Some(Transition {
-        property,
-        duration: if curve == 5 { 0.0 } else { duration },
-        delay,
-        timing,
-    })
-}
+pub(crate) use exact_motion::native::transition as android_transition;
 
 /// The properties of a gesture that an authored `transition` can time, in the order of their rows.
 const CLOCKED: [Property; 3] = [Property::Translate, Property::Scale, Property::Rotate];
@@ -66,16 +35,24 @@ pub const STATE_BEGAN: u32 = 1;
 pub const STATE_CHANGED: u32 = 2;
 pub const STATE_ENDED: u32 = 3;
 pub const STATE_CANCELLED: u32 = 4;
+/// Set beside a state code while the press under the drag waits for the knee of its swipe.
+pub const PRESS_WAITS: u32 = 1 << 3;
 
 /// Session-scoped Android gesture runtime + motion spring engine (`P12`).
 pub struct HybridGestureSession {
     engine: Engine,
     runtime: GestureRuntime,
+    press: KneePress,
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
     height_handles: std::collections::BTreeSet<u64>,
     #[cfg(any(test, exact_android_drag_timelines))]
     follows: std::collections::BTreeMap<u64, crate::keyframes::Follow>,
+}
+
+#[cfg(any(test, exact_pinch))]
+fn moves_pinch(commit: &GestureCommit) -> bool {
+    matches!(commit.kind, exact_motion::gesture::GestureCommitKind::Pinch(p) if !p.ended)
 }
 
 impl HybridGestureSession {
@@ -90,6 +67,7 @@ impl HybridGestureSession {
         Self {
             engine: Engine::new(),
             runtime,
+            press: KneePress::default(),
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
             height_handles: Default::default(),
@@ -345,7 +323,8 @@ impl HybridGestureSession {
         self.engine.set_still(still);
     }
 
-    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`.
+    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`, with
+    /// [`PRESS_WAITS`] while the press goes on.
     #[allow(clippy::too_many_arguments)]
     pub fn step_pointer(
         &mut self,
@@ -376,19 +355,25 @@ impl HybridGestureSession {
                 trailing: trailing_edge,
             },
         };
-        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
-        match res {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
+        if phase == PointerPhase::Down {
+            self.press = KneePress::default();
         }
+        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
+        self.answer(res.ok())
     }
 
-    /// Advances active recognizer deadlines to `now_s`.
+    /// Advances active recognizer deadlines to `now_s` and returns what [`Self::step_pointer`] does.
     pub fn advance(&mut self, now_s: f64) -> u32 {
-        match self.runtime.advance(now_s, &mut self.engine) {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
-        }
+        let res = self.runtime.advance(now_s, &mut self.engine);
+        self.answer(res.ok())
+    }
+
+    fn answer(&mut self, events: Option<Vec<GestureProgramEvent>>) -> u32 {
+        let state = events.map_or(STATE_POSSIBLE, |events| {
+            self.press.step(&events, &self.runtime);
+            self.record_events(events)
+        });
+        state | u32::from(self.press == KneePress::Waits) * PRESS_WAITS
     }
 
     /// Returns the earliest active recognizer deadline in seconds, or `-1.0` when idle.
@@ -398,11 +383,16 @@ impl HybridGestureSession {
 
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
-        let evs = self.runtime.detach_node(node, &mut self.engine);
+        self.unregister(node, false);
+    }
+
+    pub(crate) fn unregister(&mut self, node: u64, replacing: bool) {
+        let evs = self
+            .runtime
+            .unregister_host(&mut self.engine, node, replacing);
         self.height_handles.remove(&node);
         #[cfg(any(test, exact_android_drag_timelines))]
         self.follows.remove(&node);
-        self.engine.remove(node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
@@ -483,7 +473,10 @@ impl HybridGestureSession {
             return false;
         }
         let value = Value::four(x, y, z, w);
-        if self.engine.target(node, prop) == Some(value) {
+        if !self
+            .runtime
+            .needs_style_update(&self.engine, node, prop, value)
+        {
             return false;
         }
         if prop == Property::Translate {
@@ -493,6 +486,20 @@ impl HybridGestureSession {
         (now_s <= self.engine.now() || self.engine.advance(now_s).is_ok())
             && self.observe_value(node, prop, value)
             && !self.engine.is_held(node, prop)
+    }
+
+    /// What keyframes show of a property that rests at `value`.
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn sample_over(
+        &mut self,
+        node: u64,
+        property: Property,
+        value: Value,
+    ) -> Option<Value> {
+        if self.engine.target(node, property) != Some(value) {
+            self.observe_value(node, property, value);
+        }
+        self.engine.sampled_value(node, property)
     }
 
     fn observe_value(&mut self, node: u64, property: Property, value: Value) -> bool {
@@ -732,6 +739,12 @@ impl HybridGestureSession {
                             });
                         }
                     }
+                    // The fingers of a frame step one by one. The app hears the last scale.
+                    #[cfg(any(test, exact_pinch))]
+                    if moves_pinch(&commit) {
+                        self.pending_commits
+                            .retain(|c| c.node != commit.node || !moves_pinch(c));
+                    }
                     self.pending_commits.push(commit);
                 }
                 GestureProgramEvent::Present { .. } => {}
@@ -796,14 +809,14 @@ pub(crate) fn encode_gesture_tail(
         let Some((g, _)) = snapshot.row::<crate::Gesture>(gid) else {
             continue;
         };
-        // A translation, scale, rotation or opacity that the style no longer has goes back to
-        // its initial value, which the row holds.
+        // A removed transform returns to its initial value. Paint owns opacity, so leave
+        // its wire slot at one even if a transform changes in the same revision.
         let sent = prev_gesture_styles.get(&gid).map_or(0, |(mask, ..)| *mask);
-        let smask = (g.style_mask & 0x1F) as u8 | sent & 0xF;
+        let smask = (g.style_mask & 0x17) as u8 | sent & 7;
         if smask == 0 {
             continue;
         }
-        let vals = [g.tx, g.ty, g.scale, g.rotate, g.opacity, g.height];
+        let vals = [g.tx, g.ty, g.scale, g.rotate, 1., g.height];
         // The transform section carries the percentages. The host reads them with this row, so a
         // new percentage sends the row again.
         let percent = snapshot

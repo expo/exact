@@ -423,7 +423,7 @@ fn seeded_missing_host_kotlin_names_the_setting_without_a_traceback() {
     let output = std::process::Command::new("python3")
         .args(["-I", "-c", super::STAGE])
         .arg(tmp.path())
-        .args([super::KOTLIN, ""])
+        .args([super::KOTLIN, "", "false"])
         .env("KOTLIN_STDLIB", tmp.path().join("absent.jar"))
         .output()
         .unwrap();
@@ -452,6 +452,8 @@ fn seeded_library_manifest_requires_the_apps_exact_approval() {
           <intent><action android:name="example.BIND"/></intent>
           <intent><action android:name="example.TEST"/></intent>
           <package android:name="example.companion"/>
+          <provider android:authorities="com.my-app.provider"/>
+          <provider android:name="example.Link" android:authorities="example.link"/>
         </queries>
         <application>
           <meta-data android:name="example.version" android:value="9.1.0"/>
@@ -546,7 +548,10 @@ with zipfile.ZipFile("store.aar", "w") as z:
     stage_android_native_views(&plan, &root, &tmp.path().join("unscoped")).unwrap();
 
     fs::write(&app, &approved).unwrap();
-    library(xml);
+    library(&xml.replace(
+        "<intent>",
+        r#"<intent tools:node="merge" tools:ignore="All">"#,
+    ));
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let merged = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
@@ -554,6 +559,8 @@ with zipfile.ZipFile("store.aar", "w") as z:
         "example.BIND",
         "example.TEST",
         "example.companion",
+        "example.Link",
+        r#"<provider android:authorities="com.my-app.provider"/>"#,
         "example.version",
         "example.ProxyV2",
         "android.hardware.wifi",
@@ -627,6 +634,8 @@ fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
 #[test]
 fn seeded_protected_components_match_the_whole_declaration() {
     let xml = r#"
+        <provider android:name="sdk.Share" android:authorities="${applicationId}.share"
+            android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name="sdk.Sync" android:authorities="${applicationId}.sync"
             android:enabled="false" android:exported="true" android:grantUriPermissions="false">
             <intent-filter><action android:name="sdk.SYNC"/></intent-filter>
@@ -653,6 +662,10 @@ fn seeded_protected_components_match_the_whole_declaration() {
     assert!(linked.contains("ExactDocumentActivity") && linked.contains("sdk.Entry"));
     for (value, changed) in [
         (".sync", ".other"),
+        (
+            r#"grantUriPermissions="true""#,
+            r#"grantUriPermissions="false""#,
+        ),
         (r#"exported="true""#, r#"exported="false""#),
         ("local", "remote"),
         ("sdk.INSTALL", "sdk.RUN"),
@@ -667,6 +680,10 @@ fn seeded_protected_components_match_the_whole_declaration() {
     }
     for unsafe_xml in [
         xml.replace(r#"android:permission="android.permission.DUMP""#, ""),
+        xml.replace(
+            r#"grantUriPermissions="false""#,
+            r#"grantUriPermissions="true""#,
+        ),
         xml.replace("sdk.SYNC", "android.intent.action.MAIN"),
         xml.replace(r#"enabled="false""#, r#"enabled="true""#),
         xml.replace("sdk.Entry", "sdk.Rationale"),
@@ -1135,7 +1152,7 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
 fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
     let report = finish(
         std::process::Command::new("python3")
-            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
+            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, "", "false"])
             .arg(library)
             .env("R8_JAR", r8)
             .env("ANDROID_HOME", library.parent().unwrap()),
@@ -1223,7 +1240,7 @@ atexit.register(lambda: print(tracemalloc.get_traced_memory()[1], file=sys.stder
     let tmp = tempfile::tempdir().unwrap();
     let output = std::process::Command::new("python3")
         .args(["-I", "-c", &[ARCHIVE, super::STAGE].concat()])
-        .args(["", super::KOTLIN, ""])
+        .args(["", super::KOTLIN, "", "false"])
         .arg(tmp.path().join("lib.aar"))
         .output()
         .unwrap();
@@ -1358,13 +1375,24 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     let dir = tmp.path();
     let services = Services::from([("sdk.Probe".into(), vec!["sdk.First".into()])]);
     let keep = br#"["digest",["sdk.Bridge"],[]]"#;
-    let marker = release_class(b"release", None, None, Some([1; 32]), &services, Some(keep));
-    let mut dex = std::collections::HashSet::from([
-        format!("exact.android.app.{marker}"),
-        "sdk.Probe".into(),
-        "sdk.First".into(),
-        "sdk.Bridge".into(),
-    ]);
+    let release = |grants: &str| {
+        let surface = r#"{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""}"#;
+        format!(
+            r#"{{"target":"android","surface":{surface},"grants":[{grants}],"implementations":{{}}}}"#
+        )
+    };
+    let classes = |release: &str| {
+        let release = release.as_bytes();
+        let marker = release_class(release, None, None, Some([1; 32]), &services, Some(keep));
+        std::collections::HashSet::from([
+            format!("exact.android.app.{marker}"),
+            "sdk.Probe".into(),
+            "sdk.First".into(),
+            "sdk.Bridge".into(),
+        ])
+    };
+    let plain = release("");
+    let mut dex = classes(&plain);
     fs::create_dir(dir.join("assets")).unwrap();
     fs::create_dir_all(dir.join("META-INF/services")).unwrap();
     let descriptor = dir.join("META-INF/services/sdk.Probe");
@@ -1373,9 +1401,36 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     assert!(check_play_providers(dir, &dex)
         .unwrap_err()
         .contains("without Android providers"));
-    fs::write(dir.join("assets/ExactModules.json"), "release").unwrap();
+    let record = dir.join("assets/ExactModules.json");
+    fs::write(&record, &plain).unwrap();
     fs::write(dir.join("component-digest"), [1; 32]).unwrap();
     check_play_providers(dir, &dex).unwrap();
+    let starts = [
+        "exact.android.app.GeneratedLaunch",
+        "exact.android.LaunchingApplication",
+    ];
+    let granted = release(r#"{"kind":"capability","name":"app.launch"}"#);
+    for (text, wanted) in [(&plain, false), (&granted, true)] {
+        fs::write(&record, text).unwrap();
+        for present in [false, true] {
+            let mut dex = classes(text);
+            dex.extend(
+                starts
+                    .iter()
+                    .filter(|_| present)
+                    .map(|name| name.to_string()),
+            );
+            let result = check_play_providers(dir, &dex);
+            if present == wanted {
+                result.unwrap();
+            } else {
+                assert!(result
+                    .unwrap_err()
+                    .contains("modules that start with the app"));
+            }
+        }
+    }
+    fs::write(&record, &plain).unwrap();
     for name in ["sdk.First", "sdk.Probe", "sdk.Bridge"] {
         dex.remove(name);
         assert!(check_play_providers(dir, &dex).unwrap_err().contains(name));
@@ -1385,4 +1440,21 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     assert!(check_play_providers(dir, &dex)
         .unwrap_err()
         .contains("provider DEX disagrees"));
+}
+
+#[test]
+fn staging_uses_the_resolved_classes_even_if_the_lock_names_the_car_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let android = tmp.path();
+    std::fs::create_dir(android.join("SDK")).unwrap();
+    std::fs::write(
+        android.join("SDK/gradle.lockfile"),
+        "androidx.car.app:app:1.7.0=releaseRuntimeClasspath\n",
+    )
+    .unwrap();
+    let mut libraries = Libraries::default();
+    libraries
+        .link("local/one", android, &[], Some(android), 29)
+        .unwrap();
+    assert!(!libraries.has_car_library);
 }

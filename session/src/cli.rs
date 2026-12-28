@@ -266,10 +266,12 @@ fn host_requests(
 fn step(client: &Client, host: &str, record: Record) -> Done {
     // An ordinary requests read can launch a replayable host before a drag is refused.
     let live = record.needs_live_host();
-    let before: Vec<u64> = host_requests(client, host, live)?
-        .iter()
-        .map(|w| w.capability.ticket)
-        .collect();
+    let before = match host_requests(client, host, live) {
+        // Back can return from a page without the app. That page lists no requests.
+        Err(refusal) if record == Record::Back && refusal.id == ids::SESSION_REFUSED.name => vec![],
+        requests => requests?,
+    };
+    let before: Vec<u64> = before.iter().map(|w| w.capability.ticket).collect();
     let reply_ticket = match &record {
         Record::Reply { capability, .. } => Some(capability.ticket),
         _ => None,
@@ -458,8 +460,15 @@ pub fn open(request: &Request) -> Outcome {
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
-    let connected =
-        app(request).and_then(|app| start(&app, crate::startup::own_engine(request.host)));
+    let platform = match target_platform(request) {
+        Ok(platform) => platform,
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
+    let how = match platform {
+        Some(platform) => vec!["--target", platform],
+        None => Vec::from_iter(crate::startup::own_engine(request.host)),
+    };
+    let connected = app(request).and_then(|app| start(&app, &how));
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {
@@ -475,7 +484,23 @@ pub fn open(request: &Request) -> Outcome {
             }
             return wait_handle(client, info.handle, crate::api::LONGEST_WAIT_MS);
         }
-        let from = progress(client)?.next_turn;
+        // A session from before `--target` cannot read `RunAs`.
+        let progress = match platform {
+            Some(name) => ask(
+                client,
+                Op::RunAs(name.into()),
+                pick!(Answer::Progress, p => p),
+            )?,
+            None => progress(client)?,
+        };
+        if progress.platform.as_deref() != platform {
+            return Err(runs_as_another(
+                &url,
+                progress.platform.as_deref(),
+                platform,
+            ));
+        }
+        let from = progress.next_turn;
         match ask(client, Op::Open(url), pick!(Answer::Opened, o => o))? {
             Ok(_) => settle(client, from, None).map(|(outcome, _)| outcome),
             Err(r) => Err(unrouted(r)),
@@ -483,18 +508,50 @@ pub fn open(request: &Request) -> Outcome {
     })
 }
 
+/// The platform that `--target` names for a session or walk without a host.
+fn target_platform(request: &Request) -> Result<Option<&'static str>, Diagnostic> {
+    let Some(name) = request.string("target") else {
+        return Ok(None);
+    };
+    if let Some(host) = request.host {
+        let message = format!("`exact open {host}` runs the app on {host} itself. Leave out `--target`, or leave out `{host}` to run the app without a host.");
+        return Err(test_files::malformed_target(request, message));
+    }
+    test_files::named_platform(request, name).map(Some)
+}
+
+/// A session keeps the platform its engine started as: its journal and edits belong to it.
+fn runs_as_another(url: &str, runs: Option<&str>, asked: Option<&str>) -> Diagnostic {
+    let runs = match runs {
+        Some(platform) => format!("This session runs the app as {platform}. To keep using it, run `exact open {url} --target {platform}`"),
+        None => format!("This session runs the app without a target. To keep using it, run `exact open {url}`"),
+    };
+    let asked = match asked {
+        Some(platform) => format!("as {platform}"),
+        None => "without a target".into(),
+    };
+    let fix = Fix::command(
+        "End the session, then open the app again",
+        Applicability::PossiblyWrong,
+        ["exact", "close"],
+    );
+    let message = format!("{runs}. To run the app {asked}, close the session first.");
+    record(ids::SESSION_REFUSED, message, fix)
+}
+
 #[cfg(not(unix))]
-fn start(_: &Path, _: Option<&str>) -> Result<Client, Diagnostic> {
+fn start(_: &Path, _: &[&str]) -> Result<Client, Diagnostic> {
     Err(explained(
         ids::CLI_HOST_UNSUPPORTED,
         "A resident session needs macOS or Linux.",
     ))
 }
 
-/// Attach to the app's session, or start this executable in session mode.
+/// Attach to the app's session, or start this executable in session mode, `how` its last
+/// arguments.
 /// It prints one line once it answers.
 #[cfg(unix)]
-fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
+fn start(app: &Path, how: &[&str]) -> Result<Client, Diagnostic> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
@@ -505,7 +562,7 @@ fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
     let exe = std::env::current_exe().map_err(|e| internal(&e.to_string()))?;
     let mut command = Command::new(&exe);
     command.arg("--session").args([app, &dir]);
-    command.args(deferred);
+    command.args(how);
     // Ctrl-C in the foreground client must leave the session and its handles alive.
     command.process_group(0).stdin(Stdio::null());
     command.stderr(Stdio::null());
@@ -534,10 +591,22 @@ pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
 }
 
 pub fn press(request: &Request) -> Outcome {
-    run(request, |r, client| match r.host {
-        Some(host) => step(client, host, Record::Press(target(r).into())),
-        None => {
-            let node = find(client, target(r))?;
+    if let (Some("ios"), Some(name)) = (request.host, request.string("action")) {
+        let message = format!("`exact press ios` cannot run the action {name:?}. Leave out `ios` to run it in the session's engine, or use `exact press web`.");
+        return Outcome::refused(vec![explained(ids::SESSION_REFUSED, message)]);
+    }
+    run(request, |r, client| match (r.host, r.string("action")) {
+        (Some(host), None) => step(client, host, Record::Press(target(r).into())),
+        (Some(host), Some(name)) => {
+            let (test_id, name) = (target(r).into(), name.into());
+            step(client, host, Record::Action { test_id, name })
+        }
+        (None, name) => {
+            let mut node = find(client, target(r))?;
+            if let Some(name) = name {
+                node = crate::test_driver::action_button(client, node, target(r), name)
+                    .map_err(|why| explained(ids::SESSION_REFUSED, why))?;
+            }
             input(client, Event::Press { node })
         }
     })
@@ -987,12 +1056,17 @@ const WALK_PROGRESS_MS: u64 = 5_000;
 
 /// Only `--handle` can succeed before the walk has a verdict (LLP 1172.025 A8).
 pub fn verify(request: &Request) -> Outcome {
-    let connected = app(request).and_then(|app| start(&app, Some("verify")));
+    let platform = match target_platform(request) {
+        Ok(platform) => platform.map(str::to_owned),
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
+    let connected = app(request).and_then(|app| start(&app, &["verify"]));
     acted(request, connected, |client| {
         let op = Op::StartVerify(api::VerifyRequest {
             depth: request.integer("depth").map(|d| d as u32),
             states: request.integer("states").map(|n| n as u64),
             merge: request.string("merge").map(String::from),
+            platform,
             offline_images: offline_images(),
             settings: contract::environment_settings(&request.cwd),
         });

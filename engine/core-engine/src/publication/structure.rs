@@ -7,6 +7,7 @@ use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::scene_delta::PendingChange;
 use exact_core::scene_names::StagedNumbers;
+use exact_core::SmallSort;
 use exact_scene::{Entry, Removal, Rows, Sides, Table};
 
 mod back_guards;
@@ -127,7 +128,7 @@ impl Splice {
                 Slot::Created(_) => unreachable!("each created child is projected"),
             }
         }
-        held.sort_unstable();
+        held.small_sort();
         Self {
             at,
             end,
@@ -247,7 +248,7 @@ impl Built {
         self.held = (self.splices.iter().enumerate())
             .flat_map(|(j, s)| s.held.iter().map(move |&(a, b, o)| (a, b, j, o)))
             .collect();
-        self.held.sort_unstable();
+        self.held.small_sort();
     }
     /// The splice whose run keeps the held item at `i`, and its offset in that run.
     fn holder(&self, i: usize) -> Option<(usize, usize)> {
@@ -296,7 +297,7 @@ impl Built {
             .iter()
             .map(|(i, item)| (self.place(*i), item))
             .collect();
-        held.sort_unstable_by_key(|entry| entry.0);
+        held.small_sort_by_key(|entry| entry.0);
         let mut held = held.into_iter().peekable();
         let mut items = Vec::with_capacity(self.items.len() + self.fresh.len());
         self.fresh_runs(|place, range| {
@@ -567,14 +568,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             && (!self.snap || self.keeps_snap(core, numbers, last, items, rows, removals))
     }
 
-    /// Structural edits can append parents after the delta's sorted rows.
+    /// A paragraph owns the glyphs of its runs, including runs added or removed below it.
     #[cfg(exact_tier2_text)]
     fn add_text_ancestors(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         updates: &mut Vec<TextNode>,
     ) {
-        updates.sort_unstable_by_key(|row| row.id);
         let reader = core.reader();
         let text = |id: &SlotId| self.site(core, *id).is_some_and(|(k, _)| k == Kind::Text);
         let mut extras = BTreeMap::new();
@@ -623,6 +623,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     s.written(P::TEXT_ALIGN)
                         || s.written(P::LINE_CLAMP)
                         || s.written(P::WHITE_SPACE)
+                        || s.text_fit().is_some()
                 });
             let had_text_face = numbers
                 .held(pid)
@@ -653,7 +654,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let reader = core.reader();
         let held = &last.tables.items;
         let dedup = |mut v: Vec<SlotId>| {
-            v.sort_unstable();
+            v.small_sort();
             v.dedup();
             v
         };
@@ -866,7 +867,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut spans: Vec<(usize, core::cmp::Reverse<usize>, usize)> = (runs.iter())
             .flat_map(|r| (r.splices.iter()).map(|&(a, e, _)| (a, core::cmp::Reverse(r.depth), e)))
             .collect();
-        spans.sort_unstable();
+        spans.small_sort();
         // Of two runs at one place, the first must be an insertion at the end of a deeper
         // parent's children, whose subtree ends where the other run begins; any other pair
         // at one place, or overlapping, only a walk orders.
@@ -899,7 +900,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
-        events.sort_unstable();
+        events.small_sort();
         #[cfg(all(test, debug_assertions))]
         if self.defects.misnumbered {
             let reused = events.iter().filter_map(|(_, r, part)| {
@@ -964,7 +965,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         built
             .splices
-            .sort_by_key(|s| (s.at, core::cmp::Reverse(s.depth)));
+            .small_sort_by_key(|s| (s.at, core::cmp::Reverse(s.depth)));
         built.index_held();
         // Every held item a splice drops is a removed node, and every removed node is one.
         let replaced: usize = built.splices.iter().map(|s| s.end - s.at).sum();
@@ -972,18 +973,25 @@ impl<const SELECT: u32> Sites<SELECT> {
         if dropped != removed.len() || built.removed.iter().any(|&(i, ..)| !built.drops(i)) {
             return Ok(None);
         }
-        built.removed.sort_unstable();
+        built.removed.small_sort();
         let mut rows = change.updated;
         let by_id = |row: &TextNode| row.id;
-        rows.sort_unstable_by_key(by_id);
+        rows.small_sort_by_key(by_id);
         let updated = rows.len();
         for &(x, _) in &parents {
             if rows[..updated].binary_search_by_key(&x, by_id).is_err() {
                 rows.push(reader.get(x).ok_or("a changed parent is not mounted")?);
             }
         }
-        // A paragraph owns the glyphs of its runs, including runs added or removed below it.
-        #[cfg(exact_tier2_text)]
+        // A splice can accompany a caption edit in a different button. Include the same
+        // owners as an in-place update, with the changed parents in slot order too.
+        if rows.len() != updated {
+            rows.small_sort_by_key(by_id);
+        }
+        let updated = rows.len();
+        #[cfg(exact_native)]
+        self.add_parents(core, numbers, last, &mut rows);
+        #[cfg(all(exact_tier2_text, not(exact_native)))]
         self.add_text_ancestors(core, &mut rows);
         #[cfg(test)]
         if self.rebuild_siblings {
@@ -997,9 +1005,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         if rows.len() != updated {
-            rows.sort_unstable_by_key(by_id);
+            rows.small_sort_by_key(by_id);
         }
-        parents.sort_unstable_by_key(|(id, _)| *id);
+        parents.small_sort_by_key(|(id, _)| *id);
         let mut parents = parents.into_iter().peekable();
         let mut scratch_sides = Sides::default();
         for row in rows {

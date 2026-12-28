@@ -18,6 +18,8 @@ pub enum Subject<'a> {
 /// One part of a drawing. Its colours are `0xRRGGBBAA`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Part<'a> {
+    pub node: u32,
+    pub parent: Option<u32>,
     pub site: u32,
     pub current: u32,
     pub fill: u32,
@@ -76,8 +78,8 @@ pub struct Artwork {
     rows: Vec<VectorNodeRow>,
     turn: u64,
     pub(crate) symbols: HashMap<u32, Symbol>,
-    /// The colour rows of each `svg` and its parts. The first is the `svg` itself.
-    pub(crate) vectors: HashMap<u32, Vec<VectorNodeRow>>,
+    /// The colour rows of each `svg` and its parts, with their parents, in document order.
+    pub(crate) vectors: HashMap<u32, Vec<(VectorNodeRow, Option<u32>)>>,
     /// What the engine has been told of each image and generation.
     told: HashMap<(u32, u32), (String, Option<Size>)>,
 }
@@ -123,11 +125,12 @@ impl Artwork {
                     .is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Svg))
             });
             if let Some(root) = root {
-                self.vectors.entry(root).or_default().push(row.clone());
+                let part = (row.clone(), scene.parent(row.node));
+                self.vectors.entry(root).or_default().push(part);
             }
         }
         for (&root, rows) in &mut self.vectors {
-            rows.sort_by_key(|row| row.node != root);
+            rows.sort_by_key(|(row, _)| row.node != root);
         }
         self.rows = rows;
         let live = |&(node, generation): &(u32, u32), _: &mut _| {

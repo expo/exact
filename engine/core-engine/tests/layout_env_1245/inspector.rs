@@ -955,6 +955,21 @@ component App:
             button "Other" press=choose("medium") testId="other"
             button "Bump" press=bump testId="bump"
 "#;
+    let page = source.replace(r#"modal detents="large 300""#, "").replace(
+        "navigationSelectedDetent=stop",
+        r#"navigationPresentation="modal" navigationDetent="300 large" navigationSelectedDetent=stop"#,
+    );
+    let both = page.replace(
+        r#"detail "/detail""#,
+        r#"detail "/detail" modal detents="large 300""#,
+    );
+    for (source, large, small) in [(source, 1, 2), (&both, 1, 2), (&page, 2, 1)] {
+        check_selection(source, large, small);
+    }
+}
+
+#[cfg(exact_native)]
+fn check_selection(source: &str, large: u32, small: u32) {
     let plan = compile(source);
     let mut engine = grouped::uikit(&plan, host(sample_at(390., 810.).viewport()));
     engine.open("/detail").unwrap();
@@ -963,12 +978,12 @@ component App:
     let root = node_id(&mut engine, "detail");
     let mut grabber = 1;
     for (id, expected, request) in [
-        ("", 2, 0),
-        ("grow", 1, 1),
-        ("bump", 1, 1),
-        ("grow", 1, 2),
+        ("", small, 0),
+        ("grow", large, 1),
+        ("bump", large, 1),
+        ("grow", large, 2),
         ("other", 0, 0),
-        ("shrink", 2, 4),
+        ("shrink", small, 4),
         ("clear", 1, 5),
     ] {
         if !id.is_empty() {
@@ -1310,7 +1325,7 @@ component Empty:
     showPane("library")
   view:
     column position="absolute" inset=0 testId="empty":
-      text (paneHidden(nav, "library") ? "hidden" : "shown") testId="library-is"
+      text `${paneHidden(nav, "library")} ${splitCollapsed(nav, "library")}` testId="library-is"
       button "Show the library" press=offer testId="offer"
 "#;
 
@@ -1386,9 +1401,10 @@ fn a_hidden_pane_leaves_the_route_and_both_scroll_positions() {
     check(&mut engine, &mut scene, "false false", 320., 880.);
 }
 
-/// With nothing open, the placeholder tells that the library is hidden, and shows it again.
+/// With nothing open, the placeholder tells that the library is hidden, and shows it again. It
+/// keeps up with the window while a narrow one covers it.
 #[test]
-fn a_placeholder_reads_the_choice() {
+fn a_placeholder_reads_the_choice_and_the_room() {
     let plan = compile(HIDING);
     let mut engine = split_reader(&plan, sample_at(1200., 800.));
     engine.open("/").unwrap();
@@ -1398,11 +1414,16 @@ fn a_placeholder_reads_the_choice() {
         assert_eq!(node_text(engine, scene, "library-is"), library);
         assert_eq!(node_frame(engine, scene, "empty").2, width);
     };
-    check(&mut engine, &mut scene, "shown", 880.);
+    check(&mut engine, &mut scene, "false false", 880.);
     assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
-    check(&mut engine, &mut scene, "hidden", 1200.);
+    check(&mut engine, &mut scene, "true false", 1200.);
+    engine.resize_with_sample(sample_at(600., 800.));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "library-is"), "true true");
+    engine.resize_with_sample(sample_at(1200., 800.));
+    check(&mut engine, &mut scene, "true false", 1200.);
     press(&mut engine, &mut scene, "offer");
-    check(&mut engine, &mut scene, "shown", 880.);
+    check(&mut engine, &mut scene, "false false", 880.);
 }
 
 /// The page of a list and the person each hide it, and neither answers for the other. An app that

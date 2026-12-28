@@ -13,8 +13,11 @@ const policyShape = head => new RegExp(
   "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
   + "; worker-src '(?:none|self)'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+)?" : '')
+  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
   + "(?![\\s\\S])");
+
+/** Whether scripts can have `blob:` addresses. Those of pictures end `img-src`. */
+const loadsBlobs = policy => policy.split('; img-src')[0].includes(' blob:');
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed']);
 const segments = path => path.slice(1).split('/');
@@ -208,8 +211,9 @@ export function staticPublication(dist) {
   }
   const localWorkers = result.local_workers ?? false;
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
-  const surfaces = [...files.keys()].some(file => /^worlds\/[0-9a-f]{64}\/surface\.wasm$/.test(file));
-  if (localWorkers !== false && (localWorkers !== true || !surfaces && (!holds('exact-pkg/local/')
+  // A world whose build is not finished has only its marker.
+  const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
+  if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
       || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/')))) {
     throw Error('Invalid recorded local workers');
   }
@@ -223,12 +227,14 @@ export function staticPublication(dist) {
   }
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
-        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
-        || (worker && policy.includes(" blob:"))
+        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
+        || (worker && loadsBlobs(policy))
         || policy.includes(" 'wasm-unsafe-eval'") !== ((!!reader || split?.client_shell === true && gestures) && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }
+  // A game's bundle can hold pages of its own. The app does not open them and records no policy for them.
+  const gamePage = file => /^worlds\/[0-9a-f]{64}\//.test(file) && HTML.test(file) && !policies.has(file);
   const inventoried = (file, source) => {
     if (!files.has(file)) throw Error(source + ' is missing from the publication inventory: ' + file);
     return files.get(file);
@@ -309,7 +315,7 @@ export function staticPublication(dist) {
   }
 
   for (const file of names) {
-    if (!HTML.test(file)) continue;
+    if (!HTML.test(file) || gamePage(file)) continue;
     const all = [...pageScripts(checked(file).toString('utf8'))];
     const scripts = all.filter(({linked}) => !linked);
     const policy = policies.get(file);
@@ -321,7 +327,7 @@ export function staticPublication(dist) {
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && scripts.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && all.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
@@ -331,11 +337,11 @@ export function staticPublication(dist) {
         throw Error('Invalid recorded policy for ' + file + ': its inline hashes differ');
       }
       if (plain.has(file)) {
-        if (maps.length || sharedBoot || policy.includes(' blob:') || entries?.[file]) throw Error('Invalid page policy for ' + file);
+        if (maps.length || sharedBoot || loadsBlobs(policy) || entries?.[file]) throw Error('Invalid page policy for ' + file);
         continue;
       }
       if (reader && !splitReader) {
-        if (maps.length || sharedBoot || policy.includes(' blob:')) throw Error('Invalid standalone reader policy');
+        if (maps.length || sharedBoot || loadsBlobs(policy)) throw Error('Invalid standalone reader policy');
         continue;
       }
       if (maps.length !== 1) throw Error(source + ' must appear once');
@@ -347,7 +353,7 @@ export function staticPublication(dist) {
         throw Error(source + ' has unsupported entries');
       }
       if (url !== (sharedURL ?? undefined)
-          || policy.includes(' blob:') !== (single || !!sharedURL) || sharedBoot && !sharedURL) {
+          || loadsBlobs(policy) !== (single || !!sharedURL) || sharedBoot && !sharedURL) {
         throw Error('Invalid recorded policy for ' + file + ': blob: must match the verified shared URL module');
       }
       const entry = entries?.[file];
@@ -455,7 +461,9 @@ export function staticPublication(dist) {
     if (!row && webRequestURL(target)) {
       const local = decodeURIComponent(pathname).slice(1);
       const file = routed || files.has(local) ? local : (local && local.replace(/\/$/, '') + '/') + 'index.html';
-      if (files.has(file) && (!routed || !HTML.test(file))) row = {document: file, status: statuses.get(file)};
+      // Beside pages with a policy, one without it would run any script on their origin.
+      const refused = policies.size > 0 && gamePage(file);
+      if (files.has(file) && (!routed || !HTML.test(file)) && !refused) row = {document: file, status: statuses.get(file)};
     }
     if (!row && (path === '/' || !path.endsWith('/'))) row = selectRow(shapes, parts);
     row ??= missing;

@@ -11,32 +11,42 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod assets;
+mod collection;
 pub(crate) mod delivery;
+mod identity;
 pub(crate) mod jni;
 mod manifest;
 pub(crate) mod native;
 pub(crate) mod sounds;
+mod symbols;
 mod version;
+pub(crate) mod widgets;
+pub use identity::{check_secret_owner, SECRET_OWNER};
+pub(crate) use identity::{hybrid_package, normalize_package};
+
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
 use crate::native_views::{self, library, protocol};
 use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
 use crate::world_table::{
-    parse_worlds_value, resolve_world, world_stem, Baker, WorldPackage, WorldSpec,
+    parse_worlds_value, resolve_world, surfaces, world_stem, Baker, WorldPackage, WorldSpec,
 };
 use crate::{Result, TARGET_SDK};
-use exact_module_schema::{local, Target};
+use exact_module_schema::{local, GrantSpec, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, rtl_locale, rtl_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
+    PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
+pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
 pub use version::{hybrid_settings, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
@@ -51,6 +61,8 @@ const HYBRID_VECTORS: &str = "assets/vectors.bin";
 const HYBRID_IBC: &str = "assets/app.ibc";
 const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const HYBRID_FONT_STACKS: &str = "assets/font-stacks.json";
+/// The rows of `event_streams` in `app.json`.
+const STREAMS_ASSET: &str = "assets/event-streams";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
 const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
 /// Core entries include the inventory for SDK resources, which are checked individually.
@@ -63,6 +75,8 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+/// The most MiB that one video can take, and all of them.
+const VIDEO_MIB: [u64; 2] = [10, 32];
 const BUNDLED_AUDIO_EXTS: [&str; 6] = [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"];
 const BUNDLED_FONT_EXTS: [&str; 2] = [".ttf", ".otf"];
 const MIB: u64 = 1024 * 1024;
@@ -70,9 +84,11 @@ const MIB: u64 = 1024 * 1024;
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
 const WORLD_GLYPHS_CLASS: &str = "dev.exact.shell.ExactWorldGlyphs";
+const APP_SURFACE_CLASS: &str = "dev.exact.shell.ExactAppSurface";
 const IBEX_NATIVE_CLASS: &str = "exact.android.IbexNative";
 const IBEX_NATIVE_EXPORT_PREFIX: &str = "Java_exact_android_IbexNative_";
 const IBEX_NATIVE_STANDALONE_EXPORT: &str = "Java_exact_android_IbexNative_createWithKeptAndIbc";
+const KEPT_SECRETS_EXPORT: &str = "Java_exact_android_KeptSecretsNative_install";
 const IBEX_NATIVE_IN_APP_EXPORT: &str = "Java_exact_android_IbexNative_createInAppWithIbc";
 const NATIVE_IN_APP_EXPORT: &str = "Java_exact_android_Native_createInApp";
 const DYNAMIC_PALETTE_NATIVE_CLASS: &str = "exact.android.DynamicPaletteNative";
@@ -83,6 +99,11 @@ const NATIVE_VIEW_MODULE_CLASS: &str = "exact.android.ExactModule";
 const NATIVE_VIEW_INSTANCE_CLASS: &str = "exact.android.ExactNativeInstance";
 const NATIVE_VIEW_EVENTS_CLASS: &str = "exact.android.ExactNativeEvents";
 const NATIVE_VIEW_CONTAINER_CLASS: &str = "exact.android.ExactNativeContainer";
+/// The calls that start the modules, and the base class of the application that makes them.
+const LAUNCH_CLASSES: [&str; 2] = [
+    "exact.android.app.GeneratedLaunch",
+    "exact.android.LaunchingApplication",
+];
 const NATIVE_VIEW_ENTRY_CLASS: &str = "exact.android.app.GeneratedExactModuleEntry";
 const NATIVE_VIEW_CAPABILITY_SYMBOL: &str =
     "Java_exact_android_ExactNativeViewHost_nativeCapability";
@@ -158,6 +179,8 @@ pub(crate) struct HybridExpectation {
     pub manifest: Option<contract::Manifest>,
     pub package: String,
     pub world: Option<WorldPackage>,
+    /// Whether the app draws canvases with its own Rust types.
+    pub surfaces: bool,
     pub min_sdk: u32,
     pub allow_cleartext: bool,
 }
@@ -167,6 +190,7 @@ pub(crate) trait HybridTools {
     fn inspect(&self) -> Result<(String, String)>;
     /// The text of a compiled XML file in the APK.
     fn compiled_xml(&self, file: &str) -> Result<String>;
+    fn resource_table(&self) -> Result<String>;
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn exported(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn dynamic_symbols(&self, entry_name: &str, library: &[u8]) -> Result<String>;
@@ -282,6 +306,21 @@ fn descriptor_entry(
     Ok(())
 }
 
+fn check_launch(dex: &HashSet<String>, release: Option<&local::Release>) -> Result<()> {
+    let launches = release.is_some_and(|release| {
+        release.grants.contains(&GrantSpec::Capability {
+            name: local::LAUNCH.into(),
+        })
+    });
+    reject_if!(LAUNCH_CLASSES.iter().any(|name| dex.contains(*name) != launches) =>
+        "The modules that start with the app disagree with {MODULES}. Rebuild the app.");
+    Ok(())
+}
+
+fn module_release(bytes: &[u8]) -> Result<local::Release> {
+    serde_json::from_slice(bytes).map_err(|e| format!("{MODULES}: {e}"))
+}
+
 pub(crate) fn check_play_providers(stage: &Path, dex: &HashSet<String>) -> Result<()> {
     let mut services = native_views::Services::new();
     let dir = stage.join(native_views::SERVICES);
@@ -307,9 +346,12 @@ pub(crate) fn check_play_providers(stage: &Path, dex: &HashSet<String>) -> Resul
                 .map_err(|_| "Invalid Android component digest")
         })
         .transpose()?;
+    let modules = read(MODULES)?;
+    let release = modules.as_deref().map(module_release).transpose()?;
+    check_launch(dex, release.as_ref())?;
     native_views::check_release_class(
         dex,
-        read(MODULES)?.as_deref(),
+        modules.as_deref(),
         read(INVENTORY)?.as_deref(),
         read(NOTICES)?.map(|data| Sha256::digest(data).into()),
         components,
@@ -327,6 +369,14 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
         let mut dump = self.sdk.command(&self.sdk.aapt2);
         dump.args(["dump", "xmltree", "--file", file]).arg(self.apk);
         run(&mut dump, &format!("read {file}"))
+    }
+
+    fn resource_table(&self) -> Result<String> {
+        let mut dump = self.sdk.command(&self.sdk.aapt2);
+        run(
+            dump.args(["dump", "resources"]).arg(self.apk),
+            "read the resource table",
+        )
     }
 
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String> {
@@ -373,15 +423,6 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
     }
 }
 
-/// Normalize a Contract `app.id` into an Android package name (matching `android/hybrid/build.sh`).
-pub(crate) fn normalize_package(raw: &str) -> Result<String> {
-    let folded = raw.trim().replace('-', "_");
-    let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_');
-    reject_if!(!folded.contains('.') || !folded.bytes().all(allowed) =>
-        "invalid Android package identifier {raw:?}");
-    Ok(folded)
-}
-
 pub(crate) fn build_package() -> Result<String> {
     let raw = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
     normalize_package(&raw)
@@ -416,9 +457,7 @@ pub fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
         let levels: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
         u32::try_from(levels["max"].as_u64()?).ok()
     };
-    let limit = config
-        .pointer(contract::Manifest::ANDROID_MINIMUM)
-        .and_then(|_| maximum());
+    let limit = maximum();
     contract::Manifest::android_minimum(config, world, limit)
 }
 
@@ -435,16 +474,6 @@ pub(crate) fn with_rtl(manifest: &str) -> String {
         r#"<application android:supportsRtl="true""#,
         1,
     )
-}
-
-pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
-    if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
-        Ok(id.to_owned())
-    } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
-        normalize_package(id)
-    } else {
-        Ok("org.exact.app".to_owned())
-    }
 }
 
 /// A package override changes only the package, leaving the declared world intact.
@@ -475,11 +504,13 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
     }
     .map(|spec| resolve_world(&crate::workspace()?, options.app_dir.as_deref(), spec))
     .transpose()?;
+    let surfaces = !surfaces::declared(value)?.is_empty();
     Ok(HybridExpectation {
         package,
-        min_sdk: minimum_sdk(value, world.is_some())?,
+        min_sdk: minimum_sdk(value, world.is_some() || surfaces)?,
         manifest,
         world,
+        surfaces,
         allow_cleartext: options.allow_cleartext,
     })
 }
@@ -514,80 +545,6 @@ pub(crate) fn check_surface_world_isolation(
             }
             bail!(
                 "libexact_surface.so for {package} leaked unrelated world symbol prefix {prefix} (LLP 1225.001 D2)"
-            );
-        }
-    }
-    Ok(())
-}
-
-fn parse_nm_symbol_line(line: &str) -> Option<(char, &str)> {
-    let mut parts = line.split_whitespace();
-    let (addr, ty, name, extra) = (parts.next()?, parts.next()?, parts.next()?, parts.next());
-    if extra.is_some() || !addr.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let [ch] = ty.as_bytes() else {
-        return None;
-    };
-    (ch.is_ascii_alphabetic() && !matches!(ch, b'U' | b'u')).then_some((*ch as char, name))
-}
-
-fn exports(required: &str) -> impl Fn((char, &str)) -> bool + '_ {
-    move |(ty, name)| name == required && matches!(ty, 'T' | 'W')
-}
-
-fn check_dynamic_colour_symbols(expect_dynamic_colours: bool, symbols: &str) -> Result<()> {
-    let mut parsed = symbols.lines().filter_map(parse_nm_symbol_line).peekable();
-    reject_if!(parsed.peek().is_none() =>
-        "{HYBRID_LIB} dynamic symbol table contains zero parseable symbols; verify packaged JNI exports");
-    if expect_dynamic_colours {
-        reject_if!(!parsed.any(exports(DYNAMIC_PALETTE_SYMBOL)) =>
-            "{HYBRID_LIB} is missing exported {DYNAMIC_PALETTE_SYMBOL}; build with --cfg exact_dynamic_colours and JNI version script");
-    } else {
-        let prefix = "Java_exact_android_DynamicPaletteNative_";
-        reject_if!(parsed.any(|(_, name)| name.starts_with(prefix)) =>
-            "{HYBRID_LIB} leaked {DYNAMIC_PALETTE_SYMBOL} into a non-dynamic-colour build (violates P9)");
-    }
-    Ok(())
-}
-
-/// Refuse any `naga` translator symbol in demangled or mangled `llvm-nm` output (`LLP 1224.000` D3).
-pub(crate) fn no_naga_symbols(symbols: &str) -> Result<()> {
-    reject_if!(symbols.trim().is_empty() =>
-        "surface symbol table is empty; build libexact_surface.so with strip=false before stripping");
-    let markers = ["naga::", "4naga", "libnaga"];
-    for line in symbols.lines() {
-        let lower = line.to_ascii_lowercase();
-        reject_if!(markers.iter().any(|needle| lower.contains(needle)) =>
-            "surface library linked forbidden shader translator symbol {line}; build with --cfg exact_baked_shaders");
-    }
-    Ok(())
-}
-
-/// Refuse raw WGSL shader fragments in the stripped `libexact_surface.so` bytes.
-pub(crate) fn no_wgsl_payload(bytes: &[u8]) -> Result<()> {
-    for needle in [
-        b"@vertex" as &[u8],
-        b"@fragment",
-        b"@compute",
-        b"@workgroup_size",
-        b"fn vs_main",
-        b"fn fs_main",
-        b"@group(",
-        b"@binding(",
-        b"var<uniform>",
-        b"var<storage",
-        b"fn exact_cloud_transmittance",
-        b"fn fx_translucency",
-        b"fn exact_road_elevation",
-        b"fn particle_picture",
-        b"fn sdf_box",
-        b"lit_payloads[",
-    ] {
-        if bytes.windows(needle.len()).any(|w| w == needle) {
-            let text = String::from_utf8_lossy(needle);
-            bail!(
-                "{SURFACE_LIB} contains raw WGSL marker `{text}`; build with --cfg exact_baked_shaders"
             );
         }
     }
@@ -688,42 +645,6 @@ pub(crate) mod package;
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
-// Video and font payloads have independent per-entry and total budgets in MiB. A sound has none:
-// `sound` clips are at most 10 s, and an `audio` streams its file from the APK.
-pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
-    let name = item.name;
-    if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
-        reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
-            "bundled image asset {name} is empty");
-        return Ok(());
-    }
-    let len = item.data.len() as u64;
-    let any = u64::MAX / MIB;
-    let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
-        if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
-            ("video", "clip", &BUNDLED_VIDEO_EXTS, 10, 32, video)
-        } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
-            ("audio", "clip", &BUNDLED_AUDIO_EXTS, any, any, audio)
-        } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
-            // One face for Chinese, Japanese or Korean takes 9 to 24 MiB.
-            ("font", "file", &BUNDLED_FONT_EXTS, 32, 128, font)
-        } else {
-            bail!("unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets");
-        };
-    reject_if!(item.method != 0 =>
-        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {})", extensions.join(" -0 "));
-    reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
-        "bundled {kind} asset {name} is empty");
-    let single = per_file * MIB;
-    reject_if!(len > single =>
-        "bundled {kind} asset {name} ({len} bytes) exceeds per-{unit} limit ({single} bytes)");
-    *total = total.saturating_add(len);
-    let limit = combined * MIB;
-    reject_if!(*total > limit =>
-        "bundled {kind} assets total ({total} bytes) exceeds limit ({limit} bytes)");
-    Ok(())
-}
-
 pub(crate) fn order_dex<T>(dex: &mut [(usize, T)]) -> Result<()> {
     dex.sort_by_key(|item| item.0);
     reject_if!(dex.is_empty() || dex.iter().enumerate().any(|(i, item)| item.0 != i + 1) =>
@@ -779,7 +700,8 @@ pub(crate) fn verify_hybrid_with(
         check_dynamic_colour_symbols(options.expect_dynamic_colours, &symbols)?;
         unstripped_has_views = Some(symbols.contains("exact_android::native_views::"));
     }
-    if let Some(world) = &expected.world {
+    let draws = expected.world.is_some() || expected.surfaces;
+    if draws {
         if let Some(unstripped_surface) = &options.unstripped_surface {
             let symbols = tools.unstripped_symbols(SURFACE_LIB, unstripped_surface)?;
             for line in symbols.lines() {
@@ -789,7 +711,11 @@ pub(crate) fn verify_hybrid_with(
                 }
             }
             no_naga_symbols(&symbols)?;
-            check_surface_world_isolation(&world.spec.package, &world.dependencies, &symbols)?;
+            let (package, dependencies) = match &expected.world {
+                Some(world) => (&*world.spec.package, &*world.dependencies),
+                None => ("the app's surfaces", &[][..]),
+            };
+            check_surface_world_isolation(package, dependencies, &symbols)?;
         }
     } else if options.unstripped_surface.is_some() {
         return Err(
@@ -804,7 +730,7 @@ pub(crate) fn verify_hybrid_with(
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
     let mut listed = match (&expected.manifest, &options.app_dir) {
-        (Some(manifest), Some(app)) => manifest.assets(app)?,
+        (Some(manifest), Some(app)) => manifest.assets(app, "android")?,
         _ => Default::default(),
     };
     let mut entries = HashMap::with_capacity(dir.count);
@@ -819,6 +745,8 @@ pub(crate) fn verify_hybrid_with(
     let mut dex_entries = Vec::new();
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
+    let mut stream_rows = None;
+    let mut records = None;
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
     let mut library_assets = BTreeMap::new();
@@ -874,6 +802,19 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            name if name.starts_with(widgets::PLANS) => {
+                item.stored_asset("aapt2 -0 .plan")?;
+                sizes.plan += len;
+                continue;
+            }
+            STREAMS_ASSET => {
+                stream_rows = Some(item);
+                sizes.plan += len;
+            }
+            collection::ASSET => {
+                records = Some(item);
+                sizes.plan += len;
+            }
             HYBRID_VECTORS => {
                 item.stored_asset("aapt2 -0 .bin")?;
                 sizes.resources += len;
@@ -911,7 +852,9 @@ pub(crate) fn verify_hybrid_with(
                 sizes.dex += len;
                 dex_entries.push((index, item.data));
             }
-            SURFACE_LIB | WORLD_NAME_ASSET if expected.world.is_none() => {
+            name if (name == SURFACE_LIB && !draws)
+                || (name == WORLD_NAME_ASSET && expected.world.is_none()) =>
+            {
                 bail!(
                     "non-world APK leaked {} (violates P9 zero-world isolation)",
                     item.name
@@ -927,7 +870,9 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            name if [delivery::LIB, sounds::LIB].contains(&name) || library::is_library(name) => {
+            name if [delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+                || library::is_library(name) =>
+            {
                 item.require_stored("zip -0")?;
                 elf(item.data)?;
                 sizes.android_library += len;
@@ -988,7 +933,7 @@ pub(crate) fn verify_hybrid_with(
                 continue;
             }
             _ => {
-                check_media(&item, &mut media_bytes)?;
+                assets::check_media(&item, &mut media_bytes)?;
                 sizes.resources += len;
                 continue;
             }
@@ -1064,8 +1009,8 @@ pub(crate) fn verify_hybrid_with(
     let mut local_calls = false;
     let mut local_views = false;
     if let Some(bytes) = modules {
-        let release: local::Release =
-            serde_json::from_slice(bytes).map_err(|e| format!("{MODULES}: {e}"))?;
+        let release = module_release(bytes)?;
+        check_launch(&dex_classes, Some(&release))?;
         let ids = release.implementations.keys().map(String::as_str);
         for entry in &release.surface.entries {
             match entry.symbol_kind.as_str() {
@@ -1085,10 +1030,12 @@ pub(crate) fn verify_hybrid_with(
                 "{MODULES} disagrees with current Android provider inputs");
         }
         routes = release.protocol_routes;
-    } else if !recorded.is_empty() {
-        bail!("missing {MODULES} for app-owned providers");
-    } else if let Some(app) = options.app_dir.as_deref() {
-        routes = local::protocol_routes(app)?;
+    } else {
+        reject_if!(!recorded.is_empty() => "missing {MODULES} for app-owned providers");
+        check_launch(&dex_classes, None)?;
+        if let Some(app) = options.app_dir.as_deref() {
+            routes = local::protocol_routes(app)?;
+        }
     }
     let document = protocol::validate(&decoded_plan, &routes)?;
     reject_if!(dex_classes.contains(protocol::DOCUMENT) != document =>
@@ -1118,14 +1065,32 @@ pub(crate) fn verify_hybrid_with(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let needs_ibc = exact_core_plan::has_app_sources(plan);
+        let needs_ibc = crate::queries::needs_bytecode(
+            plan,
+            &dex_classes,
+            &android_exports,
+            ibc_bytes.is_some(),
+        )?;
         let has_ibex_native_class = dex_classes.contains(IBEX_NATIVE_CLASS);
         if needs_ibc {
             let Some(ibc) = ibc_bytes else {
                 bail!("plan declares app sources but {HYBRID_IBC} is missing");
             };
-            exact_js_ibex::IbexAppCarrier::verify_sending(plan, ibc, &[])
+            let keeps = !exact_js_ibex::secret_grants(ibc)
+                .map_err(|e| format!("{HYBRID_IBC} grants: {e}"))?
+                .is_empty();
+            let verify = if keeps {
+                exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping
+            } else {
+                exact_js_ibex::IbexAppCarrier::verify_sending
+            };
+            verify(plan, ibc, &[])
                 .map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
+            // Only an app whose bytecode keeps a secret links the Keystore store (P9).
+            reject_if!(keeps != android_exports.contains(KEPT_SECRETS_EXPORT) =>
+                "{HYBRID_IBC} {} secrets but {HYBRID_LIB} {} JNI export {KEPT_SECRETS_EXPORT}",
+                if keeps { "keeps" } else { "keeps no" },
+                if keeps { "is missing" } else { "has" });
             reject_if!(!has_ibex_native_class =>
                 "{HYBRID_IBC} is present but DEX is missing {IBEX_NATIVE_CLASS}");
             reject_if!(!android_exports.contains(IBEX_NATIVE_STANDALONE_EXPORT) =>
@@ -1138,14 +1103,24 @@ pub(crate) fn verify_hybrid_with(
                 "{HYBRID_IBC} present on plan with no app sources (violates P9)");
             reject_if!(has_ibex_native_class =>
                 "non-ibc APK DEX leaked {IBEX_NATIVE_CLASS} (violates P9)");
-            if let Some(leaked) = android_exports
-                .iter()
-                .find(|sym| !options.all_features && sym.starts_with(IBEX_NATIVE_EXPORT_PREFIX))
-            {
+            if let Some(leaked) = android_exports.iter().find(|&&sym| {
+                sym == KEPT_SECRETS_EXPORT
+                    || (!options.all_features && sym.starts_with(IBEX_NATIVE_EXPORT_PREFIX))
+            }) {
                 bail!("non-ibc APK {HYBRID_LIB} leaked JNI export {leaked} (violates P9)");
             }
         }
     }
+
+    for class in [
+        "exact.android.KeptSecretsNative",
+        "exact.android.KeptSecretsCipher",
+    ] {
+        reject_if!(dex_classes.contains(class) != android_exports.contains(KEPT_SECRETS_EXPORT) =>
+            "DEX class {class} must ship exactly with JNI export {KEPT_SECRETS_EXPORT}");
+    }
+    reject_if!(dex_classes.contains("exact.android.KeptSecretsStubKt") =>
+        "DEX leaked the compile-only KeptSecretsStubKt class");
 
     // The host treats absence as proof that no requests can start early.
     let rows = exact_plan::launch_set::LaunchSet::<String>::derive(&decoded_plan)
@@ -1199,11 +1174,22 @@ pub(crate) fn verify_hybrid_with(
     )?;
     jni::bridges(
         &decoded_plan,
+        &widgets::plans(&entries)?,
         uses_calls,
         options.all_features,
         &dex_classes,
         &android_dynsym,
     )?;
+    let streams = (expected.manifest.as_ref())
+        .map(|manifest| manifest.android_streams(&decoded_plan, true))
+        .transpose()?;
+    jni::streams(
+        stream_rows.as_ref(),
+        streams.as_deref(),
+        &dex_classes,
+        &android_dynsym,
+    )?;
+    collection::check(records.as_ref(), raw_plan, &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {
@@ -1262,6 +1248,7 @@ pub(crate) fn verify_hybrid_with(
                 | "exact.android.SharedNativeModuleState"
                 | "exact.android.NativeViewProjection"
                 | "exact.android.ParsedNativeViewTail"
+                | "exact.android.NativeColours"
                 | "exact.android.NativeAffine2D"
                 | "exact.android.NativeContainerAxMode"
                 | "exact.android.BackdropClipOutScratch"
@@ -1293,13 +1280,17 @@ pub(crate) fn verify_hybrid_with(
         return Err(error.into());
     }
 
+    if draws {
+        let library = payload(SURFACE_LIB)
+            .ok_or_else(|| format!("{} is missing {SURFACE_LIB}", expected.package))?;
+        check_platform_needed(SURFACE_LIB, &tools.needed(SURFACE_LIB, library)?)?;
+        reject_if!(!dex_classes.contains(WORLD_SURFACE_CLASS) =>
+            "{}: DEX is missing {WORLD_SURFACE_CLASS}", expected.package);
+    }
+    jni::surfaces(expected.surfaces, &dex_classes, &android_dynsym)?;
     if let Some(source) = &expected.world {
         let world = &source.spec.stem;
         let package = &source.spec.package;
-        let surf = payload(SURFACE_LIB)
-            .ok_or_else(|| format!("world app {world:?} is missing {SURFACE_LIB}"))?;
-        let surf_dyn = tools.needed(SURFACE_LIB, surf)?;
-        check_platform_needed(SURFACE_LIB, &surf_dyn)?;
         let raw_name = payload(WORLD_NAME_ASSET)
             .ok_or_else(|| format!("world app {world:?} is missing {WORLD_NAME_ASSET}"))?;
         let actual_world = std::str::from_utf8(raw_name)
@@ -1318,11 +1309,9 @@ pub(crate) fn verify_hybrid_with(
         tools
             .verify_shader_bundle(source, shader_name, shader_bytes, asset_entry)
             .map_err(|e| format!("{package}: {e}"))?;
-        reject_if!(!dex_classes.contains(WORLD_SURFACE_CLASS) =>
-            "world app {world:?} DEX is missing {WORLD_SURFACE_CLASS}");
     } else if let Some(leaked) = [WORLD_SURFACE_CLASS, WORLD_GLYPHS_CLASS]
         .into_iter()
-        .find(defined)
+        .find(|class| !expected.surfaces && defined(class))
     {
         bail!("non-world APK DEX leaked {leaked} (violates P9 zero-world isolation)");
     }
@@ -1341,6 +1330,23 @@ pub(crate) fn verify_hybrid_with(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    manifest::check_languages(
+        &decoded_plan,
+        &tree,
+        entries.contains_key(crate::activity::LOCALES),
+        tools,
+    )?;
+    native_views::car::verify(
+        &tree,
+        entries.contains_key(native_views::car::FILE),
+        expected.manifest.as_ref(),
+        || {
+            Ok((
+                tools.resource_table()?,
+                tools.compiled_xml(native_views::car::FILE)?,
+            ))
+        },
+    )?;
     native_views::network::verify(
         &tree,
         &entries,
@@ -1362,6 +1368,11 @@ pub(crate) fn verify_hybrid_with(
         sounds::check(&decoded_plan, &entries, tools)?;
     }
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
+    let tree = television_tree(
+        &tree,
+        &badge,
+        expected.manifest.as_ref().map(|m| m.television()),
+    )?;
     let service = dex_classes.contains("exact.android.PlaybackService");
     let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
     let playback = background(match &expected.manifest {
@@ -1381,6 +1392,13 @@ pub(crate) fn verify_hybrid_with(
     } else {
         tree
     };
+    let tree = widgets::check(
+        &tree,
+        &entries,
+        &dex_classes,
+        expected.manifest.as_ref(),
+        tools,
+    )?;
     let (components, host) = component_tree(&tree);
     native_views::check_release_class(
         &dex_classes,

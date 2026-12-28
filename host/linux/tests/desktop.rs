@@ -30,6 +30,15 @@ mod reader;
 
 #[path = "desktop/regions.rs"]
 mod regions;
+#[cfg(all(
+    feature = "documents",
+    feature = "local",
+    feature = "sends",
+    feature = "tray",
+    feature = "commands"
+))]
+#[path = "desktop/relaunch.rs"]
+mod relaunch;
 #[path = "desktop/script_requests.rs"]
 mod script_requests;
 #[path = "desktop/scroll.rs"]
@@ -142,7 +151,7 @@ fn seeded_mixed_package_cannot_launch() {
     assert_eq!(info.id, copy.id);
     assert_eq!(plan.encode(), restored.encode());
     let mut obsolete = bytes.clone();
-    let marker = b"gtk4-v19";
+    let marker = b"gtk4-v20";
     let at = obsolete
         .windows(marker.len())
         .position(|chunk| chunk == marker)
@@ -715,7 +724,7 @@ fn seeded_appearance_requires_spacing_and_live_pointer_state() {
         .unwrap();
     assert!(host.companion().nodes[&hover].sticky);
     for (entered, label) in [(true, "Lake"), (false, "Water")] {
-        host.hover(hover, entered).unwrap();
+        host.hover(hover, entered.then_some([0.; 4])).unwrap();
         host.frame().unwrap();
         assert!(host
             .snapshot()
@@ -1195,4 +1204,31 @@ fn seeded_photograph_has_the_same_rotated_pixels_offline_and_online() {
     assert!(raster(&webp).is_err());
     assert!(raster(b"unrecognized").is_err());
     assert!(raster(&vec![0; 8 * 1024 * 1024 + 1]).is_err());
+}
+
+#[test]
+fn linux_delivers_the_hovered_fragment_and_clears_its_box_on_leave() {
+    let plan = contract::compile(
+        r#"component App:
+  state bottom = 0
+  action point(inside: bool, e: HoverEvent):
+    bottom = e.y + e.height
+  view:
+    column:
+      text:
+        text "Before "
+        text hover=point testId="chip":
+          text "ready"
+      text bottom testId="bottom"
+"#,
+    )
+    .unwrap();
+    let mut host = boot(plan, (240, 100));
+    host.frame().unwrap();
+    let chip = host.find("chip").unwrap();
+    for (bounds, expected) in [(Some([6., 20., 44., 18.]), "38"), (None, "0")] {
+        host.hover(chip, bounds).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("bottom").as_deref(), Some(expected));
+    }
 }

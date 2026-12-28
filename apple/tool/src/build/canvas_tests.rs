@@ -66,6 +66,7 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);
         assert!(flags.contains("exact_advisory"));
         assert!(flags.contains("exact_popover_side"));
+        assert!(flags.contains("exact_apple_backdrop"));
         assert!(!flags.contains("exact_app_http"));
     }
 }
@@ -97,6 +98,14 @@ fn a_canvas_app_reads_languages_when_it_declares_one_and_the_shared_host_always(
     }
     let shared = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
     assert!(shared.contains("exact_text_language"));
+}
+
+/// The Swift of the shared host always calls the reader of these limits, whatever the first app has.
+#[test]
+fn the_shared_library_exports_the_slider_limits() {
+    let flags = |kind| prebuilt::Recipe::new(kind).rust_flags(true, None);
+    assert!(flags(ResidentKind::Core).contains("exact_slider_limits"));
+    assert!(!flags(ResidentKind::Canvas).contains("exact_slider_limits"));
 }
 
 #[test]
@@ -641,6 +650,17 @@ fn popover_side_matches_the_resident_and_canvas_archive() {
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_popover_side"), "{flags}");
     assert!(flags.contains("exact_popover_anchor"), "{flags}");
+    assert!(!flags.contains("exact_popovers"));
+    assert!(!flags.contains("exact_apple_backdrop"), "{flags}");
+    let plan = contract::compile(include_str!("../../tests/alerts/backdrop.contract")).unwrap();
+    let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
+    assert!(flags.contains("exact_apple_backdrop"), "{flags}");
+    let plan = contract::compile(include_str!(
+        "../../tests/dialog_access/modal-popover.contract"
+    ))
+    .unwrap();
+    let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
+    assert!(flags.contains("exact_popovers"), "{flags}");
 }
 
 #[test]

@@ -13,6 +13,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     fs::remove_file(stub_video_classes.join("exact/android/TimePickerStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/RevealResultsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
@@ -23,6 +24,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
     for stub in [
         "VideoAlphaStubKt",
+        "VideoPartStubKt",
         "VideoPictureStubKt",
         "VideoPosterStubKt",
     ] {
@@ -35,6 +37,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
         "javap ExactVideoHost",
     );
     assert!(!plain_video.contains("VideoAlphaStubKt."));
+    assert!(!plain_video.contains("VideoPartStubKt."));
     assert!(!plain_video.contains("VideoPictureStubKt."));
     for absent in [
         "VideoPosterStubKt.",
@@ -45,6 +48,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     }
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/FocusStopsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();

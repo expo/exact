@@ -216,6 +216,7 @@ dependencies = [
  "exact-layout-flex",
  "exact-layout-grid",
  "exact-module-schema",
+ "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-plan-analysis",
@@ -411,9 +412,31 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "exact-canonical-text",
  "exact-gpu-device",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
+]
+
+[[package]]
+name = "exact-canonical-apple"
+version = "0.1.0"
+dependencies = [
+ "exact-canonical",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-painted",
+ "exact-scene",
+ "exact-vector",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
+ "objc2-quartz-core",
 ]
 
 [[package]]
@@ -422,7 +445,10 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-canonical",
+ "exact-canonical-apple",
+ "exact-canonical-text",
  "exact-core-engine",
+ "exact-core-layout",
  "exact-core-plan",
  "exact-engine-api",
  "exact-gpu-bake",
@@ -433,7 +459,25 @@ dependencies = [
  "exact-painted",
  "exact-plan",
  "exact-scene",
+ "exact-vector",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-metal",
+ "objc2-quartz-core",
  "png",
+]
+
+[[package]]
+name = "exact-canonical-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-text-tables",
+ "harfrust",
+ "skrifa",
 ]
 
 [[package]]
@@ -612,6 +656,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-route",
+ "exact-sort",
 ]
 
 [[package]]
@@ -666,6 +711,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "serde",
  "serde_json",
 ]
@@ -706,6 +752,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation",
+ "objc2-io-surface",
  "objc2-metal",
  "objc2-metal-performance-shaders",
  "objc2-quartz-core",
@@ -775,6 +822,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -798,6 +846,7 @@ name = "exact-layout"
 version = "0.1.0"
 dependencies = [
  "exact-layout-unit",
+ "exact-sort",
  "hashbrown",
  "libm",
 ]
@@ -817,6 +866,7 @@ dependencies = [
  "exact-layout",
  "exact-layout-block",
  "exact-layout-unit",
+ "exact-sort",
  "libm",
 ]
 
@@ -825,6 +875,7 @@ name = "exact-layout-grid"
 version = "0.1.0"
 dependencies = [
  "exact-layout",
+ "exact-sort",
 ]
 
 [[package]]
@@ -842,6 +893,7 @@ version = "0.1.0"
 name = "exact-location"
 version = "0.1.0"
 dependencies = [
+ "exact-sort",
  "serde",
 ]
 
@@ -909,6 +961,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
+ "exact-sort",
  "form_urlencoded",
  "serde",
  "serde_json",
@@ -960,6 +1013,7 @@ name = "exact-route"
 version = "0.1.0"
 dependencies = [
  "exact-location",
+ "exact-sort",
  "serde",
 ]
 
@@ -968,6 +1022,7 @@ name = "exact-scene"
 version = "0.1.0"
 dependencies = [
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -984,6 +1039,10 @@ dependencies = [
 
 [[package]]
 name = "exact-scroll-placement"
+version = "0.1.0"
+
+[[package]]
+name = "exact-sort"
 version = "0.1.0"
 
 [[package]]
@@ -1041,6 +1100,7 @@ version = "0.1.0"
 name = "exact-vector"
 version = "0.1.0"
 dependencies = [
+ "exact-color",
  "exact-motion",
  "exact-plan",
  "exact-svg-parse",
@@ -1084,6 +1144,15 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "font-types"
+version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -1132,6 +1201,18 @@ dependencies = [
  "crunchy",
  "num-traits",
  "zerocopy",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts",
+ "smallvec",
 ]
 
 [[package]]
@@ -1507,6 +1588,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-app-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
+]
+
+[[package]]
 name = "objc2-core-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1529,6 +1623,30 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-core-foundation",
+ "objc2-io-surface",
+]
+
+[[package]]
+name = "objc2-core-text"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
+dependencies = [
+ "bitflags",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+]
+
+[[package]]
+name = "objc2-core-video"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d425caf1df73233f29fd8a5c3e5edbc30d2d4307870f802d18f00d83dc5141a6"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-io-surface",
 ]
 
@@ -1581,6 +1699,7 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-io-surface",
 ]
 
 [[package]]
@@ -1607,6 +1726,7 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-core-video",
  "objc2-foundation",
  "objc2-metal",
 ]
@@ -1955,6 +2075,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "read-fonts"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2105,6 +2236,16 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "skrifa"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+dependencies = [
+ "bytemuck",
+ "read-fonts",
+]
 
 [[package]]
 name = "smallvec"

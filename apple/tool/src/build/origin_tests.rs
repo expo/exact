@@ -236,7 +236,11 @@ fn origin_qualification_refuses_what_its_archive_lacks_at_the_collection() {
         ),
         ("command", command, dialogs),
         ("guard", guard, dialogs),
-        ("sized", sized(ORIGIN), "`resize` or `intersect`."),
+        (
+            "sized",
+            sized(ORIGIN),
+            "`resize`, `intersect` or `truncationchange`.",
+        ),
     ] {
         let app = App::new(name, &text);
         let source = app.source();
@@ -942,7 +946,7 @@ fn duo_lab_validates_arrangement_menus_when_the_guard_can_select_them() {
     assert_eq!(groups.len(), 4);
     broken.bindings.to_mut()[groups[0].0 as usize].expr = fixed.binding(groups[1]).expr;
     let errors = crate::admit::admit_ios_plan(&broken, &dir, false).unwrap_err();
-    for expected in ["position_area", "menuitemradio", "popover"] {
+    for expected in ["position-area", "menuitemradio", "popover"] {
         assert!(
             errors.iter().any(|e| e.message.contains(expected)),
             "{expected}"
@@ -1173,27 +1177,91 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let cards = ORIGIN
         .replace("  view:", "  state selected: string[]? = none\n  view:")
         .replace("list virtualized", "list bind=selected virtualized");
+    let page = format!("type Page = {{ visibilityState: string }}\n{ORIGIN}")
+        .replace(
+            "  view:",
+            "  resource page = exactPage() as shape Page\n  view:",
+        )
+        .replace(
+            "    column:",
+            "    column:\n      text page.visibilityState",
+        );
+    let kept = ORIGIN.replace("  view:", "  state choice = true persist\n  view:");
+    let pan = cards
+        .replace(
+            "  view:",
+            "  state x = 0\n  action move(dx: number, dy: number):\n    x = x + dx\n  view:",
+        )
+        .replace("    column:", "    column pan=(x > 0 ? none : move):");
+    let limited = cards.replace(
+        "    column:",
+        "    column:\n      input type=\"range\" -exact-enabled-max=40 aria-label=\"Level\"",
+    );
     let weekly = ORIGIN
         .replace("  view:", "  resource clock = exactTime()\n  view:")
         .replace(
             "    column:",
             "    column:\n      text `${clock.firstDayOfWeek}`",
         );
+    let clock = format!("type Clock = {{ epochAtZero: number }}\n{weekly}")
+        .replace("clock.firstDayOfWeek", "clock.epochAtZero")
+        .replace("exactTime()", "exactTime() as shape Clock");
     let versioned = format!("type Build = {{ version: string }}\n{ORIGIN}")
         .replace(
             "  view:",
             "  resource release = exactDelivery() as shape Build\n  view:",
         )
         .replace("    column:", "    column:\n      text release.version");
+    let extend = |s: &str| s.replace("    column", "    column -exact-safe-area-extend=\"start\"");
+    let capped = |source: &str| {
+        source.replace(
+            "    column",
+            "    column -exact-max-text-size=\"xxx-large\"",
+        )
+    };
     let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
-        (app, &["-localized"]),
-        (App::new("weekly-origin", &weekly), &["-localized"]),
+        (App::new("edge-origin", &extend(ORIGIN)), &["-box-edges"]),
+        (
+            App::new("edge-language", &extend(&tagged)),
+            &["-box-edges", "-language"],
+        ),
+        (
+            App::new("edge-cards", &extend(&cards)),
+            &["-box-edges", "-list-selection"],
+        ),
+        // The table in use also gives the texts their language.
+        (app, &["-localized", "-clock", "-language"]),
+        (App::new("page-origin", &page), &["-page"]),
+        (App::new("secret-account", ORIGIN), &["-secrets"]),
+        (App::new("kept-origin", &kept), &["-settings"]),
+        (
+            App::new("weekly-origin", &weekly),
+            &["-localized", "-clock"],
+        ),
+        (App::new("clock-origin", &clock), &["-clock"]),
         (App::new("versioned-origin", &versioned), &["-version"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("tagged-origin", &tagged), &["-language"]),
+        (App::new("capped-origin", &capped(ORIGIN)), &["-text-size"]),
+        (
+            App::new("capped-language", &capped(&tagged)),
+            &["-language", "-text-size"],
+        ),
+        (
+            App::new("capped-cards", &capped(&cards)),
+            &["-list-selection", "-text-size"],
+        ),
+        (
+            App::new("pan-cards", &pan),
+            &["-list-selection", "-conditional-pan"],
+        ),
         (App::new("cards", &cards), &["-list-selection"]),
+        (
+            App::new("limited-cards", &limited),
+            &["-list-selection", "-slider-limits"],
+        ),
         (
             App::new("spaced-cards", &spaced(&cards)),
             &["-list-selection", "-spacing"],
@@ -1214,6 +1282,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let geometry = selects.contains(&"-geometry");
         let bound = selects.contains(&"-list-selection") || geometry;
         selected.account_images = bound;
+        selected.account_secrets = selects.contains(&"-secrets");
         let archive = selected.archive;
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
@@ -1228,7 +1297,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             archive,
             origin: &selected,
             press_detail: false,
+            pointer_events: true,
+            pointer_samples: true,
             context_events: true,
+            apple_backdrop: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,
@@ -1240,9 +1312,19 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         assert!(account.iter().any(|s| s.contains("exact_context_events")));
+        assert!(account.iter().any(|s| s.contains("exact_pointer_samples")));
+        for (flag, suffix) in [
+            ("exact_wall_clock", "-clock"),
+            ("exact_page", "-page"),
+            ("exact_root_settings", "-settings"),
+            ("exact_app_secrets", "-secrets"),
+        ] {
+            let expected = selects.contains(&suffix);
+            assert_eq!(account.iter().any(|s| s.contains(flag)), expected, "{flag}");
+        }
         let mut archives = vec![account];
-        // The qualification archive has no reports of geometry.
-        if !geometry {
+        // The qualification archive has no geometry reports or account worker.
+        if !geometry && !selected.account_secrets {
             let (_, origin) = origin_product::command(
                 &app.0,
                 (target, false),
@@ -1258,8 +1340,13 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             // The name of the checkout can hold a suffix too.
             let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
             for suffix in [
+                "-secrets",
                 "-localized",
                 "-language",
+                "-box-edges",
+                "-text-size",
+                "-conditional-pan",
+                "-slider-limits",
                 "-version",
                 "-spacing",
                 "-list-selection",
@@ -1274,6 +1361,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_bundle_version", selects.contains(&"-version")),
                 ("exact_no_system_spacing", !spacing),
                 ("exact_text_language", language),
+                ("exact_box_edges", selects.contains(&"-box-edges")),
+                ("exact_text_size_limit", selects.contains(&"-text-size")),
+                ("exact_layout_pan", selects.contains(&"-conditional-pan")),
+                ("exact_slider_limits", selects.contains(&"-slider-limits")),
                 ("exact_typography", spacing || bound || language),
                 ("exact_list_selection", selects.contains(&"-list-selection")),
                 ("exact_geometry_observers", geometry),

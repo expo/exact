@@ -196,7 +196,7 @@ pub(super) fn lower_ops(
         let state = || {
             slots(plan)
                 .binary_search(&id)
-                .map_err(|_| "unreached state")
+                .map_err(|_| crate::bindings::missing::why(plan, id, code))
         };
         let unlowered = || format!("resource {:?} lowering", i.op);
         let frame = scope.frame(i.args[0]);
@@ -326,7 +326,7 @@ pub(super) fn lower_ops(
                         locals.len(),
                         callbacks.last().map(|c| c.0),
                     ) {
-                        let selected = printer::load_slot(plan, scope, slot, false)?;
+                        let selected = printer::load_slot(plan, scope, code, slot, false)?;
                         let mut count = printer::membership_count(&source.js, &selected.js, budget);
                         if counted {
                             *traps = true;
@@ -384,7 +384,9 @@ pub(super) fn lower_ops(
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     Some(entry("nav".into(), false))
                 }
-                Opcode::LoadSlot => Some(printer::load_slot(plan, scope, id, format_numbers)?),
+                Opcode::LoadSlot => {
+                    Some(printer::load_slot(plan, scope, code, id, format_numbers)?)
+                }
                 Opcode::LoadDerive
                     if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
                 {
@@ -491,6 +493,10 @@ pub(super) fn lower_ops(
                     let mut list = entry(format!("[{}]", items.join(",")), false);
                     list.style_type = values.iter().find_map(|v| v.style_type);
                     list.empty = i.op == Opcode::List && n == 0;
+                    list.picture = values.iter().find_map(|v| {
+                        let text = v.value.as_ref()?.as_str()?;
+                        text.starts_with('#').then(|| text.to_owned())
+                    });
                     if scope.page && n > 0 {
                         list.js = format!("pageValue({})", list.js);
                         materialize(format!("$v{}", i.pc), &mut list, &mut statements);
@@ -548,7 +554,9 @@ pub(super) fn lower_ops(
                         .len()
                         .checked_sub(i.args[2] as usize)
                         .ok_or("send arguments")?;
-                    let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
+                    let args = stack.split_off(n);
+                    let picture = args.get(3).and_then(|files| files.picture.clone());
+                    let args: Vec<_> = args.into_iter().map(|a| a.js).collect();
                     let key: Option<String> = send_key.take();
                     let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
@@ -565,7 +573,14 @@ pub(super) fn lower_ops(
                             None => pick(plan.has_send_keys(), "undefined,").into(),
                         };
                         statements.push_str(&format!("moduleSend({key}{id},{call});"));
+                    } else if crate::text_ranges::sent(plan, i) {
+                        let args = args.join(",");
+                        statements
+                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
                     } else if crate::outbound::sent(plan, i) {
+                        if let Some(picture) = picture {
+                            return Err(crate::outbound::picture_refusal(&picture));
+                        }
                         let data = crate::outbound::data(plan, &args)?;
                         // A test can read each argument that the app sent, also one that the
                         // page leaves out.
@@ -763,7 +778,7 @@ pub(super) fn lower_ops(
                 Opcode::Field => {
                     let record = pop(&mut stack)?;
                     if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
-                        return Err("resource failure message is host-specific".into());
+                        return Err("the page has no message for this failure".into());
                     }
                     let printed = record.project(plan, id);
                     let project = record.value.is_some() || scope.credential_alternatives.is_some();
@@ -945,6 +960,10 @@ pub(super) fn lower_ops(
                     if !transactional && !statements.is_empty() {
                         return Err("resource action has several writes".into());
                     }
+                    let value = match slot.persist {
+                        true => crate::web_persist::forget(plan, &ops[at + 1..], state()?, value),
+                        false => value,
+                    };
                     let store = match transactional {
                         _ if plan
                             .conditional_mutations()
@@ -995,8 +1014,10 @@ pub(super) fn lower_ops(
                 Opcode::Command => {
                     let count = i.args[1] as usize;
                     let command = plan.str(exact_plan::StrId(id));
-                    let args = stack
-                        .split_off(stack.len().checked_sub(count).ok_or("command arguments")?)
+                    let args =
+                        stack.split_off(stack.len().checked_sub(count).ok_or("command arguments")?);
+                    let picture = args.get(3).and_then(|files| files.picture.clone());
+                    let args = args
                         .into_iter()
                         .map(|mut value| {
                             if matches!(command, "showModal" | "close") {
@@ -1017,18 +1038,22 @@ pub(super) fn lower_ops(
                     } else if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
                         // The branch that makes the call never runs on the web.
                     } else if command.starts_with(exact_plan::SELECTION_THEN)
+                        || command.starts_with(exact_plan::REVEAL_THEN)
                         || command.starts_with(exact_plan::MOTION_THEN)
                     {
                         let action = plan.result_action(command).ok_or("the action of `then=`")?;
                         if scope.results.contains(&action.0) {
-                            let fix = choose(
-                                command.starts_with(exact_plan::MOTION_THEN),
-                                "Use `keyframes` with `infinite` for a motion that repeats.",
-                                "Call `setSelectionRange` from an event of the field, such as `compositionend`.",
-                            );
+                            let fix = if command.starts_with(exact_plan::MOTION_THEN) {
+                                "Use `keyframes` with `infinite` for a motion that repeats."
+                            } else if command.starts_with(exact_plan::REVEAL_THEN) {
+                                "Start the next `scrollIntoView` from a `task` whose `key` this action changes."
+                            } else {
+                                "Call `setSelectionRange` from an event of the field, such as `compositionend`."
+                            };
                             return Err(format!("The action that `then=` names cannot make the same call again. {fix}"));
                         }
                         let mut own = scope.for_another_action();
+                        own.action = Some(action);
                         own.results.push(action.0);
                         let run = lower(plan, plan.action(action).body, &own)?;
                         statements.push_str(&crate::commands::lower_result(
@@ -1038,7 +1063,19 @@ pub(super) fn lower_ops(
                             scope.command_site.as_ref(),
                             &run,
                         )?);
+                    } else if let Some(command) = crate::projection::props::idref::copied_command(
+                        plan,
+                        (command, &args),
+                        scope.command_site.as_ref().map(|site| site.node),
+                        scope.action,
+                        ops,
+                        at,
+                    ) {
+                        statements.push_str(&command);
                     } else {
+                        if let ("share", Some(picture)) = (command, picture) {
+                            return Err(crate::outbound::picture_refusal(&picture));
+                        }
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,
@@ -1098,7 +1135,8 @@ pub(super) fn lower_ops(
                     Some(errors) => {
                         errors.push(CollectedError {
                             message: e,
-                            command_pc: (i.op == Opcode::Command).then_some(i.pc),
+                            command_pc: matches!(i.op, Opcode::Command | Opcode::Send)
+                                .then_some(i.pc),
                         });
                         match i.op {
                             Opcode::StoreSlot

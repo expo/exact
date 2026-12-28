@@ -30,6 +30,7 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         include_str!("../../swift/Images.swift"),
         include_str!("../../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("AppImageFiles.swift"),
+        "final class SessionView: NSView {}\n",
         "MainActor.assumeIsolated { try! MacImageLoader.checkAppFiles() }\n",
     ));
     let unmutated = check_app_files(&program);
@@ -218,9 +219,9 @@ component App:
             h1 "Icons"
             button aria-label="Bar" press=add:
               image "symbol:icon.shape"
-          image "symbol:icon.shape" testId="natural" font-size=30
-          image "symbol:icon.shape" testId="red" color="#ff0000" width=24 height=16
-          image "symbol:icon.shape" testId="layers" color="#ff0000" -exact-symbol-rendering="hierarchical" width=24 height=16
+          image "symbol:icon.shape" alt="Picture" testId="natural" font-size=30
+          image "symbol:icon.shape" alt="Picture" testId="red" color="#ff0000" width=24 height=16
+          image "symbol:icon.shape" alt="Picture" testId="layers" color="#ff0000" -exact-symbol-rendering="hierarchical" width=24 height=16
           button appearance="auto" aria-label="Native" testId="native" press=add:
             image "symbol:icon.shape" font-size=18
           button appearance="auto" aria-label="Blue" testId="blue" press=add:

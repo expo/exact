@@ -195,13 +195,14 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 176;
+const EXPECTED_CHECKS = 181;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
   { tag: "browser-opener", file: "in-app-browser/web/in-app-browser.mjs", edits: [["tab.opener = null;", ""]], fails: "in-app-browser: the tab has no opener" },
   { tag: "browser-listener", file: "in-app-browser/web/in-app-browser.mjs", edits: [['signal?.removeEventListener("abort", cancel);', ""]], fails: "in-app-browser: destroy leaves no listener or interval" },
   { tag: "contacts-cause", file: "contacts/web/contacts.mjs", edits: [["if (!contacts?.select)", "if (false)"]], fails: "contacts: a browser without a picker says so" },
+  { tag: "contacts-lacks", file: "contacts/web/contacts.mjs", edits: [[".catch(error => explain(contacts, properties, error))", ""]], fails: "contacts: a picker without addresses is named" },
   { tag: "contacts-abort", file: "contacts/web/contacts.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "contacts: an abort ends a waiting call" },
   { tag: "location-denied", file: "location/web/location.mjs", edits: [['1: "denied"', '1: "unavailable"']], fails: "location: error 1 answers denied without a position" },
   { tag: "location-abort", file: "location/web/location.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "location: an abort cancels a waiting request" },
@@ -210,6 +211,7 @@ const SEEDS = [
   { tag: "passkeys-press", file: "passkeys/web/passkeys.mjs", edits: [["doc.hidden || win.navigator.userActivation?.isActive === false", "false"]], fails: "passkeys: a request without a press opens nothing" },
   { tag: "passkeys-busy", file: "passkeys/web/passkeys.mjs", edits: [['if (open) throw failure("busy", "Another passkey request is open.");', ""]], fails: "passkeys: a second request answers busy" },
   { tag: "passkeys-abort", file: "passkeys/web/passkeys.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "passkeys: an abort ends a waiting request" },
+  { tag: "passkeys-wait", file: "passkeys/web/passkeys.mjs", edits: [["made = await win.navigator.credentials[method]", "await 0; made = await win.navigator.credentials[method]"]], fails: "passkeys: an immediate request leaves in the task of the press" },
   { tag: "oauth-state", file: "oauth/web/oauth.mjs", edits: [["if (!constantTimeEqual(returnedState, state)) {", "if (false) {"]], fails: "oauth: a callback with another state is refused before the token exchange" },
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
@@ -523,8 +525,17 @@ test("a published app makes a passkey, signs in with it and keeps the derived va
     authenticatorSelection: { residentKey: "required", userVerification: "required" }, extensions: { prf },
   });
   const request = JSON.stringify({ challenge, userVerification: "required", extensions: { prf } });
-  const source = `use create, get, isSupported, PasskeyResult from "@exact/passkeys"
+  const source = `use getClientCapabilities, PasskeyCapabilities, create, get, isSupported, PasskeyResult, signalCurrentUserDetails, PasskeyUpdate from "@exact/passkeys"
 component App:
+  mutation update as shape PasskeyUpdate
+  mutation immediate as shape PasskeyResult
+  action nearby:
+    send immediate = get(options=request, preferImmediatelyAvailableCredentials=true)
+  action rename:
+    send update = signalCurrentUserDetails(rpId="localhost", userId="AQ", name="new-login", displayName="New name")
+  mutation capabilities as shape PasskeyCapabilities
+  action inspectDevice:
+    send capabilities = getClientCapabilities()
   state creation = ""
   state request = ""
   mutation made as shape PasskeyResult
@@ -542,6 +553,14 @@ component App:
     send signed = get(options=request)
   view:
     column:
+      text (match made { case some(r) => match r.failure { case some(f) => f.code, case none => "" }, case none => "" }) testId="code"
+      button "Nearby" press=nearby
+      text (match immediate { case some(i) => i.status, case none => "" }) testId="nearby"
+      button "Rename" press=rename
+      text (match update { case some(u) => u.status, case none => "" }) testId="update"
+      button "Inspect" press=inspectDevice
+      if match capabilities { case some(c) => c.userVerifyingPlatformAuthenticator ?? false, case none => false }:
+        text "Authenticator available"
       input value=creation input=setCreation aria-label="Creation options"
       input value=request input=setRequest aria-label="Request options"
       button "Register" press=register
@@ -574,6 +593,8 @@ ${["made", "signed"].map((id) => `      text (match ${id} { case some(r) => \`\$
           hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
         } });
         await page.goto(origin);
+        await page.getByRole("button", { name: "Inspect" }).click();
+        await page.getByText("Authenticator available").waitFor({ timeout: 5000 });
         await page.getByLabel("Creation options").fill(creation);
         await page.getByLabel("Request options").fill(request);
         const ceremony = async (button, id) => {
@@ -597,6 +618,39 @@ ${["made", "signed"].map((id) => `      text (match ${id} { case some(r) => \`\$
         const covered = Buffer.concat([bytes(authenticatorData), createHash("sha256").update(bytes(clientDataJSON)).digest()]);
         expect(signed.id).toBe(made.id);
         expect(verify("sha256", covered, key, bytes(signature))).toBe(true);
+        await page.getByRole("button", {name: "Rename"}).click();
+        await page.getByText("submitted", {exact: true}).waitFor({timeout: 5000});
+        // Chrome also refuses immediate requests in private browser contexts.
+        const supports = await page.evaluate(async () => (await PublicKeyCredential.getClientCapabilities()).immediateGet);
+        await page.getByRole("button", {name: "Nearby"}).click();
+        await page.waitForFunction(() => document.querySelector("[data-testid=nearby]").textContent, null, {timeout: 5000});
+        const status = await page.getByTestId("nearby").textContent();
+        expect(supports ? ["completed", "cancelled"] : ["unsupported"]).toContain(status);
+        // A second registration that excludes the new key gives a real DOMException.
+        await page.getByLabel("Creation options").fill(JSON.stringify({
+          ...JSON.parse(creation), excludeCredentials: [{ type: "public-key", id: made.id }],
+        }));
+        await page.getByRole("button", { name: "Register" }).click();
+        await page.getByText("InvalidStateError", { exact: true }).waitFor({ timeout: 5000 });
+        expect(await page.getByTestId("made").textContent()).toMatch(/^exists /);
+        // The app's first press finds the answer that the page asked for when it opened.
+        const first = await browser.newPage();
+        try {
+          await first.addInitScript(() => {
+            PublicKeyCredential.getClientCapabilities = async () => ({ immediateGet: true });
+            CredentialsContainer.prototype.get = async ({ uiMode }) => {
+              window.asked = [uiMode, navigator.userActivation.isActive];
+              throw new DOMException("", "NotAllowedError");
+            };
+          });
+          await first.goto(origin);
+          await first.getByLabel("Request options").fill(request);
+          await first.getByRole("button", { name: "Nearby" }).click();
+          await first.getByText("cancelled", { exact: true }).waitFor({ timeout: 5000 });
+          expect(await first.evaluate(() => window.asked)).toEqual(["immediate", true]);
+        } finally {
+          await first.close();
+        }
         // Nobody answers the next request. Another call still gets its reply.
         await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
         await page.getByRole("button", { name: "Sign in" }).click();

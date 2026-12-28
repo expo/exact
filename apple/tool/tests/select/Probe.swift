@@ -326,6 +326,57 @@ struct Probe {
     precondition(host.choices.last!.utf8.elementsEqual(decomposed.utf8))
     controlledSelection()
     if groups { groupedOptions() }
+    if CommandLine.arguments.contains("--live") { wheelOptions() }
+  }
+
+  static func wheelOptions() {
+    let host = SessionView()
+    let scene = Snapshot()
+    host.snapshot = scene
+    let wheel = WheelSelect(frame: CGRect(x: 0, y: 0, width: 300, height: 216))
+    host.views[1] = wheel
+    wheel.tag = 1
+    func turn(_ row: Int) {
+      wheel.selectRow(row, inComponent: 0, animated: false)
+      wheel.pickerView(wheel, didSelectRow: row, inComponent: 0)
+    }
+    scene.options = [3, 2, 4]
+    scene.values[4] = "s"
+    wheel.apply(host, 1)
+    // On mount the host applies the menu traits after configuring the wheel.
+    wheel.isAccessibilityElement = true
+    wheel.accessibilityTraits = .button
+    wheel.automationElements = []
+    precondition(!wheel.isAccessibilityElement && wheel.automationElements == nil)
+    func firstColour() -> UIColor {
+      wheel.layoutIfNeeded()
+      let label = wheel.view(forRow: 0, forComponent: 0) as! UILabel
+      return label.textColor
+    }
+    scene.select.flags = SceneFlag.disabled
+    wheel.apply(host, 1)
+    precondition(firstColour() == .tertiaryLabel)
+    precondition(wheel.isAccessibilityElement && wheel.accessibilityTraits.contains(.notEnabled))
+    precondition(wheel.accessibilityValue == "Portrait")
+    turn(2)
+    precondition(host.choices.isEmpty && wheel.selectedRow(inComponent: 0) == 0)
+    scene.select.flags = 0
+    wheel.apply(host, 1)
+    precondition(firstColour() == .label && !wheel.isAccessibilityElement)
+    turn(1)
+    precondition(host.choices == ["s"], "skip the disabled option")
+    host.posted?(true)
+    precondition(wheel.selectedRow(inComponent: 0) == 0, "the action kept the old value")
+    scene.value = "absent"
+    wheel.apply(host, 1)
+    precondition(wheel.numberOfRows(inComponent: 0) == 4, "include the blank selection")
+    turn(1)
+    precondition(host.choices == ["s", "p"])
+    scene.select.generation += 1
+    turn(3)
+    precondition(host.choices == ["s", "p"], "ignore the old wheel")
+    wheel.removeOptions()
+    precondition(wheel.dataSource == nil && wheel.delegate == nil)
   }
 
   static func groupedOptions() {
@@ -413,18 +464,28 @@ struct Probe {
         "expected \(title), got \(button.currentTitle ?? "-"), checked \(checked)")
       precondition(host.choices == choices)
     }
+    func waitForRestore(_ title: String) {
+      precondition(host.posted == nil)
+      let limit = Date(timeIntervalSinceNow: 5)
+      while !host.selectPicks.isEmpty && Date() < limit {
+        _ = RunLoop.main.run(mode: .default, before: limit)
+      }
+      precondition(button.currentTitle == title)
+    }
     pick("Other")
     host.posted?(false)
     check("Apple", ["other"])
     pick("Other")
-    // Applying an inert ancestor disables the button without changing its own flags.
     scene.covered = true
-    button.isEnabled = false
+    button.isUserInteractionEnabled = false
     host.posted?(true)
     check("Apple", ["other", "other"])
-    precondition(!button.isEnabled, "reconciliation enabled an inert select")
+    precondition(button.isEnabled, "reconciliation dimmed a covered select")
+    pick("Pear")
+    waitForRestore("Apple")
+    check("Apple", ["other", "other"])
     scene.covered = false
-    button.isEnabled = true
+    button.isUserInteractionEnabled = true
     // A push or sheet resize can take a second layout before the pick's frame.
     // During a field revision even the first take is blocked.
     var titles = [String]()
@@ -462,11 +523,7 @@ struct Probe {
     precondition(button.menu === replacement)
     host.queued = false
     pick("Other")
-    precondition(host.posted == nil)
-    let limit = Date(timeIntervalSinceNow: 5)
-    while button.currentTitle != "Pear" && Date() < limit {
-      _ = RunLoop.main.run(mode: .default, before: limit)
-    }
+    waitForRestore("Pear")
     check("Pear", ["other", "other", "pear", "other", "other"])
   }
 }

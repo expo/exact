@@ -235,16 +235,16 @@ component App:
     column:
       Gauge(level=level, side="alone")
       for row in ["left", "right"] key=row:
-        canvas surface=meter(level=level, side=row, on=true) width=20 height=20 testId=row
+        canvas surface=meter(level=level, side=row, on=(level > 0.5)) width=20 height=20 testId=row
       for row in ["inner"] key=row:
         Gauge(level=level, side=row)
       for row in rows key=row.id:
-        canvas surface=meter(level=row.level, side=row.id, on=true) width=20 height=20 testId=row.id
+        canvas surface=meter(level=row.level, side=row.id, on=(level > 0.5)) width=20 height=20 testId=row.id
       button "Raise" press=raise testId="raise"
 
 component Gauge(level: number, side: string):
   view:
-    canvas surface=meter(level=level, side=side, on=true) width=20 height=20 testId=side
+    canvas surface=meter(level=level, side=side, on=(level > 0.5)) width=20 height=20 testId=side
 "#;
     let mut engine = boot_plan(contract::compile(source).unwrap());
     let sides = ["alone", "left", "right", "inner", "own"];
@@ -254,11 +254,18 @@ component Gauge(level: number, side: string):
             let expected = [
                 ("level", "number", level.to_le_bytes().to_vec()),
                 ("side", "string", side.into()),
-                ("on", "boolean", vec![]),
+                ("on", "boolean", vec![u8::from(level > 0.5)]),
             ]
             .map(|(name, kind, value)| (name.into(), kind.into(), value));
             assert_eq!(args(&engine, node), expected);
         }
+        let shown = engine.shown_surfaces().into_iter();
+        let shown = shown.map(|(node, generation, name, bytes)| {
+            assert_eq!(engine.surface_args(node, generation), Some(bytes));
+            (node, name)
+        });
+        let canvases = nodes.map(|node| (node, "meter".into()));
+        assert_eq!(shown.collect::<Vec<_>>(), canvases);
         tap(&mut engine, "raise");
     }
 }

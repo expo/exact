@@ -13,6 +13,7 @@ use crate::{Result, PAGE, TARGET_SDK};
 use std::path::Path;
 
 pub(crate) struct MockTools {
+    pub(crate) languages: Option<String>,
     pub(crate) badge: String,
     pub(crate) tree: String,
     pub(crate) android_needed: String,
@@ -57,6 +58,7 @@ impl MockTools {
             "N: android=http://schemas.android.com/apk/res/android (line=1)\n  E: manifest (line=1)\n      E: application (line=2)\n        A: http://schemas.android.com/apk/res/android:extractNativeLibs(0x010104ea)=false\n{clear}"
         );
         Self {
+            languages: None,
             badge,
             tree,
             android_needed: " 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n 0x0000000000000001 (NEEDED) Shared library: [libm.so]\n".into(),
@@ -80,7 +82,19 @@ impl HybridTools for MockTools {
         Ok((self.badge.clone(), self.tree.clone()))
     }
 
+    fn resource_table(&self) -> Result<String> {
+        Ok("    resource 0x7f010000 xml/exact_locales
+      () (file) res/xml/exact_locales.xml type=XML
+"
+        .into())
+    }
+
     fn compiled_xml(&self, file: &str) -> Result<String> {
+        if file == crate::activity::LOCALES {
+            if let Some(xml) = &self.languages {
+                return Ok(xml.clone());
+            }
+        }
         Err(format!("no test reads {file}"))
     }
 
@@ -196,6 +210,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -364,6 +379,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -833,3 +849,8 @@ mod rtl_tests;
 
 #[path = "hybrid_verify/playback_tests.rs"]
 mod playback_tests;
+
+#[path = "hybrid_verify/television_tests.rs"]
+mod television_tests;
+#[path = "hybrid_verify/widgets_tests.rs"]
+mod widgets_tests;

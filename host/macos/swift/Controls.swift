@@ -5,12 +5,21 @@ import QuartzCore
 @inline(__always) private func macGroupTabStop<T>(_: T) -> Bool { false }
 
 extension NSControl {
+  func setMacInert(_ inert: Bool) {
+    if refusesFirstResponder != inert { refusesFirstResponder = inert }
+    if inert, let window, window.firstResponder === self { window.makeFirstResponder(nil) }
+  }
+
   /// AppKit leaves each control without text to the system's Keyboard Navigation setting.
   var isMacTabStop: Bool {
-    (macKeyboardNavigation || macGroupTabStop(self)) && isEnabled && window != nil
+    (macKeyboardNavigation || macGroupTabStop(self)) && isEnabled && !refusesFirstResponder
+      && window != nil
       && !isHiddenOrHasHiddenAncestor
   }
 }
+
+private func applyBoxEdges(_: some NSView, _: UInt32) {}
+private func boxEdgeFace(_ view: some NSView) -> NSView { view }
 
 final class MacBoxContent: SceneIdentifiedView {
   weak var owner: SceneBoxView?
@@ -21,6 +30,7 @@ final class MacBoxContent: SceneIdentifiedView {
 class SceneBoxView: SceneLayerNode {
   var backgroundTransition = MacBackground()
   var paint: ExactScenePaint?
+  var paintSurface: NSView { boxEdgeFace(self as NSView) }
   var hasAuthoredPaint: Bool { paint != nil }
 
   private var hasLayerExtras: Bool {
@@ -28,6 +38,13 @@ class SceneBoxView: SceneLayerNode {
   }
   var canReusePaint: Bool { painted != nil && !headerFace.pinned && !hasLayerExtras }
   func invalidateLayer() { painted = nil }
+  /// Takes the paint off `paintSurface` before the box draws on another layer.
+  final func clearSurface() {
+    if let layer = paintSurface.layer { MacBoxBorder.paintUniform(layer) }
+    MacBoxBorder.clear(&borderLayers)
+    backgroundTransition.detach()
+    (fillLayer, painted, needsDisplay) = (nil, nil, true)
+  }
 
   var headerFace = MacHeaderFace()
   var groupedLines = MacGroupedLines()
@@ -129,6 +146,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.
     autoresizingMask = []
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
@@ -208,7 +226,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
-    guard let layer else { return }
+    guard !macosIsCanonical, let layer = paintSurface.layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
@@ -320,10 +338,14 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func applyClip(_ clip: ExactSceneClipRect?) {
-    guard clip != nil || clipMaskLayer != nil || childContainer != nil, let layer else { return }
+    guard clip != nil || clipMaskLayer != nil || childContainer != nil else { return }
+    let face = paintSurface
+    guard let layer = face.layer else { return }
     var masked: NSView = self
-    // Only a border needs the mask off the box. A glass group has a container already.
-    if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
+    // Keep the clip inside an extension and off a painted border.
+    if face !== self, let childContainer {
+      masked = childContainer
+    } else if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
       if childContainer == nil { addSubview(makeContent()) }
       masked = makeContent()
     } else if let content = childContainer, content.superview === self {
@@ -503,6 +525,8 @@ struct MacButtonFaceSpec: Equatable {
   var style: UInt32 = 0
   var bezel: Bezel { macButtonBezel(style) }
   var controlSize: UInt32 = 0
+  var circlePaddingDifference: Float?
+  var circle: Bool { circlePaddingDifference != nil }
   var imagePlacement: UInt32 = 0
   var textAlign: UInt32 = 0
   var lineBreak: UInt32 = 0
@@ -568,14 +592,20 @@ final class MacButtonFace: SceneBitmapView {
     }
   }
 
-  override func draw(_ dirtyRect: NSRect) { cell.draw(withFrame: bounds, in: self) }
+  override func draw(_ dirtyRect: NSRect) { drawMacButtonCell(self) }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func isAccessibilityElement() -> Bool { false }
 }
 
+@MainActor @inline(__always) private func drawMacButtonCell<T: SceneBitmapView>(_ face: T) {
+  guard let face = face as? MacButtonFace else { return }
+  face.cell.draw(withFrame: face.bounds, in: face)
+}
+
 func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
-  NSColor(name: nil) { appearance in
+  // AppKit finds two dynamic colors equal by their name.
+  NSColor(name: "\(light) \(dark)") { appearance in
     packedNSColor(macAppearanceIsDark(appearance) ? dark : light)
   }
 }
@@ -584,7 +614,7 @@ func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
 /// tracking areas or cursor rects; hover/cursor come from `SessionView`'s single root tracker.
 class SceneControlView: MacInterestControl {
   var onPress: ((NSEvent?) -> Void)?
-  private var pressed = false
+  private(set) var pressed = false
   private var face: MacButtonFace?
   var showsSpinner: Bool { hasMacButtonSpinner(face) }
   private(set) var choiceSelected = false
@@ -606,6 +636,10 @@ class SceneControlView: MacInterestControl {
   override var focusRingMaskBounds: NSRect { bounds }
 
   override func drawFocusRingMask() {
+    if face?.faceSpec.circle == true {
+      NSBezierPath(ovalIn: bounds).fill()
+      return
+    }
     let border = paint.map { MacBoxBorder(p: $0, dark: macViewIsDark(self)) }
     let glass = macBackdropRadius(self)
     // Fill the shape the way updateLayer paints it, so the corners have the same curve.

@@ -317,6 +317,25 @@ fn run_swift(dir: &std::path::Path, sources: &[&str]) {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "opens an AppKit window and reads the selected row's accessibility cells"]
+fn workspace_count_has_one_accessible_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    std::fs::write(
+        &main,
+        [
+            include_str!("WorkspaceCount.swift"),
+            include_str!("../swift/WorkspaceList.swift"),
+            include_str!("../swift/WorkspaceCount.swift"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    run_swift(dir.path(), &[main.to_str().unwrap()]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "executes the native Swift rules without a window server"]
 fn seeded_workspace_native_rules() {
     let dir = tempfile::tempdir().unwrap();
@@ -426,6 +445,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
+            include_str!("../swift/NoScrollDrag.swift"),
             include_str!("../swift/ListPlacement.swift"),
             include_str!("../swift/WheelDelta.swift"),
             include_str!("../swift/LineWheel.swift"),
@@ -438,7 +458,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
             include_str!("../../../apple/fonts/FaceOptionsStub.swift"),
-            include_str!("../swift/Applier.swift"),
+            // `Controls.swift` has the same private stub, and one file takes only one.
+            &include_str!("../swift/Applier.swift").replace(
+                "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
+                "",
+            ),
             include_str!("../swift/Hover.swift"),
             include_str!("../swift/Placement.swift"),
             include_str!("../swift/ViewRecycling.swift"),
@@ -448,6 +472,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             focus,
             "}",
             include_str!("../swift/Router.swift"),
+            include_str!("../swift/ScaleFactors.swift"),
             include_str!("../swift/Transform.swift"),
             include_str!("../swift/BitmapCache.swift"),
             include_str!("../swift/BoxShadow.swift"),

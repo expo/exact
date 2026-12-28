@@ -32,18 +32,22 @@ fn check_reveals(row: &str, probe: &str, passed: &str) {
         ..viewport.find("  class ViewportScroll:").unwrap()];
     let base = if row.is_empty() { "End" } else { "Row" };
     let links = format!(
-        "typealias EndRevealScrollBase = UIScrollView\n\
+        "typealias ResizeScrollBase = UIScrollView\n{}\n\
+         typealias EndRevealScrollBase = ResizeScroll\n\
          typealias ReportingScrollBase = {base}RevealScroll\n{}",
+        include_str!("../../../reveal/ResizeScroll.swift"),
         include_str!("../../../reveal/EndReveal.swift"),
     );
     check_simulator_sources(
         &[
             &links,
             include_str!("../../../swift/Reveal.swift"),
+            include_str!("../../../keyboard/FieldResize.swift"),
             include_str!("../../../reveal/RevealOffset.swift"),
             include_str!("../../../swift/Reports.swift"),
             include_str!("RevealScene.swift"),
             row,
+            include_str!("../navigation/FoldClock.swift"),
             &format!("{movement}\n{probe}"),
         ],
         passed,
@@ -59,4 +63,19 @@ fn plain_scroll_interrupts_end_reveals_without_listeners() {
         include_str!("PlainEnd.swift"),
     );
     check_simulator_probe(probe, "plain end passed");
+}
+
+#[test]
+fn a_cancelled_scroll_drag_releases_once_without_momentum() {
+    check_simulator_sources(
+        &[
+            "import UIKit\ntypealias DragScrollBase = UIScrollView\ntypealias ReportingScrollBase = DragScroll",
+            include_str!("../../../scroll/DragStart.swift"),
+            include_str!("../../../scroll/DragScroll.swift"),
+            include_str!("../../../swift/Reports.swift"),
+            include_str!("RevealScene.swift"),
+            include_str!("DragRelease.swift"),
+        ],
+        "drag releases passed",
+    );
 }

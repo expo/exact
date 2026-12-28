@@ -19,7 +19,7 @@ methods! {
     appearance heading text_styles typography button field padded_fields spaced_fields field_input field_keys
     textarea growing_textarea native_hints images material box_shadow transform hover
     visual_effects test_identifiers scene_content accessibility row_recycle scroll scroll_touch
-    viewport fold_env clock alerts gestures gesture_commits layout_pan command_drain reports
+    viewport fold_env clock alerts apple_backdrop gestures gesture_commits layout_pan command_drain reports
     navigation
 }
 
@@ -263,6 +263,13 @@ fn seeded_each_missing_need_is_refused_by_name() {
         ),
         ("alerts", ALERT),
         (
+            "apple_backdrop",
+            r#"dialog aria-label="Edit":
+      ::backdrop:
+        background-color="red"
+      text "A""#,
+        ),
+        (
             "gestures",
             r#"column gesture="pan(x)":
       text "A""#,
@@ -345,6 +352,16 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
             Host::default().alerts(),
             &["native_hints", "scene_content", "accessibility"],
         ),
+        (
+            Host::default().apple_backdrop(),
+            &[
+                "appearance",
+                "native_hints",
+                "scene_content",
+                "accessibility",
+                "alerts",
+            ],
+        ),
     ] {
         let named = refusals(host, &plain).into_iter().map(|(method, _)| method);
         assert_eq!(named.collect::<Vec<_>>(), companions);
@@ -398,6 +415,45 @@ fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hin
         assert!(b.required_sources.contains(&config));
         assert_eq!(b.swift.contains("func sceneButtonFace("), face);
     }
+}
+
+#[test]
+fn seeded_button_hosts_link_only_titles_that_can_shrink() {
+    let fit = crate::root().join("apple/glass/ButtonFit.swift");
+    for (value, linked) in [
+        ("shrink 75%", true),
+        ("shrink 100%", false),
+        ("none", false),
+    ] {
+        let plan = plan(&format!(
+            r#"button "Save" buttonStyle="bordered" white-space="nowrap" text-fit="{value}""#
+        ));
+        let sources = host_without("").emit(&plan).unwrap().required_sources;
+        assert_eq!(sources.contains(&fit), linked, "{value}");
+    }
+}
+
+#[test]
+fn a_button_with_press_facts_needs_the_touch_sample_and_native_input() {
+    let plan = contract::compile(
+        r#"component App:
+  state source = ""
+  action save(e: MouseEvent):
+    source = e.getModifierState("CapsLock") ? e.target : e.pointerType
+  view:
+    button "Save" press=save
+"#,
+    )
+    .unwrap();
+    let host = || Host::default().button().heading();
+    let bindings = host().native_hints().emit(&plan).unwrap();
+    assert!(bindings.swift.contains("let sendsPressPointer = true"));
+    assert!(bindings.swift.contains("let sendsPressCaps = true"));
+    assert!(bindings.swift.contains("touch.location(in: control)"));
+    assert!(bindings
+        .required_sources
+        .contains(&crate::root().join("apple/swift/NativeInput.swift")));
+    assert_eq!(refusals(host(), &plan)[0].0, "native_hints");
 }
 
 #[test]
@@ -591,10 +647,36 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
 }
 
 #[test]
+fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
+    let apple = crate::root().join("apple");
+    let scroll = plan("scroll height=80:\n      text \"A\"");
+    for (host, plan, linked) in [
+        (Host::default().scroll(), scroll, true),
+        (Host::default(), plan("text \"A\""), false),
+    ] {
+        let files = host.emit(&plan).unwrap().required_sources;
+        for file in [
+            "list-placement/ReadingPosition.swift",
+            "scroll/ScrollExtents.swift",
+        ] {
+            assert_eq!(files.contains(&apple.join(file)), linked, "{files:?}");
+        }
+    }
+}
+
+#[test]
 fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
     let bindings = host_without("").emit(&plan(ALERT)).unwrap();
     let path = crate::root().join("apple/swift/AlertUpdate.swift");
     assert!(bindings.required_sources.contains(&path));
+    let panels = crate::root().join("apple/controls/ModalPanels.swift");
+    assert!(!bindings.required_sources.contains(&panels));
+    let panel = plan(
+        r#"dialog id="warn" popover="manual" aria-label="Review":
+      text "Review""#,
+    );
+    let linked = host_without("").emit(&panel).unwrap();
+    assert!(linked.required_sources.contains(&panels));
 }
 
 #[test]
@@ -729,6 +811,16 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
     for (attributes, paste, limited) in [
         ("value=text input=edit", false, false),
         ("value=text input=edit maxlength=4", true, true),
+        (
+            r#"value=text input=edit maxlength=4 data-label="exact-maxlength-boundary""#,
+            true,
+            true,
+        ),
+        (
+            r#"value=text input=edit maxlength=4 -exact-maxlength-boundary="grapheme""#,
+            true,
+            true,
+        ),
         ("value=text input=edit readonly=true", true, false),
         ("value=text", true, false),
         ("value=\"fixed\"", false, false),
@@ -742,6 +834,11 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
             .emit(&plan(&format!("input {attributes} aria-label=\"Draft\"")))
             .unwrap();
         let sources = &linked.required_sources;
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldGraphemes.swift")),
+            attributes.contains("grapheme"),
+            "{attributes}"
+        );
         assert_eq!(
             sources.iter().any(|p| p.ends_with("FieldPaste.swift")),
             paste,
@@ -761,6 +858,20 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
 }
 
 #[test]
+fn embedded_hosts_refuse_scroll_drag_release() {
+    let plan = plan("scroll height=80 scrolldragend=go:\n      text \"A\"");
+    let error = host_without("")
+        .emit(&plan)
+        .err()
+        .expect("the embedded host cannot deliver drag release")
+        .to_string();
+    assert!(
+        error.contains("scrolldragend") && error.contains("scrollend"),
+        "{error}"
+    );
+}
+
+#[test]
 fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
     let plan = plan(r#"text "Page" accessibilityfocuschange=over"#);
     let error = host_without("")
@@ -771,4 +882,143 @@ fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
         error.to_string().contains("accessibilityfocuschange"),
         "{error}"
     );
+}
+
+#[test]
+fn page_pans_follow_sibling_mounts_in_an_embedded_host() {
+    let looped = r#"row:
+      for i in range(2) key=i:
+        scroll width=(i == 0 ? 80 : 240) height=120:
+          text "Pane""#;
+    let panes = |body: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state open = true
+  view:
+    row:
+      {body}
+component Pane(width: number):
+  view:
+    scroll width=width height=120:
+      text "Pane""#
+        ))
+        .unwrap()
+    };
+    let routes = r#"routes nav:
+  tab first "/"
+  tab second "/second"
+component App:
+  view:
+    main:
+      if nav.tab == "first":
+        scroll height=120:
+          text "First"
+      else:
+        scroll height=120:
+          text "Second"
+"#;
+    let choices = [
+        plan(looped),
+        plan("row:\n      if open:\n        scroll width=80 height=120\n        scroll width=240 height=120"),
+        plan("row:\n      if open:\n        for i in range(2) key=i:\n          scroll height=120"),
+        panes("Pane(width=80)\n      Pane(width=240)"),
+        plan("row:\n      column width=80:\n        scroll height=120\n      scroll width=240 height=120"),
+        panes("for i in range(2) key=i:\n        Pane(width=(i == 0 ? 80 : 240))"),
+        panes("if open:\n        Pane(width=80)\n        Pane(width=240)"),
+        panes("if open:\n        Pane(width=80)\n      else:\n        Pane(width=240)"),
+        contract::compile(routes).unwrap(),
+        plan("scroll height=200:\n      scroll height=120:\n        text \"Child\""),
+    ];
+    let selected = choices.map(|p| {
+        host_without("")
+            .emit(&p)
+            .unwrap()
+            .swift
+            .contains("class ChainScroll: ChainScrollBase")
+    });
+    assert_eq!(
+        selected,
+        [true, true, true, true, true, true, true, false, false, false]
+    );
+}
+
+#[test]
+fn embedded_layout_joins_link_their_presenter() {
+    let field = || Host::default().field().native_hints().command_drain();
+    for (host, view, joins, paint) in [
+        (Host::default(), r#"text "Ready""#, false, false),
+        (field(), r#"input aria-label="Name""#, true, false),
+        (
+            Host::default().viewport().native_hints(),
+            r#"text "Ready""#,
+            true,
+            true,
+        ),
+        (
+            field()
+                .textarea()
+                .growing_textarea()
+                .text_styles()
+                .typography(),
+            r#"textarea aria-label="Note" field-sizing="content""#,
+            true,
+            true,
+        ),
+    ] {
+        let bindings = host.emit(&plan(view)).unwrap();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/FieldResize.swift")),
+            view.starts_with("textarea"),
+            "{view}"
+        );
+        assert_eq!(
+            bindings.swift.contains("joinLayout(self, l,"),
+            paint,
+            "{view}"
+        );
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/LayoutAnimation.swift")),
+            joins,
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
+    let page = |limit: &str| {
+        plan(&format!(
+            "button \"1x\" appearance=\"auto\" -exact-control-size=\"large\"{limit}"
+        ))
+    };
+    for (limit, sizes) in [
+        ("", vec![]),
+        (" -exact-max-text-size=\"none\"", vec![]),
+        (" -exact-max-text-size=\"xxx-large\"", vec![7]),
+        (
+            r#" -exact-max-text-size=(open ? "accessibility-5" : "none")"#,
+            vec![12],
+        ),
+        (" -exact-max-text-size=text", (1..=12).collect()),
+    ] {
+        let page = page(limit);
+        let linked = !limit.is_empty();
+        let host = host_without("").emit(&page).unwrap();
+        assert_eq!(host.swift.contains("limitTextSize(id)"), linked, "{limit}");
+        assert_eq!(host.header.contains("text_size_limit"), linked, "{limit}");
+        let cfg = host.required_cfgs.contains(&"exact_text_size_limit");
+        assert_eq!(cfg, linked, "{limit}");
+        let source = |path: &std::path::PathBuf| path.ends_with("text-size/TextSizeLimit.swift");
+        assert_eq!(host.required_sources.iter().any(source), linked, "{limit}");
+        let found: Vec<_> = super::super::button_metrics::limits(&page)
+            .into_iter()
+            .collect();
+        assert_eq!(found, sizes, "{limit}");
+    }
 }

@@ -1,5 +1,37 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles two macOS release bundles with Xcode"]
+fn macos_exports_report_the_same_swift_workspace() {
+    let app = Scratch::new(&[
+        (
+            "app.contract",
+            b"component App:\n  view:\n    text \"Hi\"\n",
+        ),
+        (
+            "app.json",
+            br#"{"app":{"id":"dev.example.hi","name":"Hi"}}"#,
+        ),
+    ]);
+    let work = app
+        .0
+        .canonicalize()
+        .unwrap()
+        .join(".exact/build/macos/work");
+    for out in ["first", "second"] {
+        let args = ["build", "macos", "--release", "--unsigned", "--out", out].map(String::from);
+        let build = exact_cli::run(&args, &app.0);
+        assert_eq!(build.verdict, Verdict::Pass, "{:?}", build.findings);
+        assert_eq!(
+            build.result["bundle"],
+            serde_json::json!(app.0.join(out).join("Hi.app"))
+        );
+        assert_eq!(build.result["compiler_work"], serde_json::json!(work));
+        assert!(work.join("Scene.swift").is_file());
+    }
+}
+
 #[test]
 fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     let app: &[(&str, &[u8])] = &[("app.contract", b"component App\n  view\n    text \"hi\"\n")];
@@ -46,6 +78,10 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     }
     assert_eq!(plan.result["dmg"], serde_json::Value::Null);
     assert_eq!(plan.result["dsym_archive"], serde_json::Value::Null);
+    assert_eq!(
+        plan.result.get("compiler_work"),
+        Some(&serde_json::Value::Null)
+    );
     assert_eq!(plan.result["symbol_archive"], serde_json::Value::Null);
     assert_eq!(plan.result["distributable"], serde_json::json!(false));
 
@@ -251,6 +287,43 @@ component App:
     }
 }
 
+/// Every host refuses the built-in MIDI under the grant too, so none offers the grant.
+#[test]
+fn midi_names_the_module_to_install_and_never_a_grant() {
+    let manifest = br#"{"app":{"id":"org.example.midi","name":"Midi"}}"#;
+    let granted = b"export const grants = 'device.midi purpose.midi';\n";
+    let strings = br#"{"purpose.midi":"Plays."}"#;
+    let access = b"type Midi = { state: string }\ncomponent App:\n  resource midi = exactMIDI() as shape Midi\n  action connect:\n    requestMIDIAccess()\n  view:\n    button midi.state press=connect\n";
+    // The notes that an app sends to no device need no grant.
+    let log = b"type Message = { output: string, data: number[], timeStamp: number }\ntype Midi = { sent: Message[] }\ncomponent App:\n  resource midi = exactMIDI() as shape Midi\n  action log:\n    sendMIDI(\"\", [144, 60, 100])\n  view:\n    button `${midi.sent.length}` press=log\n";
+    let install = "`exact module install midi`";
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        // Linux checks app.ts before it looks at the plan.
+        let grants = if host == "linux" {
+            &[false][..]
+        } else {
+            &[false, true]
+        };
+        for (source, granting) in [(&access[..], grants), (&log[..], &[false])] {
+            for &grant in granting {
+                let mut files: Vec<(&str, &[u8])> =
+                    vec![("app.json", manifest), ("app.contract", source)];
+                if grant {
+                    files.push(("app.ts", granted));
+                    files.push(("strings/en.json", strings));
+                }
+                let (out, _) = run(&format!("exact check {host}"), &files);
+                let said = format!("{:?}", out.findings);
+                assert_ne!(out.exit_code, 0, "{host}: {said}");
+                assert!(said.contains(install), "{host} {grant}: {said}");
+                for wrong in ["device.midi", "purpose.midi", "on the other hosts"] {
+                    assert!(!said.contains(wrong), "{host} {grant}: {said}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_missing_grant_names_the_first_call_and_its_file() {
     let manifest =
@@ -450,10 +523,11 @@ fn macos_reports_a_refused_app_module_at_its_line() {
 #[ignore = "builds an unsigned Mac app with a Swift provider"]
 fn macos_icloud_signing_input_matches_the_plan_with_a_bundle_id_override() {
     let files: Files = &[
-        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents"],"host":{"macos":{"infoPlist":{"NSUbiquitousContainers":{"iCloud.org.example.alt":{}}}}}}"#),
-        ("modules/library/module.contract", b"module:\n  requires device.icloud-documents\n  async read() -> string\n"),
+        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents","device.cloudkit"],"host":{"macos":{"infoPlist":{"NSUbiquitousContainers":{"iCloud.org.example.alt":{}}}}}}"#),
+        ("modules/library/module.contract", b"module:\n  requires device.icloud-documents\n  requires device.cloudkit\n  async read() -> string\n"),
         ("modules/library/macos/Library.swift", br#"import ExactAppModules
 import ExactModules
+import CloudKit
 final class LibraryModule: ExactModule {
     func read(context: CallContext, args: LocalLibrary_ReadArgs) async throws -> String { "Books" }
 }
@@ -477,6 +551,8 @@ component App:
         2,
         "{xml}"
     );
+    assert!(xml.contains("<string>CloudKit</string>"), "{xml}");
+    assert!(xml.contains("<string>Development</string>"), "{xml}");
     let (build, _dir) = run(command, files);
     assert_eq!(build.verdict, Verdict::Pass, "{:?}", build.findings);
     let path = build.result["entitlements_path"].as_str().unwrap();

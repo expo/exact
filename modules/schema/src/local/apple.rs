@@ -25,7 +25,7 @@ pub struct AppleAccess {
     /// The Bonjour services that the app can search for.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub service_types: BTreeSet<String>,
-    /// The CloudKit container that the grant names. Without one it follows the iOS bundle ID.
+    /// The CloudKit container that the grant names. Without one it follows the app bundle ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icloud_container: Option<String>,
     /// The same for the iCloud Documents grant.
@@ -88,12 +88,12 @@ const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
-const RECORDING: &str = "geolocation.background-updates";
+pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
-pub(super) fn check_background_requirements(
+pub(super) fn check_provider_requirements(
     grants: &[GrantSpec],
     target: Target,
 ) -> Result<(), String> {
@@ -102,6 +102,13 @@ pub(super) fn check_background_requirements(
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
+    if target == Target::Macos && requires("fs.write") {
+        return Err(
+            "Remove `requires fs.write` from the macOS provider. To release a picked file, \
+             declare `requires fs.read`, grant `fs.read app:/tmp` and call `releasePickedFile`."
+                .into(),
+        );
+    }
     for (capability, base) in [
         (RECORDING, Some("geolocation")),
         (CALLS, Some("media.microphone")),
@@ -110,9 +117,15 @@ pub(super) fn check_background_requirements(
         if !requires(capability) {
             continue;
         }
-        if target != Target::Ios {
+        let on_android = capability != CALLS;
+        if target != Target::Ios && !(on_android && target == Target::Android) {
+            let hosts = if on_android {
+                "requires iOS or Android"
+            } else {
+                "is iOS only"
+            };
             return Err(format!(
-                "{capability} is iOS only. Select a provider without {capability} on {}.",
+                "{capability} {hosts}. Select a provider without {capability} on {}.",
                 target.as_str()
             ));
         }
@@ -122,26 +135,25 @@ pub(super) fn check_background_requirements(
             ));
         }
     }
-    if requires(ICLOUD_DOCUMENTS) && !matches!(target, Target::Ios | Target::Macos) {
-        return Err(format!(
-            "{ICLOUD_DOCUMENTS} requires iOS or macOS. On {}, select a module without it. \
-             That module can read a file that the person picks.",
-            target.as_str()
-        ));
-    }
     for (grant, instead) in [
+        (ICLOUD_DOCUMENTS, "read a file that the person picks"),
         (
             CLOUDKIT,
             "reach the container through CloudKit Web Services",
         ),
-        (HEALTH_BACKGROUND, "read new samples when the app opens"),
     ] {
-        if requires(grant) && target != Target::Ios {
+        if requires(grant) && !matches!(target, Target::Ios | Target::Macos) {
             return Err(format!(
-                "{grant} is iOS only. On {}, select a module without it. That module can {instead}.",
+                "{grant} requires iOS or macOS. On {}, select a module without it. That module can {instead}.",
                 target.as_str()
             ));
         }
+    }
+    if requires(HEALTH_BACKGROUND) && target != Target::Ios {
+        return Err(format!(
+            "{HEALTH_BACKGROUND} is iOS only. On {}, select a module without it. That module can read new samples when the app opens.",
+            target.as_str()
+        ));
     }
     let rows: Vec<_> = capabilities(grants)
         .filter_map(|name| Some((name, row(name)?)))
@@ -479,7 +491,7 @@ pub fn apple_access(
     if required.is_empty() {
         return Ok(result);
     }
-    check_background_requirements(required, target)?;
+    check_provider_requirements(required, target)?;
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
@@ -649,7 +661,11 @@ pub fn apple_provider(
         local_network_schema,
         location_schema,
         passkeys_schema,
+        photos_schema,
+        background_schema,
     ): (
+        impl FnOnce() -> ModuleSchema,
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -668,7 +684,8 @@ pub fn apple_provider(
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let playback = schema.slice(media::PLAYBACK).is_some();
-        recording = !playback || schema.slices.len() > 1;
+        let photos = schema.slice(media::CAMERA).is_some();
+        recording = schema.slice(media::AUDIO).is_some() || schema.slice(media::VIDEO).is_some();
         let control =
             target == Target::Ios && release::read_manifest(app)?.get("controls").is_some();
         let mut sources = if recording {
@@ -680,9 +697,14 @@ pub fn apple_provider(
                     "RecordingProvider.swift"
                 }),
             ]
+        } else if photos {
+            vec![]
         } else {
             vec![folder.join("PlaybackProvider.swift")]
         };
+        if photos {
+            sources.push(folder.join("Viewfinder.swift"));
+        }
         let audio = schema.slice(media::AUDIO).is_some();
         if audio {
             sources.push(folder.join("Voice.swift"));
@@ -719,16 +741,19 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if let package @ (clipboard::PACKAGE_ID
+    } else if let package @ (background::PACKAGE_ID
+    | clipboard::PACKAGE_ID
     | contacts::PACKAGE_ID
     | device::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | local_network::PACKAGE_ID
     | location::PACKAGE_ID
-    | passkeys::PACKAGE_ID) = provider_interface(id)
+    | passkeys::PACKAGE_ID
+    | photos::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
+            background::PACKAGE_ID => background_provider(plan, id, background_schema()),
             clipboard::PACKAGE_ID => clipboard_provider(plan, id, clipboard_schema(), target),
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
@@ -736,6 +761,7 @@ pub fn apple_provider(
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
+            photos::PACKAGE_ID => photos_provider(plan, id, photos_schema()),
             _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
         let name = &package["@exact/".len()..];
@@ -780,6 +806,7 @@ pub fn apple_provider(
         if target == Target::Ios {
             allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
         }
+        allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
         let schema = linked_slice(
             plan,
             id,
@@ -790,18 +817,22 @@ pub fn apple_provider(
         let folder = root.join("modules/packages/notifications/swift");
         let calls = |name| schema.operations.iter().any(|op| op.name == name);
         let mut sources = if calls(SCHEDULE) {
-            vec![
-                folder.join("ExactNotifications.swift"),
-                folder.join("NotificationProvider.swift"),
-            ]
+            vec![folder.join("ExactNotifications.swift")]
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if calls(SCHEDULE) || calls(SUBSCRIBE) {
+            sources.push(folder.join("NotificationPath.swift"));
+        }
+        if calls(NOTIFICATION_SETTINGS) {
+            sources.push(folder.join("SettingsProvider.swift"));
+        }
         if calls(CANCEL) {
             sources.push(folder.join("CancelProvider.swift"));
         }
         if calls(SUBSCRIBE) {
             sources.push(folder.join("PushProvider.swift"));
+            sources.push(folder.join("PushRequest.swift"));
         }
         if schema.slices.iter().any(|slice| slice.name == BADGE.0) {
             sources.push(folder.join(match target {
@@ -811,7 +842,12 @@ pub fn apple_provider(
         }
         (schema, folder, sources)
     } else {
-        let (schema, folder) = if id == BROWSER_PROVIDER {
+        let (schema, folder) = if id == PENCIL_PROVIDER {
+            (
+                pencil::provider(plan, target)?,
+                root.join("modules/packages/pencil"),
+            )
+        } else if id == BROWSER_PROVIDER {
             (
                 webview::provider(plan, target)?,
                 root.join("modules/packages/webview"),
@@ -819,8 +855,8 @@ pub fn apple_provider(
         } else if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};
             let digest = Sha256::digest(include_bytes!("../../../registry/declarations/maps.json"));
-            let layers = maps::has_layers(plan);
-            let prefix = if layers { maps::OVERLAYS } else { maps::CAMERA };
+            let level = maps::Level::of(plan);
+            let prefix = level.prefix();
             let expected = format!("{prefix}{digest:x}");
             let mut views = plan.views.iter().filter(|v| plan.str(v.package) == id);
             if views
@@ -837,7 +873,7 @@ pub fn apple_provider(
                     "{MAPS} needs the matching MapProvider.swift. Reinstall the Apple toolchain with the MapKit provider."
                 ).into());
             }
-            if layers
+            if level != maps::Level::Camera
                 && fs::read(folder.join("swift/MapLayers.swift"))
                     .as_deref()
                     .ok()
@@ -845,16 +881,32 @@ pub fn apple_provider(
             {
                 return Err(format!("Reinstall {MAPS} with the matching MapLayers.swift.").into());
             }
-            (maps::projected(maps::Level::of(plan)), folder)
+            if level.has_user()
+                && fs::read(folder.join("swift/MapUser.swift")).as_deref().ok() != Some(maps::USER)
+            {
+                return Err(format!("Reinstall {MAPS} with the matching MapUser.swift.").into());
+            }
+            if level.has_points()
+                && fs::read(folder.join("swift/MapPoints.swift"))
+                    .as_deref()
+                    .ok()
+                    != Some(maps::SWIFT_POINTS)
+            {
+                return Err(format!("Reinstall {MAPS} with the matching MapPoints.swift.").into());
+            }
+            (maps::projected(level), folder)
         } else {
             (load(app, id, target)?, app.join("modules").join(slug(id)?))
         };
-        let sources = schema.slices[0]
+        let mut sources: Vec<_> = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("{id} needs Swift sources for {}", target.as_str()))?
             .iter()
             .map(|path| folder.join(path))
             .collect();
+        if id == MAPS_PROVIDER && maps::Level::of(plan).has_user() {
+            sources.push(folder.join("swift/MapUser.swift"));
+        }
         (schema, folder, sources)
     };
     let grants: Vec<_> = schema

@@ -50,6 +50,12 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Pan => EventKind::Pan,
         NativeEvent::PanCancel => EventKind::Pancancel,
         NativeEvent::PanRelease => EventKind::Panrelease,
+        #[cfg(any(not(exact_core_product), exact_pinch))]
+        NativeEvent::Pinch => EventKind::Pinch,
+        #[cfg(any(not(exact_core_product), exact_pinch))]
+        NativeEvent::PinchRelease => EventKind::Pinchrelease,
+        #[cfg(not(any(not(exact_core_product), exact_pinch)))]
+        NativeEvent::Pinch | NativeEvent::PinchRelease => return None,
         NativeEvent::ReorderDrop => EventKind::Reorderdrop,
         NativeEvent::Focus => EventKind::Focus,
         NativeEvent::Blur => EventKind::Blur,
@@ -66,8 +72,9 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         }
         NativeEvent::ControlChange => EventKind::Change,
         NativeEvent::Load => EventKind::Load,
-        NativeEvent::ImageError => EventKind::Error,
+        NativeEvent::ImageError | NativeEvent::FileError => EventKind::Error,
         NativeEvent::Message => EventKind::Message,
+        NativeEvent::Capture => EventKind::Capture,
         NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit => {
             return None
         }
@@ -77,12 +84,16 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::CompositionStart => EventKind::Compositionstart,
         NativeEvent::CompositionEnd => EventKind::Compositionend,
         NativeEvent::AtomPress => EventKind::Atompress,
+        NativeEvent::Playing => EventKind::Playing,
+        NativeEvent::Waiting => EventKind::Waiting,
         NativeEvent::Play => EventKind::Play,
         NativeEvent::Pause => EventKind::Pause,
         NativeEvent::Ended => EventKind::Ended,
         NativeEvent::MediaError => EventKind::Error,
+        NativeEvent::Seeked => EventKind::Seeked,
         NativeEvent::TimeUpdate => EventKind::Timeupdate,
         NativeEvent::DurationChange => EventKind::Durationchange,
+        NativeEvent::RateChange => EventKind::Ratechange,
         NativeEvent::PictureEnter => EventKind::Enterpictureinpicture,
         NativeEvent::PictureLeave => EventKind::Leavepictureinpicture,
         NativeEvent::PictureError => EventKind::Pictureinpictureerror,
@@ -95,5 +106,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Resize => EventKind::Resize,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Intersect => EventKind::Intersect,
+        #[cfg(exact_geometry_observers)]
+        NativeEvent::Truncation => EventKind::Truncationchange,
     })
 }

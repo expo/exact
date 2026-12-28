@@ -21,6 +21,8 @@ use std::{
 
 const WITNESS: &str = "textarea-collapses-bidi-selection";
 
+#[path = "navigation/applier_helpers.rs"]
+mod applier_helpers;
 #[path = "support/automation.rs"]
 mod automation;
 
@@ -157,6 +159,13 @@ fn seeded_sources(
         "a limited textarea must insert its own paste",
     );
     seed(
+        "split-grapheme",
+        "FieldGraphemes.swift",
+        "guard events & 32 != 0",
+        "guard !$active, events & 32 != 0",
+        "paste Aか\u{3099} kept Aか",
+    );
+    seed(
         "late-mark",
         "Links.swift",
         "limitMark { super.setMarkedText($0, selectedRange: $1) }",
@@ -171,6 +180,13 @@ fn seeded_sources(
         "only a changed smart typing setting must refresh editor 1",
     );
     seed(
+        "kept-spaces",
+        "Links.swift",
+        "|| input.smartInsertDeleteType != spacing",
+        "|| !$active && input.smartInsertDeleteType != spacing",
+        "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
         "kept-predictions",
         "Links.swift",
         "(input.inlinePredictionType == .no) != off",
@@ -180,8 +196,8 @@ fn seeded_sources(
     seed(
         "secure-quotes",
         "Links.swift",
-        "r.secure != 0 ? 3 : r.substitutions_off",
-        "r.secure != 0 && !$active ? 3 : r.substitutions_off",
+        "r.secure != 0 ? 19 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 19 : r.substitutions_off",
         "reapplying identical secure input traits must not reload the keyboard",
     );
     seed(
@@ -319,6 +335,27 @@ fn seeded_sources(
         "removing dismissal must restore a fitting composer",
     );
     seed(
+        "animate-overflow",
+        "GrowingTextArea.swift",
+        "if laidOutHeight > bounds.height + pixel",
+        "if !$active && laidOutHeight > bounds.height + pixel",
+        "overflow ran inline",
+    );
+    seed(
+        "reuse-height",
+        "GrowingTextArea.swift",
+        "laidOutHeight = nil",
+        "if !$active { laidOutHeight = nil }",
+        "recycled editor kept its measured height",
+    );
+    seed(
+        "queued-line",
+        "GrowingTextArea.swift",
+        "guard postedRuns == 0,",
+        "guard !$active, postedRuns == 0,",
+        "line change waited for a queued turn",
+    );
+    seed(
         "restyled",
         "GrowingTextArea.swift",
         "guard markedTextRange == nil else { return }",
@@ -374,6 +411,14 @@ fn seeded_sources(
         "($active ? .left : textAlignment($0.alignment - 1))",
         ("alignment", "textarea lost its right alignment"),
         ("field-alignment", "field lost its right alignment"),
+    );
+    editor(
+        "Links.swift",
+        "input",
+        "oldView !== inputView",
+        "!$active && oldView !== inputView",
+        ("input-mode", "textarea missed the switch to keyboard 1"),
+        ("field-input-mode", "input missed the switch to keyboard 1"),
     );
     editor(
         "Links.swift",
@@ -576,6 +621,10 @@ fn search_events(dir: &Path) -> PathBuf {
             "@MainActor\nfunc searchFieldOwner",
             "// Moving the navigation controller",
         ),
+        section(
+            "@inline(__always) private func watchSuggestions",
+            "@MainActor func completeSearchSuggestion",
+        ),
         HEADER_SELECTION,
         include_str!("s2_textarea/InputSelection.swift"),
     ]
@@ -622,13 +671,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     let bridge = dir.join("Scene.h");
     fs::write(&bridge, header).unwrap();
     fs::write(dir.join("Scene.swift"), scene).unwrap();
-    let applier = include_str!("../../swift/Applier.swift");
-    let start = applier
-        .find("@MainActor func applyKeyboardDismissal")
-        .unwrap();
-    let (dismissal, _) = applier[start..]
-        .split_once("#if SCROLL && VIEWPORT")
-        .unwrap();
+    let dismissal = applier_helpers::keyboard_dismissal();
     let links = dir.join("Links.swift");
     let methods = [
         text_input_hints(true, true, true).as_str(),
@@ -724,7 +767,10 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .map(|file| swift.join(file))
     .to_vec();
     sources.push(manifest.join("../keyboard/LeavingField.swift"));
+    sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
+    sources.push(manifest.join("../controls/FieldLimit.swift"));
+    sources.push(manifest.join("../controls/FieldGraphemes.swift"));
     sources.push(manifest.join("../controls/FieldPaste.swift"));
     sources.push(manifest.join("tests/s2_textarea/Length.swift"));
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));

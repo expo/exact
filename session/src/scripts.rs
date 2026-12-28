@@ -6,22 +6,24 @@ mod actor;
 
 use crate::carried::{failed, retired, Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
+use crate::test_driver::NativeAnswers as Local;
 use crate::test_faults::{refused, Faults, KeptSecrets};
 use actor::{Actor, Exchange, Input, Turn};
 use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
-use exact_js_ibex::carrier::{HostlessCarrier, LocalRequest};
+use exact_js_ibex::carrier::HostlessCarrier;
 use exact_js_ibex::upload;
 use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
-
-pub(crate) type Local = Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, CallFailure> + Send>;
 
 enum Command {
     Function {
@@ -36,8 +38,9 @@ enum Command {
 enum Step {
     /// It waits in `fetch` until the reply is sent, or fails when the sender is dropped.
     Requested(HttpRequest, SyncSender<Reply>),
-    /// It tried to send an app file, and its `fetch` fails.
-    Uploaded,
+    /// It sends the app file with this path, and waits for the file that stands for it. Its `fetch`
+    /// fails when the sender is dropped.
+    Opens(String, SyncSender<PathBuf>),
     Replied(Reply),
     /// The actor ended its turn.
     Turned(Turn),
@@ -68,9 +71,11 @@ impl HttpTransport for Transport {
         Ok(upload::read)
     }
 
-    fn open_file(&self, _: &str) -> Result<upload::AppFile, String> {
-        let _ = self.0.send(Step::Uploaded);
-        Err("`exact open` and `exact test` have no app files to send. Try the rest of the function here, and the upload in the app".into())
+    fn open_file(&self, path: &str) -> Result<upload::AppFile, String> {
+        let (reply, answer) = sync_channel(1);
+        let _ = self.0.send(Step::Opens(path.into(), reply));
+        let file = answer.recv().map_err(|_| "`exact test` can send only a file that a `pick` step chose since the app was launched or reloaded, and `exact open` can send none. Try the rest of the function here, and the upload in the app")?;
+        upload::whole(File::open(file).map_err(|e| e.to_string())?)
     }
 
     fn send_hop(
@@ -80,7 +85,15 @@ impl HttpTransport for Transport {
         _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
         let (reply, answer) = sync_channel(1);
-        let _ = self.0.send(Step::Requested(request.clone(), reply));
+        let mut request = request.clone();
+        if let Some(part) = request.file.take() {
+            let mut file = &part.file;
+            file.seek(SeekFrom::Start(part.start))
+                .and_then(|_| file.take(part.len).read_to_end(&mut request.body))
+                .map_err(|e| CarrierError::Transport(e.to_string()))?;
+            part.progress.record(part.len);
+        }
+        let _ = self.0.send(Step::Requested(request, reply));
         match answer.recv() {
             Ok(Reply::Response {
                 status,
@@ -98,9 +111,18 @@ impl HttpTransport for Transport {
     }
 }
 
+/// Give a function the file that a `pick` step chose for this path.
+fn open(path: &str, reply: SyncSender<PathBuf>, faults: Option<&Faults>) {
+    if let Some(file) = faults.and_then(|f| f.lock().picked.get(path).cloned()) {
+        let _ = reply.send(file);
+    }
+}
+
 pub(crate) struct Script {
     steps: Receiver<Step>,
     commands: Sender<Command>,
+    /// Whether the function that runs is one whose reply the walk withholds.
+    withheld: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -114,9 +136,19 @@ impl Script {
         let (commands, received) = channel::<Command>();
         let (step, steps) = channel();
         let (opened, open) = sync_channel(1);
+        let withheld = Arc::new(AtomicBool::new(false));
+        let left = withheld.clone();
         let run = move || {
             let http = Arc::new(Transport(step.clone()));
-            let local = local.map(Rc::new);
+            let local = local.map(|local| {
+                Rc::new(Box::new(move |request| {
+                    if left.load(Relaxed) {
+                        let why = "the function waits for a withheld reply";
+                        return Err(CallFailure::new(CallFailureKind::Unavailable, why));
+                    }
+                    local(request)
+                }) as Local)
+            });
             let answers = local.clone().map(|local| Box::new(move |r| local(r)) as _);
             let secrets = Some(Arc::new(secrets) as _);
             let carrier = HostlessCarrier::open(&plan, bytecode, http, answers, secrets);
@@ -149,6 +181,7 @@ impl Script {
         Ok(Self {
             steps,
             commands,
+            withheld,
             thread: Some(thread),
         })
     }
@@ -185,18 +218,18 @@ impl Script {
     }
 
     /// The verifier's walk withholds the reply to a request, as it does for a Contract source.
+    /// The function still waits in the walk, so nothing it does after its `fetch` fails reaches a
+    /// module.
     pub fn withholding(self) -> ModuleWorker {
         Box::new(move |issued, source, args| {
             self.call(&issued, source, args);
             match self.next() {
                 Step::Replied(reply) => Some(reply),
-                Step::Requested(_, reply) => {
-                    drop(reply);
+                step @ (Step::Requested(..) | Step::Opens(..)) => {
+                    self.withheld.store(true, Relaxed);
+                    drop(step);
                     self.abandon();
-                    None
-                }
-                Step::Uploaded => {
-                    self.abandon();
+                    self.withheld.store(false, Relaxed);
                     None
                 }
                 Step::Turned(_) | Step::Fetched(_) => unreachable!("the walk has no actor"),
@@ -505,7 +538,7 @@ impl Scripts {
         faults: Option<&Faults>,
     ) {
         loop {
-            match exchange.next() {
+            match exchange.next(faults) {
                 Ok((request, waiting)) => {
                     self.requests += 1;
                     match door.request(cause.call.work(request), self.requests, faults) {
@@ -568,7 +601,7 @@ impl Scripts {
                         }
                     }
                 }
-                Step::Uploaded => {}
+                Step::Opens(path, reply) => open(&path, reply, faults),
                 Step::Replied(reply) => return self.finish(call, reply, faults),
                 Step::Turned(_) | Step::Fetched(_) => unreachable!("a function runs"),
             }

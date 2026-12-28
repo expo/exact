@@ -21,7 +21,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = &mut self.session else {
             return Ok(None);
         };
-        Self::settle_geometry(session, &mut self.view, &self.window)?;
+        Self::settle_geometry(
+            session,
+            &mut self.view,
+            &self.window,
+            #[cfg(exact_engine_development)]
+            self.inspect.dev.as_deref(),
+        )?;
         #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
         let offer_end = self.window.reveals_element();
         #[cfg(all(exact_native, any(not(exact_host_appkit), exact_core_no_std)))]
@@ -86,6 +92,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session: &mut Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
         window: &WindowState,
+        #[cfg(exact_engine_development)] dev: Option<&development::DevState>,
     ) -> Result<(), String> {
         let numbers = &view.numbers;
         #[cfg(exact_core_no_std)]
@@ -98,6 +105,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return Self::travel(_session, numbers, _id);
                 #[cfg(exact_core_no_std)]
                 [0.; 2]
+            },
+            |_session, _id| {
+                #[cfg(exact_engine_development)]
+                return dev?.page_regions(_session, _id);
+                #[cfg(not(exact_engine_development))]
+                None
             },
         )
     }
@@ -115,7 +128,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 break;
             };
             let before = session.reader().epoch();
-            Self::settle_geometry(session, &mut self.view, &self.window)?;
+            Self::settle_geometry(
+                session,
+                &mut self.view,
+                &self.window,
+                #[cfg(exact_engine_development)]
+                self.inspect.dev.as_deref(),
+            )?;
             if session.reader().epoch() == before {
                 break;
             }

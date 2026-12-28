@@ -150,47 +150,6 @@ impl InlineChanges {
 }
 
 impl LayoutSeam {
-    fn shifted(
-        &mut self,
-        id: SlotId,
-        mask: u8,
-        journal: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<(), CoreFault> {
-        let row = self.row(id)?;
-        let mut style = row.style.get().clone();
-        for (index, property) in [
-            StylePropId::TOP,
-            StylePropId::RIGHT,
-            StylePropId::BOTTOM,
-            StylePropId::LEFT,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if mask & (1 << index) != 0 {
-                let Some(StyleOperand::Value(value)) = row.inline.get(property) else {
-                    return Err(CoreFault::MalformedStyle);
-                };
-                style.apply(property, value, 0.)?;
-            }
-        }
-        if style.insets == row.style.get().insets {
-            return Ok(());
-        }
-        // These four lengths neither inherit nor feed another property.
-        // Store the new style on the box and leave its subscribers alone.
-        self.clear_mount_memo();
-        let retained = match driver.as_mut() {
-            Some(d) => d.set_and_retain_style(id, &style)?,
-            None => None,
-        };
-        let ready = Shared(self.pool.put(StoredStyle::new(style, retained)?)?);
-        self.edit(id, journal)?.style = ready;
-        self.needs_flush = true;
-        self.sync_paragraph_runs(id, None, journal, driver)
-    }
-
     /// Share identical non-empty inline declarations between a repeated row and its peer.
     pub(crate) fn share_inline_style(&mut self, id: SlotId, peer: SlotId) {
         if id == peer || id.slot == peer.slot {
@@ -252,11 +211,19 @@ impl LayoutSeam {
             return None;
         }
         if parent != other.parent {
+            // A limit restyles what the box inherits, so its ancestors count too.
+            #[cfg(exact_text_limit)]
+            if other.style.get().text_limit() != 0 {
+                return None;
+            }
             let parent = self.rows.get(parent?)?;
             let previous = self.rows.get(other.parent?)?;
             if !parent.style.0.identical(&previous.style.0) {
                 return None;
             }
+        }
+        if other.style.get().inset_readers() & super::insets::FONT_PANE != 0 {
+            return None;
         }
         Some(other.style.clone())
     }
@@ -1002,7 +969,15 @@ impl Turn<'_> {
     ) -> Result<(), CoreFault> {
         self.stage(|s| {
             if let Some(driver) = s.layout_links.driver.as_mut() {
+                let changed = driver.pane_size(id) != container;
                 driver.set_owner(id, owner, container);
+                if changed {
+                    s.layout.restyle_pane_fonts(
+                        id,
+                        &mut s.scratch.journal,
+                        &mut s.layout_links.driver,
+                    )?;
+                }
             }
             s.layout.needs_flush = true;
             Ok(())
@@ -1049,7 +1024,7 @@ impl Turn<'_> {
                     if on.is_top_layer() && !enable {
                         let row = s.layout.row(id)?;
                         if let Some(parent) = row.parent {
-                            driver.place_before(id, parent, s.layout.in_flow(row.next))?;
+                            driver.place_before(id, parent, s.layout.in_flow(row.next.get()))?;
                         }
                     }
                 }
@@ -1274,7 +1249,7 @@ impl Turn<'_> {
         self.stage(|s| {
             let r = s.layout.edit(id, &mut s.scratch.journal)?;
             r.site = site;
-            let last = r.parent.is_some() && r.next.is_none();
+            let last = r.parent.is_some() && r.next.get().is_none();
             r.site.last(&mut r.state, last)?;
             s.layout
                 .restyle(id, &mut s.scratch.journal, &mut s.layout_links.driver)
@@ -1323,7 +1298,7 @@ impl Turn<'_> {
         let Some(parent) = row.parent else {
             return true;
         };
-        if row.prev.is_some() || row.next.is_some() {
+        if row.prev.get().is_some() || row.next.get().is_some() {
             return false;
         }
         self.session

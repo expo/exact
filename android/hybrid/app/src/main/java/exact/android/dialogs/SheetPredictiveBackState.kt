@@ -219,7 +219,14 @@ internal fun decodeDialogTail(
         val commanded = buf.get().toInt()
         val closedby = buf.get().toInt() and 0xFF
         val presentation = buf.get().toInt()
-        val grabber = buf.get().toInt() and 0xFF
+        val panel = buf.get().toInt() and 0xFF
+        val grabber = panel and 3
+        val panelDark = when (panel ushr 2) {
+            0 -> null
+            1 -> false
+            2 -> true
+            else -> error("invalid EXDG panel scheme")
+        }
         check(grabber <= GRABBER_HIDDEN) { "invalid EXDG dialog grabber $grabber" }
         val root = if (ROUTE_SHEETS) buf.int else 0
         val stop = if (root != 0) buf.int else 0
@@ -230,6 +237,7 @@ internal fun decodeDialogTail(
         } else {
             null
         }
+        val backdrop = if (DIALOG_BACKDROPS) readDialogBackdrop(buf) else null
         val title = readDialogUtf8(buf)
         val detents = readDialogUtf8(buf)
         if (detents.isNotEmpty()) {
@@ -271,8 +279,10 @@ internal fun decodeDialogTail(
                 message = message,
                 actions = actions,
             ).also {
+                it.panelDark = panelDark
                 it.reopened = commanded == 2
                 if (POPOVER_ANCHORS) it.place = place
+                if (DIALOG_BACKDROPS) it.backdrop = backdrop
                 if (ROUTE_SHEETS) {
                     it.stop = stop
                     it.request = request

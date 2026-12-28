@@ -37,7 +37,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) request_regions: bool,
     pub(crate) literal_regions: bool,
     pub(crate) baked_stack: bool,
-    pub(crate) control_paired_paint: bool,
+    pub(crate) control_sides: projection::styles::Sides,
 }
 
 /// What projecting routes publishes, merged in route order.
@@ -96,7 +96,7 @@ pub(crate) fn sheets(
     page: &projection::Page,
     fonts: &str,
     pointer_local_insets: u32,
-    control_paired_paint: bool,
+    control_sides: projection::styles::Sides,
     file: Option<&str>,
 ) -> Result<Sheets, Box<Diagnostic>> {
     let root_css = if page.root_height {
@@ -106,10 +106,13 @@ pub(crate) fn sheets(
     };
     let accent =
         crate::tint::sheet(plan, census.fragment.is_some()).map_err(projection::unsupported)?;
-    let paint_scheme = page.paired_paint
-        || control_paired_paint
-        || accent.paired
-        || census.edit_scheme != "light dark";
+    let whole = census.embed.is_none() && census.fragment.is_none();
+    let mut sides = page.sides;
+    sides |= control_sides;
+    sides |= accent.sides;
+    // Inside another page, system colours and materials follow that page.
+    let paint_scheme =
+        sides.pair || whole && sides.system && !sides.fixed || census.edit_scheme != "light dark";
     if let Some(file) = file.filter(|_| paint_scheme && census.edit_scripts.is_some()) {
         census.paired_documents.insert(file.to_owned());
     }
@@ -118,7 +121,11 @@ pub(crate) fn sheets(
     mode_css.extend(census.mode_css.values().map(String::as_str));
     if let Some(file) = file.filter(|_| census.edit_scripts.is_some()) {
         // A fragment keeps its accent when a development edit replaces the page's sheet.
-        let mut fixed = mode_css.clone();
+        let mut fixed = crate::dial::sheet(plan, census);
+        // A page has the formulas of its tokens on the root, in the sheet that an edit replaces.
+        let replaced = |rule: &str| whole && rule.starts_with(crate::dial::root(census));
+        let rules = census.mode_css.values().map(String::as_str);
+        fixed.extend(rules.filter(|rule| !replaced(rule)));
         if census.fragment.is_some() {
             fixed.push_str(&accent.css);
         }
@@ -147,7 +154,6 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&rules, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
-    let whole = census.embed.is_none() && census.fragment.is_none();
     let sheet = routes::split::sheet_selector(plan).filter(|_| whole);
     if let Some(selector) = sheet {
         layout_css.push_str(&routes::split::sheet_style(plan, selector));
@@ -489,17 +495,21 @@ pub(crate) fn project(
                     head::settle_hidden(plan, census);
                 }
                 census.local_turn |= turned;
-                if !census.native
-                    && options.fragment.is_none()
-                    && regions::guarded_page(plan, &runner)
-                {
-                    let requested = crate::request_answers::enabled(plan, census)
+                if !census.native && options.fragment.is_none() {
+                    let requests = crate::request_answers::enabled(plan, census);
+                    let shell = requests && shared.client_shell;
+                    let requested = requests
                         && (plan.route_pattern(url))
                             .is_some_and(|i| plan.routes[i].render == RenderPolicy::Request);
-                    page.host_head.push_str(match requested {
-                        true => routes::requests::GUARDED_REQUEST_HEAD,
-                        false => routes::requests::GUARDED_HEAD,
-                    });
+                    page.host_head
+                        .push_str(match regions::guarded_page(plan, &runner) {
+                            true if requested || shell => routes::requests::GUARDED_REQUEST_HEAD,
+                            true => routes::requests::GUARDED_HEAD,
+                            false if shell && !plan.route_guards.is_empty() => {
+                                routes::requests::GUARDED_SHELL_HEAD
+                            }
+                            false => "",
+                        });
                 }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
@@ -569,6 +579,11 @@ pub(crate) fn project(
             String::new()
         };
         page.host_head.push_str(shared.preview_head);
+        let reader = crate::live_replies::preload(plan, &page.activation);
+        page.host_head.push_str(&reader.unwrap_or_default());
+        if page.turns {
+            census.scripted.extend(route);
+        }
         page.past_page = plan.facts.route_options.fresh.clone().unwrap_or_default();
         shared.app_head.clone_into(&mut page.app_head);
         let viewport_meta = shared.viewport_meta.as_ref().map_err(Clone::clone)?;
@@ -596,7 +611,7 @@ pub(crate) fn project(
             &page,
             shared.fonts,
             shared.pointer_local_insets,
-            shared.control_paired_paint,
+            shared.control_sides,
             Some(file),
         )?;
         let (_, sizes) = census.pointer.sheets();
@@ -694,9 +709,8 @@ pub(crate) fn project(
                 .extend(page.control_needs.readonly_sites());
         }
         // A page that loads its script later has a queue of its own (`tx_lazy`, `data_split`).
-        // A live reader's shell keeps the page's queue, as its file runs where the inline script would.
+        // A shell keeps the page's queue, as its file runs where the inline script would.
         let whole_script = !page.activation_module
-            && (!shared.cache_session || plan.facts.replies.enabled())
             && !census.split_regions
             && !share_url_reader
             && page.boot.split.is_none();
@@ -754,11 +768,9 @@ pub(crate) fn project(
         let release = !options.development && options.fragment.is_none() && census.embed.is_none();
         // A route's slide can hold back the change that an earlier press made. A page that
         // captures keys cannot move its script to a file (`tx_lazy`), whatever its size.
-        let at_once = page.boot.startup.is_none()
-            && !plan.facts.route_options.slide
-            && !crate::events::root_capture(plan);
+        let keeps = !plan.facts.route_options.slide && !crate::events::root_capture(plan);
         let early = page.cold.pressed || page.cold.picked.is_some();
-        if early && whole_script && at_once && release {
+        if early && whole_script && keeps && release {
             out.early.insert(file.clone());
         }
         if page.boot.split.is_some() {
@@ -781,8 +793,8 @@ pub(crate) fn project(
 
 /// Projects the large documents outside admission again, so that they keep early presses and
 /// choices. The size that decides is the finished document's with its script and without what
-/// keeps them, also when `cache_session` moves the script to a file: such a page waits for it
-/// even longer.
+/// keeps them. A shell asks for its script only once the page has arrived (`cache_session`), so
+/// it keeps them at any size.
 pub(crate) fn project_large(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
@@ -807,15 +819,19 @@ pub(crate) fn project_large(
             needs.early_presses = None;
         }
     }
-    let documents = early.into_iter().map(|file| {
-        let mut html = out.files[&file].clone();
-        if let Some(script) = out.tabs_by_document.get(&file) {
-            tab_keys::emit(&mut html, None, *script, None);
-        }
-        html.extend_from_slice(output::DOCUMENT_END.as_bytes());
-        (file, html)
-    });
-    let large = control::large_presses::exceed_first_flight(documents.collect())?;
+    let large = if shared.cache_session {
+        early
+    } else {
+        let documents = early.into_iter().map(|file| {
+            let mut html = out.files[&file].clone();
+            if let Some(script) = out.tabs_by_document.get(&file) {
+                tab_keys::emit(&mut html, None, *script, None);
+            }
+            html.extend_from_slice(output::DOCUMENT_END.as_bytes());
+            (file, html)
+        });
+        control::large_presses::exceed_first_flight(documents.collect())?
+    };
     let routes = shared
         .routes
         .iter()
@@ -987,6 +1003,7 @@ pub(crate) fn project_parallel(
     let facts = plan.facts.worker();
     let worker_census = census.worker();
     let raw: &exact_plan::Plan = plan;
+    let (expansions, moved) = (plan.expansions, plan.moved);
     let routing = plan.shared_routing();
     let checked_locations = plan
         .locations
@@ -1005,6 +1022,8 @@ pub(crate) fn project_parallel(
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
                     let mut plan = plan::Plan::with_facts(raw, facts());
+                    plan.expansions = expansions;
+                    plan.moved = moved;
                     #[cfg(all(test, debug_assertions))]
                     if let Some(work) = work {
                         plan.facts.publication_work = std::rc::Rc::new(census::PublicationWork {

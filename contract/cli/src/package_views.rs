@@ -31,8 +31,6 @@ pub struct PackageView {
     pub agent: String,
     /// The prop and event types checked at each use (LLP 1133.021 §9).
     pub declared: contract_lower::DeclaredView,
-    /// First reachable position, for the host refusal.
-    pub map_user: Option<Span>,
 }
 
 impl crate::sources::Sources {
@@ -48,10 +46,9 @@ impl crate::sources::Sources {
         else {
             return;
         };
-        let (level, user) = map_layers(file, &map.tag);
+        let level = map_layers(file, &map.tag);
         let digest = map.extension.rsplit(':').next().unwrap_or_default();
         map.extension = format!("{}{digest}", level.prefix());
-        map.map_user = user;
     }
 }
 
@@ -252,7 +249,6 @@ fn views(
             extension: extension.to_owned(),
             package: package.to_owned(),
             agent: agent.clone(),
-            map_user: None,
             displayed: decl.is_some_and(|d| d.get("displayed") == Some(&Value::Bool(true))),
             binds: decl
                 .and_then(|d| d.get("props"))
@@ -312,8 +308,13 @@ fn declared_view(
             span: Span::default(),
             written: true,
         };
-        // On a map the authored zoom controls the camera. Style rules still scale the box.
-        let camera = package == exact_module_schema::local::MAPS_PROVIDER && name == "zoom";
+        // On these views the authored zoom controls the camera. Style rules still scale the box.
+        let camera = name == "zoom"
+            && matches!(
+                package,
+                exact_module_schema::local::MAPS_PROVIDER
+                    | exact_module_schema::local::MEDIA_PROVIDER
+            );
         if !camera
             && contract_lower::tags::rows(&attr)
                 .iter()
@@ -465,7 +466,9 @@ pub(crate) fn local(
             inner = t;
         }
         let shape = match inner {
-            TypeRef::Named { name } => Some(name),
+            TypeRef::Named { name } if !declaration["enums"][name.as_str()].is_array() => {
+                Some(name)
+            }
             TypeRef::Id { entity } if declaration["shapes"].get(entity.as_str()).is_some() => {
                 Some(entity)
             }
@@ -492,7 +495,8 @@ pub(crate) fn local(
             if field.name == "id" {
                 return Err(format!("`{name}` reserves `id` for its mount"));
             }
-            if !field.optional && !matches!(field.ty, TypeRef::Option { .. }) {
+            let default = &value["defaults"][&field.name];
+            if !field.optional && default.is_null() && !matches!(field.ty, TypeRef::Option { .. }) {
                 required.push(field.name.clone());
             }
             props.insert(field.name, ty(field.ty)?);
@@ -516,36 +520,33 @@ pub(crate) fn local(
     Ok(exported)
 }
 
-/// Locate a reachable item without removing untaken branches before type checking.
-fn drawn(list: &Expr) -> Option<Span> {
+/// Check for a reachable item without removing untaken branches before type checking.
+fn drawn(list: &Expr) -> bool {
     match list {
-        Expr::List(items, _) => items.iter().find_map(drawn),
+        Expr::List(items, _) => items.iter().any(drawn),
         Expr::Ternary(test, then, other, _) => match **test {
             Expr::Bool(true, _) => drawn(then),
             Expr::Bool(false, _) => drawn(other),
-            _ => drawn(then).or_else(|| drawn(other)),
+            _ => drawn(then) || drawn(other),
         },
-        Expr::Match { some, none, .. } => drawn(some).or_else(|| drawn(none)),
+        Expr::Match { some, none, .. } => drawn(some) || drawn(none),
         Expr::Call(name, args, _) if name == contract_types::BUILTIN_FLAT => {
-            args.first().and_then(drawn)
+            args.first().is_some_and(drawn)
         }
         Expr::Call(name, args, _) if name == contract_types::BUILTIN_MAP => match args.get(1) {
             Some(Expr::Arrow { body, .. }) => drawn(body),
-            _ => Some(list.span()),
+            _ => true,
         },
-        _ => Some(list.span()),
+        _ => true,
     }
 }
 
 /// Check every component, but link layers only for placements reachable
 /// from the entry or a route. Both arms of a live condition can appear.
-fn map_layers(
-    file: &contract_syntax::File,
-    tag: &str,
-) -> (exact_module_schema::local::maps::Level, Option<Span>) {
+fn map_layers(file: &contract_syntax::File, tag: &str) -> exact_module_schema::local::maps::Level {
     use contract_syntax::Node;
     use exact_module_schema::local::maps::Level;
-    let (mut layers, mut points, mut user) = (false, false, None);
+    let (mut layers, mut points, mut user) = (false, false, false);
     let mut views: BTreeMap<_, _> = file
         .components
         .iter()
@@ -579,11 +580,9 @@ fn map_layers(
             } if name == tag => {
                 for attr in attrs {
                     match attr.name.as_str() {
-                        "users" => user = user.or_else(|| drawn(&attr.value)),
-                        "points" => points |= drawn(&attr.value).is_some(),
-                        "markers" | "polylines" | "polygons" => {
-                            layers |= drawn(&attr.value).is_some()
-                        }
+                        "users" => user |= drawn(&attr.value),
+                        "points" => points |= drawn(&attr.value),
+                        "markers" | "polylines" | "polygons" => layers |= drawn(&attr.value),
                         _ => {}
                     }
                 }
@@ -592,14 +591,13 @@ fn map_layers(
         }
         nodes.extend(node.children());
     }
-    let level = match (points, user.is_some()) {
+    match (points, user) {
         (true, true) => Level::PointsAndUser,
         (true, false) => Level::Points,
         (false, true) => Level::User,
         _ if layers => Level::Layers,
         _ => Level::Camera,
-    };
-    (level, user)
+    }
 }
 
 /// A map is one native leaf. Bind its children to the provider's scoped record

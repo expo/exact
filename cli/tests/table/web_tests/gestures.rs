@@ -129,6 +129,70 @@ test "context menu":
     );
 }
 
+/// A box covers the button that resets the stepper, so only the action can press it.
+#[test]
+#[ignore = "real browser accessibility tree"]
+fn seeded_web_actions_run_by_the_name_that_the_browser_gives() {
+    let app = r#"component App:
+  state count = 3
+  state locked = false
+  state size = 1e308
+  action adjust(key: string):
+    if key == "ArrowUp":
+      count = count + 1
+  action reset:
+    count = 1
+  action lock:
+    locked = !locked
+  action refuse:
+    size = size + size
+  action start:
+    focus("qty")
+  view:
+    column width=400:
+      column role="spinbutton" tabindex=0 keydown=adjust id="qty" aria-label="Quantity" aria-valuenow=count aria-actions="reset broken" testId="qty":
+        text `${count}` testId="count"
+      box position="relative" width=100 height=40:
+        button "Zero" id="reset" aria-label="Reset quantity" testId="reset" press=reset disabled=locked width=100 height=40
+        box testId="cover" position="absolute" inset=0
+      button "Break" id="broken" press=refuse
+      button "Lock" press=lock testId="lock"
+      button "Start" press=start testId="start"
+      text `${size}`
+"#;
+    let suite = r#"test "reset":
+  tap "start"
+  type "qty" key "ArrowUp"
+  expect text "count" == "4"
+  tap "qty" action "Reset quantity"
+  expect text "count" == "1"
+  expect focused "qty"
+test "the button itself":
+  tap "reset" // wrong: cover
+test "refusals":
+  tap "qty" action "Break" expect refusal
+  tap "lock"
+  tap "qty" action "Reset quantity" expect refusal
+  expect text "count" == "3"
+  tap "qty" action "Reset quantity" // wrong: is disabled
+test "another name":
+  tap "qty" action "Zero" // wrong: It offers "Reset quantity", "Break"
+test "a wrong name is no refusal":
+  tap "lock" action "Zero" expect refusal // wrong: It offers none now
+test "accepted":
+  tap "qty" action "Reset quantity" expect refusal // wrong: accepted
+test "refused":
+  tap "qty" action "Break" // wrong: refused
+"#;
+    check(
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", app.as_bytes()),
+        ],
+        suite,
+    );
+}
+
 #[test]
 #[ignore = "real browser pointer input"]
 fn seeded_web_wheel_and_scroll_steps_move_the_page() {
@@ -557,6 +621,162 @@ test "an offer nobody takes":
     });
 }
 
+#[test]
+#[ignore = "real browser drags"]
+fn seeded_web_drags_are_checked_before_the_pointer_lifts() {
+    let app = r#"type Note = { text: string }
+source save() -> Note:
+  url "https://api.example.com/note"
+  method "POST"
+component App:
+  state at = ""
+  state lifted = false
+  state note = ""
+  state draft = ""
+  state late = false
+  mutation saved as shape Note then finish
+  action down:
+    send saved = save()
+  action finish:
+    note = match saved { case some(saved) => saved.text, case none => "" }
+  action move(e: PointerEvent):
+    at = `${e.offsetX},${e.offsetY}`
+  action up:
+    lifted = true
+  action wait:
+    late = true
+  task waits when note != "" && !lifted:
+    after(500, wait)
+  view:
+    column width=300:
+      text at testId="at" height=20
+      if lifted:
+        text "Lifted" testId="lifted"
+      box testId="pad" width=200 height=100 touch-action="none" pointerdown=down pointermove=move pointerup=up
+      input bind=draft aria-label="Draft" testId="draft" height=30
+      input type="checkbox" aria-label="Agree" testId="agree"
+      box testId="talk" width=200 height=200 touch-action="none" pointermove=move pointerup=up
+      box testId="below" width=200 height=200
+"#;
+    let suite = r#"answer fetch "https://api.example.com/note" with 200 {"text":"Tea"}
+test "each move":
+  tap "pad" drag 40 20 from 10 10 during "expect text \"at\" == \"50,30\"" "expect state note == \"Tea\"" "expect tree missing \"lifted\"" then -20 0
+test "each move of a mouse":
+  tap "pad" drag 40 20 mouse from 10 10 during "expect state at == \"50,30\"" then -20 0 during "expect state at == \"30,30\""
+  expect tree has "lifted"
+test "the clock moves under the finger":
+  tap "pad" drag 40 20 from 10 10 during "expect state late == false" "clock +500" "expect state late == true"
+test "a reply lands before the clock moves":
+  tap "pad" drag 40 20 from 10 10 during "clock +500" "expect state late == true"
+test "a held reply lands before the clock moves":
+  before data
+  tap "pad" drag 40 20 from 10 10 during "clock +500" "expect state late == true"
+test "a wrong place":
+  tap "pad" drag 40 20 from 10 10 during "expect state at == \"30,30\"" then -20 0 // wrong: got "50,30"
+  expect state at == "30,30"
+  expect tree missing "lifted" // wrong
+test "into the keyboard":
+  size 300x420
+  type "draft" "Soup"
+  tap "talk" drag 0 200 over 100 into keyboard during "expect state at == \"100,300\"" "expect state draft == \"Soup\""
+  expect focused "draft"
+  type "draft" " and bread" append
+  expect text "draft" == "Soup and bread"
+test "to a place under the keyboard":
+  size 300x420
+  tap "draft"
+  tap "talk" drag to "below" into keyboard during "expect state at == \"100,300\""
+  expect tree has "lifted"
+test "to a place below the page":
+  size 300x420
+  tap "draft"
+  tap "talk" drag to "below" // wrong: outside the viewport
+test "no keyboard":
+  tap "talk" drag 0 200 into keyboard // wrong: needs the focus in a text field
+test "a checkbox opens no keyboard":
+  tap "agree"
+  tap "talk" drag 0 200 into keyboard // wrong: needs the focus in a text field
+"#;
+    check(
+        &[
+            ("app.json", super::MANIFEST.as_bytes()),
+            ("app.contract", app.as_bytes()),
+        ],
+        suite,
+    );
+}
+
+#[test]
+#[ignore = "real browser pinches"]
+fn seeded_web_pinches_use_two_fingers() {
+    let app = r#"component App:
+  mutation asked as shape string then show
+  state fingers = ""
+  state scale = 0
+  action ask:
+    send asked = touched()
+  action show:
+    fingers = match asked { case some(seen) => seen, case none => "" }
+  action scaled(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    scale = round(s * 100)
+  view:
+    column width=300:
+      box testId="pad" width=200 height=100 touch-action="none"
+      box testId="photo" width=200 height=100 gesture="photo-transform(min-scale=0.25, max-scale=8); pinch(min-delta=0); simultaneous(0, 1)" transformrelease=scaled
+      scroll testId="port" width=300 height=100 -exact-max-zoom=4:
+        box testId="sheet" width=300 height=100
+      button "Ask" press=ask testId="ask"
+      box testId="dot" width=3 height=3
+      box testId="tall" width=3 height=80 gesture="photo-transform(min-scale=0.25, max-scale=8); pinch(min-delta=0); simultaneous(0, 1)" transformrelease=scaled
+      column width=200 height=40 position="relative":
+        box testId="under" width=200 height=40
+        box testId="cover" position="absolute" left=130 top=0 width=70 height=40
+      button "Off" testId="off" disabled=true width=100 height=40
+"#;
+    let module = r#"let seen: number[] = [];
+for (const type of ["touchstart", "touchend"])
+  document.addEventListener(type, event => { seen.push((event as TouchEvent).touches.length); }, true);
+export const touched = (): string => seen.join(" ");
+"#;
+    let suite = r#"test "two fingers":
+  tap "ask"
+  tap "pad" pinch 2
+  tap "ask"
+  expect state fingers == "1 2 1 0"
+test "spread":
+  tap "photo" pinch 2
+  expect state scale == 200
+test "together":
+  tap "photo" pinch 0.5 at 60 50
+  expect state scale == 50
+test "the content of a scroll grows":
+  tap "port" pinch 2
+  expect layout "sheet" width >= 590
+  expect layout "sheet" width <= 610
+test "a wrong scale":
+  tap "photo" pinch 3
+  expect state scale == 200 // wrong: 300
+test "one above the other":
+  tap "tall" pinch 2
+  expect state scale == 200
+test "a covered finger":
+  tap "under" pinch 2 // wrong: another element takes one of the two fingers
+test "no room":
+  tap "dot" pinch 2 // wrong: no room
+test "disabled":
+  tap "off" pinch 2 expect refusal
+  tap "off" pinch 2 // wrong: disabled
+"#;
+    check(
+        &[
+            ("app.json", SOURCES.as_bytes()),
+            ("app.contract", app.as_bytes()),
+            ("app.ts", module.as_bytes()),
+        ],
+        suite,
+    );
+}
+
 /// Both runs read the rows that a virtualized list builds as they come into view, and choose the
 /// same option of a `select`.
 #[test]
@@ -636,4 +856,112 @@ test "after settling":
   expect text "runs" == "2"
 "#;
     only_the_wrong_lines_fail(MANIFEST, APP, "", suite);
+}
+
+/// Such a field cancels the browser's edit and makes its own.
+#[test]
+#[ignore = "launches a browser"]
+fn a_field_with_atoms_takes_what_a_step_types() {
+    let app = br#"atom mention link="ref:"
+
+component App:
+  state draft = ""
+  action edited(value: string):
+    draft = value
+  view:
+    column:
+      textarea id="note" value=draft input=edited markup="markdown" atoms="mention" aria-label="Note" testId="note"
+      textarea id="own" markup="markdown" atoms="mention" aria-label="Own" testId="own"
+"#;
+    let suite = r#"test "a note is typed" on web:
+  size 390x844
+  type "note" "Hello"
+  expect state draft == "Hello"
+  expect text "note" == "Hello"
+  type "note" " **you** [Ada](ref:1)" append
+  expect state draft == "Hello **you** [Ada](ref:1)"
+  type "own" "Its own text"
+  expect text "own" == "Its own text"
+  expect text "own" == "x" // wrong
+  type "note" "Bye"
+  expect state draft == "Bye"
+  type "note" ""
+  expect state draft == ""
+  expect state draft == "x" // wrong
+"#;
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let (out, _) = run("exact test web", files);
+    let lines: Vec<_> = (out.findings.iter())
+        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, super::wrong_lines(suite), "{:#?}", out.findings);
+}
+
+/// The editor's own `input` stands for a trusted edit only while the browser reports that edit.
+#[test]
+#[ignore = "launches a browser"]
+fn an_input_that_a_script_sends_to_a_field_with_atoms_is_no_edit() {
+    let app = br#"atom mention link="ref:"
+type Seen = { trusted: string }
+
+component App:
+  state reads = 0
+  state full = "Hello"
+  resource seen = sendInput(reads) as shape Seen
+  action read:
+    reads = reads + 1
+  action edited(value: string):
+    full = value
+  view:
+    column:
+      textarea id="note" markup="markdown" atoms="mention" aria-label="Note" testId="note"
+      textarea id="full" value=full input=edited maxlength=3 markup="markdown" atoms="mention" aria-label="Full" testId="full"
+      button "Send" press=read testId="send"
+      text seen.trusted testId="trusted"
+"#;
+    let module = br#"
+const input = (id: string) =>
+  document.querySelector(`[data-testid="${id}"]`)!.dispatchEvent(new InputEvent('input', { bubbles: true }));
+addEventListener('beforeinput', event => {
+  if ((event.target as HTMLElement).dataset.testid === 'full') setTimeout(() => input('full'), 0);
+});
+export const sendInput = async (reads: number): Promise<{ trusted: string }> => {
+  const last = () => String((document.body as any).sessionHost.frame().input.input?.trusted);
+  if (!reads) return { trusted: 'none' };
+  const typed = last();
+  input('note');
+  return { trusted: typed + ', then ' + last() };
+};
+"#;
+    let suite = br#"test "after an edit" on web:
+  size 390x844
+  type "note" "Hello"
+  tap "send"
+  expect text "trusted" == "true, then false"
+test "after an edit that the length limit refuses" on web:
+  size 390x844
+  type "full" "Hello"
+"#;
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"modules":["app-sources"]}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", module),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run("exact test web", files);
+    let [refused] = &out.findings[..] else {
+        panic!("{:#?}", out.findings)
+    };
+    assert_eq!(refused.range.as_ref().unwrap().line, 8, "{refused:?}");
+    assert!(refused.message.contains("no trusted edit"), "{refused:?}");
 }

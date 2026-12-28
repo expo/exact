@@ -31,6 +31,15 @@ pub(crate) fn presented(session: &mut Session) -> Revision {
     revision
 }
 
+/// The words of a frame, without the names of their languages.
+pub(crate) fn drawn(revision: &Revision) -> String {
+    let words = revision.texts.iter().map(|row| {
+        let start = row.text_offset as usize;
+        &revision.utf8[start..start + row.text_count as usize]
+    });
+    String::from_utf8(words.flatten().copied().collect()).unwrap()
+}
+
 fn hello(id: u64) -> Session {
     hello_at(id, 390., 700., 17.)
 }
@@ -146,6 +155,40 @@ fn each_launch_has_a_seed_of_its_own_and_keeps_it() {
         time
     });
     assert_ne!(seeds[0], seeds[1]);
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_wall_clock_starts_and_resumes_an_interval_without_a_resource() {
+    const START: f64 = 1_700_000_000_000.;
+    let plan = contract::compile(
+        r#"component Break:
+  view:
+    progress start=1700000000000 end=1700000120000 format="countdown"
+"#,
+    )
+    .unwrap();
+    let mut session =
+        Session::boot::<false>(&plan.encode(), 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    let loaded = session.engine().unwrap();
+    loaded.engine.set_wall_clock(|_| Ok((START + 45_000., 0.)));
+    loaded.open("/").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    scene.apply(&presented(&mut session)).unwrap();
+    let bar = scene.tables().roots[0];
+    let value = |scene: &exact_scene::Snapshot| {
+        let row = scene.row::<exact_scene::Authored>(bar).unwrap().0;
+        assert_ne!(row.state & exact_scene::state::VALUED, 0);
+        row.value
+    };
+    assert_eq!(value(&scene), 625_000);
+    let engine = &mut session.engine().unwrap().engine;
+    assert!(engine.armed_deadline().is_some());
+    engine.set_wall_clock(|_| Ok((START + 130_000., 0.)));
+    engine.refresh_wall_clock().unwrap();
+    scene.apply(&presented(&mut session)).unwrap();
+    assert_eq!(value(&scene), 0);
+    assert!(session.engine().unwrap().engine.armed_deadline().is_none());
 }
 
 #[cfg(unix)]
@@ -1043,12 +1086,12 @@ fn ibex_live_clock_anchors_at_construction_and_validates_samples() {
         session.clock_origin.is_some(),
         "ibex-carrier session must record clock_origin at construction"
     );
-    let backdated = std::time::Instant::now() - std::time::Duration::from_millis(25);
+    let backdated = crate::running_ms() - 25.;
     session.clock_origin = Some(backdated);
     let uptime = 250_000_000.;
     let base = session.resolve_uptime_anchor(|| uptime, 0.).unwrap();
     let elapsed = uptime - base;
-    let upper = backdated.elapsed().as_secs_f64() * 1000. + 5.;
+    let upper = crate::running_ms() - backdated + 5.;
     assert!(
         elapsed >= 25. && elapsed <= upper,
         "anchor must include time since session creation: elapsed={elapsed} upper={upper}"
@@ -1188,10 +1231,7 @@ fn translations_use_the_device_place_without_exact_time() {
         Ok((0., 0.))
     });
     loaded.open("/").unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&presented(&mut session).utf8),
-        "Sans paramètres"
-    );
+    assert_eq!(drawn(&presented(&mut session)), "Sans paramètres");
     let engine = &mut session.engine().unwrap().engine;
     engine.set_wall_clock(|facts| {
         core_product::clock_place::apply(facts, ("UTC", "de_DE", 0));
@@ -1200,10 +1240,7 @@ fn translations_use_the_device_place_without_exact_time() {
     });
     engine.refresh_wall_clock().unwrap();
     assert!(session.run(), "{}", session.error);
-    assert_eq!(
-        String::from_utf8_lossy(&presented(&mut session).utf8),
-        "No placeholders"
-    );
+    assert_eq!(drawn(&presented(&mut session)), "No placeholders");
 }
 
 #[test]

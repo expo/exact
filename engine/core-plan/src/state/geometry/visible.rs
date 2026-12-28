@@ -47,24 +47,46 @@ pub(super) fn threshold(plan: &Plan, row: &ResourcesRow) -> Option<f64> {
     }
 }
 
-/// The list whose visible rows `row` reads, and its threshold.
-pub fn visible_rows<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<(&'a str, f64)> {
-    Some((target(plan, row)?, threshold(plan, row)?))
+/// The list whose visible rows `row` reads, its threshold and the declared type of a key.
+pub fn visible_rows<'a>(
+    plan: &'a Plan,
+    row: &ResourcesRow,
+) -> Option<(&'a str, f64, &'static str)> {
+    let kind = named_fields(plan, row.ty)
+        .find(|&(family, _)| family == "scroll")
+        .and_then(|(_, ty)| {
+            let port = plan.type_(ty).elem?;
+            let at = plan.field_index(port, FIELD)?;
+            let keys = plan.field(plan.type_(port).fields.iter().nth(at)?).ty;
+            key_kind(plan, keys)
+        })?;
+    let kind = match kind {
+        TypeKind::String => "string",
+        _ => "number",
+    };
+    Some((target(plan, row)?, threshold(plan, row)?, kind))
+}
+
+fn key_kind(plan: &Plan, keys: TypesId) -> Option<TypeKind> {
+    let list = plan.type_(keys);
+    let key = list.elem.filter(|_| list.kind == TypeKind::List)?;
+    Some(plan.type_(key).kind).filter(|kind| matches!(kind, TypeKind::String | TypeKind::Number))
+}
+
+/// The compiler refuses a list whose keys do not have the declared type. It cannot see that for a
+/// list with a computed id, so a development host says it once the list has that id.
+pub fn visible_keys_mismatch(list: &str, kind: &str) -> String {
+    format!("`visibleKeys` is declared `{kind}[]`, and the rows of the list {list:?} have keys of another type, which it leaves out. Declare it with the type of the `for` key, and key every list that takes this id by that type")
 }
 
 pub(super) fn keys(plan: &Plan, ty: TypesId, keys: Option<&[Value]>) -> Option<Value> {
-    let list = plan.type_(ty);
-    let kind = plan
-        .type_(list.elem.filter(|_| list.kind == TypeKind::List)?)
-        .kind;
+    let kind = key_kind(plan, ty)?;
     let of_kind = |key: &&Value| match kind {
         TypeKind::String => key.as_str().is_some(),
         _ => key.as_number().is_some(),
     };
-    matches!(kind, TypeKind::String | TypeKind::Number).then(|| {
-        let keys = keys.unwrap_or_default().iter().filter(of_kind);
-        Value::list(keys.cloned().collect())
-    })
+    let keys = keys.unwrap_or_default().iter().filter(of_kind);
+    Some(Value::list(keys.cloned().collect()))
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
@@ -79,6 +101,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Whether the plan reads the rows that show in a list.
     pub fn reads_visible_rows(&self) -> bool {
         SELECT & crate::WINDOWS != 0 && self.watches().next().is_some()
+    }
+
+    /// What a development log says of the lists whose keys do not have the declared type.
+    pub fn visible_keys_mismatches(&self) -> impl Iterator<Item = String> + '_ {
+        let entries = self.geometry_samples().filter(|_| DATA);
+        let entries = entries.into_iter().flat_map(|samples| &samples.entries);
+        entries.filter_map(|(index, entry)| {
+            // An unchanged answer leaves the old reading in place, so this asks the mounted rows.
+            let list = self.list(entry.rows.as_ref().and(entry.target)?)?;
+            let (id, _, kind) = visible_rows(&self.plan, &self.plan.resources[*index])?;
+            let fits = list.mounted_keys().all(|key| match kind {
+                "string" => key.as_str().is_some(),
+                _ => key.as_number().is_some(),
+            });
+            (!fits).then(|| visible_keys_mismatch(id, kind))
+        })
     }
 
     /// Whether the scroll of `id` moves a list inside it whose visible rows are read.

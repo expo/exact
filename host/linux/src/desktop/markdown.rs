@@ -77,6 +77,11 @@ impl Editor {
         }
     }
 
+    /// Whether the view has the text without its marks.
+    pub fn previews(&self) -> bool {
+        self.preview.is_some()
+    }
+
     pub fn show(&mut self, view: &TextView, markup: bool, source: &str) {
         let buffer = view.buffer();
         let enabled = markup && view.is_editable();
@@ -96,6 +101,7 @@ impl Editor {
                 super::native::replace_text(view, source);
             } else if changed && !enabled {
                 buffer.remove_all_tags(&buffer.start_iter(), &buffer.end_iter());
+                super::native::keep_language(&buffer);
             }
             if changed && enabled {
                 self.tags.refresh();
@@ -150,6 +156,7 @@ fn render(buffer: &TextBuffer, selection: Option<(i32, i32)>) -> Option<(i32, i3
     let (start, end) = buffer.bounds();
     let source = buffer.text(&start, &end, true);
     buffer.remove_all_tags(&start, &end);
+    super::native::keep_language(buffer);
     // GTK counts scalars, the shared parser counts UTF-16 code units.
     let mut offsets = Vec::with_capacity(source.len() + 1);
     offsets.push(0);

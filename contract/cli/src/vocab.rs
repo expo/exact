@@ -31,7 +31,7 @@ use near::{named_like, one_edit};
 use serde_json::Value;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: contract vocab [--json] [--all] [<name> …]\n  no name: the card, what an app writes, in one read; --all: every tag, attribute and function\n  names: each one's entry in turn, a recipe (docs/recipes) whole, a pattern's summary (exit 1 if one is unknown); --json: everything, as JSON";
+const USAGE: &str = "usage: contract vocab [--json] [--all] [<name> …]\n  no name: the card, what an app writes, in one read; --all: every tag, attribute and function\n  names: each one's entry in turn, a recipe whole, a pattern's summary (exit 1 if one is unknown); --json: everything, as JSON";
 
 pub fn run(args: &[String]) -> ExitCode {
     let mut json = false;
@@ -205,7 +205,7 @@ struct Event {
 const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
-    ("TextRange", "selectionchange", "on iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
+    ("TextRange", "selectionchange", "on the web, iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
     ("TextRange", "press", "`press=act` on a button with `-exact-menu=\"selection\"` or `\"selection only\"` can hand its action the selected `TextRange`, which `commitTextRange(range=, replacement=)` takes back (LLP 1258.001 D3.2)"),
     ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
     ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
@@ -292,6 +292,7 @@ fn entry(name: &str) -> Option<Entry> {
         "exactMIDI" => Some(MIDI_SOURCE.to_string()),
         "dial" | "setDial" => Some(DIALS.to_string()),
         "scheduleLocal"
+        | "notificationSettings"
         | "cancelLocal"
         | "subscribePush"
         | "unsubscribePush"
@@ -418,7 +419,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  on an `input` a number of either sign is written as its text: `min=-40`, `step=0.5`, `max=1e6` (LLP 1116.010 D3); a decimal pad (`inputmode=\"decimal\"`) with a negative `min` has the ± key");
         }
         if name == "markup" {
-            println!("  \"markdown\" or \"none\" (the default): a `text` reads its string as Markdown, a `textarea` edits it (LLP 1045)");
+            println!("  Use \"markdown\" or \"none\" (the default). A `text` reads its string as Markdown. A `textarea` edits it on the web, iOS and macOS. On Android use a plain field and a Markdown `text` for the preview (LLP 1045).");
         }
         if matches!(name, "reachstart" | "reachend") {
             println!("  {}", vocab::collection_edge_refusal(name));
@@ -433,11 +434,17 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if name == "accessibilityfocuschange" {
             println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");
         }
+        if name == "truncationchange" {
+            println!("  The action runs once on mount and then whenever the answer changes. It gets `true` when `line-clamp` or `text-overflow` cuts the text and `false` when all of it fits. With `text-fit`, the smaller size counts. Web, iOS, macOS and Android.");
+        }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/site/pages/motion.md");
         }
+        if matches!(name, "pinch" | "pinchrelease") {
+            println!("  with `gesture=\"pinch(...)\"` on the element: `pinch` runs while two fingers move, at most once per frame, and `pinchrelease` once at the end. The action takes three numbers: the scale relative to the start and the midpoint's `x` and `y` in the viewport. A pinch that the system takes away ends at scale 1. Put buttons beside it for a mouse and a keyboard. For one photo use `-exact-max-zoom`. Web and Android. docs/site/pages/motion.md");
+        }
         if matches!(name, "scrolldragstart" | "scrolldragend") {
-            println!("  on a scroller: a finger began to drag it, and let go or lost the touch. Each `scrolldragstart` is followed by one `scrolldragend` while the scroller stays on the page. `scrolldragend`'s action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>, settling: bool)`: CSS pixels per millisecond, positive as `scrollLeft`/`scrollTop` grow; where the scroller will stop, or `none` where the host cannot tell; and whether it still moves, by momentum or to a snap position, so that a `scrollend` follows. A cancelled drag ends with no velocity and `settling` false. A wheel, a keyboard or a programmatic scroll sends neither. iOS sends the start, Android both");
+            println!("  Android and standalone iOS apps report a finger dragging a `scroll` or `list`. Each `scrolldragstart` has one `scrolldragend` on release or cancellation while the scroller stays on the page. Its action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>, settling: bool)`. Velocity is in CSS pixels per millisecond, positive as the offset grows. The targets give the projected stop. When momentum or a snap continues, `settling` is true and `scrollend` follows at rest. If you hold the list still after moving it, `settling` is false and `scrollend` can follow immediately. Cancellation has zero velocity and `settling` false. macOS also reports both events for trackpad gestures, wheel turns, scrollbar drags and keyboard paging. It reports zero velocity and uses the release position when the destination is unknown. Programmatic scrolling sends neither event.");
         }
         if name == "scrollsnapchange" {
             println!("  on a scroller with `scroll-snap-type`: runs once when scrolling comes to rest on another element, before `scrollend`. Its action may take `SnapEvent(snapTargetBlock: option<SnapTarget>, snapTargetInline: option<SnapTarget>)`: the vertical and the horizontal axis, `none` where the scroller does not snap. A `SnapTarget(id: string, key: option<string>)` has the element's own `id`, empty without one, and the key of the innermost `for` around it. Web and Android");
@@ -482,7 +489,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             name,
             "transition" | "animation" | "-exact-exit-animation" | "-exact-layout-transition"
         ) {
-            println!("  how motion is written, and what animates: `contract vocab motion` (contract/reference/docs/recipes/motion.md)");
+            println!("  how motion is written, and what animates: `contract vocab motion` (docs/site/pages/motion.md)");
         }
         if name == "direction" {
             println!("  one box's direction; an app in a right-to-left language takes the page's from its strings table: `contract vocab rtl`");
@@ -542,7 +549,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             if above {
                 println!();
             }
-            println!("{name}: the recipe contract/reference/docs/recipes/{recipe}.md");
+            println!("{name}: the recipe `{recipe}` ({})", recipes::page(recipe));
             print!("{text}");
             shown.recipes.push(recipe);
         }
@@ -556,7 +563,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
 /// What `image "symbol:…"` takes: the roles each host draws from its own set.
 fn symbol_roles() -> String {
     format!(
-        "symbol: an image's source `symbol:<role>` is an icon each host draws from its own set; the roles: {}; `symbol:sf/<name>` is any SF Symbol, drawn on Apple and blank elsewhere (contract/reference/docs/recipes/symbols.md)",
+        "symbol: an image's source `symbol:<role>` is an icon each host draws from its own set; the roles: {}; `symbol:sf/<name>` is any SF Symbol, drawn on Apple and blank elsewhere (docs/site/pages/styles.md#icons-and-symbols)",
         exact_kernel_style::generated::SYMBOL_ROLES.join(", ")
     )
 }
@@ -684,38 +691,39 @@ fn function_text(f: &Function) -> String {
     if let Some(means) = means(&f.name) {
         out += &format!("  `{}` elsewhere: {means}\n", f.name);
     }
-    out += "  docs/site/pages/contract-grammar.md#standard-functions-and-intrinsics\n";
+    out += "  contract/reference/docs/contract-grammar.md#standard-functions-and-intrinsics\n";
     out
 }
 
 /// `exactMIDI()`, a reserved source (LLP 1125 D6), and what `sent` lists:
 /// the notes an app sends are listed whether or not an output is connected.
-const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
+const MIDI_SOURCE: &str = "reserved source that no host supplies yet, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
 /// The two words of a dial that changes while the app runs (LLP 1172.020 E3).
 const DIALS: &str = "`dial(\"hue\")` is the number of a dial that `app.forma` declares with `runtime`, in any expression; `setDial(\"hue\", value)`, an action statement, sets it within the dial's range and on a step. The colours that follow the dial change with it. Web, Linux, Android and Windows";
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
 const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on Android and Linux to open a local route on click. On iOS and macOS, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS and macOS apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on iOS, macOS, Android and Linux to open a local route on click. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS, macOS and Android, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
-    With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
+    With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
     let what = match name {
         "blur" => "; `blur()` or `blur(id)` removes focus. Windows takes `blur()` alone",
         "focus" => "; `focus(id)` focuses an element. In a native app `focus()` brings the window forward",
-        "selectText" => "; `selectText(id)` focuses a field and selects its text on web, iOS, macOS and Linux",
-        "setSelectionRange" => "; `setSelectionRange(id, start, end[, direction])` selects a range of a field on web, iOS, macOS and Linux",
+        "selectText" => "; `selectText(id)` focuses a field and selects its text on every host except Windows",
+        "setSelectionRange" => "; `setSelectionRange(id, start, end[, direction])` selects a range of a field on web, iOS, macOS, Android and Linux. iOS and Android need the field to have the focus, and iOS refuses the direction",
         "removeAllRanges" => "; `removeAllRanges()` clears the selection on macOS",
         "showModal" => "; `showModal(id)` opens a `dialog` and `close(id)` closes it",
         "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS and macOS. On the web `togglePopover(id)` does either",
         "openWindow" => "; `openWindow(location)` opens a route in a window. The app needs `routes`",
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
+        "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,
         "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
-        "requestMIDIAccess" | "sendMIDI" => "; `sendMIDI` to an output that is not connected drops the message; to `\"\"`, no output, it reaches no device and `exactMIDI().sent` lists it, with no access needed (`contract vocab exactMIDI`); MIDI answers only under the grant `device.midi purpose.midi` (a line of app.ts's `export const grants`), whose second word is a strings key: `\"purpose.midi\": \"…\"` in strings/en.json, the text the person is shown when asked",
+        "requestMIDIAccess" | "sendMIDI" => "; no host runs the built-in MIDI yet, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`",
         "motion" => "; `motion(transition=\"none\")` shows every change that this action makes at once: no `transition` or `-exact-layout-transition` plays, on any element. A transition that already runs on something else goes on, and the next action plays its transitions as usual. Web and Android. `motion(\"card\", then=advance)` runs `action advance` once when the element with `id=\"card\"` has finished what this action makes it play: transitions, a finite animation, a layout change or its exit. It runs right after the action when nothing plays, and never when another action turns the motion around. Web",
         "setRangeText" =>"; `setRangeText(id, text[, start, end[, selectionMode]])`: web/macOS/iOS/Linux plain text field replacement, and on web/macOS/iOS the Markdown editor's, over its source; UTF-16 offsets, selectionMode preserve (default), select, start or end; one input (InputEvent.inputType insertReplacementText); no undo step on a plain field, one undo step each on the Markdown editor (LLP 1045 D1). Markdown on Linux, Windows, Android and terminal are not supported yet (LLP 1069.001)",
         "format" => "; `format(id, command[, value])` edits a `textarea markup=\"markdown\"` at its selection as one undo step, on web, iOS and macOS. The commands are `bold`, `italic`, `strike`, `code`, `link` (value: the address), `heading` (value: `\"1\"` to `\"6\"`), `bullet`, `ordered`, `task`, `toggleTask`, `quote`, `codeblock`, `footnote`, `figure` (value: the address), `indent` and `outdent`. Write `\"moveBlockUp\"` or `\"moveBlockDown\"` as a literal to move the whole block at the selection of the focused field",
@@ -757,6 +765,9 @@ fn kind(a: &AttrTarget) -> &'static str {
 }
 
 fn prop_type(p: PropId) -> String {
+    if p == PropId::DeferredGestureEdges {
+        return "string literal".into();
+    }
     if p == PropId::Atoms {
         return "a literal list of `atom` names: `atoms=\"citation mention\"`".into();
     }
@@ -792,7 +803,7 @@ const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\
 /// app was on.
 const NAVIGATE: &str = "on the navigation root: a location from outside the running app (a link, a protocol handler's or a notification's URL, the web's Back and Forward), whose action chooses the verb (LLP 1038 D8). `go` pops to the location when the selected stack holds it, selects the tab whose top it is, and otherwise pushes it on the selected tab, whatever tab declares its route. `open(nav, url)` lands in the route's declared tab, that tab's stack its declared chain. A cold launch's location is no event: it opens there, as `open` does";
 
-const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. Pictures need HTML. Pictures, files and names take lists of strings. Pictures are JPEG or PNG paths below `assets/`. So are files, and on Linux also paths below `app:/data/` that app.ts can read. On Linux, DataTransfer(type=, data=, effectAllowed=) keeps the item inside the app, and effectAllowed is \"copy\" (the default) or \"move\"";
+const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. Pictures need HTML. Pictures, files and names take lists of strings. Pictures are JPEG or PNG paths below `assets/`. So are files, and on Linux, macOS and iOS also paths below `app:/data/` that app.ts can read. macOS and iOS also take files below `app:/tmp/`. On Linux, DataTransfer(type=, data=, effectAllowed=) keeps the item inside the app, and effectAllowed is \"copy\" (the default) or \"move\"";
 
 /// What `requires=` checks, on a row of a grouped list or on a route's header.
 const REQUIRES: &str = "on a row of a `list` with a grouped `listStyle`: `requires=\"value-row\"` refuses the row when it no longer has a title and a value, as direct `text` children or as the `dt` and `dd` of one `dl`. An `if` can show the value, and a view without a text can stand before the title. On a route's `header`, `requires=\"navigation-bar\"` refuses the header when iOS would draw it in the page and not as the navigation bar. It adds nothing to the app";
@@ -809,13 +820,18 @@ const SEARCH_TYPE: &str = "on an `input`, HTML's (`number`, `date`, `checkbox`, 
 /// `contract vocab color-scheme` (LLP 1034 §8): what it fixes, and the app's own scheme,
 /// which is `setScheme`'s rather than the device preference `prefersColorScheme`.
 const COLOR_SCHEME: &str = "`light` or `dark` fixes the node and its subtree in that scheme (`light-dark()`, platform colours, glass); left off, it follows the surrounding scheme. `normal`, `light dark` and `only` are refused, written or as a branch of a computed value. A Theme setting of Auto, Light and Dark is the app's own scheme: `setScheme(\"system\" | \"light\" | \"dark\")` in the action that chooses it (and a `mount` task, for a kept choice), which the bars, sheets and windows follow. `exactViewport().prefersColorScheme` is the system's scheme beneath `setScheme` and any subtree's, a fact to read, not one to paint by (`lower-scheme-color`)";
-const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the authored bar; on a header button it keeps only that button authored in place while the rest of the header projects. A title button keeps its contents; an authored Back replaces UIKit Back. Search or a header tablist can opt out on that element; a tab button alone keeps its parent segmented. Tabs retain their panels and navigation stacks. Auto restores platform projection.";
+const APPEARANCE: &str = concat!(
+    "Explicit none on a header or root tablist keeps the authored bar. On a header button it keeps only that button authored in place while the rest of the header projects. ",
+    "A title button keeps its contents. An authored Back replaces UIKit Back. Search or a header tablist can opt out on that element. A tab button alone keeps its parent segmented. Tabs retain their panels and navigation stacks. Auto restores platform projection. ",
+    r#"On iOS, use `appearance="-exact-wheel"` on a single-choice `select` to show its options on a wheel. Omit it for the menu. "#,
+    r#"On an `input type="range"`, use "-exact-stepper" for plus and minus buttons on iOS and macOS. On iOS 26 and later, "-exact-thumbless" hides the slider thumb. Switch to "auto" to show it again at the same value. Earlier iOS versions keep the thumb."#,
+);
 
 /// Where an attribute is admitted, if not on every tag.
 fn only_on(name: &str) -> Option<&'static str> {
     if name == "atoms" || name == "atomFaces" {
         return Some(
-            "a Markdown `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS and macOS. Use `atoms=\"mention\"` with \
+            "a Markdown `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS, macOS and Android. On Android the `textarea` takes no `markup=\"markdown\"` or `atompress`. Use `atoms=\"mention\"` with \
              `atom mention prefix=\"@\" role=\"none\"` to read the label inline on the web. A prefix token needs a matching \
              `atomFaces` entry and trailing whitespace. Omit `markup` for literal text in a `textarea`. Link atoms require `markup=\"markdown\"`. \
              iOS, macOS and Android need a standalone app and `atomFaces`. \
@@ -823,7 +839,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         );
     }
     if name == "paragraphDirs" {
-        return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux, Windows and Android show the source as a plain field and ignore it (LLP 1045 D11)");
+        return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux and Windows show the source as a plain field and ignore it. Android refuses Markdown fields (LLP 1045 D11).");
     }
     if name == "decorations" {
         return Some("a plain `textarea` on the web, Android and iOS, or a text `input` on the web and Android, with `value` and an `input` handler: paint only, each span's name a `decoration` declaration (color, background-color, text-decoration-line); the web paints it where the browser has `createValueRange`; iOS and Android need a standalone app; other targets refuse it (LLP 1114.007)");

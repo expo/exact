@@ -348,6 +348,8 @@ pub fn assemble(
         compiled.classification.privacy_manifest.as_bytes(),
     )?;
     write("hello.plan", &compiled.plan_bytes)?;
+    crate::drag_files::stage_drag_reads(&bundle_path, &compiled.plan, &compiled.map)
+        .map_err(|e| StampError::new("stamp.drag-files", e))?;
     if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
         write("font-stacks.json", &stacks_json)?;
     }
@@ -369,6 +371,9 @@ pub fn assemble(
     let assets = req.app_dir.join("assets");
     if assets.is_dir() {
         copy_dir_confined(&assets, Some(&bundle_path.join("assets")), None)?;
+        let manifest = &compiled.manifest;
+        (manifest.omit_assets(req.app_dir, "ios", &bundle_path, &compiled.plan))
+            .map_err(|e| StampError::new("stamp.assets-failed", e))?;
         bake_svg_images(&bundle_path, &compiled.map)?;
     }
     copy_ios_resources(req.app_dir, &compiled.manifest, &bundle_path)?;

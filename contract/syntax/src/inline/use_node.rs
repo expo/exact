@@ -10,36 +10,6 @@ use refusals::{refuse_missing_injects, refuse_missing_props, refuse_recursion};
 pub(super) use shared_reads::Reader;
 use shared_reads::{computed, share_instance_props, shared_props};
 
-/// Only substitution can trigger another expansion. A constant written in
-/// the view keeps both arms, and an empty excluded arm saves no work.
-pub(super) fn decided_arm(
-    written: &Expr,
-    cond: &Expr,
-    then: &[Node],
-    otherwise: &[Node],
-) -> Option<bool> {
-    let selected = constant(cond)?;
-    let excluded = if selected { otherwise } else { then };
-    (!excluded.is_empty() && constant(written).is_none()).then_some(selected)
-}
-
-fn constant(cond: &Expr) -> Option<bool> {
-    use crate::ast::BinOp::{Eq, Ne};
-    match cond {
-        Expr::Bool(b, _) => Some(*b),
-        Expr::Typed(e, _, _) => constant(e),
-        Expr::Binary(op @ (Eq | Ne), l, r, _) => {
-            let same = match (l.as_ref(), r.as_ref()) {
-                (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
-                (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
-                _ => return None,
-            };
-            Some(same == (*op == Eq))
-        }
-        _ => None,
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct Provided {
     name: String,
@@ -180,8 +150,8 @@ fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
     expr
 }
 
-/// Protect file data only where the destination would capture its name.
-fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
+/// Protect file data and the page's router only where the destination would capture the name.
+fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
     let file = ctx.file;
     let hidden = ctx.hidden_data.get_or_init(|| {
         file.data_decls()
@@ -190,10 +160,15 @@ fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Strin
             .filter(|name| file.shadows_data(&file.components[0], name))
             .collect()
     });
-    hidden
+    let data = hidden
         .iter()
         .filter(|name| !file.shadows_data(c, name))
-        .map(|name| (name.to_string(), Expr::Ident(format!("{name}@"), span)))
+        .map(|name| (name, format!("{name}@")));
+    let router = ctx.hidden_router.as_ref().filter(|name| !c.declares(name));
+    // File data with the router's name keeps that name for its own reads.
+    let router = router.map(|name| (name, page_router(name)));
+    (router.into_iter().chain(data))
+        .map(|(name, outer)| (name.to_string(), Expr::Ident(outer, span)))
         .collect()
 }
 
@@ -446,7 +421,7 @@ fn prepare_use<'a>(
         );
         return None;
     };
-    let mut child_subst = data_reads(c, *span, ctx);
+    let mut child_subst = outer_reads(c, *span, ctx);
     let mut value_names = value_names(c);
     value_names.extend(child_subst.keys().cloned());
     let action_data = (!c.actions.is_empty()).then(|| child_subst.clone());
@@ -968,16 +943,23 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    // Only lifted timers need slots that the root can reach.
     let row_task = !c.tasks.is_empty()
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
-        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && !ctx
+            .gates
+            .iter()
+            .any(|g| matches!(g, Gate::Local | Gate::Panel))
         && c.supports_frame_tasks(true);
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
-    let state_owner = if lift_tasks { Owner::Instance } else { owner };
+    let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
+    let state_owner = if lift_tasks || panel_work {
+        Owner::Instance
+    } else {
+        owner
+    };
     let mutations = ctx.extra_mutations.len();
     let mut callbacks = Vec::new();
     if !owned.is_empty() {
@@ -992,8 +974,12 @@ fn prepare_use<'a>(
             state_owner,
             ctx,
         )?;
-        ctx.requests
-            .extend(owned.values().map(|r| (r.clone(), (owner, instance))));
+        let request_owner = if panel_work { Owner::Instance } else { owner };
+        ctx.requests.extend(
+            owned
+                .values()
+                .map(|r| (r.clone(), (request_owner, instance))),
+        );
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
@@ -1102,6 +1088,17 @@ fn prepare_use<'a>(
 }
 
 impl Component {
+    /// Whether the component gives `name` a meaning of its own.
+    pub fn declares(&self, name: &str) -> bool {
+        let inputs = self.props.iter().chain(&self.injects).map(|p| &p.name);
+        let bindings = self.states.iter().chain(&self.derives).map(|b| &b.name);
+        (inputs.chain(bindings))
+            .chain(self.resources.iter().map(|r| &r.name))
+            .chain(self.mutations.iter().map(|m| &m.name))
+            .chain(self.actions.iter().map(|a| &a.name))
+            .any(|declared| declared == name)
+    }
+
     pub(crate) fn binding_pair(
         &self,
         value: &str,

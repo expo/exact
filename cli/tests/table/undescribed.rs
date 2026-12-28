@@ -1,7 +1,7 @@
 //! An image without a text alternative and a dialog without a name, on every host
 //! (LLP 1172.024 V11).
 
-use super::{finding, run};
+use super::run;
 use exact_diag::Severity;
 
 const APP: &str = r#"use Photo from "./photo.contract"
@@ -9,7 +9,7 @@ component App:
   view:
     column:
       Photo()
-      button aria-label="Open":
+      button aria-label="Open" commandfor="settings" command="show-modal":
         Photo()
       dialog id="settings":
         h2 "Settings"
@@ -20,7 +20,7 @@ const PHOTO: &[u8] = br#"component Photo():
 "#;
 
 #[test]
-fn the_web_refuses_what_every_other_check_and_build_warns_about() {
+fn every_check_and_build_refuses_what_nothing_describes() {
     let files: &[(&str, &[u8])] = &[
         ("app.contract", APP.as_bytes()),
         ("photo.contract", PHOTO),
@@ -40,22 +40,11 @@ fn the_web_refuses_what_every_other_check_and_build_warns_about() {
         "exact check web",
     ] {
         let (out, _scratch) = run(command, files);
-        let web = command.ends_with("web");
-        assert_eq!(
-            out.exit_code,
-            i32::from(web),
-            "{command}: {:?}",
-            out.findings
-        );
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
         let mut found: Vec<_> = out.findings.iter().collect();
         found.sort_by_key(|d| d.range.as_ref().map(|r| r.file.clone()));
-        let severity = if web {
-            Severity::Error
-        } else {
-            Severity::Warning
-        };
         assert!(
-            found.iter().all(|d| d.severity == severity),
+            found.iter().all(|d| d.severity == Severity::Error),
             "{command}: {found:?}"
         );
         let site = |r: &exact_diag::Range| (r.file.clone(), r.line, r.column);
@@ -96,9 +85,66 @@ fn the_web_refuses_what_every_other_check_and_build_warns_about() {
         }
         let (out, _scratch) = run(command, files);
         for id in ["[lower-image-unnamed]", "[lower-dialog-unnamed]"] {
-            assert!(finding(&out, id).is_some(), "{command}: {:?}", out.findings);
+            let said = (out.findings.iter()).filter(|d| d.message.contains(id));
+            assert_eq!(said.count(), 1, "{command}: {:?}", out.findings);
         }
-        assert!(out.findings.iter().all(|d| d.severity == Severity::Warning));
+        assert_eq!(out.exit_code, 1, "{command}");
+    }
+}
+
+#[test]
+fn a_strict_build_refuses_its_options_before_the_faults_of_the_app() {
+    let entry = br#"export function probe() { return typeof fetch; }
+export const grants = "net.fetch https://api.example.test";"#;
+    let fetching = b"component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
+    let json =
+        br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}}"#;
+    let unnamed: &[(&str, &[u8])] = &[
+        ("app.contract", APP.as_bytes()),
+        ("photo.contract", PHOTO),
+        ("app.json", json),
+    ];
+    let fetch: &[(&str, &[u8])] = &[
+        ("app.contract", fetching),
+        ("app.ts", entry),
+        ("app.json", json),
+    ];
+    for (host, option, said) in [
+        ("ios", "--sdk watch", "watch"),
+        ("ios", "--profile play", "app-store"),
+        ("macos", "--profile shop", "shop"),
+        ("macos", "--dmg", "--release"),
+        ("linux", "--profile play", "direct"),
+        ("linux", "--build-number 1", "--release"),
+        ("windows", "--sdk device", "--sdk"),
+        ("android", "--sdk device", "SDK"),
+    ] {
+        for (files, fault) in [
+            (unnamed, "[lower-image-unnamed]"),
+            (fetch, "[grant-stateless-fetch]"),
+        ] {
+            let build = format!("exact build {host} --plan --strict");
+            let (out, _scratch) = run(&format!("{build} {option}"), files);
+            let [refused] = &out.findings[..] else {
+                panic!("{host} {option}: {:?}", out.findings);
+            };
+            assert_eq!(refused.severity, Severity::Error, "{host} {option}");
+            assert!(refused.message.contains(said), "{refused:?}");
+            // `exact build linux` runs on Linux only.
+            if host == "linux" && !cfg!(target_os = "linux") {
+                continue;
+            }
+            // Windows and Linux do not check the grant of a TypeScript function.
+            if fault.contains("image") || matches!(host, "ios" | "android" | "macos") {
+                let (out, _scratch) = run(&build, files);
+                assert_eq!(out.exit_code, 1, "{build}");
+                assert!(
+                    out.findings.iter().any(|d| d.message.contains(fault)),
+                    "{build}: {:?}",
+                    out.findings
+                );
+            }
+        }
     }
 }
 
@@ -115,7 +161,7 @@ fn a_check_of_every_host_the_app_names_reports_each_element_once() {
     assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
     for d in &out.findings {
         assert_eq!(d.severity, Severity::Error, "{d:?}");
-        assert!(d.message.starts_with("[web] "), "{d:?}");
+        assert!(d.message.starts_with("[lower-"), "{d:?}");
     }
 }
 

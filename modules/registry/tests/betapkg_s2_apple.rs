@@ -49,7 +49,7 @@ pub const SLICES: &[Slice] = &[
         dir: "clipboard",
         slice: "core",
         schema: exact_pkg_clipboard::schema,
-        swift: &["swift/ExactClipboard.swift"],
+        swift: &["swift/ExactClipboard.swift", "swift/Sanitizer.swift"],
     },
     Slice {
         dir: "device",
@@ -103,7 +103,10 @@ pub const SLICES: &[Slice] = &[
         dir: "notifications",
         slice: "local",
         schema: exact_pkg_notifications::schema,
-        swift: &["swift/ExactNotifications.swift"],
+        swift: &[
+            "swift/ExactNotifications.swift",
+            "swift/NotificationPath.swift",
+        ],
     },
     Slice {
         dir: "oauth",
@@ -115,7 +118,7 @@ pub const SLICES: &[Slice] = &[
         dir: "photos",
         slice: "picker",
         schema: exact_pkg_photos::schema,
-        swift: &["swift/ExactPhotos.swift"],
+        swift: &["swift/ExactPhotos.swift", "swift/PickerProvider.swift"],
     },
     Slice {
         dir: "sign-in",
@@ -704,4 +707,71 @@ fn seeded_adapter_guards_fail_their_probes() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     assert!(!all.is_empty(), "no seed ran");
     println!("seeds refused: {}", all.len());
+}
+
+#[test]
+#[ignore = "needs the iOS Simulator"]
+fn photo_provider() {
+    let slice = SLICES.iter().find(|s| s.dir == "photos").unwrap();
+    typecheck(&[slice], "photos-provider", &|_, s| s).unwrap();
+    let device = Device::create();
+    let probe = harness::Probe {
+        name: "photo-provider",
+        dir: "photos",
+        slices: &["picker"],
+        swift: "PhotoProviderProbe.swift",
+        support: &[],
+        rust_core: None,
+        checks: 7,
+    };
+    for (tag, edits, failure) in [
+        ("pass", None, ""),
+        ("path", Some(("app:/tmp/", "app:/wrong/")), "temporary copy"),
+        (
+            "generation",
+            Some(("generation: call.generation", "generation: 1")),
+            "new generation",
+        ),
+        (
+            "presentation",
+            Some(("if ended {", "if !ended {")),
+            "late presentation",
+        ),
+        ("swipe", Some(("finish([])", "return")), "swipe"),
+        (
+            "limit",
+            Some(("size <= policy.maxBytesPerItem", "true")),
+            "size limit",
+        ),
+    ] {
+        let result = run_probe(
+            &device,
+            &probe,
+            &probe_tag(&probe, tag),
+            &|_, rel, mut src| {
+                if rel.ends_with("PickerProvider.swift") {
+                    src = src
+                        .replace("context.present(call)", "probe.present(call)")
+                        .replace(
+                            "picker?.dismiss(animated: false)",
+                            "self.probe.dismissed = picker != nil",
+                        )
+                        .replace(
+                            "private let directory",
+                            "let probe = Presentation()\n  private let directory",
+                        );
+                }
+                if let Some((from, to)) = edits {
+                    src = src.replace(from, to);
+                }
+                src
+            },
+        );
+        if failure.is_empty() {
+            assert_eq!(result.unwrap(), probe.checks);
+        } else {
+            let error = result.expect_err(&format!("seed {tag} passed"));
+            assert!(error.contains(failure), "{error}");
+        }
+    }
 }

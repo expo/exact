@@ -221,9 +221,10 @@ fn every_secret_the_app_keeps_is_granted_once() {
 /// The scenes of an account app share its origin, and an app with one window links nothing for it.
 #[test]
 fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
-    for (line, several) in [
-        ("nav = push(nav, path(\"note\", \"other\"))", false),
-        ("openWindow(path(\"note\", \"other\"))", true),
+    for (line, several, panel) in [
+        ("nav = push(nav, path(\"note\", \"other\"))", false, false),
+        ("openWindow(path(\"note\", \"other\"))", true, false),
+        ("showModal(\"panel\")", false, true),
     ] {
         let app = tempfile::tempdir().unwrap();
         let notes = root().join("apps/notes/release");
@@ -240,6 +241,10 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             assert_eq!(source.matches(at).count(), 1);
             source = source.replace(at, &(more + at));
         }
+        if panel {
+            let dialog = "        dialog id=\"panel\" popover=\"manual\" aria-label=\"Review\":\n          text \"Review\"\n";
+            source = source.replace(button, &(dialog.to_owned() + button));
+        }
         let path = app.path().join("app.contract");
         fs::write(&path, source).unwrap();
         let target = origin::Target::Standalone(app.path(), false);
@@ -255,15 +260,28 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             access_options: false,
             access_focus: false,
             press_detail: false,
+            pointer_events: false,
+            pointer_samples: false,
             context_events: false,
+            apple_backdrop: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,
             live_options: false,
         };
         let target = catalogue::target(true);
+        let (_, dev) =
+            delivery::archive_command(target, "account-origin", Some(archive), true).unwrap();
         let (_, archive) =
             delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        for (args, development) in [(&dev, true), (&archive, false)] {
+            let dir = args.iter().position(|arg| arg == "--target-dir").unwrap() + 1;
+            assert_eq!(args[dir].contains("-development"), development);
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_layout_pan")),
+                development
+            );
+        }
         let (mut header, mut swift, mut sources) = Default::default();
         startup(
             &mut header,
@@ -282,6 +300,13 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             compiles("AccountWindows.swift") && compiles("AccountScenes.swift"),
         ];
         assert_eq!(found, [several; 6], "{line}");
+        for flag in ["exact_popovers", "-modal-panels"] {
+            assert_eq!(
+                archive.iter().any(|arg| arg.contains(flag)),
+                panel,
+                "{line} {flag}"
+            );
+        }
         assert!(compiles("AccountOriginStartup.swift"));
     }
 }
@@ -846,6 +871,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
             scopes: vec!["openid".into()],
             callback: "com.exact.notebook:/oauth".into(),
             secret: "auth.access_token".into(),
+            token_request: None,
         };
         assert!(
             record(&direct, &[]).is_err(),
@@ -920,7 +946,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
 }
 
 #[test]
-fn an_account_collection_cannot_keep_secrets_from_app_ts() {
+fn an_account_collection_keeps_only_granted_secrets_from_app_ts() {
     let app = account_app_with(&[
         ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
         ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
@@ -928,12 +954,23 @@ fn an_account_collection_cannot_keep_secrets_from_app_ts() {
     let source = r#"import {read} from "exact:secrets";
 export const grants = "secret.keep totp.entries";
 export async function welcome() { return {subject: await read("totp.entries") === null ? "" : "kept"} }"#;
-    fs::write(app.path().join("app.ts"), source).unwrap();
-    let refused = super::selected(app.path()).unwrap_err();
-    assert!(
-        refused.contains("account collection cannot load `exact:secrets`"),
-        "{refused}"
-    );
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let resolve = |text: &str| {
+        fs::write(app.path().join("app.ts"), text).unwrap();
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        admit(app.path(), &manifest, action, Options::release(true))
+            .map(|(_, app)| app.origin.unwrap().account_secrets)
+            .map_err(|why| why.to_string())
+    };
+    assert!(resolve(source).unwrap());
+    let denied =
+        resolve(&source.replace("secret.keep totp.entries", "secret.keep other")).unwrap_err();
+    assert!(denied.contains("totp.entries"), "{denied}");
+    let reserved = resolve(&source.replace("totp.entries", "auth.access_token")).unwrap_err();
+    assert!(reserved.contains("reserved"), "{reserved}");
 }
 
 /// A sign-in app that keeps files of the account from `app.ts`.
@@ -1177,8 +1214,21 @@ fn admit(
     action: BuildAction<'_>,
     options: Options,
 ) -> crate::Result<(core_product::Selected, admission::Admitted)> {
+    admit_origin(dir, manifest, action, options, false)
+}
+
+/// `qualify_origin` also takes a collection outside an account, for the maintainers' origin build.
+pub(in crate::build) fn admit_origin(
+    dir: &Path,
+    manifest: &contract::Manifest,
+    action: BuildAction<'_>,
+    options: Options,
+    qualify_origin: bool,
+) -> crate::Result<(core_product::Selected, admission::Admitted)> {
     let mut own = core_product::Selected::of(&action);
-    assert!(own.is_core());
+    if !qualify_origin {
+        assert!(own.is_core());
+    }
     own.select_watch(&action, manifest).unwrap();
     let admitted = admission::admit(
         &mut own,
@@ -1190,7 +1240,7 @@ fn admit(
             options,
             platform: catalogue::names(options.simulator).0,
             compile_only: false,
-            qualify_origin: false,
+            qualify_origin,
             shared_host: false,
             resident: None,
             selected_canvas: None,
@@ -1279,4 +1329,118 @@ fn account_origin_keeps_the_authored_profile_photo() -> Result<()> {
         swift_link::select_opt_in_hosts(&plan, dir, false, false, false, &mut Vec::new(), &own)?;
     assert!(!hosts.remote_tab_icons && !hosts.native_tab_bar);
     Ok(())
+}
+
+#[test]
+fn an_account_origin_carries_each_stream_format() {
+    for (address, accept, format) in [
+        ("https://feed.example", "", "0"),
+        (
+            "https://feed.example",
+            "  header \"Accept\" \"application/x-ndjson\"\n",
+            "1",
+        ),
+        ("wss://feed.example", "", "socket"),
+    ] {
+        let app = account_app_with(&[
+            ("http://127.0.0.1:8787/api/me", address),
+            (
+                "  header \"Authorization\"",
+                &format!("{accept}  header \"Authorization\""),
+            ),
+            (
+                "  action signIn:",
+                "  action record:\n    draft = profile.subject\n  action signIn:",
+            ),
+        ]);
+        edit_manifest(
+            app.path(),
+            "event_streams",
+            serde_json::json!({"profile":{"on_event":"record"}}),
+        );
+        if format == "socket" {
+            edit_manifest(
+                app.path(),
+                "grants",
+                serde_json::json!(["net.websocket wss://feed.example"]),
+            );
+        }
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        let (own, admitted) =
+            admit(app.path(), &manifest, action, Options::release(false)).unwrap();
+        let origin = admitted.origin.unwrap();
+        assert!(!own.is_core() && origin.account.is_some());
+        assert_eq!(
+            origin.account_streams,
+            format!("profile record - - 60000 0 {format}")
+        );
+    }
+}
+
+#[test]
+fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
+    let app = account_app(true);
+    let dir = app.path();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &dir.join("app.contract"),
+        origin::Target::Standalone(dir, false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut origin = origin.unwrap();
+    let mut folders = |(rows, modes, dials): (&str, bool, bool)| {
+        origin.archive.code.theme_modes = modes;
+        origin.archive.code.dials = dials;
+        origin.account_streams = rows.into();
+        let archive =
+            origin_product::account_archive("rust", origin.archive, &origin, &Default::default());
+        let (_, args) = delivery::archive_command(
+            catalogue::target(true),
+            "account-origin",
+            Some(archive),
+            false,
+        )
+        .unwrap();
+        let at = args.iter().position(|s| s == "--target-dir").unwrap();
+        let ios = PathBuf::from(&args[at + 1]);
+        let plan = CoreArchivePlan {
+            piece: "account-origin".into(),
+            catalogue: "rust".into(),
+            event_streams: rows.into(),
+            ..Default::default()
+        };
+        let mac = origin_product::target_directory(
+            dir,
+            origin.archive,
+            false,
+            &plan,
+            &origin_product::target_flags(&plan),
+        );
+        [ios, mac]
+    };
+    let choices = [
+        ("", false, false),
+        ("", true, false),
+        ("", false, true),
+        ("", true, true),
+        ("profile record - - 60000 0 0", false, false),
+        ("profile record - - 60000 1 0", false, false),
+        ("profile record - - 60000 0 socket", false, false),
+    ];
+    let paths = choices.map(&mut folders);
+    assert_eq!(paths, choices.map(folders));
+    let distinct = [0, 1].map(|host| {
+        paths
+            .iter()
+            .map(|pair| &pair[host])
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    });
+    assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
 }

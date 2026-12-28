@@ -15,8 +15,25 @@ pub(super) fn in_text<const SELECT: u32>(
     mounts: &crate::Mounts<'_, SELECT>,
     node: &NodesRow,
 ) -> bool {
+    within(mounts, node, NodeType::Text)
+}
+
+/// Whether an element is inside a button or a link.
+#[cfg(any(not(exact_core_product), target_os = "linux"))]
+pub(super) fn in_button<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+    node: &NodesRow,
+) -> bool {
+    within(mounts, node, NodeType::Pressable)
+}
+
+fn within<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+    node: &NodesRow,
+    kind: NodeType,
+) -> bool {
     let ancestors = mounts.ancestors_until(node.parent, node.arm, None, |_, _, _| false);
-    (ancestors.iter()).any(|&id| mounts.plan.node(id).node_type == NodeType::Text as u8)
+    (ancestors.iter()).any(|&id| mounts.plan.node(id).node_type == kind as u8)
 }
 
 /// Whether the test holds for an element inside a paragraph.
@@ -52,7 +69,21 @@ pub fn symbol_runs(p: &Plan) -> bool {
     any_in_text(p, images)
 }
 
-/// Whether UIKit and AppKit can place this image in a line of text. The paragraph measures the
+/// The indices of the images among the runs of a paragraph, also of those that an inner component
+/// puts there.
+pub fn run_images(p: &Plan) -> Vec<usize> {
+    let images = |(_, node): &(usize, NodesRow)| node.node_type == NodeType::Image as u8;
+    let mut images = p.nodes.iter().enumerate().filter(images).peekable();
+    if images.peek().is_none() {
+        return Vec::new();
+    }
+    let mut cache = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut cache);
+    let inside = images.filter(|(_, node)| in_text(&mounts, node));
+    inside.map(|(i, _)| i).collect()
+}
+
+/// Whether a native paragraph can place this image in a line of text. The paragraph measures the
 /// room for it before the image has a view, so its size has to be written in pixels.
 pub(super) fn run_symbol(p: &Plan, n: &NodesRow) -> bool {
     use PropId::{

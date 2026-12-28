@@ -20,6 +20,7 @@ use crate::{
     CompileError, GraphBase, Kept, PortCompiled, PreflightDiagnostic, SourceGraph, SourceMap,
     WorkspacePolicy,
 };
+use contract_syntax::UndecidedPlatform;
 use exact_plan::Plan;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,11 @@ pub struct CompileSession {
     target: Option<String>,
     /// What the last call selected, if it was a language check for a target.
     checked: Option<CheckedSelection>,
+    /// Whether an admission gives what its target refuses in the program without the arms of other
+    /// platforms, even if the target takes the whole program.
+    pub refuse_whole: bool,
+    /// Whether an admission since this was cleared took the whole program instead.
+    pub took_whole: bool,
     target_warnings: Vec<CompileError>,
     /// The program runs without a host.
     hostless: bool,
@@ -215,6 +221,8 @@ impl CompileSession {
             page_target: self.target.clone(),
             selected: None,
             checked: None,
+            refuse_whole: self.refuse_whole,
+            took_whole: false,
             target_warnings: Vec::new(),
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
@@ -222,6 +230,7 @@ impl CompileSession {
         let result = f(&mut cx);
         self.design_overlay = cx.design_overlay;
         self.checked = cx.checked;
+        self.took_whole |= cx.took_whole;
         self.target_warnings.append(&mut cx.target_warnings);
         result
     }
@@ -242,12 +251,13 @@ impl CompileSession {
     }
 
     /// [`compile_path_mapped`](Self::compile_path_mapped) with the declaration sites that
-    /// verification reads.
+    /// verification reads. A test session for a target refuses what that one does.
     pub fn compile_path_for_verification(
         &mut self,
         path: &Path,
     ) -> Result<(Plan, SourceMap), CompileError> {
-        self.with_cx(|cx| crate::compile_path_for_verification_in(cx, path))
+        let compiled = self.with_cx(|cx| crate::compile_path_for_verification_in(cx, path))?;
+        self.supported(compiled)
     }
 
     /// Compile with the origin collection port and sites captured as `capture`.
@@ -273,7 +283,11 @@ impl CompileSession {
     /// Compile the Contract program at `path` with source provenance inside this session. A test
     /// session for a target also refuses what the target's host cannot run.
     pub fn compile_path_mapped(&mut self, path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-        let (plan, map) = self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))?;
+        let compiled = self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))?;
+        self.supported(compiled)
+    }
+
+    fn supported(&self, (plan, map): (Plan, SourceMap)) -> Result<(Plan, SourceMap), CompileError> {
         if let Some(target) = self.target.as_deref().filter(|_| self.authored_test) {
             map.check_host_support(target, &plan)
                 .map_err(crate::first)?;
@@ -306,7 +320,7 @@ impl CompileSession {
                 cx,
                 path,
                 contract_lower::CaptureSites::Admission,
-                target != Some("android"),
+                true,
                 target,
             );
             if target.is_none() {
@@ -495,6 +509,39 @@ impl CompileSession {
         self.with_cx(|cx| {
             cx.page_target = host.map(str::to_owned);
             crate::edits::check_path_source_in(cx, path, src)
+        })
+    }
+
+    /// Why each condition on the platform that `host` cannot decide keeps its alternatives
+    /// (LLP 1258.003 D4). A file is named by its full path.
+    pub fn undecided_platform(
+        &mut self,
+        path: &Path,
+        host: &str,
+    ) -> Result<Vec<UndecidedPlatform<exact_diag::Range>>, Vec<CompileError>> {
+        self.with_cx(|cx| {
+            cx.page_target = Some(host.to_owned());
+            let root = crate::app_root(path)?;
+            let entry = crate::sources::read_entry_source(cx, &root, path).map_err(|e| vec![e])?;
+            let (file, sources) = crate::sources::load_in(cx, path, &entry.text, &root)?;
+            let program = sources.selected.as_deref().unwrap_or(&file);
+            let known = &exact_plan::page::PLATFORMS;
+            let found = contract_syntax::undecided_platform(program, host, known);
+            let place = |span: contract_syntax::Span| {
+                let file = sources.path(span).to_string_lossy().into_owned();
+                let text = &sources.texts[span.source_id as usize];
+                crate::edits::diagnostic_ranges(file, text)(span)
+            };
+            let found = found.into_iter().filter_map(|undecided| {
+                Some(UndecidedPlatform {
+                    condition: place(undecided.condition)?,
+                    input: place(undecided.input)?,
+                    reason: undecided.reason,
+                    advice: undecided.advice,
+                    kept: undecided.kept.into_iter().filter_map(place).collect(),
+                })
+            });
+            Ok(found.collect())
         })
     }
 

@@ -20,8 +20,11 @@ export const rules = {
   // An allowed item: its file, then its whole attribute list and header, whitespace collapsed.
   deny: {
     'exact-android-shell': [
+      '../android/shell/src/android.rs: #[allow(unsafe_code)] pub(crate) fn symbol(name: &CStr) -> Option<NonNull<c_void>>',
+      '../android/shell/src/android/java_events.rs: #[allow(unsafe_code)] impl NdkEvents',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] pub unsafe fn register<P: Product>(raw: *mut RawJavaVm) -> jint',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] mod world_surface',
+      '../android/shell/src/android.rs: #[cfg(feature = "surfaces")] #[allow(unsafe_code)] mod app_surface',
       '../android/shell/src/android/events.rs: #[cfg(target_os = "android")] #[allow(unsafe_code)] mod java',
       '../android/shell/src/lib.rs: #[cfg(any(target_os = "android", all(test, target_os = "linux")))] #[allow(unsafe_code)] #[path = "android/thermal.rs"] mod thermal',
       '../android/shell/src/android/view_reports/tests.rs: #[path = "../../../tests/jvm/jdk.rs"] #[allow(unsafe_code)] mod jdk',
@@ -97,6 +100,7 @@ export const rules = {
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub fn android_window(owner: &Owner) -> AndroidWindow',
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub fn api_level() -> u32',
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub unsafe fn jni_on_load<L: Library>(vm: *mut RawJavaVm) -> i32',
+      'android/surface-ffi/src/lib.rs: #[cfg(feature = "surfaces")] #[allow(unsafe_code)] pub unsafe fn surfaces_on_load<L: exact_game_android::Surfaces>(vm: *mut RawJavaVm) -> i32',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe extern "C" fn data_callback<O: Output>(stream: *mut AAudioStream, user_data: *mut c_void, audio_data: *mut c_void, num_frames: i32,) -> AAudioDataCallbackResult',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe extern "C" fn error_callback<O: Output>(_stream: *mut AAudioStream, user_data: *mut c_void, _error: AAudioResult,)',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe impl<O: Output> Send for Stream<O>',

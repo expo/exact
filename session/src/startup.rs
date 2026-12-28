@@ -42,13 +42,27 @@ pub fn start_app_verifying(
     carrying: impl Into<AppCarriers>,
     verifier: Option<Verifier>,
 ) -> Result<Started, String> {
+    start_app_for(dir, app, hosts, carrying, verifier, None)
+}
+
+/// [`start_app_verifying`], running as `platform` when it names one.
+pub fn start_app_for(
+    dir: &Path,
+    app: &Path,
+    hosts: Hosts,
+    carrying: impl Into<AppCarriers>,
+    verifier: Option<Verifier>,
+    platform: Option<&'static str>,
+) -> Result<Started, String> {
+    let mode = CompileMode::development(platform);
     begin_prepared(Some(app), dir, hosts, move |app| {
         let app = app.expect("app session");
         let mut carriers = carrying.into();
         carriers.select(app)?;
-        let plan = prepare(app, None, CompileMode::Development, &carriers, None)?;
+        let plan = prepare(app, None, mode, &carriers, None)?;
         Ok(move |mut begun: Begun, ready| {
             begun.verifier = verifier;
+            begun.compile_mode = mode;
             let local = development(&begun, carriers, plan);
             begun.started(ready, local);
         })
@@ -221,10 +235,10 @@ fn process(
         AppPlan::Collection(mut prepared) => {
             prepared.offline_images = build.offline_images;
             let start = carriers.origin.ok_or(carried::COLLECTION_LINK)?;
-            return start(begun, &app, prepared, carriers);
+            return start(begun, &app, prepared, carriers, build);
         }
     };
-    if !matches!(mode, CompileMode::Authored) {
+    if !mode.is_authored() {
         map.admit_hostless_calls()?;
     }
     let read = || SourceSites::read(&plan, &map);
@@ -287,6 +301,16 @@ enum Source<'a> {
 }
 
 impl<'a> SuitePlan<'a> {
+    /// Create a new package provider for each authored session and counterexample replay.
+    /// Run sessions from this plan one at a time so the verifier reads the current model.
+    pub fn with_native_sessions(
+        mut self,
+        open: impl Fn() -> test_driver::NativeAnswers + Send + Sync + 'static,
+    ) -> Self {
+        self.build.native = Some(Arc::new(open));
+        self
+    }
+
     pub fn with_offline_images(mut self, offline: bool) -> Self {
         self.build.offline_images = offline;
         self
@@ -303,6 +327,7 @@ impl<'a> SuitePlan<'a> {
             source: Source::Shared(Cow::Borrowed(plan), map),
             build: SuiteBuild {
                 host,
+                native: None,
                 offline_images: false,
                 bundle: build,
                 cache: Some(Default::default()),
@@ -323,12 +348,30 @@ impl<'a> SuitePlan<'a> {
     }
 
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
+        self.worker(app, None)
+    }
+
+    /// As [`Self::module_worker`], with `native` answering the package calls from app.ts. The
+    /// caller owns the provider's state: it resets the state on replay and includes it in the
+    /// walk's state key. A provider makes no claim about protocol coverage.
+    pub fn module_worker_with_native(
+        &self,
+        app: &Path,
+        native: test_driver::NativeAnswers,
+    ) -> Result<Option<carried::ModuleWorker>, String> {
+        self.worker(app, Some(native))
+    }
+
+    fn worker(
+        &self,
+        app: &Path,
+        native: Option<test_driver::NativeAnswers>,
+    ) -> Result<Option<carried::ModuleWorker>, String> {
         let Source::Shared(plan, map) = &self.source else {
             return Err("missing suite plan".into());
         };
         map.admit_hostless_calls()?;
-        self.build
-            .worker(app, plan, map, None, CompileMode::Verification)
+        self.build.worker(app, plan, map, native)
     }
 
     /// `None` when only one session may open the build.
@@ -365,6 +408,7 @@ impl<'a> SuitePlan<'a> {
 
 #[derive(Clone, Default)]
 pub(super) struct SuiteBuild {
+    pub native: Option<Arc<dyn Fn() -> test_driver::NativeAnswers + Send + Sync>>,
     host: Option<HostEngine>,
     offline_images: bool,
     pub bundle: Option<crate::cli::AppBuilder>,

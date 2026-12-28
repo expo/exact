@@ -26,9 +26,10 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   try{sized.observe(canvas,{box:'device-pixel-content-box'});}
   catch{sized.observe(canvas);}
 
+  const visibility=()=>send('hide',null,Number(document.hidden||!visible));
   const seen=new IntersectionObserver(entries=>{
     visible=entries.at(-1).isIntersecting;
-    if(!visible||worker)send('visible',null,Number(visible));
+    if(!visible||worker)visibility();
     else open();
   });
   seen.observe(canvas);
@@ -64,7 +65,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   };
   on(window,'focus',()=>focus(true));
   on(window,'blur',()=>{held.clear();focus(false);});
-  on(document,'visibilitychange',()=>send('hide',null,Number(document.hidden)));
+  on(document,'visibilitychange',visibility);
 
   /** Points from the canvas's corner, also where a transform scales it. */
   const at=({clientX,clientY})=>{

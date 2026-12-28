@@ -432,7 +432,7 @@ fn a_changed_bit_is_refused_or_reads_back_as_written() {
 }
 
 #[test]
-fn linked_lengths_round_trip_only_where_a_calculation_applies_with_a_finite_term() {
+fn linked_lengths_round_trip_only_where_a_calculation_applies_with_a_number() {
     let size = |id, px: f64| StyleValue::MathPx(id, px.to_le_bytes());
     let value = size(7, -17.375);
     let mut encoded = Vec::new();
@@ -452,7 +452,8 @@ fn linked_lengths_round_trip_only_where_a_calculation_applies_with_a_finite_term
     }
     assert!(!StylePropId::ROW_GAP.accepts(value));
     assert!(!StylePropId::WIDTH.accepts(size(0, 1.)));
-    assert!(!StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
+    assert!(StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
+    assert!(!StylePropId::WIDTH.accepts(size(1, f64::NAN)));
     assert!(core::mem::size_of::<StyleValue>() <= 12);
 }
 

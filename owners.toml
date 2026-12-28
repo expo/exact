@@ -44,6 +44,10 @@ path = "android/tool"
 owner = "android"
 
 [[owner]]
+path = "android/widget"
+owner = "android"
+
+[[owner]]
 path = "android/ledger.toml"
 owner = "android"
 
@@ -310,6 +314,14 @@ owner = "painted"
 
 [[owner]]
 path = "canonical"
+owner = "painted"
+
+[[owner]]
+path = "canonical/apple"
+owner = "painted"
+
+[[owner]]
+path = "canonical/text"
 owner = "painted"
 
 [[owner]]

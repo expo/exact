@@ -37,6 +37,7 @@ component App:
     assert!(manifest.contains("android.permission.POST_NOTIFICATIONS"));
     // The provider posts at once and needs no alarm.
     assert!(!manifest.contains("<receiver"), "{manifest}");
+    assert!(!manifest.contains("EXACT_ALARM"), "{manifest}");
     let calls = read("calls.kt");
     assert!(calls.contains("reminders.close()"));
     for channel in [
@@ -186,6 +187,15 @@ component App:
     let out = dir.path().join("out");
     stage_package(app, &out);
     let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    let offline = dir.path().join("offline");
+    let refusal =
+        crate::native_views::stage_or_check(&android_plan(app), app, Some(&offline), None, true)
+            .unwrap_err();
+    assert!(
+        refusal.contains("ACCESS_NETWORK_STATE") && refusal.contains("--offline"),
+        "{refusal}"
+    );
+    assert!(!offline.exists());
     for permission in ["ACCESS_NETWORK_STATE", "RECORD_AUDIO"] {
         assert!(manifest.contains(permission), "{manifest}");
     }
@@ -238,12 +248,15 @@ component App:
         std::fs::write(writer.join("app.contract"), text).unwrap();
         android_plan(&writer)
     };
-    let plan = entry("");
-    assert!(exact_module_schema::local::provider_ids(&plan)
-        .next()
-        .is_none());
+    for options in ["", ", localOnly=true"] {
+        let plan = entry(options);
+        assert!(exact_core_plan::clipboard_writer_required(&plan));
+        assert!(exact_module_schema::local::provider_ids(&plan)
+            .next()
+            .is_none());
+    }
 
-    entry(", sensitive=true");
+    entry(", sensitive=true, localOnly=true");
     let out = dir.path().join("sensitive");
     stage_package(&writer, &out);
     assert!(out.join("Write.kt").exists() && out.join("WriteClip.kt").exists());
@@ -252,6 +265,27 @@ component App:
     }
     let calls = std::fs::read_to_string(out.join("bindings_0.kt")).unwrap();
     assert!(calls.contains("`writeText`(") && !calls.contains("`writeHtml`("));
+}
+
+#[test]
+fn choosing_a_photo_needs_no_library_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/photos/tests/choose");
+    let out = dir.path().join("picked");
+    stage_package(&app, &out);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(!manifest.contains("READ_MEDIA_"), "{manifest}");
+    assert!(!manifest.contains("EXTERNAL_STORAGE"), "{manifest}");
+    let calls = read("calls.kt");
+    let pick = r#""local/@exact/photos/pickMedia" -> setOf<String>()"#;
+    assert!(calls.contains(pick), "{calls}");
+    assert!(!calls.contains("queryLibrary"), "{calls}");
+    assert!(manifest.contains("android.provider.action.PICK_IMAGES"));
+    assert!(manifest.contains("android.intent.action.PICK"));
+    assert!(out.join("Picker.kt").is_file());
+    assert!(out.join("PhotoSelection.kt").is_file());
 }
 
 #[test]
@@ -396,4 +430,124 @@ component App:
             "{text}"
         );
     }
+}
+
+/// The class that the builder writes is the one that LaunchTest.kt runs.
+#[test]
+fn a_module_starts_with_the_app_only_when_both_ask_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = &dir.path().join("app");
+    let write = |path: &str, text: &str| {
+        let path = app.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let grant = |grants: &str| {
+        write(
+            "app.json",
+            &format!(
+                r#"{{"app":{{"id":"dev.exact.crash","name":"Crash"}},"packages":["local/reporter","local/quiet"],"link":["local/reporter","local/quiet"],"grants":[{grants}]}}"#
+            ),
+        );
+    };
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
+    for (slug, requires) in [("reporter", "  requires app.launch\n"), ("quiet", "")] {
+        write(
+            &format!("modules/{slug}/module.contract"),
+            &format!("module:\n{requires}  async read() -> string\n"),
+        );
+        write(
+            &format!("modules/{slug}/android/Read.kt"),
+            &format!("package exact.local.{slug}\n"),
+        );
+    }
+    grant("\"app.launch\"");
+    let plan = super::android_plan(app);
+    let refused = |name: &str, reason: &str| {
+        let out = dir.path().join(name);
+        for error in [
+            crate::check_manifests(&plan, app, 29).unwrap_err(),
+            crate::stage_android_native_views(&plan, app, &out).unwrap_err(),
+        ] {
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(!out.exists());
+    };
+    grant("");
+    refused("ungranted", "Add app.launch to app.json grants");
+    grant("\"app.launch\"");
+    crate::check_manifests(&plan, app, 29).unwrap();
+    let out = dir.path().join("granted");
+    crate::stage_android_native_views(&plan, app, &out).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(out.join("launch.kt")).unwrap(),
+        include_str!("../../../hybrid/tests/material/GeneratedLaunch.kt")
+    );
+
+    write(
+        "modules/reporter/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    let out = dir.path().join("neither");
+    crate::stage_android_native_views(&plan, app, &out).unwrap();
+    assert!(!out.join("launch.kt").exists());
+
+    write(
+        "modules/reporter/module.contract",
+        "module:\n  requires app.launch\n  async read() -> string\n",
+    );
+    std::fs::remove_dir_all(app.join("modules/reporter/android")).unwrap();
+    write("modules/reporter/rust/lib.rs", "pub struct Provider;\n");
+    refused("rust", "needs a provider written in Kotlin");
+}
+
+#[test]
+fn installed_camera_stages_a_shutter_without_a_microphone() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    for (file, text) in exact_module_schema::local::install::files("camera").unwrap() {
+        let file = app.join("modules/camera").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.lens","name":"Lens"},"packages":["local/camera"],
+"grants":["media.camera"],"android":{"permissions":["android.permission.CAMERA"]}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use { requestCamera, camera-preview } from "local/camera"
+component App:
+  mutation allowed as shape bool
+  state phase = "starting"
+  action open:
+    send allowed = requestCamera()
+  action update(value: string):
+    phase = value
+  action shoot:
+    camera-preview.shutter(target="finder")
+  action again:
+    camera-preview.retake(target="finder")
+  view:
+    column:
+      if allowed ?? false:
+        camera-preview(id="finder", front=true, phase=update, width=240, height=320)
+        button "Shoot" press=shoot disabled=(phase != "live")
+        button "Retake" press=again disabled=(phase != "review")
+      else:
+        button "Open" press=open
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    stage_package(&app, &out);
+    let read = |file: &str| std::fs::read_to_string(out.join(file)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(manifest.contains("android.permission.CAMERA"), "{manifest}");
+    assert!(!manifest.contains("RECORD_AUDIO"), "{manifest}");
+    let calls = read("calls.kt");
+    let prompt = r#""local/camera/requestCamera" -> setOf<String>("android.permission.CAMERA")"#;
+    assert!(calls.contains(prompt), "{calls}");
 }

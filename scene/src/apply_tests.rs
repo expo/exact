@@ -18,6 +18,8 @@ pub(super) fn assert_snapshot_eq(
         covered: a_covered,
         authored_inert: a_authored_inert,
         modals: a_modals,
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+            modal_panels: a_panels,
         #[cfg(any(not(target_os = "ios"), exact_native))]
             entry_index: a_entry_index,
         copied_side_rows: a_copied,
@@ -32,6 +34,8 @@ pub(super) fn assert_snapshot_eq(
         covered: e_covered,
         authored_inert: e_authored_inert,
         modals: e_modals,
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+            modal_panels: e_panels,
         #[cfg(any(not(target_os = "ios"), exact_native))]
             entry_index: e_entry_index,
         copied_side_rows: e_copied,
@@ -44,6 +48,8 @@ pub(super) fn assert_snapshot_eq(
     assert_eq!(a_sides, e_sides, "{context}: sides differ");
     assert_eq!(a_covered, e_covered, "{context}: covered differs");
     assert_eq!(a_authored_inert, e_authored_inert, "{context}: authored_inert differs");
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    assert_eq!(a_panels, e_panels, "{context}: modal panels differ");
     if check_counter || *a_authored_inert != 0 {
         assert_eq!(a_modals, e_modals, "{context}: modals differ");
     }
@@ -216,6 +222,7 @@ pub(super) fn populate_all_sides_for_node(
             .hover_feedback
             .insert(key, (HoverFeedback { node, flags: 1, ..Default::default() }, String::new()));
         sides.sparse.scroll_zooms.insert(key, (ScrollZoom::new(node, 4.), String::new()));
+        sides.sparse.text_size_limits.insert(key, (TextSizeLimit::new(node, 7), String::new()));
         sides.sparse.runtime_vectors.insert(
             key,
             (
@@ -280,7 +287,7 @@ pub(super) fn populate_all_sides_for_node(
         sides
             .menu_commands
             .insert(key, (MenuCommand { node, ..Default::default() }, format!("command-{node}")));
-        sides.system_bars.insert(key, (SystemBars::new(node, 1, 0, 1), String::new()));
+        sides.system_bars.insert(key, (SystemBars::new(node, 1, 0, 1, 0), String::new()));
         sides.scroll_positions.insert(key, (ScrollPosition::new(node, 3, 8., 12.), String::new()));
         let length = sides.texts[&key].1.encode_utf16().count() as u32;
         let mut run = [0; MarkdownRun::LAYOUT_SIZE];
@@ -390,6 +397,8 @@ pub(super) fn populate_all_sides_for_node(
             .insert(key, (LinearGradient::new(node, 0., 0., 1., 0., ramp, ramp), String::new()));
         sides.foreground_blurs.insert(key, (ForegroundBlur::new(node, 3.), String::new()));
         sides.scroll_edges.insert(key, (ScrollEdge::new(node, 1, 0, 0, 0), String::new()));
+        sides.sparse.slider_limits.insert(key, (SliderLimits::new(node, 2., 4.), String::new()));
+        sides.sparse.suggestions.insert(key, (Suggestion::new(node), "とうきょう".into()));
         sides
             .form_controls
             .insert(key, (FormControl { node, ..FormControl::default() }, String::new()));

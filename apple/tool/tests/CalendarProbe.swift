@@ -6,8 +6,21 @@ func report(_ message: String) -> Never {
   exit(0)
 }
 
-enum Table { case formcontrol }
-enum SceneFlag { static let disabled: UInt32 = 1 }
+enum Table { case formcontrol, textcolour }
+struct ExactSceneTextColour {
+  let light: UInt32
+  let dark: UInt32
+}
+enum SceneFlag {
+  static let disabled: UInt32 = 1
+  static let authoredInert: UInt32 = 2
+  static let layoutRtl: UInt32 = 4
+}
+func languageTag(_ scene: Snapshot, _ id: UInt32) -> String? { scene.language }
+enum SceneKind: UInt32 { case box }
+func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {
+  scene.history != nil && (id == 7 || id == 11) ? "days" : ""
+}
 struct ExactSceneFormControl {
   var flags: UInt32
   var min: Float
@@ -29,12 +42,27 @@ final class Snapshot {
   var authority = NSObject()
   var generation: UInt32 = 1
   var day = ""
+  var language: String?
   var blocked = false
   var limits: ExactSceneFormControl?
-  func node(_ id: UInt32) -> Snapshot? { (7...10).contains(id) ? self : nil }
+  var history: [String]?
+  var listInert = false
+  var kind: UInt32 { SceneKind.box.rawValue }
+  func node(_ id: UInt32) -> Snapshot? {
+    (7...10).contains(id) || (history != nil && id >= 11) ? self : nil
+  }
+  func parent(_ id: UInt32) -> Int64 { id >= 12 ? 11 : id == 7 ? 0 : -1 }
+  func children(_ id: UInt32) -> [UInt32] {
+    id == 0 ? [7, 11] : history!.indices.map { UInt32($0 + 12) }
+  }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
+  func option(_ id: UInt32) -> (value: String, name: String?) { (history![Int(id) - 12], nil) }
   var flags: UInt32 = 0
-  func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
-  func inert(_ id: UInt32) -> Bool { blocked }
+  var ink: ExactSceneTextColour?
+  func row<T>(_ id: UInt32, _ table: Table) -> T? {
+    table == .textcolour ? ink as? T : limits as? T
+  }
+  func inert(_ id: UInt32) -> Bool { blocked || (id >= 11 && listInert) }
   func text(_ id: UInt32) -> String { day }
   func name(_ id: UInt32) -> String { "Sample date" }
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
@@ -47,9 +75,10 @@ final class Snapshot {
       && flags & SceneFlag.disabled == 0
   }
 }
-enum SceneNativeEvent { case controlinput, controlchange, filecancel }
+enum SceneNativeEvent { case controlinput, controlchange, filecancel, fileerror }
+func linksFileError() -> Bool { true }
 func linksFileCancel() -> Bool { true }
-func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [String]) {}
+func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [(String, String)]) {}
 final class SessionView {
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
@@ -58,6 +87,11 @@ final class SessionView {
   weak var timeAuthority: NSObject?
   weak var fileAuthority: NSObject?
   var fileRevisions = [UInt64]()
+  var announcements = [String]()
+  func post(notification: UIAccessibility.Notification, argument: Any?) {
+    precondition(notification == .announcement)
+    announcements.append(argument as! String)
+  }
   var acceptedEvents = 2
   func postNativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, value: String) -> Bool {
     precondition(target.target.generation == snapshot?.generation)
@@ -75,10 +109,27 @@ final class SessionView {
     events.append(value.isEmpty ? "\(kind)" : "\(kind) \(value)")
     return events.count <= acceptedEvents
   }
-  func runPosted(shown: Bool, activation: Bool) {
+  func runPosted(shown: Bool, activation: Bool, completion: ((Bool) -> Void)? = nil) {
     turns += 1
-    precondition(shown && (events == ["filecancel"] || events.count == 2))
+    precondition(
+      shown && (events == ["filecancel"] || events == ["fileerror"] || events.count == 2))
     precondition(activation == (events.count == 2))
+    completion?(true)
+  }
+}
+
+final class RecordingCalendar: UICalendarView {
+  var reloads: [DateComponents] = []
+  override func reloadDecorations(forDateComponents dates: [DateComponents], animated: Bool) {
+    reloads.append(contentsOf: dates)
+    super.reloadDecorations(forDateComponents: dates, animated: animated)
+  }
+}
+final class RecordingSelection: UICalendarSelectionSingleDate {
+  var updates = 0
+  override func updateSelectableDates() {
+    updates += 1
+    super.updateSelectableDates()
   }
 }
 
@@ -137,7 +188,10 @@ final class SessionView {
         && self.owner.presentedViewController?.isBeingPresented == false
     }
     let calendar = owner.presentedViewController!.view as! UICalendarView
-    if calendar.bounds.height > owner.view.bounds.height / 2 {
+    // The six rows of dots make a decorated calendar taller than half the screen.
+    if scene.history == nil && calendar.bounds.height > owner.view.bounds.height / 2
+      || calendar.convert(calendar.bounds, to: picker).intersects(picker.bounds)
+    {
       report("The calendar covers the page")
     }
     precondition(calendar.calendar.identifier == .gregorian && calendar.timeZone == .current)
@@ -154,6 +208,15 @@ final class SessionView {
   func update(_ day: String) {
     scene.day = day
     picker.apply(host, 7)
+  }
+  func checkArabic(_ view: UIView, _ locale: Locale?) {
+    if locale?.language.languageCode?.identifier != "ar" { report("Wrong picker language") }
+    if view.effectiveUserInterfaceLayoutDirection != .rightToLeft {
+      report("Wrong picker direction")
+    }
+    if #available(iOS 17, *), view.traitCollection.layoutDirection != .rightToLeft {
+      report("Wrong picker direction")
+    }
   }
   func checkTime() async {
     let time = SceneTimePicker()
@@ -236,9 +299,14 @@ final class SessionView {
     precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
     precondition(time.titleLabel?.text == time.configuration?.title)
     precondition(time.accessibilityValue == time.titleLabel?.text)
+    scene.language = "ar"
+    scene.flags = SceneFlag.layoutRtl
     update("13:30")
     precondition(time.titleLabel?.text != nil && time.accessibilityValue == time.titleLabel?.text)
-    let (_, _, saved) = await openTime()
+    let (arabic, _, saved) = await openTime()
+    checkArabic(arabic, arabic.locale)
+    scene.language = nil
+    scene.flags = 0
     update("")
     await wait { self.owner.presentedViewController == nil }
     empty()
@@ -375,6 +443,17 @@ final class SessionView {
       "Engine turns without a cancel handler = \(host.turns - before)")
     scene.generation += 1
     scene.limits = .init(flags: 64, min: 0, max: 0)
+    let covered = await openFile(from: owner)
+    scene.blocked = true
+    file.isUserInteractionEnabled = false
+    if owner.presentedViewController === covered && !covered.isBeingDismissed {
+      report("Covered picker stayed open")
+    }
+    await wait { self.owner.presentedViewController == nil }
+    scene.blocked = false
+    file.isUserInteractionEnabled = true
+    file.documentPickerWasCancelled(covered)
+    precondition(host.events.isEmpty && host.turns == before)
     let old = await openFile(from: owner)
     scene.generation += 1
     file.apply(host, 8)
@@ -421,7 +500,8 @@ final class SessionView {
     try bytes.write(to: source)
     let directory = root.appendingPathComponent("picked")
     enum Outcome: CaseIterable {
-      case delivered, replaced, disabled, inert, refused, inputOnly, failed, removedDuringFailure
+      case delivered, replaced, disabled, inert, refused, inputOnly
+      case failed, retry, unhandled, removedDuringFailure, replacedDuringFailure
     }
     for outcome in Outcome.allCases {
       let turns = host.turns
@@ -432,6 +512,10 @@ final class SessionView {
       case .inputOnly: host.acceptedEvents = 1
       default: host.acceptedEvents = 2
       }
+      let fails = [.failed, .unhandled, .removedDuringFailure, .replacedDuringFailure].contains(
+        outcome)
+      scene.limits = .init(flags: outcome == .unhandled ? 32 : 32 | 64 | 256, min: 0, max: 0)
+      host.announcements.removeAll()
       let active = await openFile(from: sheet)
       if outcome == .delivered {
         file.removeFromSuperview()
@@ -441,16 +525,17 @@ final class SessionView {
       file.documentPickerWasCancelled(removed)
       precondition(sheet.presentedViewController === active && host.events.isEmpty)
       let title = file.currentTitle
-      let fails = outcome == .failed || outcome == .removedDuringFailure
-      let url = fails ? root.appendingPathComponent("missing.txt") : source
-      file.documentPicker(active, didPickDocumentsAt: [url])
+      let second = root.appendingPathComponent("private.txt")
+      if outcome == .retry { try bytes.write(to: second) }
+      let urls = fails || outcome == .retry ? [source, second] : [source]
+      file.documentPicker(active, didPickDocumentsAt: urls)
       active.dismiss(animated: false)
       file.documentPicker(active, didPickDocumentsAt: [source])
       file.documentPickerWasCancelled(active)
       // Advance the scene before the copy can return to the main actor.
       scene.header.revision += 3
       scene.authority = NSObject()
-      if outcome == .replaced { scene.generation += 1 }
+      if outcome == .replaced || outcome == .replacedDuringFailure { scene.generation += 1 }
       if outcome == .removedDuringFailure { reuseBeforeApply() }
       scene.blocked = outcome == .inert
       scene.flags = outcome == .disabled ? SceneFlag.disabled : 0
@@ -458,8 +543,16 @@ final class SessionView {
       precondition(host.fileAuthority != nil)
       await wait { self.host.fileAuthority == nil }
       if fails {
-        precondition(host.events.isEmpty && host.turns == turns)
-        precondition((file.currentTitle != title) == (outcome == .failed))
+        if file.currentTitle != title || file.accessibilityLabel != title {
+          report("Failed copy changed the label")
+        }
+        let expected = outcome == .failed ? ["fileerror"] : []
+        if host.events != expected || host.turns != turns + expected.count {
+          report("Wrong file error delivery")
+        }
+        precondition(host.fileRevisions == (expected.isEmpty ? [] : [scene.header.revision]))
+        let message = CocoaError(.fileReadUnknown).localizedDescription
+        precondition(host.announcements == (outcome == .unhandled ? [message] : []))
       } else if outcome == .replaced || outcome == .disabled || outcome == .inert {
         precondition(host.events.isEmpty && host.turns == turns)
         scene.blocked = false
@@ -471,15 +564,22 @@ final class SessionView {
         let revision = scene.header.revision
         if host.fileRevisions != [revision, revision] { report("Stale import revision") }
         let parts = payload.components(separatedBy: "\0")
-        precondition(parts.count == 4 && parts[0].hasPrefix("app:/tmp/picked/"))
+        precondition(parts.count == 4 * urls.count && parts[0].hasPrefix("app:/tmp/picked/"))
         precondition(parts[1] == source.lastPathComponent && parts[3] == String(bytes.count))
         if host.acceptedEvents > 0 {
           let copy = root.appendingPathComponent(String(parts[0].dropFirst("app:/tmp/".count)))
           let saved = try Data(contentsOf: copy)
           precondition(saved == bytes)
+          if outcome == .retry {
+            precondition(parts[5] == second.lastPathComponent)
+            let retried = try Data(
+              contentsOf: copy.deletingLastPathComponent().appendingPathComponent("1"))
+            precondition(retried == bytes)
+          }
           try manager.removeItem(at: copy.deletingLastPathComponent())
         }
       }
+      if outcome == .retry { try manager.removeItem(at: second) }
       await wait { (try? manager.contentsOfDirectory(atPath: directory.path)) == [] }
     }
 
@@ -511,13 +611,180 @@ final class SessionView {
   }
   func run() async {
     await wait { self.picker.window != nil }
+    if CommandLine.arguments.contains("--multiple-only") {
+      await checkMultiple()
+      report("Calendar checks passed")
+    }
+    if CommandLine.arguments.contains("--history-only") {
+      await checkHistory()
+      report("Calendar checks passed")
+    }
     if !CommandLine.arguments.contains("--files-only") {
       await checkCalendar()
+      await checkHistory()
       await checkTime()
       await checkDateTime()
     }
     try! await checkFiles()
     report("Calendar checks passed")
+  }
+  func checkMultiple() async {
+    let days = SceneMultipleDates()
+    days.tag = 7
+    host.views[7] = days
+    days.frame = CGRect(x: 10, y: 100, width: 350, height: 360)
+    owner.view.addSubview(days)
+    func zone(_ name: String) {
+      setenv("TZ", name, 1)
+      NSTimeZone.resetSystemTimeZone()
+      precondition(TimeZone.current.identifier == name)
+      NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+    }
+    func selected() -> [String] {
+      let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+      let limits = PickerValue(.day, text: "", bounds: scene.limits)
+      return selection.selectedDates.compactMap(limits.selectedDay).sorted()
+    }
+    zone("America/Los_Angeles")
+    scene.day = "1582-10-15"
+    days.apply(host, 7)
+    precondition(selected() == [scene.day] && host.events.isEmpty)
+    scene.generation += 1
+    scene.limits = .init(flags: 64 | 24, min: 20520, max: 20545)
+    scene.day = "2026-03-08"
+    days.apply(host, 7)
+    days.setVisibleDateComponents(DateComponents(year: 2026, month: 4), animated: false)
+    scene.day = "2026-03-08,2026-04-02"
+    days.apply(host, 7)
+    precondition(
+      days.visibleDateComponents.month == 4 && selected() == ["2026-03-08", "2026-04-02"])
+    let before = days.selectionBehavior
+    setenv("EXACT_NEXT_DAY", "1", 1)
+    days.apply(host, 7)
+    if days.visibleDateComponents.month != 4 || days.selectionBehavior !== before {
+      report("Midnight reset the calendar")
+    }
+    zone("Pacific/Kiritimati")
+    await wait { days.timeZone == .current && days.calendar.timeZone == .current }
+    precondition(
+      days.availableDateRange == PickerValue(.day, text: "", bounds: scene.limits).availableDays)
+    if days.visibleDateComponents.month != 4 { report("A time zone change moved the calendar") }
+    precondition(selected() == ["2026-03-08", "2026-04-02"])
+    scene.day = ""
+    days.apply(host, 7)
+    precondition(days.visibleDateComponents.month == 4 && selected().isEmpty && host.events.isEmpty)
+    let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+    let april = DateComponents(year: 2026, month: 4, day: 2)
+    host.acceptedEvents = 0
+    selection.setSelectedDates([april], animated: false)
+    days.multiDateSelection(selection, didSelectDate: april)
+    precondition(host.events == ["controlinput 2026-04-02", "controlchange 2026-04-02"])
+    precondition(host.turns == 0)
+    if !selected().isEmpty { report("A refused day stayed selected") }
+    scene.blocked = true
+    days.apply(host, 7)
+    precondition(!days.isUserInteractionEnabled)
+    // Every revision writes the authored opacity again.
+    for _ in 0..<2 { days.alpha = 0.5 }
+    if abs(days.alpha - 0.225) > 0.001 { report("Inert calendar lost its dimming") }
+    days.alpha = 1
+    if !days.isAccessibilityElement { report("Inert calendar exposed its days") }
+    precondition(days.accessibilityTraits.contains(.notEnabled))
+    if #available(iOS 17.0, *) { precondition(days.automationElements?.isEmpty == true) }
+    scene.blocked = false
+    days.apply(host, 7)
+    precondition(days.alpha == 1 && days.isUserInteractionEnabled)
+    // No Gregorian day lies between these limits, which name the days skipped in October 1582.
+    let limits = scene.limits
+    scene.limits = .init(flags: 64 | 24, min: -141437, max: -141428)
+    days.apply(host, 7)
+    // The applier enables each node that is neither disabled nor inert.
+    days.isUserInteractionEnabled = true
+    if days.isUserInteractionEnabled || days.alpha == 1 { report("Empty range stayed active") }
+    scene.limits = limits
+    days.apply(host, 7)
+    precondition(days.alpha == 1 && days.isUserInteractionEnabled)
+  }
+  func checkHistory() async {
+    host.events.removeAll()
+    func march(_ day: Int) -> DateComponents { DateComponents(year: 2026, month: 3, day: day) }
+    scene.history = ["2026-03-08", "2026-03-12", "2026-03-12", "2026-02-31"]
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    update("2026-03-12")
+    owner.refuse = true
+    autoreleasepool { picker.sendActions(for: .primaryActionTriggered) }
+    owner.refuse = false
+    func unexpectedChange() -> Set<UInt32> { report("Refused calendar still observes changes") }
+    refreshDateSuggestions(host, scene, unexpectedChange())
+    let first = await open()
+    let days = owner.presentedViewController!.view as! UICalendarView
+    func marked(_ calendar: UICalendarView, _ day: Int) -> Bool {
+      calendar.delegate?.calendarView?(calendar, decorationFor: march(day)) != nil
+    }
+    guard marked(days, 8), marked(days, 12), !marked(days, 15) else { report("Wrong dots") }
+    func accepts(_ choice: UICalendarSelectionSingleDate, _ day: Int) -> Bool {
+      choice.delegate?.dateSelection?(choice, canSelectDate: march(day)) ?? true
+    }
+    guard accepts(first, 8), !accepts(first, 15) else { report("Wrong allowed dates") }
+    first.delegate?.dateSelection(first, didSelectDate: march(8))
+    precondition(host.events == ["controlinput 2026-03-08", "controlchange 2026-03-08"])
+    host.events.removeAll()
+    update("2026-03-08")
+    let next = await open()
+    let calendar = owner.presentedViewController!.view as! UICalendarView
+    let month = calendar.visibleDateComponents
+    precondition(month.month == 3 && next.selectedDate?.day == 8)
+    scene.history = ["2026-03-08", "2026-03-12", "2026-03-15"]
+    scene.header.revision += 1
+    refreshDateSuggestions(host, scene, [11])
+    guard marked(calendar, 15), marked(calendar, 12), accepts(next, 15)
+    else { report("Stale date suggestions") }
+    precondition(calendar.visibleDateComponents == month && next.selectedDate?.day == 8)
+    precondition(owner.presentedViewController?.view === calendar && host.events.isEmpty)
+    calendar.setVisibleDateComponents(DateComponents(year: 2026, month: 4), animated: false)
+    scene.history?[1] = "2026-04-02"
+    refreshDateSuggestions(host, scene, [13])
+    precondition(!marked(calendar, 12) && !accepts(next, 12))
+    next.delegate?.dateSelection(next, didSelectDate: march(12))
+    precondition(calendar.visibleDateComponents.month == 4 && next.selectedDate?.day == 8)
+    precondition(owner.presentedViewController?.view === calendar && host.events.isEmpty)
+    scene.limits = nil
+    refreshDateSuggestions(host, scene, [7])
+    precondition(accepts(next, 12) && !marked(calendar, 12))
+    if calendar.visibleDateComponents.month != 4 { report("Lost visible month") }
+    precondition(next.selectedDate?.day == 8 && host.events.isEmpty)
+    await cancel()
+
+    scene.history = []
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    let empty = await open()
+    precondition(!accepts(empty, 8) && host.events.isEmpty)
+    await cancel()
+
+    scene.history = ["2026-03-08"]
+    let recorder = RecordingCalendar()
+    let value = PickerValue(.day, text: scene.day, bounds: scene.limits)
+    recorder.availableDateRange = value.calendar.dateInterval(of: .month, for: value.chosen)!
+    let delegate = dateSuggestions(picker, recorder, 7, value)!
+    let choice = RecordingSelection(delegate: delegate)
+    recorder.selectionBehavior = choice
+    let updates = choice.updates
+    scene.history?.append(contentsOf: ["2026-02-31", "2026-03-09 ", "2026-04-02"])
+    refreshDateSuggestions(host, scene, [11])
+    if !recorder.reloads.isEmpty || choice.updates != updates { report("Refreshed unusable dates") }
+    scene.history?.append("2026-03-15")
+    refreshDateSuggestions(host, scene, [11])
+    if recorder.reloads != [march(15)] { report("Missing decoration reload") }
+    if choice.updates == updates { report("Missing availability update") }
+    scene.listInert = true
+    refreshDateSuggestions(host, scene, [11])
+    if marked(recorder, 15) || accepts(choice, 15) { report("Inert list still offers a day") }
+    scene.listInert = false
+    refreshDateSuggestions(host, scene, [11])
+    precondition(marked(recorder, 15) && accepts(choice, 15) && host.events.isEmpty)
+    endDateSuggestions(picker)
+    scene.limits = nil
+    scene.history = nil
   }
   func checkCalendar() async {
     let cal = Calendar(identifier: .gregorian)
@@ -532,11 +799,36 @@ final class SessionView {
     await cancel()
     picker.dateSelection(first, didSelectDate: today)
     precondition(host.events.isEmpty)
+    scene.language = "ar"
+    scene.flags = SceneFlag.layoutRtl
+    update("2024-02-29")
+    _ = await open()
+    let calendar = owner.presentedViewController!.view as! UICalendarView
+    checkArabic(calendar, calendar.locale)
+    await cancel()
+    scene.language = nil
+    scene.flags = 0
     update("2024-02-29")
     precondition(picker.configuration?.image == nil && picker.configuration?.title != nil)
     precondition(picker.accessibilityValue == picker.configuration?.title)
+    let title = picker.configuration?.title
+    picker.overrideUserInterfaceStyle = .light
+    await wait { self.picker.traitCollection.userInterfaceStyle == .light }
+    scene.ink = .init(light: 0x1122_3300, dark: 0x1122_3301)
+    update("2024-02-29")
     let prior = await open()
     precondition(prior.selectedDate?.day == 29)
+    if picker.configuration != .plain() { report("Transparent date painted its button") }
+    precondition(picker.accessibilityLabel == "Sample date" && picker.accessibilityValue == title)
+    picker.overrideUserInterfaceStyle = .dark
+    await wait { self.picker.traitCollection.userInterfaceStyle == .dark }
+    precondition(picker.configuration?.title == title)
+    picker.overrideUserInterfaceStyle = .light
+    await wait { self.picker.traitCollection.userInterfaceStyle == .light }
+    update("")
+    precondition(picker.configuration == .plain() && picker.accessibilityValue == nil)
+    scene.ink = nil
+    picker.overrideUserInterfaceStyle = .unspecified
     update("")
     await wait { self.owner.presentedViewController == nil }
     let detached = await open()
@@ -599,6 +891,18 @@ final class SessionView {
     picker.sendActions(for: .primaryActionTriggered)
     precondition(owner.presentedViewController == nil && host.events.isEmpty)
     scene.limits = nil
+    for (year, month) in [(1582, 10), (1582, 11), (1583, 3)] {
+      scene.language = month == 11 ? "en-GB" : nil
+      let day = String(format: "%04d-%02d-15", year, month)
+      update(day)
+      let saved = await open()
+      let days = owner.presentedViewController!.view as! UICalendarView
+      precondition(
+        days.visibleDateComponents.year == year && days.visibleDateComponents.month == month)
+      precondition(days.calendar.firstWeekday == Calendar.current.firstWeekday)
+      precondition(saved.selectedDate?.day == 15 && host.events.isEmpty)
+      await cancel()
+    }
     update("1582-10-10")
     let cutover = await open()
     precondition(cutover.selectedDate == nil)

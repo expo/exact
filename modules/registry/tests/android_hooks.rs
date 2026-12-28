@@ -117,12 +117,17 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "events",
-        Refused("Remove pushEvents(), setAppBadge() and clearAppBadge() on Android"),
+        Called("PushProvider.kt", &[], &[]),
     ),
     (
         "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
+    ),
+    (
+        "@exact/notifications",
+        "settings",
+        Called("ReminderProvider.kt", &[], &[]),
     ),
     (
         "@exact/background",
@@ -175,7 +180,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "playback",
         Called("PlaybackLevel.kt", &[], &[]),
     ),
-    ("@exact/photos", "picker", Served("ExactPhotos.kt", &[])),
+    (
+        "@exact/photos",
+        "picker",
+        Called("Picker.kt", &[], &["pickMedia"]),
+    ),
     (
         "@exact/photos",
         "library",
@@ -186,7 +195,7 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/clipboard",
         "kinds",
-        Refused("clipboardKinds on Linux"),
+        Refused("clipboardKinds on iOS, macOS and Linux"),
     ),
     (
         "@exact/clipboard",
@@ -500,7 +509,7 @@ fn refused_failures(package: &Package, slice: &str, phrase: &str) -> Vec<String>
     let declared = (schema.providers.iter())
         .flat_map(|p| &p.targets)
         .filter(|t| t.target == Target::Android)
-        .find_map(|t| t.refusal_for_slice(slice));
+        .find_map(|t| schema.slice_refusal(t, slice));
     match android_closure(&[schema], &[(&schema.package_id, slice)]) {
         Ok(_) => failures.push(format!("{subject}: links on Android, declared refused")),
         Err(refusal) => {
@@ -544,7 +553,12 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
     for package in packages {
         let kotlin_package = format!("package {}", kotlin_package_of(&package.schema));
         for (name, text) in &package.sources {
-            if !text.lines().any(|l| l.trim() == kotlin_package) {
+            // A file may keep its names in a package below, as the camera preview does.
+            let within = |line: &str| {
+                (line.trim().strip_prefix(&kotlin_package))
+                    .is_some_and(|below| below.is_empty() || below.starts_with('.'))
+            };
+            if !text.lines().any(within) {
                 failures.push(format!(
                     "{}: android/{name} is not in `{kotlin_package}`",
                     package.schema.package_id
@@ -703,8 +717,8 @@ fn seeded_android_defects_are_each_refused() {
             "a refused slice that an adapter implements",
             |packages| {
                 let photos = package_mut(packages, "@exact/photos");
-                let picker = photos.sources.get_mut("ExactPhotos.kt").unwrap();
-                replace_once(picker, ") : ExactPhotosPickerSlice", ") : ExactPhotosPickerSlice, ExactPhotosLibrarySlice");
+                let picker = photos.sources.get_mut("Picker.kt").unwrap();
+                picker.push_str("\nclass Library : ExactPhotosLibrarySlice {}\n");
                 for target in &mut photos.schema.providers[0].targets {
                     if target.target == Target::Android {
                         target.predicates = vec![SupportPredicate {
@@ -714,7 +728,7 @@ fn seeded_android_defects_are_each_refused() {
                     }
                 }
             },
-            &["@exact/photos:library: android/ExactPhotos.kt implements ExactPhotosLibrarySlice, so the slice is served"],
+            &["@exact/photos:library: android/Picker.kt implements ExactPhotosLibrarySlice, so the slice is served"],
         ),
         (
             "a refusal whose declared reason is not the expected one",

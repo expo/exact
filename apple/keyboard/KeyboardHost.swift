@@ -15,6 +15,7 @@ final class KeyboardHost: NSObject {
   var heldFrame: CGRect?
   // The list under that finger, until the page has the next frame.
   weak var draggedList: UIScrollView?
+  weak var sheetTransition: UIViewControllerTransitionCoordinator?
   private var undockedFrame: CGRect?
   private(set) var laidOutMinY: CGFloat?
   #if !VIEWPORT
@@ -582,14 +583,6 @@ final class KeyboardHost: NSObject {
   // An app that reads no viewport publishes a layout only while the keyboard resizes it.
   @MainActor func publishesLayout(_ host: SessionView) -> Bool {
     KeyboardHost.observer(for: host)?.fitting == true
-  }
-
-  @MainActor func joinLayout(_ host: SessionView, _ change: () -> Void) {
-    guard host.joinsLayout else { return change() }
-    let enabled = UIView.areAnimationsEnabled
-    UIView.setAnimationsEnabled(true)
-    defer { UIView.setAnimationsEnabled(enabled) }
-    change()
   }
 #endif
 

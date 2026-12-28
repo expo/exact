@@ -26,6 +26,7 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   let hadImage = cell.image != nil
   if id != nil || hadImage { view.invalidateDisplay() }
   guard let id, let node = snapshot.node(id) else {
+    _ = macReplacingSymbol(view, cell, nil, nil, 0, 0, nil)
     _ = macButtonSpinner(view, "")
     cell.image = nil
     cell.imagePosition = .noImage
@@ -48,12 +49,23 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   }
   let spinner = macButtonSpinner(view, source)
   defer { placeMacButtonSpinner(view) }
-  cell.image =
+  var resolved: String?
+  let image =
     source.isEmpty
     ? nil
     : spinner ?? macTemplateIcon(source, points, tint: tint)
-      ?? symbolNamed(source) { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
-      .withSymbolConfiguration(config).map { view.isRtl ? macRightToLeft($0) : $0 }
+      ?? symbolNamed(source) { candidate in
+        resolved = candidate
+        return NSImage(systemSymbolName: candidate, accessibilityDescription: nil)?
+          .withSymbolConfiguration(config)
+      }
+  cell.image = image.map { view.isRtl && resolved != nil ? macRightToLeft($0) : $0 }
+  // The room of the glyph depends on the image position and the bezel, which are set below.
+  defer {
+    _ = macReplacingSymbol(
+      view, cell, image, (style?.symbol_rendering ?? 0) & 4 != 0 ? resolved : nil, id,
+      node.generation, nil)
+  }
   if cell.image == nil {
     cell.imagePosition = .noImage
   } else if cell.title.isEmpty {
@@ -73,13 +85,24 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   let bordered = cell.isBordered
   if view.selectedBezel { cell.isBordered = true }
   defer { cell.isBordered = bordered }
-  view.fitBezel()
+  if view.faceSpec.circle {
+    // The push bezel gives the control height. The circular bezel measures the glyph.
+    cell.isBordered = true
+    cell.bezelStyle = .push
+  } else {
+    view.fitBezel()
+  }
   // The symbol belongs to the cell. Its intrinsic box includes the title and
   // platform spacing, independent of the frame that Core eventually assigns.
   // Keep the requested name even if AppKit has no glyph. A late clear
   // must never erase a newer symbol's measurement.
   var size = cell.image == nil ? .zero : cell.cellSize
-  if let image = cell.image, cell.bezelStyle == .flexiblePush {
+  if let difference = view.faceSpec.circlePaddingDifference, cell.image != nil {
+    // Layout adds the padding on each axis. Reserve the difference on the shorter axis.
+    size.width = size.height + CGFloat(max(0, -difference))
+    size.height += CGFloat(max(0, difference))
+    cell.bezelStyle = .circular
+  } else if let image = cell.image, cell.bezelStyle == .flexiblePush {
     // AppKit sizes a symbol by its alignment rect. Keep the cell's padding
     // around the full image unless the title already reserves that height.
     let title = cell.titleRect(forBounds: NSRect(origin: .zero, size: size))

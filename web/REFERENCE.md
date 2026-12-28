@@ -210,7 +210,7 @@ Set `host.web.offline` in `app.json` for an app that people open where there is 
 {"app": {"id": "com.example.field", "name": "Field"}, "host": {"web": {"offline": true}}}
 ```
 
-The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, and a view from `modules/web` works on its first use.
+The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, a view from `modules/web` works on its first use, and an `audio` or `video` file of the site plays and seeks.
 
 - **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site.
 - **Large files.** Leave out what a person may never need, such as a model or a dictionary. Name files and folders under `modules/web` or `assets`:
@@ -219,12 +219,14 @@ The build then writes a [service worker](https://www.w3.org/TR/service-workers/)
   {"host": {"web": {"offline": {"except": ["modules/web/handwriting", "assets/words.bin"]}}}}
   ```
 
-  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is never kept. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` with the scripts that it imports with `import … from`.
+  For a file that a standard package loads on demand, name the package as in `packages`, or the package and the file, as for the [barcode scanner](../modules/PACKAGES.md#exactbarcode-scanner).
+
+  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is kept once all of its parts have come, such as after it has played from start to end. It is not kept if its server sends `Cache-Control: no-store`. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` or the entry of a package with the scripts that it imports with `import … from`.
 - **A new version.** The next visit fetches only the files that changed. The new version is used once every tab and window of the site has been closed. Until then all of them stay on the version they opened with, also after a reload.
 - **A failed download.** It is tried four times. Then the console says that this version is not stored and names the file, and the next visit fetches what is missing. The site itself works as before.
 - **Turning it off.** Remove the setting and publish, so that `/exact-offline.js` answers 404. The next visit still opens the stored site and finds that out. The page load after it comes from the server, and the browser drops the worker and its files.
 - **Design warnings.** Any `host.web` setting tells Exact that the app ships on the web. If nothing else did, a warning such as `forma-unreachable` now also names the controls where the web does not use a colour that your design sets. If you had accepted that warning, accept its new text.
-- **What it does not do.** Requests to your API go to the network as before, so [keep the app's own data](DATA.md#offline-data-on-the-web) yourself. A declared `redirect` and an address that no route matches need a connection. So can an `audio` or `video` file, because some browsers play one only from a server that sends it in parts. It sends no push messages and shows no install prompt. `exact dev web` ignores the setting.
+- **What it does not do.** Requests to your API go to the network as before, so [keep the app's own data](DATA.md#offline-data-on-the-web) yourself. A declared `redirect` and an address that no route matches need a connection. Firefox may not store the site when the first page that it opens has an `audio` or a `video` whose file the server sends in parts. It sends no push messages and shows no install prompt. `exact dev web` ignores the setting.
 
 ### Results and provenance
 
@@ -328,13 +330,17 @@ reads its neutral metrics for `inset-grouped`, `grouped` and `plain`. Authored
 styles take precedence.
 
 To get a trailing forward chevron automatically, give a `link` row an
-`href` and a single `text` child for its title. You can put a `symbol:`
-image before the title, even inside an `if`. A leading checkmark or
-forward chevron suppresses the automatic chevron.
+`href` and either a single `text` child for its title or a `dl` with one
+`dt` and one `dd`. You can put a `symbol:` image before the title or
+`dl`, even inside an `if`. A leading checkmark or forward chevron
+suppresses the automatic chevron.
 
 Exact checks the row at build time. It ignores children with a literal
-`display="none"`. An extra child, such as a subtitle or your own trailing
-chevron, prevents the automatic chevron even when an `if` hides it.
+`display="none"`. A [`Count`](../docs/site/pages/interactions.md#show-a-count-on-a-link)
+at the end of the row (including inside an `if` or `match`) keeps the
+automatic chevron. Any other child after the title or `dl`, such as a
+subtitle or your own trailing chevron, prevents the automatic chevron
+even when an `if` hides it.
 
 On an `inset-grouped` list, set `cardInset` to a nonnegative number literal
 to fix both side margins of each card. Header and footer padding defaults
@@ -397,10 +403,9 @@ The feed uses unseeded list resources with an empty placeholder, scalar
 record fields and constant string arguments. A press can pass scalar arguments
 to an action that assigns a value or refreshes a resource. You can match
 `failure(feed)` inside a keyed loop or put the loop inside a match arm.
-Show the failure's `code` and the list's `length`. The feed has no mutation,
-`pages` or event stream, so the build refuses the failure's `message`. See
-[when a page can show the message](../docs/site/pages/contract.md#limit-how-long-a-request-may-take).
-The build also refuses a whole list interpolated as text.
+Show the failure's `code` or `message` and the list's `length`. A page that
+shows a `message` takes the larger transactional runtime. The build refuses a
+whole list interpolated as text.
 The build omits unused state, actions and sources.
 
 The page keeps at most the last 64 entries of each diagnostic list.
@@ -453,7 +458,9 @@ Keep the default route documents when each link should show its own markup
 before JavaScript arrives. With `"web_routes": {"client_shell": true}` in
 `app.json`, client routes share the root page's initial markup. A URL with
 its own document for a page head or a `web_entries` entry keeps that document
-and shares the scripts.
+and shares the scripts. A `render=request` route opens in the client from the
+published files, and a server can [render it](#request-rendering) into the same document.
+The shell refuses `render=build` routes.
 
 On eligible release builds, the shell requests the linked view and the
 shared runtime together. A stack can also load views for earlier visits.
@@ -477,12 +484,24 @@ splits only if it sends data or a request reads the route. A guard is asked
 before its page's view loads, so the browser requests no view that a guard
 refuses. The file of that view stays public. The first page of a tab loads
 when the tab first shows. A list that shows every tab at once needs all of
-them at the start. Shells with cookie sign-in, a drawing, a world, a height
-drag, a tool for the browser's assistant or no qualifying views keep one script. So do shells whose `outlet` has
-a guard that waits for a resource. So does an app whose own module or
-installed provider has code that can start a worker, run Wasm or `eval`, or
-load a script. An app with a live Markdown reader splits in that case too,
-because its page has the same policy without the split.
+them at the start.
+
+A client shell with cookie or browser sign-in can split too. If a guard
+refuses the open page after the login changes, that page closes at once. The
+page that the guard names fills in when its view arrives. Without
+`client_shell`, an app with sign-in never splits. If the build refuses it with
+`Publish without split regions`, set `client_shell` to `true`.
+
+Shells with a drawing, a world, a height drag, a tool for the browser's
+assistant or no qualifying views keep one script. So do shells whose `outlet`
+has a guard that waits for a resource, including one that reads
+`exactAccount()`. To split a shell with an account guard, draw each view under
+a direct comparison such as `if top(nav).name == "item":` instead of `outlet`.
+
+An app also keeps one script if its own module or installed provider has code
+that can start a worker, run Wasm or `eval`, or load a script. An app with a
+live Markdown reader splits in that case too, because its page has the same
+policy without the split.
 
 A shell that keeps one script loads it from the file `assets/session.<hash>.js`,
 named by its contents. Let browsers keep it for a year with
@@ -552,17 +571,22 @@ example, `/shop/bookmarks` before `/shop/:category` can coexist with
 `/guide/:slug` and its list of pages.
 
 For two patterns with captures to share URLs, omit static pages and use only
-ASCII letters, digits and `-._~` in every literal segment in the table. No path
-parameter in the table can have a type other than `string`. Find
+ASCII letters, digits and `-._~` in every literal segment in the table. The path
+parameters of both patterns must have type `string`. Find
 the first position where one pattern has a literal and the other has a capture.
 Declare the pattern with the literal first. It owns the shared URLs. For
 example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`
 before `/:ws/studio/:id`. Patterns that differ only in parameter names still fail.
 
+A route is chosen before its parameter types are read. Put `/new/:tab` before
+`/:id: uint/x`: in the other order `/new/x` would reach the second pattern and fail,
+because `new` is not a number. `exact check` names the route to declare first.
+
 `exact check` rejects `path("search", "studio")` because `/studio/search`
 opens the studio route. A value that is not a constant is checked when the app
 builds the path: with `code` equal to `"new"`, `path("note", code)` fails
-instead of opening another route.
+instead of opening another route. A page that another route lists in `pages=` is
+checked in the same way.
 
 The order needs no setting. In a table without typed parameters and redirects,
 `web_routes.reserved_literals` in `app.json` lets a web app use literals with
@@ -585,7 +609,9 @@ fetches none of those answers again until a `refresh`.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
 - If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`. The browser has a `message` only for an HTTP status.
 - Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
-- Serve the published files of the same build beside interactive documents. Preparation also refuses paginated resources, live replies and a client shell for them. `None` also means that the app has no HTTP data, so the published page is complete.
+- An interactive page with a paginated resource holds its first page, and the browser asks for the next one when the list needs it. A `live` resource shows its answer, and the browser asks again a second later. If the reply had an `ETag`, that request sends it. In an app with `web_routes.client_shell`, a route with `render=request` starts from the shell's document, with its own markup.
+- The browser preloads up to two images that the rendered page shows with `fetchpriority="high"`. Their sources can come from the answers.
+- Serve the published files of the same build beside interactive documents. `None` also means that the app has no HTTP data, so the published page is complete.
 - Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with app calls or account data even when the page does not display them, and `render_compiled` also one with persisted state, timers, viewport or clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
@@ -810,7 +836,8 @@ that zooms at the tapped point.
 
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
-matching checkout. Add `--features tap-position` only if a `dblclick`
+matching checkout. Add `--features pinch` if the app has a `pinch` or
+`pinchrelease` action, or `--features tap-position` if only a `dblclick`
 action takes a `TapEvent`.
 
 ```sh
@@ -898,9 +925,10 @@ only while the login holds and checks again afterward. If the directory
 cannot open, the handle reports storage unavailable.
 
 The publisher refuses account endpoints off the account origin, `{secret:…}`
-headers, snapshots, split regions, fragments, embedding, `keep`,
-`event_streams` and a source that declares `Exact-Login`. Pages without
-account operations carry none of this runtime.
+headers, snapshots, fragments, embedding, `keep`, `event_streams` and a source
+that declares `Exact-Login`. It also refuses split regions, which
+[`client_shell`](#loading-client-routes) avoids. Pages without account
+operations carry none of this runtime.
 
 All cookie sessions use Web Locks and BroadcastChannel to coordinate the
 account POSTs. The session GET establishes an in-memory `Exact-Login` value.
@@ -1192,8 +1220,11 @@ page with a single palette. An authored subtree scheme takes precedence.
 Fixed and empty shadows leave the page's scheme alone. A color with a side for
 each scheme does the same as a paired shadow: `light-dark()`, an Exact color
 role such as `-exact-background`, or an `-exact-platform-color()` with a paired
-fallback. The accent, a link's color and CSS system colors such as `Canvas`
-follow the page's scheme but do not enable it.
+fallback. CSS system colors such as `Canvas`, `-exact-link`, `-exact-symbol` and
+a `backgroundMaterial` such as `glass` enable it on a page of its own that has
+no fixed color. The color of a link that sets none does not enable it.
+A `--fragment` build with a fixed `userInterfaceStyle` also sets its default
+text color, which could otherwise come from a page of the other scheme.
 An `--embed` build with a fixed `userInterfaceStyle` keeps that scheme and its
 text color inside any page. Give its root a background. Without the setting, it
 takes the scheme of the page around it.
@@ -1210,5 +1241,6 @@ a style table.
 | --- | --- |
 | Adjacent images and outer SVGs in a plain block | Inline baseline alignment leaves the text descent below them. |
 | A link with an href in a plain block | The browser supplies inline flow and an underline. |
+| A link that is a row of a grouped list | No underline: a chevron marks it, as in native lists. The focus ring stands inside the row. Write `text-decoration-line="underline"` for an underline. |
 | A horizontal rule | The browser supplies its margins and inset border. |
 | A padded search field with an explicit width | Native search input keeps border-box sizing. |

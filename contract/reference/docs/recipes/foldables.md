@@ -11,8 +11,10 @@ Let the host choose card spacing by omitting `cardInset` or writing
 `cardInset="automatic"` on an inset-grouped list.
 
 In a routed iOS app, declare `"hatches": {"arranged-panes": ["ios"]}` in
-`app.json`. Put two direct `scroll` children in a `column hatch="arranged-panes"`.
-Give each scroll view `flex=1 min-height=0 min-width=0` for the fallback layout.
+`app.json`. Put two direct children in a `column hatch="arranged-panes"`.
+Each can be a fixed box (`column`, `row` or `view`) or a `scroll`. Use a fixed box
+for a drawing surface so no scroll wrapper competes for its drags.
+Give each pane `flex=1 min-height=0 min-width=0` for the fallback layout.
 Build with Xcode 27.1 or later; an older iOS SDK lacks the system split.
 When `exactViewport().arrangementAvailable` is true (iOS 27.1 or later),
 UIKit chooses the split direction and the navigation bar’s safe-area adjustment.
@@ -33,7 +35,8 @@ on the column.
 | `css` | Your own layout. |
 
 `exact check ios` and `exact build ios` warn if the layout name is unknown,
-a direct child is something other than a `scroll`, or the box cannot have
+a child is neither a box nor a `scroll`, the second pane is fixed under
+`split fit` or `vertical-fit`, or the box cannot have
 exactly two panes. In those cases iOS uses your layout. On a flat display
 the difference can be hard to see.
 
@@ -123,6 +126,9 @@ component App:
   derive edge = match page.chrome { case some(c) => c.verticalBarEdge ?? "", case none => "" }
   derive beside = edge == "leading" || edge == "trailing"
   derive intervals = ["1 minute", "10 minutes", "1 day", "4 days"]
+  state grade = 0
+  action rate(value: number):
+    grade = value
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       for e in stack(nav) key=e.id:
@@ -133,11 +139,15 @@ component App:
               column position="absolute" inset=0 -exact-safe-area-ignore="container" pointer-events="none":
                 view pointer-events="auto" position="absolute" top=bar.top right=bar.right bottom=bar.bottom left=bar.left display="flex" flex-direction=(beside ? "column" : "row"):
                   for delay, i in intervals key=delay:
-                    button `${i + 1}` aria-label=`Grade ${i + 1}, review in ${delay}` flex=1
+                    button `${i + 1}` aria-label=`Grade ${i + 1}, review in ${delay}`
+                      press=rate(i + 1)
+                      flex=1
             none:
               row position="absolute" right=0 bottom=0 left=0:
                 for delay, i in intervals key=delay:
-                  button `${i + 1}` aria-label=`Grade ${i + 1}, review in ${delay}` flex=1
+                  button `${i + 1}` aria-label=`Grade ${i + 1}, review in ${delay}`
+                    press=rate(i + 1)
+                    flex=1
 ```
 
 For rows that keep the page's own side margins while the bar moves, see

@@ -608,14 +608,14 @@ extension SessionView {
       if let backNode = chrome?.back, cache.backByNode[backNode]?.controller === controller,
         let node = s.node(backNode)
       {
-        let identifier = barIdentifier(testIdentifier(backNode))
         let disabled = node.flags & SceneFlag.disabled != 0
         let explicit: ExactSceneLabel? = s.row(backNode, .label)
         let name = explicit == nil ? "" : s.name(backNode)
         let label = name.allSatisfy(\.isWhitespace) ? nil : name
-        if disabled || identifier != nil || label != nil {
+        if disabled || label != nil {
           backKey = ChromeBackKey(
-            id: backNode, testId: identifier, label: label, disabled: disabled)
+            id: backNode, testId: barIdentifier(testIdentifier(backNode)), label: label,
+            disabled: disabled)
         }
       }
     #endif
@@ -727,7 +727,6 @@ extension SessionView {
         if let spinner { showBarSpinner(spinner, in: barButton) }
         projectChromeBadge(self, id, barButton)
       }
-      // Identifiers can arrive after projection. Only Back changes its button when one arrives.
       barButton.accessibilityIdentifier = barIdentifier(testIdentifier(id))
       barButton.owner = controller
       cache.itemsByNode[id] = barButton
@@ -896,9 +895,10 @@ extension SessionView {
   ) {
     // A pushed page can hide its bar without changing the result root's title style.
     let results = column ? searchDetailRoot(nav) : nil
-    let hidden =
+    let hidden = hidesBar(
+      nav,
       syncChromeBackBindings(for: entries)
-      && !(results != nil && nav.topViewController === results)
+        && !(results != nil && nav.topViewController === results))
     // Hide before clearing a large title so UIKit can expand it again on Back.
     let pending = deferHidden(hidden)
     if hidden && !pending { setBarHidden(nav, true) }
@@ -1024,6 +1024,7 @@ private func deferPendingModalBarHidden(_: some UIView, group: UInt32, hidden: B
 }
 private func refreshInspectorPaint(_: some UIView, _: UINavigationController, _: ExactSceneEntry?) {
 }
+private func hidesBar(_: some UINavigationController, _ hidden: Bool) -> Bool { hidden }
 private func searchDetailRoot(_: some UINavigationController) -> UIViewController? { nil }
 
 @MainActor

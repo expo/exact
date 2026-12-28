@@ -28,6 +28,7 @@ impl Sources {
         let (release, standard) = local::linux_providers(root, plan, &[], |id| match id {
             local::NOTIFICATIONS => Some(exact_pkg_notifications::schema()),
             local::clipboard::PACKAGE_ID => Some(exact_pkg_clipboard::schema()),
+            local::local_network::PACKAGE_ID => Some(exact_pkg_local_network::schema()),
             _ => None,
         })?;
         for schema in standard {
@@ -36,6 +37,7 @@ impl Sources {
             out.rich |= calls.any(|name| rich.contains(&name));
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
+                local::local_network::PACKAGE_ID => NEARBY,
                 _ => READER,
             };
             out.stage.files.insert(
@@ -91,6 +93,11 @@ impl Sources {
                 local::clipboard::PACKAGE_ID,
                 "src/desktop/clipboard_read.rs",
             ),
+            (
+                NEARBY,
+                local::local_network::PACKAGE_ID,
+                "src/providers/nearby.rs",
+            ),
         ] {
             if self.stage.files.contains_key(file) {
                 let rich = (self.rich && file == READER).then_some(RICH);
@@ -138,6 +145,11 @@ impl Sources {
                 "exact_linux::providers::Package::clipboard_reader(include_bytes!(\"clipboard.json\"))?,\n",
             );
         }
+        if self.stage.files.contains_key(NEARBY) {
+            packages.push_str(
+                "exact_linux::providers::Package::nearby_services(include_bytes!(\"nearby.json\"))?,\n",
+            );
+        }
         if reminders {
             packages.push_str("reminders,");
         }
@@ -175,6 +187,7 @@ impl Sources {
 
 const REMINDERS: &str = "src/reminders.json";
 const READER: &str = "src/clipboard.json";
+const NEARBY: &str = "src/nearby.json";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 
 const PACKAGE: &str = r#"
@@ -186,27 +199,57 @@ pub fn package()->Result<Package,String>{
 }
 "#;
 
-pub(super) fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<api::App, String> {
-    if root.join("app.ts").exists() || root.join("app.ibc").exists() {
-        return Err("Linux module packages cannot yet be combined with an app worker".into());
+pub(super) fn describe(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    dev: bool,
+    release: bool,
+) -> Result<api::App, String> {
+    let root = map.compiled_app_root();
+    if root.join("app.ibc").exists() {
+        return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
     }
-    api::providers::describe(root, plan, dev, Sources::collect(root, plan)?.identity())
+    let sources = Sources::collect(root, plan)?;
+    let script = root.join("app.ts").exists();
+    if script {
+        let omit = if sources.camera {
+            "a module that uses the camera"
+        } else if !contract::kept_secret_names(root).is_empty() {
+            "kept secrets"
+        } else {
+            ""
+        };
+        if !omit.is_empty() {
+            return Err(format!(
+                "To call native modules beside app.ts on Linux, omit {omit}."
+            ));
+        }
+    }
+    let linked = api::providers::Linked {
+        input: sources.identity(),
+        collection: None,
+        module: script
+            .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
+            .transpose()?,
+    };
+    linked.describe(root, plan, dev)
 }
 
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     if drawing {
         return Err(
-            "To use scheduleLocal or cancelLocal on Linux, omit host.linux.drawing from app.json."
+            "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.drawing from app.json."
                 .into(),
         );
     }
     if api::services::sends(plan) {
-        return Err("To use scheduleLocal or cancelLocal on Linux, remove startActivity, updateActivity and endActivity.".into());
+        return Err("To use scheduleLocal, cancelLocal or setAppBadge on Linux, remove startActivity, updateActivity and endActivity.".into());
     }
     Ok(())
 }
 
-pub(super) fn reminders(
+/// An app with reminders, or with a collection whose window uses the clipboard.
+pub(super) fn window(
     map: &contract::SourceMap,
     plan: &Plan,
     dev: bool,
@@ -214,18 +257,24 @@ pub(super) fn reminders(
     collection: Option<Vec<u8>>,
 ) -> Result<api::App, String> {
     let root = map.compiled_app_root();
+    let script = root.join("app.ts").exists();
+    let services = api::providers::WindowServices::select(
+        api::providers::reminders(plan),
+        collection.is_some(),
+        script,
+    );
+    let uses = services.uses;
     if root.join("app.ibc").exists()
         || exact_static_web::rust_snapshot::package(root)
             .map_err(|e| e.detail)?
             .is_some()
     {
-        return Err("To use scheduleLocal or cancelLocal on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.".into());
+        return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls."));
     }
     if !contract::kept_secret_names(root).is_empty() {
-        return Err("Use scheduleLocal or cancelLocal without kept secrets on Linux.".into());
+        return Err(format!("To use {uses} on Linux, omit kept secrets."));
     }
-    let script = root.join("app.ts").exists();
-    api::providers::ReminderLinks::select(collection.is_some(), script).check(plan, false)?;
+    services.check(plan, false)?;
     let linked = api::providers::Linked {
         input: Sources::collect(root, plan)?.identity(),
         collection,
@@ -354,6 +403,164 @@ component App:
     }
 }
 
+#[test]
+fn a_window_with_app_ts_or_a_device_collection_links_the_clipboard() {
+    use api::providers::WindowServices;
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/clipboard/tests");
+    let scripts = exact_js_ts_build::Tools::resolve().is_ok();
+    for (name, script, lock) in [
+        ("copy", true, None),
+        ("notes", false, Some("commands-origin-Provider.lock")),
+        ("notes", true, Some("script-origin-Provider.lock")),
+    ] {
+        if script && !scripts {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+        let read = |file| fs::read_to_string(fixtures.join(name).join(file)).unwrap();
+        write("app.json", &read("app.json"));
+        let mut source = read("app.contract");
+        if script {
+            write(
+                "app.ts",
+                r#"import { writeHtml } from "@exact/clipboard";
+export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}</b>`, text: s });"#,
+            );
+            source = source.replace(
+                "  action address:",
+                "  action shared:\n    send copied = share(\"Tea\")\n  action address:",
+            );
+            source = source.replace(
+                "      button \"Copy a link\"",
+                "      button \"Share\" press=shared\n      button \"Copy a link\"",
+            );
+        }
+        let build = |source: &str| {
+            write("app.contract", source);
+            super::compile(root, false, None)
+        };
+        let (app, plan, _) = build(&source).unwrap();
+        assert_eq!(app.provider(&plan), api::Provider::Providers);
+        super::tests::open(&app, &plan, root).unwrap();
+        let services = WindowServices::for_app(&app, &plan);
+        assert_eq!(services.map(|row| row.lock), lock);
+        fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+        write("modules/meter/linux/lib.rs", "// boundary double");
+        let module = "module:\n  async read(name: string) -> string\n";
+        write("modules/meter/module.contract", module);
+        let packages = read("app.json").replace("[\"@", "[\"local/meter\", \"@");
+        write("app.json", &packages);
+        let refused = |omit: &str, declared: &str, first: &str, shown: &str| {
+            let source = source
+                .replacen("component ", &format!("{declared}component "), 1)
+                .replacen("  mutation copied", &format!("{first}  mutation copied"), 1)
+                .replacen("      button", &format!("{shown}      button"), 1);
+            let reason = build(&source).err().expect(omit);
+            let uses = match lock {
+                Some(_) => "the clipboard in an app with a collection",
+                None => "app.ts beside the clipboard or native modules",
+            };
+            assert_eq!(reason, format!("To use {uses} on Linux, omit {omit}."));
+        };
+        let network = "network requests and remote images";
+        let source = "source fetch() -> number:\n  url \"https://example.org/count\"\n";
+        let resource = "  resource count = fetch() as shape number\n";
+        refused(network, source, resource, "");
+        let picture = "      image \"https://example.org/a.png\" alt=\"\" width=20 height=20\n";
+        refused(network, "", "", picture);
+        if lock.is_some() {
+            let page = "  resource page = exactPage() as shape Page\n";
+            refused("exactPage", "type Page = { hasFocus: bool }\n", page, "");
+            let routes = "routes nav:\n  home \"/\"\n";
+            let open = "  action another:\n    openWindow(path(\"home\"))\n";
+            let button = "      button \"Open\" press=another\n";
+            refused("openWindow", routes, open, button);
+            let read = "  mutation reading as shape string\n  action measure:\n    send reading = read(name=\"a\")\n";
+            let button = "      button \"Read\" press=measure\n";
+            let module = "use read from \"local/meter\"\n";
+            refused("other native modules and views", module, read, button);
+        }
+    }
+}
+
+#[test]
+fn seeded_an_app_draws_beside_its_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = r#"{"app":{"id":"org.example.meter","name":"Meter"},"packages":["@exact/clipboard"],"grants":["clipboard.write"],"surfaces":{"meter":"meter::Meter"}}"#;
+    fs::write(root.join("app.json"), manifest).unwrap();
+    let entry = root.join("app.contract");
+    let source = r#"use writeText from "@exact/clipboard"
+component App:
+  action copy:
+    writeText(text="one")
+  view:
+    column:
+      canvas surface=meter width=100 height=40
+      button "Copy" press=copy
+"#;
+    fs::write(&entry, source).unwrap();
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "linux")
+        .unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+        panic!("the app has no collection");
+    };
+    let app = describe(&map, &plan, false, false).unwrap();
+    assert!(app.surfaces.unwrap().names.contains("meter"));
+}
+
+#[test]
+fn seeded_an_app_draws_beside_its_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest =
+        r#"{"app":{"id":"org.example.meter","name":"Meter"},"surfaces":{"meter":"meter::Meter"}}"#;
+    fs::write(root.join("app.json"), manifest).unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      canvas surface=meter width=100 height=40
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+"#;
+    fs::write(root.join("app.contract"), source).unwrap();
+    let (app, _, extras) = super::compile(root, false, None).unwrap();
+    assert!(app.surfaces.unwrap().names.contains("meter"));
+    assert!(extras.surfaces.is_some(), "the build writes no library");
+}
+
+#[test]
+fn an_app_links_the_search_for_nearby_services() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/local-network/tests");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["app.json", "app.contract"] {
+        fs::copy(fixture.join("speakers").join(file), root.join(file)).unwrap();
+    }
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    let recommended = super::recommends(&app.images, &plan);
+    assert_eq!(recommended, "Recommends: avahi-daemon\n");
+    let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    sources.main(b"");
+    let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+    assert!(main.contains("Package::nearby_services(include_bytes!(\"nearby.json\"))"));
+    assert!(sources.stage.files.contains_key(NEARBY));
+    let source = "src/providers/nearby.rs";
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/linux");
+    assert!(sdk.join(source).exists());
+    let id = local::local_network::PACKAGE_ID;
+    binds_installed_source(&mut sources, root, id, source);
+}
+
 pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, String> {
     let (sources, _) = Sources::verified(root, plan, app)?;
     Ok(sources.camera)
@@ -393,11 +600,15 @@ pub(super) fn link(
     };
     let mut features = extra.to_owned();
     let mut lock = lock.to_owned();
-    if let Some(row) = api::providers::ReminderLinks::for_app(app, plan) {
+    if let Some(row) = api::providers::WindowServices::for_app(app, plan) {
         for name in row.features {
             features.push_str(&format!(r#"", "{name}"#));
         }
         lock = row.lock.to_owned();
+    } else if data.module.is_some() {
+        // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
+        features.push_str(r#"", "script"#);
+        lock = "script-Provider.lock".into();
     }
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);
@@ -405,12 +616,18 @@ pub(super) fn link(
     if sources.rich {
         features.push_str(r#"", "clipboard-rich"#);
     }
+    if sources.stage.files.contains_key(NEARBY) {
+        features.push_str(r#"", "nearby"#);
+    }
     let menus = data.collection.is_some() && api::menus(plan);
     if api::context_menus(plan) || menus {
         features.push_str(r#"", "context-menus"#);
     }
     if api::status_item(plan) {
         features.push_str(r#"", "tray"#);
+    }
+    if app.surfaces.is_some() {
+        features.push_str(r#"", "surfaces"#);
     }
     // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
     for (name, feature, package) in [

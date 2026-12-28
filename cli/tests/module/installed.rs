@@ -438,7 +438,8 @@ component App:";
         format!("{source}      canvas surface=world() width=40 height=32\n"),
     )
     .unwrap();
-    refused("ios");
+    let beside_world = exact_cli::run(&["check".into(), "ios".into()], app);
+    assert_eq!(beside_world.exit_code, 0, "{:?}", beside_world.findings);
 }
 
 #[test]
@@ -648,6 +649,44 @@ fn the_article_of_the_guide_advances_only_on_completion() {
     ] {
         assert_eq!(page.matches(from).count(), 1, "{from}");
         assert!(!read(&page.replace(from, to)).0, "{to} went unnoticed");
+    }
+}
+
+#[test]
+fn installed_gamepad_lists_shortcuts_only_on_hosts_with_a_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.cards","name":"Cards"},"web_shortcuts":{}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module", "install", "gamepad"].map(String::from), app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let card = include_str!("../../../modules/schema/src/local/install/gamepad/card.contract");
+    // Test the module refusal independently of the shortcut attribute.
+    let keyboard = card.replace("3 GamepadA", "3").replace("4 GamepadB", "4");
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let supported = matches!(host, "ios" | "macos" | "web");
+        fs::write(
+            app.join("app.contract"),
+            if supported { card } else { &keyboard },
+        )
+        .unwrap();
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if supported {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("local/gamepad")
+                        && d.message.contains("gamepadShortcuts")
+                        && d.message.contains("without hints")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
     }
 }
 
@@ -929,9 +968,13 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     let guide = include_str!("../../../modules/AUTHORING.md");
     let (_, section) = guide.split_once("## Run a command-line tool\n").unwrap();
     let (_, page) = section.split_once("```contract\n").unwrap();
-    let (page, _) = page.split_once("```").unwrap();
+    let (page, rest) = page.split_once("```").unwrap();
     let ran = include_str!("../../../modules/schema/src/local/install/process/build.contract");
     assert_eq!(page, ran);
+    let (_, sums) = rest.split_once("```contract\n").unwrap();
+    let (sums, _) = sums.split_once("```").unwrap();
+    let ran = include_str!("../../../modules/schema/src/local/install/process/sums.contract");
+    assert_eq!(sums, ran);
     let check = |page: &str, host: &str| {
         fs::write(app.join("app.contract"), page).unwrap();
         let words = format!("check {host}");
@@ -956,6 +999,14 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     write(r#""process.run git","process.run node""#);
     let (passed, said) = check(page, "linux");
     assert!(passed, "{said}");
+    // A write names the program too.
+    let other = sums.replacen(r#"command="bc""#, r#"command="git""#, 1);
+    let (passed, said) = check(&other, "linux");
+    assert!(!passed && said.contains("Add `bc` to"), "{said}");
+    write(r#""process.run bc""#);
+    let (passed, said) = check(sums, "linux");
+    assert!(passed, "{said}");
+    write(r#""process.run git","process.run node""#);
     let computed = page.replace(r#"command="git""#, r#"command=folder + "/git""#);
     assert_ne!(computed, page);
     let (passed, said) = check(&computed, "linux");
@@ -1125,4 +1176,25 @@ precondition((try? GroupFiles(root)) == nil)
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn fit_caption_checks_the_dashboard_providers() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contract/reference/docs/patterns/dashboard/chart");
+    for host in ["ios", "macos", "android", "web", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], &app);
+        if matches!(host, "linux" | "windows") {
+            assert!(
+                out.findings.iter().any(|d| {
+                    d.message.contains("local/fit-caption")
+                        && d.message.contains(r#"text "24" aria-hidden=true"#)
+                }),
+                "{host}: {:?}",
+                out.findings
+            );
+        } else {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        }
+    }
 }

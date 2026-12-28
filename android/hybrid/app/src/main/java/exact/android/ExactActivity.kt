@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : PictureActivity() {
+open class ExactActivity : CaptureActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -102,7 +102,7 @@ open class ExactActivity : PictureActivity() {
     private var reportedFullyDrawn: Boolean = false
     private lateinit var windowInsets: ExactWindowInsets
     internal var darkMode = false
-    private var activityResumed = false
+    @Volatile private var activityResumed = false
     private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
         ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
@@ -117,7 +117,8 @@ open class ExactActivity : PictureActivity() {
     private val flushImagesRunnable = Runnable {
         if (scene.takeReadyImages(images, readyImageUrls)) {
             canvasView.invalidate()
-            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
+            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases(readyImageUrls)
+            if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
         }
     }
 
@@ -139,14 +140,14 @@ open class ExactActivity : PictureActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appHost = application as? ExactAppHost
-        if (EXACT_OPEN_URL && appHost == null) {
+        if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
         if (ORIENTATION_LOCK) bindOrientation { owner.scheduleDrain { drainOwner() } }
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
-        bootStartMs = SystemClock.uptimeMillis()
+        bootStartMs = SystemClock.elapsedRealtime()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
         httpTransport = if (appHost != null) {
@@ -174,13 +175,13 @@ open class ExactActivity : PictureActivity() {
         val density = resources.displayMetrics.density
         fonts = ExactFontRegistry(assets)
         scene.tier2.attachFonts(fonts)
-        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper())
+        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper(density))
 
         // Boot from a sample taken before the first inset callback.
         windowInsets = measureWindow(this, density, ::resizeWindow)
         val initialWindow = windowInsets.current
         val bootDark = darkMode
-        if (VIEWPORT_SCHEME) themeState.startScheme(bootDark)
+        themeState.startScheme(bootDark)
         val launchSpec = resolveLaunchIntent(intent, savedInstanceState, appHost)
         isPrimaryWindow = launchSpec.isPrimary
         isRootedWindow = launchSpec.isRooted
@@ -189,7 +190,7 @@ open class ExactActivity : PictureActivity() {
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
             appHost.registerActivity(windowSessionId, this)
-        } else if (EXACT_OPEN_URL) {
+        } else if (OWNS_APP) {
             windowSessionId = 1L
         }
         val primaryArg = isPrimaryWindow
@@ -230,14 +231,22 @@ open class ExactActivity : PictureActivity() {
         postBoot {
             val h = openRelease { plan, start ->
                 if (owner.isClosed()) return@postBoot false
-                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
+                val sharedApp = when {
+                    EXACT_OPEN_URL -> urlApp(plan, appHost?.sharedAppHandle(plan))
+                    appHost != null -> appHost.sharedAppHandle(plan)
+                    OWNS_APP -> Native.appCreate(plan)
+                    else -> 0L
+                }
                 appHandle = sharedApp
+                if (EVENT_STREAMS) declareStreams(sharedApp, assets)
+                if (COLLECTION) bindCollection(sharedApp)
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
                 ExactIbexBoot.createSessionHandle(
                     this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,
                     plan, keptBytes, initialWindow, bootDark, measurer, waker,
                 )
             }
+            if (COLLECTION && h == 0L) return@postBoot false
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
                 if (owner.isClosed()) {
@@ -350,6 +359,7 @@ open class ExactActivity : PictureActivity() {
         if (ExactPredictiveBack.ENABLED) {
             canvasView.onPredictiveBackTransformChanged = { frame, outId, outX, outY ->
                 fieldHost.applyPredictiveBackTransform(frame, outId, outX, outY)
+                if (EXACT_VIDEO_CONTROLS_ENABLED && ::videoHost.isInitialized) videoHost.syncBars()
             }
         }
         worldHost.attach(
@@ -482,6 +492,7 @@ open class ExactActivity : PictureActivity() {
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
         }
+        if (CANVAS_CAPTURE) captureCanvases()
         if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, kind, value ->
             dispatchGestureCommitOnOwner(canvasView, rev, id, gen, kind, value)
         }
@@ -630,6 +641,7 @@ open class ExactActivity : PictureActivity() {
         if (WEB_FRAMES) scene.frames?.pause(true)
         if (::videoHost.isInitialized) videoHost.onPause()
         if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
+        if (WIDGET_VALUES) owner.execute { saveWidgetValues(this, sessionHandle) }
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
         worldHost.onPause()
         super.onPause()
@@ -708,6 +720,7 @@ open class ExactActivity : PictureActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (KEY_SURFACES) scene.releaseKey(event)
         // A shortcut presses its button before a game hears the key, as on every host.
         if (SHORTCUTS && scene.pressShortcut(window, event, dialogHost, this::dispatchPressOnOwner)) {
             onUserInteraction()
@@ -866,20 +879,15 @@ open class ExactActivity : PictureActivity() {
         }
     }
 
-    // The scene has its role colours resolved, so a new palette waits for the scene drawn with it.
+    // The scene has its colours resolved, so a new scheme or palette waits for the scene drawn with it.
     private fun requestTheme(nextDark: Boolean, palette: IntArray?) {
-        val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
-        if (!VIEWPORT_SCHEME && !APP_SCHEME) {
-            if (!darkChanged && palette == null) return
-            if (darkChanged) showTheme(nextDark, palette = null, syncingDialogs = false)
-        }
         themeState.sampleScheme(nextDark, palette != null) { dark ->
             owner.execute {
                 val h = sessionHandle
                 if (h == 0L) return@execute
                 val paletteChanged = palette != null && themeState.applyToSession(h, palette)
                 val schemeChanged = if (VIEWPORT_SCHEME) themeState.requestScheme(dark)
-                    else (APP_SCHEME || darkChanged) && Native.setDark(h, dark)
+                    else Native.setDark(h, dark) && themeState.requestScheme(dark)
                 if (schemeChanged || paletteChanged) drainOwner()
             }
         }
@@ -902,12 +910,6 @@ open class ExactActivity : PictureActivity() {
         }
         if (darkChanged) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
-    }
-
-    private fun namePickers() {
-        if (!scene.followReader(this)) return
-        canvasView.invalidate()
-        dialogHost.invalidateCanvases()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1105,6 +1107,7 @@ open class ExactActivity : PictureActivity() {
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         deadlineWake.syncOnOwner(h)
+        if (WIDGET_VALUES && !activityResumed) saveWidgetValues(this, h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
         if (delta != null) {
             val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
@@ -1113,7 +1116,7 @@ open class ExactActivity : PictureActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
-            val scheme = if (APP_SCHEME) takeScheme(h) else if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
+            val scheme = if (APP_SCHEME) takeScheme(h) else themeState.takeScheme(whole)
             val palette = themeState.takePalette(whole)
             val layoutWindow = sized
             postOwnerResult {
@@ -1192,16 +1195,17 @@ open class ExactActivity : PictureActivity() {
                             if ((LIST_REVEALS || FIELD_COMMANDS) && commands != null) {
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
                                 val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
+                                val inFront = if (REVEAL_RESULTS && ::dialogHost.isInitialized) dialogHost::isExposed else null
                                 if (FIELD_COMMANDS) {
+                                    val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
-                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
-                                    }) { id, blur ->
-                                        val fields = if (sheet) dialogHost.topFields() else fieldHost
+                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
+                                    }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
                                         if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                     }
                                 } else {
-                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }
+                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
                                 }
                             }
                         },
@@ -1221,6 +1225,7 @@ open class ExactActivity : PictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (CANVAS_CAPTURE) finishCaptures(true)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
                                 canvasView.onPredictiveBackSceneUpdated(
                                     ::dialogHost.isInitialized && dialogHost.hasOpenDialog(),
@@ -1260,6 +1265,7 @@ open class ExactActivity : PictureActivity() {
                         },
                     )
                 } else {
+                    if (CANVAS_CAPTURE) finishCaptures(false)
                     if (IMAGE_EVENTS && scene.revision == 0L) images.suspendImageEvents()
                     owner.post {
                         val cur = sessionHandle
@@ -1277,7 +1283,7 @@ open class ExactActivity : PictureActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
-        val scheme = if (VIEWPORT_SCHEME && !APP_SCHEME) themeState.takeScheme(!withheld) else null
+        val scheme = if (APP_SCHEME) null else themeState.takeScheme(!withheld)
         val palette = themeState.takePalette(!withheld)
         if (scheme != null || palette != null) {
             postOwnerResult { if (!activityDestroyed) showTheme(scheme, palette, syncingDialogs = false) }
@@ -1369,7 +1375,7 @@ open class ExactActivity : PictureActivity() {
         }
     }
 
-    internal fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
+    internal fun nowMs(): Long = (SystemClock.elapsedRealtime() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
         splashExit.finish()
@@ -1428,7 +1434,7 @@ open class ExactActivity : PictureActivity() {
             val h = sessionHandle
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
-            if (EXACT_OPEN_URL && application !is ExactAppHost) {
+            if (OWNS_APP && application !is ExactAppHost) {
                 val app = appHandle
                 appHandle = 0L
                 if (app != 0L) Native.appDestroy(app)
@@ -1440,6 +1446,8 @@ open class ExactActivity : PictureActivity() {
     }
 
     internal companion object {
+        /** An activity whose application is no [ExactAppHost] makes an app of its own for these features. */
+        private const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS || COLLECTION
         const val EXTRA_EXACT_URL = "exact_url"
         const val EXTRA_EXACT_ROOTED = "exact_rooted"
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"

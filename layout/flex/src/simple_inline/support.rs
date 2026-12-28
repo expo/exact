@@ -657,7 +657,7 @@ impl SimpleBox {
                 |value, basis| resolve_border_axis(value, basis, s.box_sizing, edges, calc);
             self.size[a] = match resolve(s.size[a], basis[a]) {
                 Some(size) => size,
-                None if a == 0 && s.fits_content() => None,
+                None if s.size[a].is_intrinsic_keyword() && (a == 1 || s.fits_content()) => None,
                 None => return None,
             };
             if !ignore_bounds[a] {
@@ -804,10 +804,14 @@ pub(super) fn stands_at_its_size(
         if it.prebuilt_proof == HeightProof::Unproved {
             return false;
         }
+        debug_assert!(
+            m.a == 0 || it.cross_known.is_some() || it.child_display != Display::Grid,
+            "a column lays out a grid at the width it gives it"
+        );
         if !cold.answers_generally() {
-            return any_answer_stands(it, ctx, cold);
+            return any_answer_stands(it, m.a, ctx, cold);
         }
-        if m.reads_height && stretches_a_ratio(ctx.tree, ctx.arena, it.node, true) {
+        if m.reads_height && widens_at_height(ctx.tree, ctx.arena, it.node, m.a == 1) {
             return false;
         }
     }
@@ -818,12 +822,16 @@ pub(super) fn stands_at_its_size(
 /// answer it finds again from the cold solvers' own. Out of line, as a first layout seldom asks.
 #[cold]
 #[inline(never)]
-fn any_answer_stands(it: &SimpleItem, ctx: &StepContext<'_>, cold: &ColdContext<'_>) -> bool {
-    let s = ctx.tree.style(it.node);
-    stands_at_content_height(ctx.tree, ctx.arena, it.node)
-        && !cold.may_change(ctx.tree, it.node)
+fn any_answer_stands(
+    it: &SimpleItem,
+    a: usize,
+    cx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+) -> bool {
+    stands_at_content_height(cx.tree, cx.arena, it.node, a == 1)
+        && !cold.may_change(cx.tree, it.node)
         && !(it.child_display.child_solver() == Solver::Grid
-            && own_reads_block_basis(s, false, ctx.tree.calc_table()))
+            && own_reads_block_basis(cx.tree.style(it.node), false, cx.tree.calc_table()))
 }
 
 #[inline(never)]
@@ -851,7 +859,7 @@ fn read_stands(
             return true;
         }
         // Unlike it, this takes a minimum height inside and any number of boxes.
-        let stands = any_answer_stands(it, ctx, cold);
+        let stands = any_answer_stands(it, m.a, ctx, cold);
         if let Some(id) = id.filter(|_| stands) {
             // Boxes above that are laid out again ask for this layout again.
             cold.keep_layout(node, it.child_display.child_solver(), id);
@@ -994,6 +1002,7 @@ fn child_is_simple(
         || !(cinfo.is_plain_item() || allowed & ALLOW_ORDER != 0 && cs.is_plain_once_ordered())
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
+        || a == 0 && cs.size[0].is_intrinsic_keyword() && cs.display != Display::Flex
         || match cs.alignment_in(parent) {
             AlignItems::Baseline => a == 1,
             alignment => alignment == AlignItems::LastBaseline,
@@ -1341,149 +1350,6 @@ pub(super) fn child_layout_space(
         child_space.ignore_own_size[0] = true;
     }
     child_space
-}
-
-/// How many levels below a box to look for a reader of its size. Below them one is assumed.
-const READER_LEVELS: u8 = 16;
-
-/// Whether making `node`'s cross axis `axis` definite can be observed by its own gap or by any
-/// unshielded descendant percentage/calc length on `axis`. With `same_height`, `node` was laid
-/// out at its automatic height, no maximum held it below its content, and it keeps that height.
-/// Resizes ask the same of a height one after another, so they keep the answer. Elsewhere
-/// keeping it costs more than most searches.
-pub(super) fn reads_incoming_percent(
-    ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
-    node: NodeKey,
-    axis: usize,
-    same_height: bool,
-) -> bool {
-    let tree = ctx.tree;
-    let info = tree.node_info(node);
-    if !info_may_read_basis(&info, axis) {
-        return false;
-    }
-    let search = || {
-        info.style.gap[axis].reads_basis(tree.calc_table())
-            || reads_percent_inside(tree, &info, axis, same_height, READER_LEVELS)
-    };
-    if axis == 0 || !cold.resizes() {
-        return search();
-    }
-    let slot = READS_HEIGHT[usize::from(same_height)];
-    ctx.arena.known(tree, node, slot, search)
-}
-
-fn reads_percent_inside(
-    tree: &dyn LayoutTree,
-    &NodeInfo {
-        style: node_s,
-        children,
-        ..
-    }: &NodeInfo<'_>,
-    axis: usize,
-    same_height: bool,
-    depth: u8,
-) -> bool {
-    let calc = tree.calc_table();
-    if node_s.gap[axis].reads_basis(calc) {
-        return true;
-    }
-    let col_flex = axis == 1
-        && matches!(node_s.display, Display::Flex | Display::InlineFlex)
-        && node_s.flex_direction.is_column();
-    // The only growing item of a line that does not overflow takes the space its siblings
-    // leave, whether its `0%` basis is its content height or zero (CSS Flexbox 1 §9.7).
-    let keeps_height = same_height && col_flex && node_s.flex_wrap == FlexWrap::Nowrap;
-    let sole_grower = || children.iter().filter(|&&c| grows(tree, c)).count() == 1;
-    for &ch in children {
-        // Without a reader in the summary, only the basis of a column's item can read a height.
-        // It is then counted as a width.
-        let info = tree.node_info(ch);
-        let counted = info.deps.reads_basis(axis, false);
-        if !counted
-            && (axis == 0
-                || !info.deps.reads_basis(0, false)
-                || !col_flex && !may_hold_column_basis(&info))
-        {
-            continue;
-        }
-        let cs = info.style;
-        // An absolute box resolves percentages against its containing block's final size.
-        if cs.display == Display::None
-            || matches!(cs.position, Position::Absolute | Position::Fixed)
-        {
-            continue;
-        }
-        let basis = col_flex && cs.flex_basis.reads_basis(calc);
-        let fills = basis && keeps_height && fills_column(cs, calc) && sole_grower();
-        if basis && !fills {
-            return true;
-        }
-        if !counted && (info.children.is_empty() || !may_hold_column_basis(&info)) {
-            continue;
-        }
-        if cs.writing.mode != WritingMode::HorizontalTb {
-            return true;
-        }
-        let in_flow = |s: &BoxStyle| s.display != Display::None && exact_layout::in_flow(s);
-        let full = keeps_height
-            && counted
-            && keeps_item_full(node_s)
-            && is_full_height(cs)
-            && children.iter().filter(|&&c| in_flow(tree.style(c))).count() == 1;
-        let reads_itself = if !counted || full {
-            false
-        } else if axis == 1 {
-            own_reads_block_basis(cs, col_flex && !fills, calc)
-        } else {
-            let own = cs.dependencies(calc);
-            own.percentage[0] != 0 || own.calc[0] != 0
-        };
-        if reads_itself {
-            return true;
-        }
-        // A flex basis replaces the height of a column's item.
-        if cs.size[axis].is_nonneg_finite_px()
-            && (!col_flex || cs.flex_basis.is_auto())
-            && matches!(
-                cs.display,
-                Display::Block | Display::Flex | Display::Grid | Display::GridLanes
-            )
-            && !cs.uses_ratio()
-            && !matches!(cs.min_size[axis], LengthValue::Keyword(_))
-            && !matches!(cs.max_size[axis], LengthValue::Keyword(_))
-            && cs.flex_item_keywords == FlexItemKeywords::default()
-        {
-            continue;
-        }
-        // No sibling that shares the column's height reads it, so this one keeps its own.
-        let same_height = keeps_height
-            && (fills || cs.flex_basis.is_auto())
-            && (full || cs.size[1].is_auto())
-            && cs.max_size[1].is_auto();
-        if depth == 0 || reads_percent_inside(tree, &info, axis, same_height, depth - 1) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Whether an item laid out at its content's main size, which it keeps, lays out differently
-/// once that size is definite.
-pub(super) fn reads_main(
-    it: &SimpleItem,
-    a: usize,
-    ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
-) -> bool {
-    it.reads_definite_main()
-        && (a == 0 || reads_incoming_percent(ctx, cold, it.node, 1, !it.max[1].is_some()))
-}
-
-pub(super) fn grows(tree: &dyn LayoutTree, item: NodeKey) -> bool {
-    let s = tree.style(item);
-    s.flex_grow > 0. && s.display != Display::None && in_flow(s)
 }
 
 #[cfg(test)]

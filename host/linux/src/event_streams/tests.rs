@@ -2,7 +2,7 @@ use super::*;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(super) const WAIT: Duration = Duration::from_secs(10);
 
 const APP: &str = r#"type Edit = { text: string }
 source edits(room: string, token: string) -> Edit:
@@ -28,9 +28,9 @@ component App:
       text match failure(event) { case some(f) => f.code, case none => "none" } testId="why"
 "#;
 
-struct Page {
-    host: Host,
-    server: TcpListener,
+pub(super) struct Page<C: Calls = ()> {
+    pub host: Host<C>,
+    pub server: TcpListener,
     woken: mpsc::Receiver<()>,
 }
 
@@ -59,21 +59,35 @@ impl Asked {
 
 impl Page {
     fn open(idle_ms: u32, reconnect: bool) -> Self {
-        Self::of(APP, idle_ms, reconnect, false)
+        Self::of(APP, idle_ms, reconnect, "0")
     }
 
-    fn of(app: &str, idle_ms: u32, reconnect: bool, ndjson: bool) -> Self {
+    /// `format` is the last word of a row.
+    pub fn of(app: &str, idle_ms: u32, reconnect: bool, format: &str) -> Self {
+        Self::calling(app, idle_ms, reconnect, format, |_| ())
+    }
+}
+
+impl<C: Calls> Page<C> {
+    fn calling(
+        app: &str,
+        idle_ms: u32,
+        reconnect: bool,
+        format: &str,
+        calls: impl FnOnce(&exact_plan::Plan) -> C,
+    ) -> Self {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = server.local_addr().unwrap().to_string();
         let plan = contract::compile(&app.replace("ADDRESS", &address)).unwrap();
         let platform = crate::font::platform(&plan).unwrap();
         let links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+        let calls = calls(&plan);
         let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
-        let mut host = Host::start_measured(plan, start, (), (), (256, 144), links, platform)
+        let mut host = Host::start_measured(plan, start, calls, (), (256, 144), links, platform)
             .unwrap_or_else(|e| panic!("{e}"));
-        let (reconnect, ndjson) = (u8::from(reconnect), u8::from(ndjson));
+        let reconnect = u8::from(reconnect);
         host.read_streams(Declared {
-            rows: format!("event record opened closed {idle_ms} {reconnect} {ndjson}"),
+            rows: format!("event record opened closed {idle_ms} {reconnect} {format}"),
             interrupt: |_| {},
         });
         let (wake, woken) = mpsc::channel();
@@ -97,8 +111,12 @@ impl Page {
         Asked { lines, stream }
     }
 
-    fn toggle(&mut self) {
-        self.host.set_focus(self.host.find("toggle"));
+    pub fn toggle(&mut self) {
+        self.press("toggle");
+    }
+
+    pub fn press(&mut self, name: &str) {
+        self.host.set_focus(self.host.find(name));
         self.host.frame().unwrap();
         self.host
             .stroke("Enter", Default::default(), false)
@@ -106,7 +124,7 @@ impl Page {
         self.host.frame().unwrap();
     }
 
-    fn until(&mut self, name: &str, shown: &str) {
+    pub fn until(&mut self, name: &str, shown: &str) {
         let deadline = Instant::now() + WAIT;
         while self.host.text(name).as_deref() != Some(shown) {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -150,11 +168,45 @@ fn each_event_runs_in_order_and_a_closed_gate_closes_the_socket() {
     asked.wait_for_close();
 }
 
+/// An action hands each event to app.ts, and the answers keep their order.
+#[cfg(feature = "script-worker")]
+#[test]
+fn a_script_receives_each_event_until_its_window_closes() {
+    let app = APP.replace(
+        "component App:",
+        "component App:\n  mutation told as shape string",
+    );
+    let app = app.replace(
+        "    log = log + event.text + \"|\"\n",
+        "    send told = loud(told ?? \"\", event.text)\n",
+    );
+    let app = app.replace(
+        "      text log testId=\"log\"\n",
+        "      text log testId=\"log\"\n      text (told ?? \"none\") testId=\"told\"\n",
+    );
+    let script = "export const loud = (heard: string, text: string): string =>
+  heard + text.toUpperCase() + \"|\";";
+    let mut page = Page::calling(&app, 60_000, true, "0", |plan| {
+        let module = exact_js_ibex_compile::compile_module("app.ts", script)
+            .unwrap()
+            .bytes;
+        crate::worker::Worker::verified(plan, module, &[]).unwrap()
+    });
+    let mut asked = page.accept();
+    asked.open();
+    asked.send("data: {\"text\":\"one\"}\n\n");
+    page.until("told", "ONE|");
+    asked.send("data: {\"text\":\"two\"}\n\n");
+    page.until("told", "ONE|TWO|");
+    drop(page);
+    asked.wait_for_close();
+}
+
 #[test]
 fn each_line_of_an_ndjson_answer_is_an_event() {
     let accept = "  header \"Accept\" \"application/x-ndjson\"\ncomponent App:";
     let app = APP.replace("component App:", accept);
-    let mut page = Page::of(&app, 60_000, false, true);
+    let mut page = Page::of(&app, 60_000, false, "1");
     let mut asked = page.accept();
     let accepts: Vec<_> = asked.lines.iter().map(|l| l.to_ascii_lowercase()).collect();
     let mut accepts = accepts.iter().filter(|l| l.starts_with("accept:"));

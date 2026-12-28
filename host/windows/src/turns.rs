@@ -161,6 +161,19 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             a.next = Some(Duration::ZERO);
         }
     }
+    #[cfg(feature = "surfaces")]
+    let input = if let Some(v) = view.as_deref_mut() {
+        v.surfaces.drain(host, std::io::stderr())?;
+        let grid = display::frame::Grid::new(host.size(), v.shown);
+        let consumed = v.surfaces.input(host, input, |x, y| grid.logical(x, y));
+        if consumed {
+            Input::Tick
+        } else {
+            input
+        }
+    } else {
+        input
+    };
     let expose = matches!(input, Input::Expose);
     // A slider that reports each value can resize a window that fits its content.
     #[cfg(feature = "slider")]
@@ -262,6 +275,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             if host.stroke(key, held, repeat)? != display::After::Stay {
                 return Ok(false);
             }
+            #[cfg(feature = "surfaces")]
+            if let ("Tab", Some(v)) = (key, view.as_deref()) {
+                v.surfaces.skip_ended(host, held.shift);
+            }
         }
         #[cfg(feature = "tray")]
         Input::Typed(key, held, repeat) => {
@@ -273,6 +290,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "before-unload")]
         Input::Close if !host.request_close()? => (),
         Input::Close => return Ok(false),
+        #[cfg(feature = "surfaces")]
+        Input::Physical(..) | Input::BlurCanvas => (),
         Input::Expose | Input::Tick => (),
     }
     #[cfg(any(feature = "before-unload", feature = "resident"))]
@@ -338,7 +357,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             break;
         }
         due = false;
-        const LIMIT: usize = 2 * 1024 * 1024;
+        // The most pixels to keep for the next frame, enough for a window of 5120 by 2880.
+        const LIMIT: usize = 16 * 1024 * 1024;
         let (width, height) = if native { dest } else { host.size() };
         let count = width as usize * height as usize;
         let limit = LIMIT.min(count.saturating_mul(2));
@@ -387,14 +407,19 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             ) => {
                 commands.clear();
                 labels.begin(display::frame::Grid::new(host.size(), dest));
+                labels.records = !COLLECT;
+                let restores = !COLLECT && count >= crate::labels::ground::LEAST;
+                let spare = restores.then(|| std::mem::take(&mut pixels));
+                labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
                 forms.tops(&mut labels.tops);
-                let painted = host.stage_native_layers::<HARDWARE>(
+                let mut painted = host.stage_native_layers::<HARDWARE>(
                     pixels,
                     labels,
-                    COLLECT.then_some(&mut commands),
+                    Some(&mut commands),
                     |id| effects.as_ref().map_or_else(Effect::default, |e| e.get(id)),
                 );
+                labels.ground.end(&mut painted.frame);
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;
                 (
@@ -520,9 +545,20 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         painted.frame = frame;
         let retired = host.present_recycling(painted)?;
+        #[cfg(all(windows, feature = "directwrite"))]
+        if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
+            labels.ground.presented();
+        }
         if retired.capacity() <= limit {
             *spare = retired;
         }
+    }
+    #[cfg(feature = "surfaces")]
+    if let Some(v) = view.as_deref_mut() {
+        // An action can change just a canvas argument, without making a new frame.
+        let pixels = if native { dest } else { host.size() };
+        v.surfaces.sync(host, pixels)?;
+        v.surfaces.post(host);
     }
     if let Some((a, _)) = animation {
         a.projected = revision;

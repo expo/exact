@@ -64,8 +64,11 @@ const OWN_BUILD_ONLY: [(&str, &str); 20] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 7] = [
+const STAND_INS: [&str; 10] = [
+    "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
+    "apple/fonts/FaceOptionsStub.swift",
+    "apple/image-pipeline/SymbolVariantStub.swift",
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
@@ -186,11 +189,7 @@ fn files(dir: &str, extension: &str) -> Vec<PathBuf> {
     found
 }
 
-/// Build each fixture that the device template accepts as an app of its own, up to its list of
-/// Swift files. The template must link the same readers. A reader that only a plan selects
-/// fails here: select it with `enabled`, or refuse its apps in `classify.rs`.
-#[test]
-fn the_device_template_links_the_readers_of_every_app_it_accepts() {
+fn included_sources() -> Included {
     let mut included = Included::new();
     for path in files("apple", "swift") {
         let text = fs::read_to_string(&path).unwrap();
@@ -199,6 +198,15 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
         let same = included.entry(longest.to_owned()).or_default();
         same.push((name, text));
     }
+    included
+}
+
+/// Build each fixture that the device template accepts as an app of its own, up to its list of
+/// Swift files. The template must link the same readers. A reader that only a plan selects
+/// fails here: select it with `enabled`, or refuse its apps in `classify.rs`.
+#[test]
+fn the_device_template_links_the_readers_of_every_app_it_accepts() {
+    let included = included_sources();
     let placeholder = root().join("apple/development/app.contract");
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);
@@ -306,22 +314,71 @@ fn each_control_alone_links_the_input_that_it_sends() {
     }
 }
 
-/// A file that the build adds to every app belongs in the list whose lines are limited.
+#[test]
+fn notes_without_scroll_still_links_scroll_extents_and_reading_position() {
+    let mut files = Vec::new();
+    files.applier_sources(&SwiftHooks::default(), true);
+    for file in [
+        "scroll/ScrollExtents.swift",
+        "list-placement/ReadingPosition.swift",
+    ] {
+        assert!(files.contains(&root().join("apple").join(file)), "{file}");
+    }
+}
+
+/// Hello and Notes both use the flat list. An alert links the accessibility tree instead.
 #[test]
 fn unrelated_apps_share_only_the_files_that_every_app_links() {
-    let link = |app| {
-        let own = BuildAction::LinkOwn(Own::Core);
-        let options = Options::release(false);
-        let own = Linked::of(own, options, &root().join(app), &Included::new()).unwrap();
-        let files = own
+    let link = |app: &str| {
+        let source = root().join(format!("apps/{app}/app.contract"));
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        let flag = |name| linked.names.contains(&format!("-D {name}"));
+        for (file, selected) in [
+            ("accessibility/FlatAccessibility", !flag("ACCESSIBILITY")),
+            ("accessibility/NavigationAccessibility", flag("NAVIGATION")),
+            ("appearance/SessionAppearance", flag("APPEARANCE")),
+            ("scroll/ScrollExtents", flag("SCROLL") || flag("NOTES")),
+        ] {
+            let path = format!("apple/{file}.swift");
+            assert_eq!(linked.names.contains(&path), selected, "{app} {file}");
+        }
+        linked
             .names
             .into_iter()
-            .filter(|name| name.ends_with(".swift"));
-        files.collect::<BTreeSet<_>>()
+            .filter(|name| name.ends_with(".swift"))
+            .collect::<BTreeSet<_>>()
     };
-    let shared = &link("apps/hello/app.contract") & &link("apps/notes/app.contract");
-    let every = crate::ratchets::LINKED.map(|file| format!("apple/{file}"));
-    assert_eq!(shared, BTreeSet::from(every));
+    let shared = &link("hello") & &link("notes");
+    let mut every = BTreeSet::from(crate::ratchets::LINKED.map(|file| format!("apple/{file}")));
+    assert_eq!(&shared & &link("apple-alerts"), every);
+    every.insert("apple/accessibility/FlatAccessibility.swift".to_owned());
+    assert_eq!(shared, every);
+}
+
+#[test]
+fn only_segmented_controls_link_repeat_taps() {
+    let tests = root().join("apple/tool/tests");
+    for (source, radio, title) in [
+        (root().join("apps/hello/app.contract"), false, false),
+        (tests.join("accessibility/radio.contract"), true, false),
+        (
+            tests.join("navigation/title_segments.contract"),
+            false,
+            true,
+        ),
+    ] {
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        for (file, selected) in [
+            ("controls/RadioSegments", radio),
+            ("title/TitleSegments", title),
+            ("controls/RepeatTap", radio || title),
+        ] {
+            let name = format!("apple/{file}.swift");
+            assert_eq!(linked.names.contains(&name), selected, "{source:?} {name}");
+        }
+    }
 }
 
 #[test]
@@ -367,3 +424,6 @@ fn tab_menu_readers_follow_the_presentation_and_action() {
         );
     }
 }
+
+#[path = "../../tests/appearance/hit.rs"]
+mod hit;

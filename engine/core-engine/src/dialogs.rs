@@ -327,6 +327,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
     }
 
+    /// Keep input eligibility in step with the presenter's choice of sheet or popover.
+    pub fn report_modal_panels(&mut self, _panels: &[(Node, u32)]) {
+        #[cfg(exact_popovers)]
+        if self.view.scene.report_modal_panels(_panels) {
+            self.view.covered.clear();
+        }
+    }
+
     /// Resolve and take any queued native dialog commands for a companion publisher.
     pub fn take_companion_dialog_commands(&mut self) -> Vec<DialogCommand> {
         self.resolve_dialog_commands();
@@ -542,6 +550,48 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         d.pending.iter().chain(fl).any(|c| c.action == s)
     }
 
+    /// As `set_presented_dialogs`, for a companion that holds the `parked` inputs.
+    pub fn present_dialogs<'a>(
+        &mut self,
+        open: &[Node],
+        parked: impl Iterator<Item = &'a mut ParkedInput>,
+    ) {
+        let dialogs = &mut self.view.dialogs;
+        let shown = |node: &Node| dialogs.presented.contains(node);
+        let mut opened = Vec::new();
+        dialogs.turnovers.retain_mut(|(node, turnover)| {
+            if open.contains(node) {
+                if shown(node) && *turnover != Turnover::Opening {
+                    return true;
+                }
+                opened.push(*node);
+                return false;
+            }
+            if *turnover == Turnover::Leaving {
+                *turnover = Turnover::Opening;
+            }
+            true
+        });
+        dialogs.presented = open.to_vec();
+        if opened.is_empty() {
+            return;
+        }
+        // The new opening can reuse both the node and its generation. Any close that already
+        // waits belongs to an earlier opening. Keep its turn.
+        let queue = self.queue.iter_mut();
+        for queued in queue.chain(parked.map(|input| &mut input.item)) {
+            let input = match &queued.event {
+                Event::Shown { input, .. } => input.as_ref(),
+                event => event,
+            };
+            if matches!(input, Event::Native { target, kind, .. }
+                if opened.contains(&target.node) && *kind == exact_scene::NativeEvent::Close)
+            {
+                queued.delivery = NativeDelivery::RetiredClose;
+            }
+        }
+    }
+
     /// True when `Event::Back` on the live stack top will intercept through an active back guard.
     pub fn back_top_is_guarded(&self) -> bool {
         self.view.sites.back_guards && self.find_active_back_guard().is_some()
@@ -565,34 +615,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {
-        let dialogs = &mut self.view.dialogs;
-        let shown = |node: &Node| dialogs.presented.contains(node);
-        dialogs.turnovers.retain_mut(|(node, turnover)| {
-            if open.contains(node) {
-                if shown(node) && *turnover != Turnover::Opening {
-                    return true;
-                }
-                // The new opening can reuse both the node and its generation. Any close
-                // already in the queue belongs to an earlier opening. Keep its FIFO turn.
-                for queued in &mut self.queue {
-                    let input = match &queued.event {
-                        Event::Shown { input, .. } => input.as_ref(),
-                        event => event,
-                    };
-                    if matches!(input, Event::Native { target, kind, .. }
-                        if target.node == *node && *kind == exact_scene::NativeEvent::Close)
-                    {
-                        queued.delivery = NativeDelivery::RetiredClose;
-                    }
-                }
-                return false;
-            }
-            if *turnover == Turnover::Leaving {
-                *turnover = Turnover::Opening;
-            }
-            true
-        });
-        dialogs.presented = open.to_vec();
+        self.present_dialogs(open, core::iter::empty());
     }
 }
 

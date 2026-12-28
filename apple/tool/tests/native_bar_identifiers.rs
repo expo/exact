@@ -22,6 +22,8 @@ mod outlet;
 mod page_menus;
 #[path = "native_bar_identifiers/pages.rs"]
 mod pages;
+#[path = "native_bar_identifiers/schemes.rs"]
+mod schemes;
 #[path = "support/ui.rs"]
 mod ui;
 
@@ -33,7 +35,7 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn a_bound_back_can_select_its_own_replacement() {
+fn a_bound_back_can_select_navigation_chrome() {
     let selects = |id: &str, attrs: &str| {
         let plan = contract::compile(&format!(
             r#"routes nav:
@@ -387,6 +389,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/swift/Chrome.swift"),
         &root.join("apple/accessibility/TestIdentifiers.swift"),
         &root.join("apple/tabs/TabBarHost.swift"),
+        &root.join("apple/tabs/TabBarLayout.swift"),
         &root.join("apple/tabs/TabContext.swift"),
         &root.join("apple/swift/ContextClick.swift"),
         &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
@@ -397,7 +400,12 @@ fn bar_identifiers() -> (Probe, Probe) {
     let shared = prepare(
         "shared_bar_ids",
         sources,
-        &["NAVIGATION", "NAV_CHROME", "TEST_IDENTIFIERS"],
+        &[
+            "NAVIGATION",
+            "NAV_CHROME",
+            "BACK_GUARDS",
+            "TEST_IDENTIFIERS",
+        ],
         success,
         &[Mutation {
             file: "TabBarHost.swift",
@@ -411,7 +419,7 @@ fn bar_identifiers() -> (Probe, Probe) {
     let native = prepare(
         "native_bar_ids",
         sources,
-        &["NAVIGATION", "NAV_CHROME", "NATIVE_HINTS", "TEST_IDENTIFIERS"],
+        &["NAVIGATION", "NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "TEST_IDENTIFIERS"],
         success,
         &[
             Mutation {
@@ -425,6 +433,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "let prior = old.signature",
                 replacement: "let prior = old.signature\n      if $active && prior.trailing.first?.generation != next?.trailing.first?.generation { return false }",
                 failure: "a pending press crossed generations",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "if disabled || label != nil {",
+                replacement: "if disabled || label != nil || ($active && testIdentifier(backNode) != nil) {",
+                failure: "testId replaced UIKit Back",
             },
             Mutation {
                 file: "Chrome.swift",
@@ -558,8 +572,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "syncHidden(tbc: tbc, isHidden: bar.hidden != 0)",
-                replacement: r#"syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
+                anchor: "hidden = bar.hidden != 0",
+                replacement: r#"hidden = bar.hidden != 0
     if $active, let previous, previous !== destination {
       let curtain = UIView(frame: tbc.view.bounds)
       curtain.backgroundColor = .black

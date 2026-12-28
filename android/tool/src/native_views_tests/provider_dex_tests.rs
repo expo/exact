@@ -59,6 +59,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
         manifest: None,
         package: "example.meter".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -132,6 +133,31 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
     );
     let valid = [keep, descriptor];
     verify(&new_plan, &new, &dex, &valid).unwrap();
+    // Both classes start the modules, and only for a record with `app.launch`.
+    let mut starting: serde_json::Value = serde_json::from_slice(&new).unwrap();
+    let launch = serde_json::json!({"kind": "capability", "name": "app.launch"});
+    starting["grants"].as_array_mut().unwrap().push(launch);
+    let starting = serde_json::to_vec(&starting).unwrap();
+    let marker = release_class(&starting, None, None, None, &services, Some(receipt));
+    let marker = format!("Lexact/android/app/{marker};");
+    let mut granted = classes;
+    granted[0] = &marker;
+    let starts = [
+        "Lexact/android/app/GeneratedLaunch;",
+        "Lexact/android/LaunchingApplication;",
+    ];
+    for (record, classes, whole) in [(&new, classes, 0), (&starting, granted, 2)] {
+        for starts in [&[][..], &starts[..1], &starts[1..], &starts] {
+            let dex = multi_class_dex(&[&classes[..], starts].concat());
+            let result = verify(&new_plan, record, &dex, &valid);
+            if starts.len() == whole {
+                result.unwrap();
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("modules that start with the app"), "{error}");
+            }
+        }
+    }
     for extra in [
         vec![keep],
         vec![descriptor],

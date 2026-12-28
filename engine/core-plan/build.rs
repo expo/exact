@@ -88,12 +88,13 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let [inline, grid_rows, order, text_fit, face_options] = product::style_readers();
+            let [inline, grid_rows, order, text_fit, face_options, text_limit] = product::style_readers();
             StyleId::ALL.into_iter()
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
                 .filter(|id| text_fit || *id != StyleId::Fit)
                 .filter(|id| face_options || !FACE_OPTIONS.contains(id))
+                .filter(|id| text_limit || *id != StyleId::MaxTextSize)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
@@ -151,6 +152,10 @@ macro_rules! admission {
                     emit(&format!("style.{name}"), "Metadata");
                     continue;
                 }
+                // A product reads the lists of an `svg` from its vector catalogue.
+                if id == StyleId::Transform && !host_tool {
+                    continue;
+                }
                 let text = match id {
                     $(StyleId::$side => Some(stringify!($edge)),)*
                     StyleId::LineHeight => Some("LINE_HEIGHT"),
@@ -173,16 +178,18 @@ macro_rules! admission {
             let order = styles.contains(&StyleId::Order);
             let text_fit = styles.contains(&StyleId::Fit);
             let face_options = styles.contains(&StyleId::FontVariantCaps);
+            let text_limit = styles.contains(&StyleId::MaxTextSize);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
                 && (results || $key != "table.route_results")
                 && (dates || $key != "table.date_styles")
-                && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+                && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect" | "handlers.event.truncationchange"))
                 && (grid_rows || $key != "style.grid_template_rows")
                 && (order || $key != "style.order")
                 && (text_fit || $key != "style.fit")
                 && (face_options || !matches!($key, "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"))
+                && (text_limit || $key != "style.max_text_size")
                 && (image_nodes || $key != "node.Image")
-                && (vectors || $key != "style.transform")
+                && (vectors && !host_tool || $key != "style.transform")
                 && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"))
                 && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
                 && (clips || gradients || $key != "node.SvgDefs") {
@@ -209,11 +216,14 @@ macro_rules! admission {
             out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");
             let field_length = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_FIELD_LENGTH").is_some();
+            let accessory = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                || env::var_os("CARGO_CFG_EXACT_KEYBOARD_ACCESSORY").is_some();
             let writing = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_WRITING_SUGGESTIONS").is_some();
             let readers = |out: &mut String| {
                 $($(if match PropId::$reader {
                     PropId::Maxlength => field_length,
+                    PropId::KeyboardAccessory => accessory,
                     PropId::WritingSuggestions => writing,
                     _ => true,
                 } {
@@ -301,7 +311,7 @@ fn update_kinds() {
                 .expect("read the generated core links")
                 .contains(product::code_links::KINDS)
         }
-        None => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none(),
+        None => opens_any_plan(),
     };
     if linked {
         println!("cargo:rustc-cfg=exact_update_kinds");
@@ -313,11 +323,16 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
+    product::fixed_boxes();
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
+    product::marked("exact_live_time", product::code_links::LIVE_TIME);
+    product::marked("exact_transitions", product::code_links::TRANSITIONS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
     update_kinds();
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
@@ -365,9 +380,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_keyboard_accessory)");
     println!("cargo:rustc-check-cfg=cfg(exact_writing_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
@@ -381,6 +398,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_activities)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
@@ -395,6 +413,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_tile_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");

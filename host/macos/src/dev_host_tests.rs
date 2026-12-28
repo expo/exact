@@ -11,6 +11,35 @@ fn select(state: &str, view: &str) -> SelectedPlan {
 }
 
 #[test]
+fn seeded_shared_development_host_links_no_playback_controls() {
+    let shared = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(shared.video && !shared.video_controls);
+    assert!(!shared.capabilities().contains("video_controls"));
+    let work = std::path::Path::new("/work");
+    let shared_sources = super::host_sources(&shared, work, false);
+    assert!(shared_sources
+        .iter()
+        .any(|p| p.ends_with("VideoView.swift")));
+    assert!(!shared_sources
+        .iter()
+        .any(|p| p.ends_with("VideoControls.swift")));
+    let shared_frameworks = super::frameworks(&shared);
+    assert!(shared_frameworks.iter().any(|f| f == "AVFoundation"));
+    assert!(!shared_frameworks.iter().any(|f| f == "AVKit"));
+    let (_, links) = emit_links(&shared);
+    assert!(
+        links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
+    );
+    assert!(!links.contains("presentPlaybackControls"));
+}
+
+#[test]
+fn the_shared_development_host_has_the_services_menu() {
+    let shared = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(emit_links(&shared).1.contains("NSApp.servicesMenu"));
+}
+
+#[test]
 fn the_shared_host_restores_persisted_state() {
     let app = select(" persist", "text \"Saved {n}\"");
     assert!(app.capabilities().contains("core.root_settings"));
@@ -39,6 +68,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_color_input",
         "exact_file_input",
         "exact_file_cancel",
+        "exact_file_error",
         "exact_interest",
         "exact_text_popover",
         "exact_geometry_observers",
@@ -72,8 +102,14 @@ fn the_first_compile_of_a_dedicated_host_names_what_the_shared_host_lacks() {
     let report = serde_json::json!({"missing": ["core.tier2", "launch", "tier2"]});
     let why = super::compatibility::first_compile(&report, core.path()).unwrap();
     assert!(why.ends_with(": launch, tier2"), "{why}");
+    // A new shared slot holds these before its first compile, which must wait for the modules.
+    for name in [".used", "imports"] {
+        std::fs::create_dir(core.path().join(name)).unwrap();
+    }
+    assert!(!super::compatibility::compiled(core.path()));
     std::fs::create_dir(core.path().join("rust-core-dynamic")).unwrap();
     assert!(super::compatibility::first_compile(&report, core.path()).is_none());
+    assert!(super::compatibility::compiled(core.path()));
 }
 
 /// What an author is likely to add in an afternoon (LLP 1172.008.002 D1).

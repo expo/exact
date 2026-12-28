@@ -166,6 +166,10 @@ func exact_images_sizes(
 
 func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? { nil }
 
+@MainActor func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
+  view.hitTest(point, with: event)
+}
+
 final class Snapshot {
   var raw: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
   var header = ExactSceneHeader()
@@ -1010,6 +1014,33 @@ struct ImageLoadMain {
       window.isHidden = false
       defer { window.isHidden = true }
       let box = CGRect(x: 10, y: 40, width: 320, height: 160)
+      let chart = UIView(frame: box)
+      applyBoxEdges(chart, 10)
+      host.addSubview(chart)
+      let mirror = chart.subviews.first as! UIBackgroundExtensionView
+      let content = boxEdgeContent(chart)
+      let bar = UIButton(frame: CGRect(x: 0, y: 0, width: 90, height: 20))
+      bar.isAccessibilityElement = true
+      content.addSubview(bar)
+      for inset: CGFloat in [40, 15, 0] {
+        bar.accessibilityLabel = "\(Int(inset)) days"
+        bar.frame.size.width = 90 + inset
+        owner.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: 0)
+        applyBoxEdges(chart, 10)
+        window.layoutIfNeeded()
+        let safe = host.safeAreaInsets
+        check(chart.frame == box && chart.convert(content.bounds, from: content) == chart.bounds, "chart moved")
+        check(mirror.frame == CGRect(x: -safe.left, y: 0, width: box.width + safe.left + safe.right,
+          height: box.height), "chart bands \(mirror.frame)")
+        check(mirror.contentView === content.superview && content.subviews == [bar], "chart duplicated")
+        check(chart.hitTest(CGPoint(x: 89 + inset, y: 10), with: nil) === bar, "lost bar")
+        check(mirror.hitTest(CGPoint(x: safe.left - 1, y: 10), with: nil) == nil, "mirror took a hit")
+        check(!mirror.isAccessibilityElement && !content.isAccessibilityElement &&
+          !mirror.accessibilityElementsHidden && bar.isAccessibilityElement, "extra accessibility target")
+      }
+      applyBoxEdges(chart, 0)
+      check(mirror.superview == nil && bar.superview === chart, "chart kept the old mirror")
+      chart.removeFromSuperview()
       let hero = SceneImageView(frame: box)
       host.addSubview(hero)
       host.views[12] = hero
@@ -1265,9 +1296,18 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
                 disk_cache.to_str().unwrap(),
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
+                root.join("apple/clipboard/MountedPicture.swift")
+                    .to_str()
+                    .unwrap(),
                 root.join("apple/swift/Share.swift").to_str().unwrap(),
                 root.join("apple/excerpt/Plain.swift").to_str().unwrap(),
                 root.join("apple/swift/ShareRequest.swift")
+                    .to_str()
+                    .unwrap(),
+                root.join("apple/image-pipeline/EdgeBands.swift")
+                    .to_str()
+                    .unwrap(),
+                root.join("apple/image-pipeline/BoxEdges.swift")
                     .to_str()
                     .unwrap(),
                 root.join("apple/image-pipeline/ImageEdges.swift")

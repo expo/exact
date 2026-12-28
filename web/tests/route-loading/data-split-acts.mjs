@@ -507,3 +507,54 @@ export const stayedCleared = reading => assert.deepEqual(reading, {value: '', er
 export const stayedReplaced = reading => assert.deepEqual(reading, {url: 'about', heading: 'About', back: '', errors: []});
 export const stayedBack = reading => assert.deepEqual(reading, {url: '', heading: 'Home', forward: 'about', errors: []});
 export const landedOnce = reading => assert.deepEqual(reading, {refused: '0', landed: '1', fetches: 2, errors: []});
+
+/** Leaves the waiting item for a page whose script is loaded, says what that dropped, and opens item 2. */
+export async function wentAway(page, dropped) {
+  const drop = page.waitForEvent('requestfailed', {timeout: 1000}).catch(() => {});
+  await page.getByTestId('leave').click();
+  await drop;
+  const gone = [...dropped];
+  await page.getByTestId('open-2').click();
+  return gone;
+}
+
+/** Opens item 1 from the list while the item's script is held, does `act`, and releases the script. */
+export async function readsWhileOpening(browser, {act, seed, fail = false, hang} = {}) {
+  let reading;
+  const {out, regions} = sites.opening, item = regions.templates.item;
+  await withPublicationHost(out, async origin => {
+    const {page, errors} = await openPage(browser);
+    const asked = [], dropped = [];
+    let name = 'Old', release, waiting;
+    const held = new Promise(resolve => { release = resolve; });
+    const fetching = new Promise(resolve => { waiting = resolve; });
+    const path = request => request.method() + ' ' + new URL(request.url()).pathname;
+    page.on('requestfailed', request => dropped.push(path(request)));
+    await page.route('https://opening.example/**', route => {
+      const [, kind, id] = new URL(route.request().url()).pathname.split('/');
+      asked.push(path(route.request()));
+      if (route.request().method() === 'PATCH') name = 'New';
+      if (id && id === hang) return;
+      const reply = json({name: id ? `${name} ${kind} ${id}` : 'List'});
+      return route.fulfill(fail && kind === 'items' ? {...reply, status: 503} : reply);
+    });
+    await seed?.(page);
+    await page.route(`**${item}`, async route => { waiting(); await held; await route.fallback(); });
+    await page.goto(origin);
+    await texted(page, 'names', 'List');
+    asked.length = 0;
+    await page.getByTestId('open-1').click();
+    await fetching;
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve)));
+    const early = [...asked];
+    await act?.(page, dropped);
+    const before = [...dropped], sent = asked.length;
+    release();
+    await page.getByTestId('item').waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-testid=pending]').textContent === 'false');
+    reading = {early, before, late: asked.slice(sent), shown: await page.getByTestId('item').textContent(),
+      url: page.url().slice(origin.length), errors};
+    await page.close();
+  });
+  return reading;
+}

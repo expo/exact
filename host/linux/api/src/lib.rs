@@ -47,16 +47,20 @@ use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
-    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
+    own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still, svg,
+    Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
+pub use remote::{invalid_socket_url, read_url, socket_url, web_link};
 use remote::{network, window_sources};
-pub use remote::{read_url, web_link};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
-pub use streams::{sends_headers, STREAMS, STREAMS_REPAIR};
+pub use streams::{
+    declared_url, sends_headers, socket_message, sockets, SOCKETS, SOCKETS_REPAIR, STREAMS,
+    STREAMS_REPAIR,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -161,6 +165,9 @@ pub enum Provider {
     Origin,
     #[cfg(feature = "script")]
     OriginScript,
+    /// As `OriginScript`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
@@ -176,9 +183,18 @@ pub fn reads_page(plan: &Plan) -> bool {
     plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
 }
 
+/// Whether a command only changes the colours of its window, so that a window without other
+/// commands can take it.
+#[cfg(any(feature = "activities", feature = "signed-live"))]
+pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
+    matches!((name, arguments), ("setScheme", 1) | ("setMode", 2))
+}
+
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
+    /// A gesture, a row that a drag reorders or a sheet that a drag sizes.
+    drags: bool,
     collection_commands: bool,
     other_commands: bool,
 }
@@ -193,20 +209,24 @@ fn command_control(name: &str) -> bool {
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
-    let mut motion = false;
+    let mut drags = false;
     let commands = presenter::commands(plan);
-    let mut collection_commands = commands.editor;
+    let mut collection_commands = commands.editor || exact_core_plan::pointer_events(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
-            Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
-            Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
+            Some(Dataset) => drags |= exact_core_link::literal_gesture(plan, &b).is_some(),
+            Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
-            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
+            Some(Type) => {
+                collection_commands |= b
+                    .direct_text(plan)
+                    .is_some_and(|name| name == "color" || command_control(name))
+            }
             _ => {}
         }
     }
@@ -230,15 +250,17 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
     });
     Interactions {
-        motion: motion || motion::used(plan),
+        motion: drags || motion::used(plan),
+        drags,
         collection_commands,
         other_commands,
     }
 }
 
 pub use presenter::{
-    context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, READER,
-    READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, context_part, field_groups, menus, unsupported, DataWindow, MotionWindow,
+    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR,
+    TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -313,7 +335,7 @@ fn describe_inner(
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
-        streams: streams::names(&json),
+        streams: streams::names(&json, plan),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
@@ -363,7 +385,12 @@ pub fn symbol(source: &str) -> Option<&'static str> {
 }
 
 use exact_core_plan::native_tables::NativeTables;
-const WINDOW: NativeTables = NativeTables::GTK.with_full_screen();
+const WINDOW: NativeTables = {
+    let window = NativeTables::GTK.with_full_screen().with_intersections();
+    #[cfg(feature = "reader")]
+    let window = window.with_frame_moves();
+    window
+};
 
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
@@ -397,6 +424,7 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
     Drag,
+    /// Recognizers that need every contact.
     Photo,
 }
 
@@ -407,12 +435,56 @@ pub fn gesture_spec(dataset: &str) -> Option<(Gesture, String)> {
     values.is_empty().then_some((gesture_kind(&spec)?, spec))
 }
 
+/// Whether a pan along each axis shares every drag of the element, alone or beside the
+/// recognizers of a zoomable photo. The relations decide between them as on every host.
+fn pages_and_dismisses(clauses: &[exact_motion::gesture::GestureClause]) -> bool {
+    use exact_motion::gesture::{
+        GestureClause::{Program, Recognizer},
+        GestureProgram::TransformPair,
+        GestureSpec::{Pan, Pinch, Tap},
+        PanAxes,
+        ScrollPolicy::{BlockScroll, DirectionalLock},
+    };
+    let mut seen = [0; 5];
+    for clause in clauses {
+        let kind = match clause {
+            // A third finger ends the gesture here.
+            Recognizer {
+                spec:
+                    Pan {
+                        axes,
+                        min_pointers: ..=2,
+                        ..
+                    },
+                scroll: DirectionalLock,
+            } if *axes != PanAxes::Any => usize::from(*axes == PanAxes::Vertical),
+            Program(TransformPair(pair)) if pair.scroll == BlockScroll => 2,
+            Recognizer {
+                spec: Pinch { .. },
+                scroll: BlockScroll | DirectionalLock,
+            } => 3,
+            Recognizer {
+                spec: Tap {
+                    required_taps: 2, ..
+                },
+                scroll: DirectionalLock,
+            } => 4,
+            _ => return false,
+        };
+        seen[kind] += 1;
+    }
+    seen[..2] == [1, 1] && seen[2..].iter().all(|&n| n <= 1)
+}
+
 fn gesture_kind(text: &str) -> Option<Gesture> {
     use exact_motion::gesture::{
         parse_gesture_dsl, DslRelation, GestureClause, GestureProgram, GestureSpec, InputChannel,
         ReleaseRule, ScrollPolicy, SequenceMode,
     };
     let dsl = parse_gesture_dsl(text).ok()?;
+    if pages_and_dismisses(&dsl.clauses) {
+        return Some(Gesture::Photo);
+    }
     if dsl.relations == [DslRelation::Simultaneous(0, 1)] {
         return matches!(dsl.clauses.as_slice(), [
             GestureClause::Program(GestureProgram::TransformPair(pair)),
@@ -554,15 +626,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
     streams::admit(app, presenter)?;
+    if cfg!(not(feature = "wall-clock")) && clock(app, p) {
+        return Err(CLOCK_REPAIR.into());
+    }
     if exact_core_plan::native_tables::plan_uses_transfers(p) {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
         #[cfg(feature = "transfers")]
         {
             if !presenter.transfers() {
-                return Err("Linux transfers need a window without gestures, transitions, animations or transforms. An app with app.ts can have them only if app.ts uses `exact:http`".into());
+                return Err(transfers::refusal(p).into());
             }
-            transfers::validate(p)?;
         }
     }
     #[cfg(feature = "drawing-activities")]
@@ -571,12 +645,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let drawing = false;
     let Interactions {
         motion,
+        drags,
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
-    let moves = motion::used(p);
-    if moves && MOTION && !matches!(presenter, Provider::Motion | Provider::MotionWindow(_)) {
-        return Err(motion::REFUSAL.into());
+    if MOTION {
+        motion::owned(app, p, presenter, drags)?;
     }
     if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
         return Err("wrong Linux host or launch mode".into());
@@ -592,22 +666,32 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     let collection = presenter.collection();
     #[cfg(feature = "providers")]
-    let collection = if let Some(row) = providers::ReminderLinks::for_app(app, p) {
+    let collection = if let Some(row) = providers::WindowServices::for_app(app, p) {
         row.check(p, app.images.remote())?;
         row.features.contains(&"origin")
     } else {
         collection
     };
+    if collection && presenter::editor_answers(p) {
+        return Err(presenter::ANSWERS_REFUSAL.into());
+    }
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
+    }
+    if cfg!(not(feature = "context-menus")) && context_menus(p) && presenter.queries() {
+        return Err(CONTEXT_REPAIR.into());
     }
     if status_item(p) {
         if cfg!(not(feature = "tray")) {
             return Err(TRAY_REPAIR.into());
         }
-        if !presenter.context_menus() {
+        if !presenter.status_items() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
+    }
+    let sends = presenter.sends_pointers() || collection && cfg!(feature = "commands");
+    if exact_core_plan::pointer_events(p) && !sends {
+        return Err(presenter::POINTER_REFUSAL.into());
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
@@ -672,6 +756,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(p, &missing));
     }
+    #[cfg(feature = "transfers")]
+    if presenter.transfers() {
+        transfers::validate(p)?;
+    }
+    frames::check_moves(p)?;
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
     }
@@ -690,8 +779,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "wall-clock")]
     let timed = services::check(app, p)?;
     let mut roots = 0;
+    let mut documents = 0;
     let sheets = sheet_transitions(p)?;
     let mut grips = std::collections::BTreeSet::new();
+    let mut held = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let mut gestured = std::collections::BTreeSet::new();
     let mut panes = std::collections::BTreeSet::new();
@@ -704,6 +795,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     for (site, n) in p.nodes.iter().enumerate() {
         let kind = NodeType::from_wire(n.node_type).ok_or("unknown node kind")?;
         let mut control = None;
+        if presenter::hears_pointer(p, &n) {
+            held.extend(n.bindings.iter().map(|id| id.0));
+        }
         let prop_value = |id: PropId| {
             n.bindings
                 .iter()
@@ -924,6 +1018,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             if !page && cfg!(not(feature = "reader")) {
                 return Err(READER_REPAIR.into());
             }
+            if !page && exact_core_link::reader::names_file(p, &n) {
+                if !app.images.documents.contains_key(&(site as u32 + 1)) {
+                    return Err("missing Linux document".into());
+                }
+                documents += 1;
+            }
             checked_bindings.extend(metadata::page_bindings(p, n));
             continue;
         }
@@ -951,6 +1051,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if roots != app.vectors.len() {
         return Err("unexpected Linux vector record".into());
     }
+    if documents != app.images.documents.len() {
+        return Err("unexpected Linux document".into());
+    }
     // The compiler marks an option with two texts by its rows. A `textarea` is refused them.
     checked_bindings.extend(
         exact_core_plan::option_lines(p)
@@ -969,7 +1072,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 if style == Transition && sheets.contains(&(index as u32)) {
                     continue;
                 }
-                if style == TouchAction && grips.contains(&(index as u32)) {
+                let held = held.contains(&(index as u32));
+                if style == TouchAction && (held || grips.contains(&(index as u32))) {
                     let value = exact_core_plan::literal_value(p, &b);
                     if value != Some(exact_plan::Value::str("none"))
                         && value
@@ -977,16 +1081,24 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                                 exact_schema::TouchAction::None as u8 as f64,
                             ))
                     {
-                        return Err("Linux drag handles need touch-action none".into());
+                        return Err(match held {
+                            true => "On an element with pointer events, Linux reads only `touch-action=\"none\"`. Remove any other value.",
+                            false => "Linux drag handles need touch-action none",
+                        }
+                        .into());
                     }
                     continue;
                 }
                 if style == Scale && photo_scales.contains(&(index as u32)) {
                     continue;
                 }
+                if exact_core_plan::selection_binding(p, &b) {
+                    continue;
+                }
                 let gesture = gestured.contains(&(index as u32));
                 if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
                     || MOTION && !gesture && motion::moves(style)
+                    || MOTION && motion::names_drag(style)
                 {
                     continue;
                 }
@@ -1049,6 +1161,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | SafeArea
                         | BoxSizing
                         | BackgroundColor
+                        | PressBackgroundColor
+                        | PressOpacity
+                        | PressOpacityTo
+                        | PressScale
                         | FontSize
                         | FontFamily
                         | FontStyle
@@ -1154,7 +1270,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     }
                     continue;
                 }
-                if matches!(prop, SmartQuotes | SmartDashes | TextReplacement) {
+                if matches!(
+                    prop,
+                    SmartQuotes | SmartDashes | SmartInsertDelete | TextReplacement
+                ) {
                     if exact_core_plan::binding_literal_value(p, &b)
                         != Some(exact_plan::Value::Bool(false))
                     {
@@ -1208,6 +1327,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
+                        | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel
                         | SemanticTag
@@ -1249,6 +1369,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Closedby
                         | AlertPart
                         | Destructive
+                        | ButtonStyle
                         | TextReservation
                         | GlassGroup
                         | Autocorrect
@@ -1269,6 +1390,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ListRows
                         | ListItemKey
                         | ReachMargin
+                        | IntersectMargin
                 ) && prop.widget_aria().is_none()
                 {
                     return Err(format!("unsupported Linux property {prop:?}"));
@@ -1333,7 +1455,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !DATA || !presenter.is_facts() {
             return Err("wrong Linux facts presenter".into());
         }
-        return delivery::standalone(p, installed.as_ref(), presenter != Provider::Facts);
+        #[cfg(not(feature = "wall-clock"))]
+        let timed = false;
+        // A window that reports its focus has a presenter of its own.
+        let page = presenter != Provider::Facts;
+        return delivery::standalone(p, installed.as_ref(), timed, page);
     }
     #[cfg(feature = "queries")]
     if let Some(Payload::Queries(receipt)) = &app.payload {

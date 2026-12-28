@@ -64,6 +64,8 @@ pub(super) struct Sites<const SELECT: u32> {
     root_font: bool,
     pub(super) hidden_text: bool,
     pub stacking: bool,
+    #[cfg(exact_fixed_boxes)]
+    fixed: bool,
     /// Tracks writes and clone copies of retained stacking inputs during development.
     pub(super) stacking_written: crate::stacking::Written,
     pub(super) plan: exact_core_plan::PlanRef,
@@ -79,7 +81,7 @@ pub(super) struct Sites<const SELECT: u32> {
         exact_hover_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
-    hovers: Option<Box<exact_core_plan::paint::hover::Looks>>,
+    hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
     #[cfg(exact_native)]
@@ -94,8 +96,6 @@ pub(super) struct Sites<const SELECT: u32> {
     pub invokers: bool,
     #[cfg(exact_native)]
     pub submit: bool,
-    #[cfg(exact_native)]
-    pub native_views: bool,
     #[cfg(exact_native)]
     pub field_policy: bool,
     #[cfg(exact_native)]
@@ -122,8 +122,6 @@ pub(super) struct Sites<const SELECT: u32> {
     accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
     pub snap: bool,
-    #[cfg(exact_native)]
-    snap_spacing: bool,
     #[cfg(exact_native)]
     pub reorder: bool,
     #[cfg(exact_native)]
@@ -240,7 +238,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
                     let (kind, site) = site_pair;
-                    let inputs = Self::stacking_inputs(core, &host.row, kind, site);
+                    let inputs = self.stacking_inputs(core, &host.row, kind, site);
                     if crate::stacking::can_change(&self.plan, site) {
                         stacking_inputs.insert(host.row.id, inputs);
                     }
@@ -292,7 +290,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if SELECT & exact_core_plan::PAINT_ORDER != 0 {
             if let Some(stacking) = stacking {
-                let compared = stacking.publish::<{ exact_core::style_ir::ITEM_ORDER }>(tables);
+                let compared = stacking
+                    .publish::<{ exact_core::style_ir::ITEM_ORDER }, { crate::stacking::FIXED }>(
+                        tables,
+                    );
                 core.table_work().count(|c| c.entries_compared += compared);
             }
         }
@@ -303,6 +304,7 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     pub(super) fn stacking_inputs(
+        &self,
         core: &exact_core_plan::paint::Reader<'_>,
         row: &TextNode,
         kind: Kind,
@@ -312,7 +314,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             && kind == Kind::Button
             && site.node_type == NodeType::Control as u8
             && crate::carried::button_policy(&row.properties);
-        crate::stacking::read(core, row, site, button)
+        #[cfg(not(exact_fixed_boxes))]
+        let fixed = Default::default();
+        #[cfg(exact_fixed_boxes)]
+        let fixed = match self.fixed {
+            true => crate::stacking::fixed(&self.plan, row, site),
+            false => Default::default(),
+        };
+        crate::stacking::read(core, row, site, button, fixed)
     }
 
     fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
@@ -396,6 +405,28 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_suggestions))]
+        {
+            let text = |key| {
+                carried_ref
+                    .and_then(|set| carried::column_text(set, key))
+                    .map(|s| s.try_string())
+                    .transpose()
+            };
+            let value = if matches!(kind, exact_scene::Kind::Field | exact_scene::Kind::Date) {
+                text(PropId::List)
+            } else {
+                match row.properties.string(StringProperty::SemanticTag) {
+                    Some(tag) if tag == "datalist" => row.properties.owned(StringProperty::Id),
+                    Some(tag) if tag == "option" => text(PropId::Title),
+                    _ => Ok(None),
+                }
+            }
+            .map_err(fault)?;
+            if let Some(value) = value {
+                insert(sides, exact_scene::Suggestion::new(node), value);
+            }
+        }
         let carried_flag = |id: PropId| {
             use exact_core::scene_delta::columns::Value;
             matches!(
@@ -554,6 +585,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
             .map(|index| self.presentation[index].1)
             .unwrap_or_default();
+        #[cfg(all(exact_native, any(target_os = "ios", test)))]
+        if presentation.grouped_edges == 0
+            && carried_ref.is_some_and(|set| {
+                set.get(exact_schema::PropId::NavigationDetent as u16)
+                    .is_some()
+            })
+            && row
+                .properties
+                .string(StringProperty::NavigationKey)
+                .is_some()
+        {
+            side(sides, exact_scene::Site::new(node, site.declaration));
+        }
         #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         if presentation.grouped_edges != 0 {
             let mut record = exact_scene::Site::new(node, site.declaration);
@@ -638,7 +682,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let padding = computed_style
                 .as_deref()
                 .map(|style| crate::carried::padding(style, core.layout_driver(), row.id));
-            if let Some(face) = crate::carried::button_face_row(
+            if let Some(mut face) = crate::carried::button_face_row(
                 node,
                 carried_ref,
                 computed_style.as_deref(),
@@ -647,6 +691,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 paint.as_ref(),
                 symbol_after_text.unwrap_or(false),
             ) {
+                // A runtime corner style can reach a host or caption that cannot use a circle.
+                if face.corner_style == 7
+                    && (seen_text
+                        || symbol_after_text.is_none()
+                        || !(self.uikit || cfg!(exact_host_appkit)))
+                {
+                    face.corner_style = 5;
+                }
                 side(sides, face);
             }
         }
@@ -671,25 +723,26 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
         // the side at which a slider, a stepper, a switch and a select begin.
-        let directed = matches!(
-            kind,
-            Kind::Text
-                | Kind::Field
-                | Kind::Progress
-                | Kind::Button
-                | Kind::Switch
-                | Kind::Range
-                | Kind::Stepper
-                | Kind::Select
-        );
+        let picker =
+            helpers::PICKERS && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal);
+        let directed = picker
+            || matches!(
+                kind,
+                Kind::Text
+                    | Kind::Field
+                    | Kind::Progress
+                    | Kind::Button
+                    | Kind::Switch
+                    | Kind::Range
+                    | Kind::Stepper
+                    | Kind::Select
+            );
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
         let rtl = directed
             && row.layout.is_some_and(|l| {
-                // `with style` gives a button a direction that does not count as written.
-                (kind == Kind::Button || l.text.directed())
-                    && l.direction() == exact_core_plan::Direction::Rtl
+                l.text.directed() && l.direction() == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
@@ -823,18 +876,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => (flags, (0, 0)),
         };
-        // Android gives keys to an element with `tabindex`, not to every button and link.
         #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
         let flags = {
-            use exact_scene::flag::{DISABLED, FIELDKEY, FOCUSABLE};
             let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                use exact_scene::flag::{DISABLED, FOCUSABLE};
                 (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
             });
-            if own & FOCUSABLE == 0 {
-                flags & !FIELDKEY
-            } else {
-                flags
-            }
+            crate::submit::key_flags(self, core, row, flags, own)
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
@@ -880,14 +928,32 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Cancel,
                 );
+            let file_error = cfg!(any(not(exact_core_product), exact_file_error))
+                && kind == Kind::File
+                && exact_core_plan::handles(
+                    &self.plan,
+                    &self.plan.node(exact_plan::NodesId(site.declaration)),
+                    exact_plan::EventKind::Error,
+                );
             let switch_press = cfg!(any(not(exact_core_product), exact_switch_control))
                 && kind == Kind::Switch
                 && site.press;
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel || switch_press {
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || switch_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
-                    fc.flags |= (u32::from(cancel) << 6) | (u32::from(switch_press) << 7);
+                    fc.flags |= (u32::from(cancel) << 6)
+                        | (u32::from(switch_press) << 7)
+                        | (u32::from(file_error) << 8);
+                    #[cfg(exact_slider_limits)]
+                    if kind == Kind::Range {
+                        if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
+                            side(
+                                sides,
+                                exact_scene::SliderLimits::new(node, low as f32, high as f32),
+                            );
+                        }
+                    }
                     side(sides, fc);
                 }
             }
@@ -929,18 +995,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_hover_look,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
-        if let Some(looks) = &self.hovers {
-            if let Some(hover) = self.hover_row(looks, core, row, site, node, paint.as_ref()) {
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.hover.as_ref()) {
+            if let Some(hover) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
                 side(sides, hover);
             }
         }
         let item = record(flags);
-        if site.clips || flags & super::viewport::SCROLL_OWNERS != 0 {
+        let clips = site.clips.now(computed_style.as_deref());
+        if clips || flags & super::viewport::SCROLL_OWNERS != 0 {
             super::viewport::publish_overflow::<SELECT>(
                 core,
                 sides,
                 &host,
-                site.clips,
+                clips,
                 drags,
                 extended,
                 &item,
@@ -948,6 +1015,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
+        #[cfg(exact_box_edges)]
+        if kind == Kind::Box && carried_ref.is_some() {
+            let extend = crate::carried::image_edges(row).map_err(fault)?;
+            if extend != 0 {
+                side(sides, exact_scene::BoxEdges::new(node, extend));
+            }
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {
@@ -1010,11 +1084,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::WebView {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
-                insert(
-                    sides,
-                    exact_scene::WebViewSource::new(node),
-                    src.try_string().map_err(fault)?,
-                );
+                #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                let mut text = src.try_string().map_err(fault)?;
+                // The name of a partition can change at run time. It follows the address, which
+                // is one line beside a partition.
+                #[cfg(exact_android_frames)]
+                if let Some(name) =
+                    carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Partition))
+                {
+                    text.push('\n');
+                    text += &name.try_string().map_err(fault)?;
+                }
+                insert(sides, exact_scene::WebViewSource::new(node), text);
             }
         }
         #[cfg(exact_native)]
@@ -1025,7 +1106,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             crate::carried::publish_poster(sides, node, &row.properties, fit).map_err(fault)?;
         }
         #[cfg(exact_native)]
-        if let Some(payload) = crate::carried::native_view_payload(kind, &row.properties) {
+        if let Some(payload) = crate::carried::native_view_payload(self, core, kind, row) {
             insert(sides, exact_scene::NativeViewData::new(node), payload);
         }
         #[cfg(all(exact_native, exact_hatches))]
@@ -1095,6 +1176,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             fields.role = fields.role.or(implicit_role);
+            #[cfg(exact_access_sets)]
+            if fields.role.is_none() {
+                let tag = row.properties.string(StringProperty::SemanticTag);
+                fields.role = tag
+                    .and_then(|tag| tag.with_str(carried::table_role))
+                    .map(|role| role as u32);
+            }
             #[cfg(any(exact_host_appkit, exact_android_canvas))]
             if fields.text.is_none() && crate::submit::selects_runs(self, site) {
                 fields.text = Some(String::new());
@@ -1237,15 +1325,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             let record = crate::submit::text_record(self, site, record);
             if kind == Kind::Text {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
-                // The atoms' reader transforms what it reads.
-                if transform != 0 && !(cfg!(exact_inline_atoms) && is_markdown) {
+                // The Markdown reader transforms the words it shows, never the source.
+                if transform != 0 && !is_markdown {
                     text =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
                     #[cfg(not(exact_inline_atoms))]
-                    let pieces = exact_markdown::pieces(&text);
+                    let pieces = carried::markdown_pieces(&text, transform);
                     #[cfg(exact_inline_atoms)]
                     let (pieces, pills) = self.atoms.read(
                         &self.plan,
@@ -1260,7 +1348,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         insert(sides, exact_scene::Label::new(node), name);
                     }
                     #[cfg(exact_native)]
-                    if record.selectable != 0 && transform == 0 {
+                    if record.selectable != 0 {
                         carried::publish_markdown_links(sides, node, &row.properties, &pieces);
                     }
                     #[cfg(exact_markdown_labels)]
@@ -1296,15 +1384,36 @@ impl<const SELECT: u32> Sites<SELECT> {
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
         {
-            let typeset = fields.typography.is_some() && kind != Kind::Field;
-            // VoiceOver also reads the name of an element that shows no text of its own.
-            let named = cfg!(any(target_os = "ios", exact_host_appkit)) && labelled;
-            if let Some(row) = extended.filter(|_| typeset || named) {
+            // UIKit and AppKit keep the text of an editor in the system's language.
+            let typeset = fields.typography.is_some()
+                && (kind != Kind::Field || cfg!(not(any(target_os = "ios", exact_host_appkit))));
+            // A screen reader also reads the name, and on Android the description, of an element
+            // that shows no text of its own.
+            let named = cfg!(any(
+                target_os = "ios",
+                exact_host_appkit,
+                exact_android_canvas
+            )) && labelled
+                || cfg!(exact_android_canvas)
+                    && carried_ref.is_some_and(|set| {
+                        carried::column_text(set, PropId::AccessibilityHint).is_some()
+                    });
+            if let Some(row) = extended.filter(|_| typeset || named || picker) {
                 let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
                 if !language.tag().is_empty() {
                     let row = exact_scene::TextLanguage::new(node);
                     insert(sides, row, language.tag().into());
                 }
+            }
+        }
+        #[cfg(any(
+            exact_text_size_limit,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        if kind.drawn_by_role() || kind == Kind::NativeView {
+            let limit = row.layout.map_or(0, |l| l.text_limit());
+            if limit != 0 {
+                side(sides, exact_scene::TextSizeLimit::new(node, limit.into()));
             }
         }
         if let Some(text) = fields.typography {
@@ -1376,6 +1485,13 @@ pub(crate) mod helpers;
 mod hover;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
+#[cfg(not(any(
+    exact_core_no_std,
+    target_os = "android",
+    target_os = "ios",
+    exact_no_scene_colours
+)))]
+pub use hover::HeldLooks;
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]

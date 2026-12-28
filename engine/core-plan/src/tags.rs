@@ -6,6 +6,7 @@ use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::style_ir::{
     StyleIr, StyleOperand, StylePropId as P, StyleRule, StyleSite, StyleValue as V,
 };
+use exact_core::SmallSort;
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, RegionKind, StrId};
 
@@ -228,7 +229,7 @@ pub fn fixed_boundary(p: &Plan, n: &NodesRow) -> bool {
     node_bindings(p, n).any(|b| {
         if b.is_style(StyleId::Transition) {
             return crate::code::result_has(p, b.expr, |s| {
-                exact_motion::Transitions::parse(s).is_ok_and(|t| fixed_transition(&t))
+                crate::presentation::transitions(s).is_some_and(|t| fixed_transition(&t))
             });
         }
         if b.is_prop(PropId::NavigationPresentation) {
@@ -240,7 +241,7 @@ pub fn fixed_boundary(p: &Plan, n: &NodesRow) -> bool {
 }
 
 #[cfg(not(exact_core_no_std))]
-pub(super) fn contains_fixed(p: &Plan, n: &NodesRow) -> bool {
+pub fn contains_fixed(p: &Plan, n: &NodesRow) -> bool {
     fixed_boundary(p, n)
         || node_bindings(p, n).any(|b| {
             if b.is_style(StyleId::Perspective) {
@@ -311,7 +312,7 @@ pub(crate) fn sheet_headers(p: &Plan) -> Vec<u32> {
         headers.push(id.0);
     }
     if !headers.is_empty() {
-        headers.sort_unstable();
+        headers.small_sort();
         headers.dedup();
         for parent in p
             .nodes

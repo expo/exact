@@ -67,13 +67,15 @@ Shipping `exact-cli` and `session/web/` have zero dependencies on `exact-web`, `
    The publisher supplies each adapter's `context.config` from the admitted manifest. Alongside `packages[package].web`, it includes only the `config[package]` keys required by the reached slices and the web target. An Apple-only sign-in page therefore omits the Google client ID even when the app configures both providers.
    The web publisher projects each Contract argument through its declared type before calling the JavaScript adapter. Package commands capture those values when the action reaches the call and dispatch them in order after the turn commits. A routed document imports the module host and its adapters from the publication root, so a direct visit to a nested URL can call the same operations as the home page. Single-page and embedded builds import the files relative to their entry point.
    When a page uses `openBrowser`, the publisher escapes and inlines its adapter so the first press can open a tab synchronously. The page owns the adapter and destroys it once on an uncached page exit. Only other modules require the shared module host.
+   A linked `app-sources` module may own a named record, such as the words selected on the page. In a live standalone document with no canvas, declared worlds or account sign-in, `exactSurface` reads it through the same typed decoder as a game HUD. Each update is one JSON object of at most 16 MiB in UTF-8. Clearing it restores the shape's defaults. Link just the record reader. The selection test in `web/tests/app-data-browser.test.mjs` checks the first value on a late module load, the size bound, a type error and recovery.
 2. Migrate `modules/packages/keyboard/web/keyboard-host.test.mjs` and `modules/registry/tests/betapkg_web_browser.test.mjs` to qualify all 16 Beta packages directly inside `exact-static-web` publications while confirming **0 B** added to `apps/hello` and `apps/notes` routes that invoke no package.
 
 ### D4. Wave 4 — Composable Gestures and `motion.wasm` in `web/` (`LLP 1215`)
 
 The release packer builds `exact-web-motion` for `wasm32-unknown-unknown`
-and pins two modules in a target-neutral `web-motion` archive. The CLI
-selects `motion-tap.wasm` only when a `dblclick` action takes the position.
+and pins three modules in a target-neutral `web-motion` archive. The CLI
+selects `motion-pinch.wasm` only for an app with a `pinch` or `pinchrelease`
+action, and otherwise `motion-tap.wasm` only when a `dblclick` action takes the position.
 It checks the selected module's exports and publishes it as `motion.wasm`. A Hello build fetches only core. The
 developer host needs neither a Rust installation nor a checkout to publish
 a Contract gesture. An explicit `EXACT_WEB_MOTION_WASM` selects a local
@@ -112,10 +114,15 @@ resolves the height limits once and its single grid row constrains the guest.
 The wrapper stays inline when `display` is unset. Changes in pointer type or
 app state can hide the frame without changing how it fits when visible.
 Omitting the declaration or choosing `auto` adds no bytes. Android takes the same
-declaration (LLP 1247.000). Other targets flag each explicit declaration. The preview tests in `web/tests/mounted-taps-browser.test.mjs`
+declaration (LLP 1247.000), as do macOS and standalone iOS for local documents
+(LLP 1253.002 D3). Other targets flag each explicit declaration. The preview tests in `web/tests/mounted-taps-browser.test.mjs`
 check a 480 px document with scripts blocked, a 240 px cap, a percentage cap
 when the pointer changes and a replacement without permission.
 
 A standalone publication may embed a literal HTTPS or loopback HTTP URL with a literal sandbox. A passive frame emits an iframe directly. The publisher admits the sandbox tokens `allow-scripts`, `allow-forms` and `allow-same-origin`. Bound URLs and frames that retain their origin require a dedicated preview origin declared in the app manifest. The manifest sets either `web_previews.origin` or a nonempty `web_previews.origins` list. A literal URL contributes its own origin to the document policy. A bound URL admits the fixed list, including on pages with only scalar state and buttons. The document sets `frame-src` to the approved origins before the first frame. A frame that retains its origin loads only on a separate origin. An HTTP preview that retains its origin requires an HTTP editor.
+
+A local `data:text/html` document needs `sandbox=""`. It [inherits the page’s policy](https://www.w3.org/TR/CSP3/#security-inherit-csp), so the publisher cannot promise that its scripts will run. Use a hosted preview for scripts, forms or a separate origin. A page with a local document adds `data:` to `frame-src`. A literal needs no declaration, even with a `load` handler. A bound frame can open a local document only when `web_previews` lists `data:`.
+
+The publisher and the preview script for bound sources read the same UTF-8 HTML, plain or in base64. They check the header before URL parsing can strip whitespace, remove a leading byte order mark and encode percent signs, `#`, tabs and line breaks. Otherwise a browser can truncate the document or drop whitespace. Both add the permission to measure the document and supply a missing doctype because in quirks mode the body fills the frame.
 
 Each mounted interactive preview owns a browsing context. Changing its URL replaces that context. After each load, the publisher gives the current document a new message port using the declared target origin. Only strings on that port reach the frame’s Contract `message` handler. Removing, replacing or navigating the frame retires the previous port. The page can attach the handler later than the frame loads, because a split page fetches its script. Until then the preview script keeps the frame’s messages, at most 32 and 64 KiB, and drops the oldest first. As the page attaches the handler, `attachEvent` calls the frame’s `_hears`. The kept messages follow in a microtask, after the replayed `load` and before any new message. Only a page with a `message` handler carries this code. The import map of a split page comes before the preview script, because Firefox accepts no map after a module script. The HTML sandbox, Content Security Policy and window messaging rules define these browser boundaries ([HTML iframe](https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element), [CSP source matching](https://www.w3.org/TR/CSP3/#match-url-to-source-expression), [web messaging](https://html.spec.whatwg.org/multipage/web-messaging.html)).

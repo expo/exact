@@ -84,6 +84,7 @@ pub(super) fn compile_loaded_lowered_with_holes(
         selected
     };
     let mut own = Vec::new();
+    let (refuse_whole, mut took_whole) = (cx.refuse_whole, false);
     let mut compile = |file, sources, own: &mut Vec<CompileError>| {
         compile_loaded_once(
             cx,
@@ -98,11 +99,16 @@ pub(super) fn compile_loaded_lowered_with_holes(
         )
     };
     let result = compile(*selected, sources.clone(), &mut own).or_else(|errors| {
+        if refuse_whole {
+            return Err(errors);
+        }
         own.clear();
         let mut sources = sources;
         sources.select_map_layers(&file);
-        compile(file, sources, &mut own).map_err(|_| errors)
+        let whole = compile(file, sources, &mut own).inspect(|_| took_whole = true);
+        whole.map_err(|_| errors)
     });
+    cx.took_whole = took_whole;
     // Leaving out an arm adds no list steps. The compile of the whole program names their limits,
     // and a check groups them by input.
     own.retain(|warning| warning.id != "lower-termination-bound");
@@ -113,6 +119,18 @@ pub(super) fn compile_loaded_lowered_with_holes(
         cx.target_warnings = own;
     }
     result
+}
+
+/// [`declare_inferred_types`] from the whole program, for a reader that does not lower it.
+pub(crate) fn infer_selected_types(
+    selected: &mut File,
+    whole: &File,
+    strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
+) {
+    let style = contract_lower::tags::style;
+    if let Ok(checked) = contract_types::check_all_for_verification(whole, style, strings) {
+        declare_inferred_types(selected, &checked);
+    }
 }
 
 /// Write the types that `checked` inferred into the declarations of `selected` that name none. An

@@ -81,6 +81,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             root_font: SELECT & exact_core_plan::ROOT_FONT != 0
                 && exact_core_plan::sets_root_font(_uses),
             stacking,
+            #[cfg(exact_fixed_boxes)]
+            fixed: links.draws_fixed(plan),
             stacking_written: Default::default(),
             plan: shared.clone(),
             keyboard_policy: Default::default(),
@@ -99,7 +101,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             ))]
             hovers: links
                 .styles
-                .and_then(|s| exact_core_plan::paint::hover::Looks::new(plan, s.parse))
+                .and_then(|s| exact_core_plan::paint::hover::StateLooks::new(plan, s.parse))
                 .map(Box::new),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
@@ -118,8 +120,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
             submit: false,
-            #[cfg(exact_native)]
-            native_views: has("node.NativeView"),
             #[cfg(exact_native)]
             selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
             #[cfg(not(exact_core_no_std))]
@@ -147,11 +147,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .then_some(exact_schema::StyleId::Translate as u16),
             #[cfg(exact_native)]
             snap,
-            #[cfg(exact_native)]
-            snap_spacing: snap
-                && _uses.keys().any(|k| {
-                    k.starts_with("style.scroll_margin_") || k.starts_with("style.scroll_padding_")
-                }),
             #[cfg(exact_native)]
             reorder,
             #[cfg(exact_native)]

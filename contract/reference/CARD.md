@@ -123,6 +123,7 @@ AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="paris")
 test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
 expect refusal "saved"
 tap "id" (… contextmenu)
+tap "id" action "name"
 type "id" "text"
 type "id" key "Enter"
 expect text "id" == "…"
@@ -211,7 +212,7 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
+a dated record: `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`.
   state days = []
   resource time = exactTime()
   action log:
@@ -223,11 +224,11 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
+composing a screen: One main action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Put an empty list's `button` in `EmptyState:`.
   use DoneMark from "exact:content"
-  column(gap=16, padding=16):
+  column(gap=8, padding=8):
     DoneMark(caption="Mon", done=true)
-    button("Log", buttonStyle="filled")
+    button("Log", popovertarget="log", buttonStyle="filled")
 
 rules
 - Payload comes last: text (field/select/date), string[] (multiple; option selected), bool (checkbox), number (range), none (press/submit). `change=set(id)` calls `set(id, payload)`.

@@ -11,6 +11,7 @@ use core::{
 };
 use exact_core::keyed::tree::{self, Node, Placed};
 use exact_core::Directory;
+use exact_core::SmallSort;
 use exact_core_regions::template::{
     address, window_inputs, within, Keyed, RowStyle, SoleSite, WindowRead,
 };
@@ -344,10 +345,10 @@ impl PreparedList {
     ) -> Result<Realized, Trap> {
         loop {
             let (window, enclosing) = (self.next.children()?, self.enclosing_changed);
-            let realized = self.next.realize(
+            let mut realized = self.next.realize(
                 window, old, program, p, scope, changed, previous, writes, enclosing, limit,
             )?;
-            if !self.follow_section(old, &realized).map_err(corrupt)? {
+            if !self.follow_section(old, &mut realized).map_err(corrupt)? {
                 return Ok(realized);
             }
         }
@@ -1162,7 +1163,7 @@ impl List {
         } else {
             Vec::new()
         };
-        entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        entries.small_sort_by(|(a, _), (b, _)| a.cmp(b));
         let mounts = |want_row| {
             old.mounted
                 .iter()

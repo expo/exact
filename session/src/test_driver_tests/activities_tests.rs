@@ -59,3 +59,35 @@ fn an_answer_without_a_declared_field_fails_the_test_by_name() {
     let found = format!("{:?}", out.findings);
     assert!(found.contains("undeclared app source"), "{found}");
 }
+
+/// Every kind takes the one answer (LLP 1126.000 D15).
+#[test]
+fn a_test_gives_the_placed_widgets() {
+    let app = r#"type Placement = { city: string? }
+type Placed = { readAt: number?, placements: Placement[] }
+component App:
+  resource placed = placedWidgets(kind="forecast") as shape Placed
+  view:
+    column:
+      text (placed.readAt == none ? "not read" : "read") testId="read"
+      text placed.placements.map(p => p.city ?? "none").join(" ") testId="cities"
+"#;
+    let out = run_fixture(
+        app,
+        r#"test "no host":
+  expect text "read" == "not read"
+  expect text "cities" == ""
+test "two widgets":
+  answer source "placedWidgets" with {"readAt":5,"placements":[{"city":"oslo"},{"city":null}]}
+  expect text "read" == "read"
+  expect text "cities" == "oslo none"
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+    let test = "test \"part\":\n  answer source \"placedWidgets\" with {\"readAt\":5}\n  expect text \"read\" == \"read\"\n";
+    let found = format!("{:?}", run_fixture(app, test).findings);
+    assert!(
+        found.contains("needs every field that the app declares, with"),
+        "{found}"
+    );
+}

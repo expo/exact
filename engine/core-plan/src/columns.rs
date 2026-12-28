@@ -82,6 +82,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
+        || support::KEYBOARD_ACCESSORY
         || support::WRITING_SUGGESTIONS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {
@@ -493,8 +494,8 @@ fn publish_status(
     value: Option<&exact_plan::Value>,
 ) -> Result<bool, exact_core::CoreFault> {
     if column == crate::vocab::PropId::MenuPlacement as u16 {
-        // The host still reads the size of the button's picture. The placement is a literal,
-        // so it never changes.
+        // The host still reads the size of the button's picture. `status` is a literal, so it
+        // never changes.
         if value.and_then(exact_plan::Value::as_str).map(str::trim) == Some("status") {
             leave_flow(turn, id, true)?;
         }

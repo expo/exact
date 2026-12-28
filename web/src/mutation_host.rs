@@ -111,7 +111,11 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         &stamp,
         &revision,
         include_str!("host-edit.js"),
-        include_str!("host-dev.js"),
+        &select_template(
+            include_str!("host-dev.js"),
+            "lazy",
+            census.list_windows.lazy,
+        ),
         selection,
     ] {
         runtime.push_str(part);
@@ -171,6 +175,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         "instances",
         plan.repeated_mutations(),
     );
+    let end = select_template(&end, "windows", census.list_windows.enabled());
     runtime.push_str(&host_reply(&end, reply_cause)?);
     runtime.push_if(
         census.session_selection,
@@ -678,6 +683,11 @@ pub(super) fn route_turn(
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
     let hold = crate::output::hold_pages(plan);
+    let commit = if plan.facts.leaving.get().any {
+        format!("holdGone(()=>{{{commit}}});")
+    } else {
+        commit.into()
+    };
     let kept = crate::web_persist::has_persisted_slots(plan) || crate::routes::refusable_tabs(plan);
     if blur && (!local || !plan.timers.is_empty() || kept) {
         // Only the enclosing turn can release requests, timers and stored values.

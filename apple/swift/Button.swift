@@ -73,6 +73,8 @@ extension SessionView {
     guard let snapshot = snapshot, let button = views[id] as? SceneButton else { return }
     var ids = snapshot.subtree([id])
     // Resolve the symbol before the title so the two fonts stay independent.
+    let replace = buttonReplacement(self, snapshot, button)
+    defer { replace?() }
     _ = symbolUpdate?(snapshot, &ids, button)
     let slop: ExactSceneSlop? = snapshot.row(id, .slop)
     button.slop = slop.map { negatedEdgeInsets($0.top, $0.left, $0.bottom, $0.right) } ?? .zero
@@ -82,7 +84,7 @@ extension SessionView {
     let subtitle = buttonSubtitle(self, snapshot, id, ids, face)
     let title = subtitle?.title ?? (caption.first != nil ? caption.title : nil)
     let titleNode = caption.first ?? id
-    let traits = traitCollection
+    let traits = limitedTraits(self, id)
     let explicitFont =
       snapshot.font(titleNode) != nil ? measuredTitleFont(platformFont(titleNode), traits) : nil
     // Two lines of different colours paint themselves over the colour of the button.
@@ -129,6 +131,7 @@ extension SessionView {
       let textRow = textStyle(titleNode)
       signature.textStyle = textRow
     #endif
+    defer { shrinkButtonTitle(self, button, id) }
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature
     var config = buttonConfiguration(style: style, size: size)
@@ -179,7 +182,7 @@ extension SessionView {
     func measuredButtonFace(_ id: UInt32, _ button: SceneButton) -> CGSize? {
       guard let snapshot, button.configuration != nil else { return nil }
       button.updateConfiguration()
-      let fit = button.sizeThatFits(CGSize(width: 4096, height: 4096))
+      var fit = button.sizeThatFits(CGSize(width: 4096, height: 4096))
       guard fit.width.isFinite, fit.height.isFinite, fit.width > 0, fit.height > 0 else {
         return nil
       }
@@ -192,6 +195,12 @@ extension SessionView {
         if face.flags & 2 != 0 { authoredX += CGFloat(face.insetRight) }
         if face.flags & 4 != 0 { authoredY += CGFloat(face.insetBottom) }
         if face.flags & 8 != 0 { authoredX += CGFloat(face.insetLeft) }
+        if face.cornerStyle == 7 {
+          // UIKit keeps its native insets. Layout adds the authored edges around the leaf.
+          let side = fit.height + max(authoredX, authoredY)
+          fit.width = side
+          fit.height = side
+        }
       }
       let scale = max(1, button.traitCollection.displayScale)
       let width = ceil(max(0, fit.width - authoredX) * scale - 1e-4) / scale
@@ -223,7 +232,13 @@ extension SessionView {
 @MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
   _: T, _: UInt32, _: ExactSceneNode?, _: Bool
 ) -> ButtonInkKeep? { nil }
+@MainActor @inline(__always) private func buttonReplacement<T: UIView>(
+  _: T, _: Snapshot, _: SceneButton
+) -> (() -> Void)? { nil }
 @MainActor @inline(__always) private func refreshButtonInk<T: UIView>(_: T) {}
+@MainActor @inline(__always) private func shrinkButtonTitle<T: UIView>(
+  _: T, _: UIButton, _: UInt32
+) {}
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
 #if IMAGES
   @MainActor @inline(__always) private func showButtonSpinner<T: UIView>(
@@ -239,3 +254,7 @@ extension SessionView {
 // An app with `lang` links the concrete overloads.
 @inline(__always) private func captionKey<T>(_ key: T, _: Snapshot, _: UInt32) -> T { key }
 @inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}
+
+/// An app with `-exact-max-text-size` links the concrete overload.
+@MainActor @inline(__always)
+func limitedTraits<T: UIView>(_ host: T, _: UInt32) -> UITraitCollection { host.traitCollection }

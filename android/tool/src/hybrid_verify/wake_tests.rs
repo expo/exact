@@ -60,6 +60,21 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
+fn a_progress_in_a_widget_ships_the_canvas_indicator() {
+    let compile =
+        |control| contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+    let app = compile("text \"Hello\"");
+    let dex = ["exact.android.ProgressKt".to_owned()].into();
+    for (control, ships) in [("progress", true), ("text \"Hello\"", false)] {
+        let widget = compile(control).encode();
+        let entries = [("assets/widgets/61.plan", &*widget)].into();
+        let widgets = super::super::widgets::plans(&entries).unwrap();
+        let verdict = super::bridges(&app, &widgets, false, false, &dex, "");
+        assert_eq!(verdict.is_ok(), ships, "{control}: {verdict:?}");
+    }
+}
+
+#[test]
 fn only_apps_with_a_drawn_control_ship_its_drawing() {
     for (control, toggle, slider) in [
         (r#"input type="checkbox" aria-label="Sync""#, true, false),
@@ -84,7 +99,10 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
             ("TogglesStubKt", false),
             ("SliderStubKt", false),
         ] {
-            let dex = [format!("exact.android.{class}")].into();
+            let mut dex = std::collections::HashSet::from([format!("exact.android.{class}")]);
+            // A control that is on or off ships the words for its state too.
+            let words = toggle || control.contains("radio");
+            dex.extend(words.then(|| "exact.android.StateWordsKt".to_owned()));
             let verdict = verify(&plan, false, &dex, "");
             assert_eq!(verdict.is_ok(), ships, "{control}, {class}: {verdict:?}");
         }
@@ -100,6 +118,8 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "TogglesKt",
         "SliderKt",
         "SpinbuttonKt",
+        "StateWordsKt",
+        "DescriptionKt",
         "TimePickerKt",
     ] {
         let rule = format!("-keep class exact.android.{class}");
@@ -238,6 +258,34 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn only_an_app_that_saves_a_canvas_has_the_encoder() {
+    for saves in [false, true] {
+        let command = if saves {
+            r#"captureScreenshot("ink", "app:/tmp/a.png")"#
+        } else {
+            r#"focus("ink")"#
+        };
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    column:\n      canvas id=\"ink\" width=100 height=50\n      button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        for (class, right) in [
+            (None, !saves),
+            (Some("CanvasCaptures"), saves),
+            (Some("CanvasCaptureStubKt"), false),
+        ] {
+            let classes = class.map(|class| format!("exact.android.{class}"));
+            let verified = verify(&plan, false, &classes.into_iter().collect(), "");
+            assert_eq!(
+                verified.is_ok(),
+                right,
+                "saves={saves} {class:?}: {verified:?}"
+            );
         }
     }
 }
@@ -434,28 +482,36 @@ fn app_scheme_bridge_must_match_the_set_scheme_command() {
 }
 
 #[test]
-fn html_keeps_only_the_two_clipboard_methods_that_the_app_calls() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../modules/packages/clipboard/tests/sensitive/app.contract");
-    let plan = contract::compile_path_for_build(&path, Default::default(), Some("android"))
-        .unwrap()
-        .compiled
-        .0
-        .unwrap()
-        .0;
+fn an_app_keeps_only_the_sanitizers_that_it_calls() {
     let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
-    let methods = "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer";
     let classes = [class.to_owned()].into_iter().collect();
-    let html = format!("00000100 T {methods}_sanitizeHtml");
-    let both = format!("{html}\n00000110 T {methods}_plainText");
-    verify(&plan, false, &classes, &both).unwrap();
-    assert!(verify(&plan, false, &classes, &html).is_err());
-    assert!(verify(&plan, false, &Default::default(), &both).is_err());
-    for extra in [
-        format!("{methods}_sanitizePng"),
-        "exact_clipboard_buffer_free".into(),
-    ] {
-        let symbols = format!("{both}\n00000120 T {extra}");
-        assert!(verify(&plan, false, &classes, &symbols).is_err());
+    let export = |method| {
+        format!("00000100 T Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_{method}\n")
+    };
+    let html = export("sanitizeHtml") + &export("plainText");
+    let png = export("sanitizePng");
+    for (app, own, other) in [("sensitive", &html, &png), ("picture", &png, &html)] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../modules/packages/clipboard/tests")
+            .join(app)
+            .join("app.contract");
+        let plan = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+            .unwrap()
+            .compiled
+            .0
+            .unwrap()
+            .0;
+        verify(&plan, false, &classes, own).unwrap();
+        assert!(verify(&plan, false, &Default::default(), own).is_err());
+        for symbols in [
+            own.lines().skip(1).collect(),
+            format!("{own}{other}"),
+            format!("{own}00000120 T exact_clipboard_buffer_free"),
+        ] {
+            assert!(
+                verify(&plan, false, &classes, &symbols).is_err(),
+                "{symbols}"
+            );
+        }
     }
 }

@@ -76,6 +76,10 @@ pub trait Native {
         Grid::ONE
     }
 
+    /// Draw on another grid from here on.
+    #[cfg(feature = "frames")]
+    fn set_grid(&mut self, _grid: Grid) {}
+
     /// A separate surface takes the whole face.
     fn delegate(&mut self, _id: u32, _kind: Kind, _rect: Rect) -> bool {
         false
@@ -130,8 +134,20 @@ pub trait Native {
         false
     }
 
+    /// Labels cost this painter less when it draws several together. The walk records its fills
+    /// and labels up to each thing that only the CPU draws, replays them there, and records again
+    /// after it.
+    fn records(&self) -> bool {
+        false
+    }
+
     /// The delegate shows every box, so this walk paints none of them.
     fn composes(&self) -> bool {
+        false
+    }
+
+    /// The host lays the colour of a dialog's `::backdrop` over the page, so the frame has none.
+    fn veils(&self) -> bool {
         false
     }
 
@@ -164,6 +180,10 @@ impl<F: FnMut(u32, Kind, Rect, Palette) -> bool> Native for Scoped<'_, F> {
 
     fn composes(&self) -> bool {
         self.composes
+    }
+
+    fn veils(&self) -> bool {
+        true
     }
 
     fn blends(&self) -> bool {

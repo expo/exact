@@ -81,6 +81,8 @@ const val AX_CHANGE_VALUE = 1 shl 4
 const val OPAQUE_ALPHA_THRESHOLD = 0xF0
 const val OPAQUE_OPACITY_THRESHOLD = 0.99f
 
+internal val SceneNode.isSwipeRow get() = kind == KIND_SCROLL && flags and FLAG_SWIPE_ROW != 0
+
 // Maximum scene depth supported across Android traversals and ancestor walks,
 // matching the Contract parser's 256-level nesting ceiling.
 const val MAX_SCENE_DEPTH = 256
@@ -124,8 +126,9 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : MotionOwner() {
+class SceneState : CanvasOwner() {
     internal val layoutMotion = LayoutMotion(this)
+    internal var revealResults: RevealResults? = null
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
     internal val backdrops = ExactBackdropBlur()
@@ -621,6 +624,7 @@ class SceneState : MotionOwner() {
             val oldRTR = node.radiusTR
             val oldRBR = node.radiusBR
             val oldRBL = node.radiusBL
+            val oldRadiiY = node.radiiY
             val oldTextColor = node.textColor
             val oldFontSize = node.fontSize
             val oldFontWeight = node.fontWeight
@@ -742,7 +746,12 @@ class SceneState : MotionOwner() {
                 node.radiusTR = buf.float
                 node.radiusBR = buf.float
                 node.radiusBL = buf.float
+                val ellipses = node.radiusTL.toRawBits() < 0
+                node.radiusTL = Math.abs(node.radiusTL)
+                node.radiiY = if (ellipses) FloatArray(4) { buf.float } else null
             }
+            val radiiChanged = oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR ||
+                oldRBL != node.radiusBL || !oldRadiiY.contentEquals(node.radiiY)
 
             if (mask and MASK_TEXT_STYLE != 0) {
                 node.readTextStyle(buf)
@@ -810,6 +819,8 @@ class SceneState : MotionOwner() {
                 if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (ACCESS_SETS) readAccessSet(node, buf)
+                if (INTEREST) node.readInterest(buf)
+                if (DESCRIPTIONS) readDescription(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)
                 if (SHORTCUTS) readShortcuts(node, buf)
                 if (DATE_PICKERS) removePicker(id)
@@ -851,7 +862,7 @@ class SceneState : MotionOwner() {
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
                         opacityChanged ||
                         ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
-                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
+                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && radiiChanged) ||
                         oldX != node.x ||
                         oldY != node.y ||
                         oldW != node.width ||
@@ -896,10 +907,6 @@ class SceneState : MotionOwner() {
                     if (topoChanged) nvTopologyTouched = true
                 }
                 if (!nvLayoutTouched) {
-                    val radiiChanged = oldRTL != node.radiusTL ||
-                        oldRTR != node.radiusTR ||
-                        oldRBR != node.radiusBR ||
-                        oldRBL != node.radiusBL
                     val geomOrClip = isNew ||
                         oldGen != node.generation ||
                         oldKind != node.kind ||
@@ -929,7 +936,7 @@ class SceneState : MotionOwner() {
             if (oldParent != node.parentId) parentsChanged = true
             val scrolled = node.isScrollable && node.applyScrollBounds(
                 savedScrolls?.get(id), request, LIST_PLACEMENT && placements.owns(node),
-            )
+            ) { oweScrollReport(node) }
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 if (scrolled) {
@@ -997,10 +1004,7 @@ class SceneState : MotionOwner() {
                 oldBCR != node.borderColorRight ||
                 oldBCB != node.borderColorBottom ||
                 oldBCL != node.borderColorLeft ||
-                oldRTL != node.radiusTL ||
-                oldRTR != node.radiusTR ||
-                oldRBR != node.radiusBR ||
-                oldRBL != node.radiusBL ||
+                radiiChanged ||
                 textChanged ||
                 oldOpacity != node.opacity ||
                 oldObjectFit != node.objectFit ||
@@ -1215,7 +1219,8 @@ class SceneState : MotionOwner() {
 
     /**
      * The words in `node`. As its `name`, a label inside stands for what it is on, and a control inside
-     * is left out, because it is a stop of its own.
+     * is left out, because it is a stop of its own. [said] hears of each text and where it starts, once
+     * `sb` ends with it.
      */
     fun descendantText(
         node: SceneNode,
@@ -1223,13 +1228,15 @@ class SceneState : MotionOwner() {
         skipNestedLive: Boolean = false,
         name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
-    ) = collectText(node, sb, null, skipNestedLive, name, transformFor)
+        said: ((SceneNode, Int) -> Unit)? = null,
+    ) = collectText(node, sb, null, skipNestedLive, name, transformFor, said)
 
     private fun collectText(
         node: SceneNode, sb: StringBuilder, caption: ButtonCaption?,
         skipNestedLive: Boolean = false,
         name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
+        said: ((SceneNode, Int) -> Unit)? = null,
     ) {
         if (node.kind == KIND_FIELD || node.isEditable) return
         // Inline runs share the paragraph start so they keep their authored spacing.
@@ -1250,6 +1257,7 @@ class SceneState : MotionOwner() {
                 if (caption != null && caption.face == null) caption.face = part
                 if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
                 sb.append(text)
+                said?.invoke(part, sb.length - text.length)
             }
             if (label.isNotEmpty()) continue
             val children = if (PAINT_ORDER) part.readingChildren else part.children

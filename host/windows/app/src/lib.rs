@@ -66,8 +66,13 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
 /// it keeps on this computer.
 #[derive(Default)]
 pub struct Standard {
+    #[cfg(feature = "surfaces")]
+    surface: Option<std::sync::Arc<std::fs::File>>,
     #[cfg(feature = "standard")]
     pub artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
+    /// The font files that the plan declares.
+    #[cfg(feature = "standard")]
+    pub fonts: Option<std::sync::Arc<exact_windows::Fonts>>,
     #[cfg(feature = "standard")]
     app: Option<App>,
     /// The part of app.json that the window library reads.
@@ -98,6 +103,17 @@ pub type Notify = fn(&str);
 
 #[cfg(feature = "standard")]
 impl Standard {
+    /// Downloads and pictures must resolve an app address in the same folder.
+    #[cfg(feature = "script")]
+    pub fn script_files(&mut self, folder: Result<PathBuf, String>) {
+        if let Some(script) = &self.script {
+            if let Some(artwork) = &mut self.artwork {
+                std::sync::Arc::make_mut(artwork).folder = folder.as_ref().ok().cloned();
+            }
+            exact_windows::Requests::keep(&script.files, folder);
+        }
+    }
+
     /// Keep the app's values, rows and unfinished writes in `folder`.
     pub fn keep(&mut self, folder: saved::Folder, notify: Notify) -> Result<(), String> {
         let failed = move |e: String| notify(&format!("A setting could not be saved. {e}"));
@@ -168,6 +184,11 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "surfaces")]
+    fn surface_library(&self) -> Option<std::sync::Arc<std::fs::File>> {
+        self.surface.clone()
+    }
+
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
 
@@ -197,6 +218,11 @@ impl Sources for Standard {
     #[cfg(feature = "standard")]
     fn artwork(&self) -> Option<&std::sync::Arc<exact_windows::Artwork>> {
         self.artwork.as_ref()
+    }
+
+    #[cfg(feature = "standard")]
+    fn fonts(&self) -> Option<&std::sync::Arc<exact_windows::Fonts>> {
+        self.fonts.as_ref()
     }
 
     #[cfg(feature = "web")]
@@ -253,11 +279,18 @@ pub fn check_linked(
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
     let mut page = Standard {
+        #[cfg(feature = "surfaces")]
+        surface: None,
         #[cfg(feature = "standard")]
         artwork: match exact_windows::Artwork::needed(&plan) {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
+            false => None,
+        },
+        #[cfg(feature = "standard")]
+        fonts: match exact_windows::Fonts::needed(&plan) {
+            true => Some(exact_windows::Fonts::read(&plan, _art.fonts)?.into()),
             false => None,
         },
         #[cfg(feature = "standard")]
@@ -270,11 +303,7 @@ pub fn check_linked(
         place: None,
         #[cfg(feature = "script")]
         script: match exact_core_plan::has_app_sources(&plan) {
-            true => {
-                let script = exact_windows::Script::sending(&plan, app.module.clone())?;
-                exact_windows::Requests::keep(&script.files, folder(&app));
-                Some(script)
-            }
+            true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
         #[cfg(feature = "modules")]
@@ -282,6 +311,10 @@ pub fn check_linked(
         #[cfg(feature = "web")]
         web: Some(web(&app, _art.documents)?),
     };
+    #[cfg(feature = "script")]
+    if page.script.is_some() {
+        page.script_files(folder(&app));
+    }
     link(&app, &plan, &mut page)?;
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,

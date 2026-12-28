@@ -241,6 +241,10 @@ fn exercise_scroll_actions(worker: bool) {
             column width=200 height=40
           column width=200 height=40 scroll-snap-align="start"
       column width=300 height=0 flex-shrink=0
+        scroll width=200 height=40 flex-shrink=0 display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" testId="days"
+          for name in ["Monday", "Tuesday", "Wednesday"] key=name
+            column width="80%" height=40 flex-shrink=0 scroll-snap-align="center" scroll-snap-stop="always"
+              text name
         scroll width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=pagerMoved scrollend=pagerEnded testId="pager"
           row height=40
             if stage == 2 || stage == 3
@@ -794,7 +798,10 @@ fn exercise_swipes(worker: bool) {
         worker,
         "Swipe",
         include_str!("swipe.contract"),
-        include_str!("SwipeWindow.swift"),
+        concat!(
+            include_str!("PressRecorder.swift"),
+            include_str!("SwipeWindow.swift")
+        ),
     );
 }
 
@@ -1359,5 +1366,58 @@ extension ExactMacAppDelegate {
 "#
         .replace("EXPECTED", subject);
         exercise_window(dir, &out, "StoreMail", &exercise, false);
+    }
+}
+
+#[test]
+#[ignore = "posts mouse drags to competing pan clauses in an AppKit window"]
+fn pan_clauses() {
+    exercise_pans(false);
+}
+
+#[test]
+#[ignore = "posts mouse drags to competing pan clauses with a worker"]
+fn pan_clauses_on_appkit() {
+    exercise_pans(true);
+}
+
+fn exercise_pans(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "PanClauses",
+        r#"component App:
+  state rows = range(80)
+  state log = ""
+  action leaked:
+    log = log + "leak "
+  action lifted(vx: number, vy: number, e: PanEvent):
+    log = log + `${e.clause}/${e.dx}/${e.dy} `
+  view:
+    column:
+      row width=360 height=440:
+        box width=140 height=240 testId="photo" gesture="tap(taps=2), pan(x, slop=12), pan(y, slop=30)" panrelease=lifted
+        box width=100 height=100 testId="mixed" gesture="swipe(right); pan(y)" panrelease=lifted
+        column width=120:
+          box width=120 height=30 testId="boundary" gesture="pan(y)" panrelease=lifted
+          box width=120 height=40 pointerup=leaked testId="sibling"
+      text log testId="log"
+      list virtualized=true width=320 height=80:
+        for i in rows key=i:
+          text `Row ${i}`
+"#,
+        include_str!("PanClauses.swift"),
+    );
+}
+
+#[test]
+#[ignore = "drives nested scroll views in an AppKit window"]
+fn scroll_drag_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ScrollDrag",
+            include_str!("scroll-drag.contract"),
+            include_str!("ScrollDrag.swift"),
+        );
     }
 }

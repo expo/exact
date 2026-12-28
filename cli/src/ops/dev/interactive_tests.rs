@@ -11,7 +11,9 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
         device_type: "iPhone".into(),
     };
     let mut output = None;
-    let outcome = stamp_ios_once(app.path(), &sim, true, |dir| {
+    let args = ["dev", "ios", "--once"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
+    let outcome = stamp_ios_once(&request, &sim, true, |dir| {
         output = Some(dir.to_owned());
         fs::create_dir(dir.join("Hello.app"))?;
         assert_eq!(interactive::read_remembered(app.path()), None);
@@ -188,6 +190,15 @@ fn interactive_ios_admits_a_sound_and_a_session_does_not() {
     assert!(ios_error(dir).contains("Omit the sounds"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reminder_that_opens_a_page_runs_in_a_whole_build() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/route");
+    let preview = Resident::preflight_interactive(DEV_SESSION, &app).unwrap();
+    assert!(matches!(preview.host, InteractiveHost::Standalone(_)));
+}
+
 #[test]
 fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
     let app = tempfile::tempdir().unwrap();
@@ -207,7 +218,7 @@ fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
         .iter()
         .take(1 + usize::from(cfg!(target_os = "macos")))
     {
-        let refused = run_once(dir, Some(host), None).findings;
+        let refused = crate::run(&["dev".into(), host.to_string(), "--once".into()], dir).findings;
         let checked = crate::run(&["check".into(), host.to_string()], dir).findings;
         let [refusal] = &refused[..] else {
             panic!("{host}: {refused:?}");
@@ -658,4 +669,57 @@ fn a_mac_app_keeps_running_until_an_edit_changes_it() {
     write("app.contract", &view("Second"));
     runner.reload(&mut inputs).unwrap();
     assert_ne!(pid(&runner), first);
+}
+
+#[test]
+fn ios_names_the_other_booted_simulators() {
+    let sim = |name: &str, state: &str| HumanSimulator {
+        udid: format!("{name}-id"),
+        name: name.into(),
+        runtime: "SimRuntime.iOS-18-0".into(),
+        state: state.into(),
+        device_type: "iPhone".into(),
+    };
+    let all = [sim("A", "Booted"), sim("B", "Booted"), sim("C", "Shutdown")];
+    assert_eq!(
+        also_booted(&all[0], &all).unwrap(),
+        "exact dev (iOS): chose A (iOS 18.0, A-id). To use another booted Simulator, pass `--sim <udid|name>`.\n  - B (iOS 18.0, B-id)"
+    );
+    assert_eq!(
+        also_booted(&all[0], &[sim("A", "Booted"), sim("C", "Shutdown")]),
+        None
+    );
+}
+
+/// The prebuilt host has no sound at all, and an app of its own plays one without controls.
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_refuses_audio_controls_as_the_check_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.radio","name":"Radio"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  view:\n    audio \"assets/a.mp3\" controls=true\n",
+    );
+    fs::create_dir(dir.path().join("assets")).unwrap();
+    write("assets/a.mp3", "sound");
+    let findings = |line: &str| {
+        let argv: Vec<_> = line.split(' ').map(String::from).collect();
+        let (op, request) = crate::parse::parse(&crate::grammar(), &argv, dir.path()).unwrap();
+        let messages = (op.handler)(&request)
+            .findings
+            .into_iter()
+            .map(|f| f.message);
+        messages.collect::<Vec<_>>()
+    };
+    let refused = findings("dev ios --once");
+    assert!(
+        refused.iter().any(|m| m.contains("without controls")),
+        "{refused:?}"
+    );
+    assert_eq!(refused, findings("check ios"));
 }

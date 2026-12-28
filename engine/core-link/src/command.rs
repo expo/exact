@@ -1,6 +1,6 @@
 //! The commands of `exact-core-link`, which a host's build script runs.
 use crate as link;
-use exact_core_plan::vocab::{NodeType, PropId, StyleId};
+use exact_core_plan::vocab::{PropId, StyleId};
 use exact_core_plan::{self as features, native_tables, BindingKey};
 use std::{fs, process, process::ExitCode};
 
@@ -9,15 +9,16 @@ type Predicate = fn(&exact_plan::Plan) -> bool;
 // Keep the names sorted for binary search.
 const FLAGS: &[(&str, Predicate)] = &[
     ("--has-accent-color", link::plan_uses_accent_color),
-    ("--has-access-actions", features::access_actions),
+    ("--has-access-actions", features::swipes::android_actions),
     ("--has-access-sets", features::access_sets),
     ("--has-app-sources", features::has_app_sources),
     ("--has-atom-faces", features::atom_faces),
     ("--has-atom-press", features::atom_press),
     ("--has-audio", native_tables::uses_audio),
     ("--has-backdrop-blur", link::plan_uses_progressive_blur),
+    ("--has-background-layers", link::plan_uses_background_layers),
     ("--has-border-patterns", link::plan_uses_border_patterns),
-    ("--has-box-shadows", link::plan_uses_box_shadow),
+    ("--has-box-shadows", link::plan_uses_canvas_shadow),
     (
         "--has-bundle-version",
         features::host_facts::reads_bundle_version,
@@ -38,6 +39,8 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-composition", link::plan_uses_composition),
     ("--has-context-menus", link::plan_uses_context_menus),
     ("--has-date-picker", features::needs_date_picker),
+    ("--has-descriptions", features::descriptions),
+    ("--has-dialog-backdrop", features::backdrops::has_backdrops),
     ("--has-dialogs", |plan| {
         link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan)
     }),
@@ -45,6 +48,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-disclosures", features::disclosures),
     ("--has-display-corner", features::uses_display_corner),
     ("--has-drag-timelines", link::plan_uses_drag_timelines),
+    ("--has-event-facts", |plan| plan.reads_event_facts()),
     ("--has-exit-motion", link::plan_uses_exits),
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),
@@ -65,6 +69,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-image-sizes", native_tables::uses_image_sizes),
     ("--has-images", link::plan_uses_images),
     ("--has-inline-controls", link::plan_uses_inline_controls),
+    ("--has-interest", features::interest_hints),
     ("--has-invokers", native_tables::uses_invokers),
     ("--has-key-routes", features::routes_keys),
     ("--has-key-shortcuts", features::key_shortcuts),
@@ -73,15 +78,14 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-layout-motion", |plan| {
         features::presentation::uses_layout_motion(plan) || features::shared_elements(plan)
     }),
+    ("--has-line-room", features::line_room),
     ("--has-link-role", link::plan_uses_link_role),
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
-    ("--has-markdown", |plan| {
-        native_tables::node_has(plan, NodeType::Text, PropId::Markup)
-    }),
+    ("--has-markdown", features::shows_markdown),
     ("--has-media-artwork", link::plan_uses_media_artwork),
     ("--has-media-seek", features::uses_media_seek),
     (
@@ -99,6 +103,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-page", features::host_facts::reads_window_visibility),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
+    ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-pointer-events", features::pointer_events),
     ("--has-popover-anchor", |plan| {
@@ -119,6 +124,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pull-refresh", link::plan_uses_refresh),
     ("--has-reduced-motion", link::plan_uses_reduced_motion),
     ("--has-resize", link::plan_uses_resize),
+    ("--has-reveal-results", |plan| {
+        !plan.reveal_actions().is_empty()
+    }),
     ("--has-root-settings", |plan| plan.root_settings_required()),
     ("--has-rounded-clips", link::plan_uses_android_rounded_clips),
     ("--has-route-sheets", link::plan_uses_route_sheets),
@@ -136,6 +144,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scroll-snap", native_tables::uses_scroll_snap),
     ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
+    ("--has-selection-events", features::selection_events),
     ("--has-set-scheme", link::plan_uses_set_scheme),
     ("--has-share", features::share_required),
     ("--has-shared-elements", features::shared_elements),
@@ -167,11 +176,15 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-time-picker", features::needs_time_picker),
     ("--has-toggles", features::needs_toggle),
     ("--has-transforms", link::plan_uses_android_transforms),
+    ("--has-two-states", features::two_states),
     ("--has-vectors", link::plan_uses_vectors),
     ("--has-vertical-input", link::plan_uses_vertical_input),
     ("--has-video", link::plan_uses_video),
     ("--has-video-alpha", native_tables::stacked_video),
     ("--has-video-controls", link::plan_uses_video_controls),
+    ("--has-video-part", |plan| {
+        native_tables::video_parts(plan).next().is_some()
+    }),
     ("--has-video-picture", native_tables::drives_picture),
     ("--has-video-policy", |plan| {
         plan.bindings

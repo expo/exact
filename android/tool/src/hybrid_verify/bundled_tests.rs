@@ -9,6 +9,7 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -62,6 +63,7 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -69,6 +71,12 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
     // Seeded refusals: traversal, backslash, double slash, dot segment, dotfile/dotdir,
     // non-image extension, wrong prefix, stored-empty and deflated-empty assets.
     for (bad_name, payload, method, expected_err) in [
+        (
+            "res/xml/automotive_app_desc.xml",
+            &b"<other/>"[..],
+            0,
+            "carAppService",
+        ),
         (
             "assets/app_assets/../app.plan.png",
             &b"png"[..],
@@ -244,6 +252,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
         manifest: None,
         package: "com.exact.video".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -389,7 +398,7 @@ fn hour_long_recordings_fit_in_an_apk_and_an_empty_or_deflated_one_does_not() {
             method,
             crc: 0,
         };
-        crate::hybrid_verify::check_media(&item, &mut totals)
+        crate::hybrid_verify::assets::check_media(&item, &mut totals)
     };
     for extension in ["wav", "mp3", "m4a", "aac", "flac", "ogg"] {
         let name = format!("assets/app_assets/media/talk.{extension}");
@@ -416,7 +425,7 @@ fn seeded_fonts_for_chinese_japanese_and_korean_fit_in_an_apk() {
             method: 0,
             crc: 0,
         };
-        crate::hybrid_verify::check_media(&item, &mut totals)
+        crate::hybrid_verify::assets::check_media(&item, &mut totals)
     };
     let err = check(&names[0], &face).unwrap_err();
     assert!(err.contains("exceeds per-file limit"), "{err}");
@@ -448,6 +457,7 @@ component App:
         manifest: None,
         package: "com.exact.shop".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -515,6 +525,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
         manifest: None,
         package: "com.exact.fonts".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

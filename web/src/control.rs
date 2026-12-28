@@ -5,6 +5,7 @@ pub(crate) mod admission;
 mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
+mod inert;
 pub(crate) use facts::unconditional;
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
@@ -19,7 +20,8 @@ mod adopt;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
-pub(crate) use facts::Inert;
+pub(crate) use facts::holds_dialog;
+pub(crate) use inert::Inert;
 #[path = "control/ordinary.rs"]
 mod ordinary;
 #[path = "control/submit.rs"]
@@ -124,6 +126,13 @@ pub(crate) struct ColdControls {
     pub pressed: bool,
     /// That document is large, so it keeps those presses for its script (`large_presses`).
     pub queued: bool,
+    /// One of those buttons is a `label` around a control.
+    pub labelled: bool,
+    /// A visit that the history restores can show another page, or other state of its pages,
+    /// than that document.
+    pub reopens: bool,
+    /// The script of that document can plan its start for a later task.
+    pub late: bool,
     /// A document outside admission shows a choice that an action reads.
     pub picked: Option<Picks>,
     /// That document is large, so it keeps the choices made before its script.
@@ -264,7 +273,7 @@ impl ColdControls {
 
     /// The page script's part that delivers what the recorder kept.
     pub fn replay(self, plan: &Plan) -> String {
-        let choices = self.picks.map(large_presses::deliver);
+        let choices = self.picks.map(|picks| large_presses::deliver(picks, self));
         let presses = if self.queued {
             large_presses::drain(plan, self)
         } else {
@@ -668,7 +677,8 @@ impl Hooks {
                 // presses.
                 js.push_if(presses, &format!("{{const refused={refused};"));
                 js.push_if(self.activates_early(), "controlActivate();");
-                js.push_if(self.picks, "deliverPicks();");
+                // The presses take their turns among the edits and choices.
+                js.push_if(self.picks && !presses, "deliverPicks();");
                 js.push_if(presses, "drain(refused);}");
                 return;
             }
@@ -769,7 +779,7 @@ impl Hooks {
         format!(
             "n.oninput=e=>{{{reader}{observed}\
              if(n.composing&&!e.isComposing)return finish(e);\
-             if(typeof n._ending==='string'){{const end=n._ending;n._ending=false;if(n.value===end)return}}\
+             const end=n._ending;n._ending=false;if(n.value===end)return;\
              return controlRun(n,e,n._input);}};"
         )
     }
@@ -800,7 +810,7 @@ impl Hooks {
         let hold = self.activates_early();
         #[rustfmt::skip]
         let postpone = if (plain || input_writes) && hold {
-            "if(n.composing||n._hold){return}"
+            "if(n.composing||n._hold)return;"
         } else if hold {
             "if(n.composing||n._hold){if(write)n._owed=true;return}"
         } else if text_offer || self.editable {
@@ -869,10 +879,21 @@ impl Hooks {
         } else {
             "controlRepair(n,true);".to_owned()
         };
+        // Writing under a held thumb cancels WebKit's change on release. The
+        // recorder runs before listeners are installed on range-only pages.
+        let drag = pick(
+            self.picks && self.range,
+            "if(n.type==='range'){const p=r._picks?.held.get(n);if(p?.input&&p.at===p.site(n._k??n.dataset.k??n.dataset.x))return;}",
+        );
         let [typing, outside] = self.typing();
+        let unchanged = if has_debt || self.range {
+            &format!("{{{clear_owed}{record}return}}")
+        } else {
+            "return;"
+        };
         let writer = format!(
             "function controlRepair(n,write=false){{{replay}{postpone}{click}{typing}{select}{checked}{paint}}}\
-             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
+             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{drag}{outside}{supersede}if(n._reading===value{same_shape}){unchanged}{invalidate}{publish_repair}}}"
         );
         let offer = pick(self.change, "function controlOffer(n,p){n._offer=p;if(p)controlOffers.add(n);else controlOffers.delete(n);}function controlRetire(n){if(n._offer){n._ended=n._edit;controlOffer(n,null);}}");
         let retire = pick(self.change, "controlRetire(n);");
@@ -934,7 +955,12 @@ impl Hooks {
                     // `disabled` is the option's own state, without its group's.
                     (true, true) => "if(!o.matches(':disabled')&&!c.has())c.set(undefined,i);",
                 }),
-                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
+                // Without a value the choice is the person's while the list has it. The reader's
+                // comparisons find it under `undefined` too.
+                ("picked", pick(self.select_default, "const p=n._picked;if(p!==undefined)if(n._choices.has(p))n._choices.set(undefined,n._choices.get(p));else n._picked=undefined;")),
+                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined&&n._picked===undefined?0:")),
+                // Capture runs before the select's own reader, whose action can take the option away.
+                ("listen", pick(self.select_default, "if(!n._listens){n._listens=true;n.addEventListener('input',()=>{n._picked=n.value},true);}")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
         let observed = pick(
@@ -1082,6 +1108,14 @@ impl Hooks {
             pick(send, "function controlSend(n,type,p,early){return controlRun(n,{type,early,stopPropagation(){}},early||n['_'+type],p);}"),
             &writer, &events, &early_activate,
         ].concat();
+        // Some pages repair a control only when it differs, whoever asks.
+        let script = if writer.replace("writeTextarea", "").matches("write").count() == 1 {
+            script
+                .replace("(n,write=false)", "(n)")
+                .replace("controlRepair(n,true)", "controlRepair(n)")
+        } else {
+            script
+        };
         Ok(owned(&script).into_owned())
     }
 
@@ -1346,12 +1380,16 @@ impl Hooks {
 }
 
 fn compact_parts(template: &str, parts_: &[(&str, &str)]) -> Result<String, String> {
+    // A part can end in `else `, so the end of a line keeps its space.
     Ok(parts(template, parts_)?
         .lines()
         .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
         .collect())
 }
 
+#[cfg(test)]
+mod inert_tests;
 #[cfg(test)]
 #[path = "control_hooks_tests.rs"]
 mod tests;

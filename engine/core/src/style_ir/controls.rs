@@ -7,7 +7,7 @@ impl StylePropId {
 
     /// A bound edge can change the painted shape without moving the box.
     pub fn paints_edge(self) -> bool {
-        self == Self::CONTROL_CORNER_STYLE
+        matches!(self, Self::CONTROL_SIZE | Self::CONTROL_CORNER_STYLE)
             || self.border_width_side().is_some()
             || self.border_style_side().is_some()
     }
@@ -68,6 +68,17 @@ impl ComputedStyle {
             Some(_) => 2,
             None => 0,
         }
+    }
+    /// The smallest share of its font size that the title of a native button shrinks to, or zero
+    /// where it keeps its size. A title that wraps does not shrink. The style of the title's
+    /// `text` goes before the button's.
+    pub fn title_scale(caption: Option<&Self>, button: Option<&Self>) -> f32 {
+        let written = |s: &&Self| s.extension(StylePropId::TEXT_FIT).is_some();
+        let nearest = caption.into_iter().chain(button).find(written);
+        nearest
+            .and_then(Self::text_fit)
+            .filter(|_| Self::title_line_break(caption, button) == 1)
+            .map_or(0., |percent| percent / 100.)
     }
     pub fn control_corner_style(&self) -> u32 {
         self.control_keyword(StylePropId::CONTROL_CORNER_STYLE)

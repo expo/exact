@@ -121,7 +121,9 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +51 covers the app folder that `check`, `test` and `verify` take.
 # The LSP command adds 435 bytes for its help page and list entry (LLP 1209.009 D3).
 # +135 names the platforms that `test --target` takes (LLP 1172.025 A4).
-help_bytes = 51400
+# +250 covers `--target` on `open` and `verify` (LLP 1172.025 A4).
+# +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
+help_bytes = 51886
 
 [[flag]]
 name = "json"
@@ -615,6 +617,9 @@ flags = [
   { name = "handle", help = "Read the handle with exact wait." },
   { name = "live", help = "Use device time on iOS Simulator. Disables clock, edits and replay." },
 ]
+args = [
+    { name = "target", type = "string", required = false, omit_if_absent = true, help = "Without a host, run as ios, macos, tvos, android, web, linux or windows." },
+]
 hosts = ["web", "ios"]
 engine = true
 target = { name = "url", required = true, help = "App URL, e.g. /notes/2." }
@@ -659,11 +664,14 @@ verb = "press"
 summary = "Press the node with a test id, as one turn."
 description = """
 Presses the first node carrying the test id, and reports what its turn
-released and cancelled."""
+released and cancelled. With --action, runs the action that the node offers to
+a screen reader under that name, and leaves the focus where it was. `ios`
+refuses --action."""
 handler = "exact_session::cli::press"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = true, help = "The node's test id." }
+args = [{ name = "action", type = "string", required = false, help = "The action's name, as a screen reader speaks it." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -1750,11 +1758,11 @@ output = '''
 [[operation]]
 verb = "why"
 summary = "Explain a request, state, node, style or build target from its record."
-description = """Read the causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, source ranges and step reuse. `macos/publication` explains the last dev host build. `./output` or an absolute path reads a standalone receipt. Reads leave publications and checkpoints unchanged."""
+description = """Read a causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, ranges and step reuse. `macos/publication` explains the last dev host build. `<host>/platform` lists undecided platform conditions. `./output` or an absolute path reads a receipt. Reads change no publication or checkpoint."""
 handler = "crate::build_why::why"
 hosts = ["web", "ios"]
 engine = true
-target = { name = "subject", required = true, help = "A ticket, state path, test id, `node <n>`, `<host>/publication` or `./output`." }
+target = { name = "subject", required = true, help = "A ticket, state path, test id, `node <n>`, `<host>/publication`, `<host>/platform` or `./output`." }
 args = [{name="property",type="string",required=false,positional=true,help="A style property to explain on this node."}]
 side_effects = []
 progress = "none"
@@ -1773,7 +1781,7 @@ output = '''
     "text": { "type": "string", "description": "The answer as lines, as printed." },
     "why": {
       "type": "object",
-      "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record.",
+      "description": "`request`, `state`, `node`, `absent`, `style`, `build` or `platform`, with its causal record.",
       "properties": {
         "absent": {
           "type": "object",
@@ -2134,6 +2142,7 @@ args = [
     { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Max inputs after open (default 6)." },
     { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "Max states (default 400)." },
     { name = "merge", type = "string", required = false, help = "key (default), exact-state or path." },
+    { name = "target", type = "string", required = false, omit_if_absent = true, help = "Run as ios, macos, tvos, android, web, linux or windows." },
 ]
 side_effects = ["writes-files", "spawns"]
 progress = "events"
@@ -2168,6 +2177,7 @@ verification = '''
       "required": ["app", "scope", "execution", "coverage", "verdict", "world", "claims"],
       "properties": {
         "app": { "type": "string" },
+        "platform": { "type": "string", "description": "The platform that --target names." },
         "scope": { "enum": ["hostless"] },
         "execution": { "enum": ["zero-defects", "failed"], "description": "Whether any claim was falsified." },
         "coverage": { "enum": ["complete", "incomplete"], "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`." },
@@ -2320,17 +2330,17 @@ output = '''
 verb = "dev"
 summary = "Preview the app with live reload and platform shortcuts."
 description = """
-Watches the app in the current directory and reloads it on edits. The web
-preview uses loopback HTTP by default. In a terminal, press w for web, i
-for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
-l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux and Windows restart the native window on valid edits
-and keep development data separate."""
+Reloads the app in this directory on edits. The web preview uses loopback
+HTTP by default. In a terminal, press w for web, i for iOS Simulator,
+Shift+I to pick a simulator, m for macOS, r to rebuild, l for logs or q
+to quit. The macOS host starts its web server only when you press w. Linux and
+Windows restart the native window on valid edits and keep development
+data separate."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
-  { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
+  { name = "pick", help = "Choose an iOS Simulator before launch." },
   { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
   { name = "once", help = "Build for the selected host (default web) and exit without launching." },
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
@@ -2342,7 +2352,7 @@ args = [
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
 cancellation = "instant"
-refusals = ["dev.no-app", "dev.refused"]
+refusals = ["dev.no-app", "dev.refused", "build.module-error"]
 output = '''
 {
   "type": "object",
@@ -2574,6 +2584,7 @@ cancellation = "per-file"
 refusals = [
   "build.release-requires-catalogue-link",
   "build.android-refused",
+  "build.module-error",
   "build.entitlements-conflict",
   "build.producer-unavailable",
   "build.signing-unavailable",
@@ -2612,6 +2623,7 @@ output = '''
     "privacy_manifest": { "type": ["string", "null"] },
     "symbol_archive": { "type": ["string", "null"] },
     "dsym_archive": { "type": ["string", "null"] },
+    "compiler_work": { "type": ["string", "null"] },
     "dmg": { "type": ["string", "null"] },
     "dmg_bytes": { "type": ["integer", "null"] },
     "notarized": { "type": "boolean" },
@@ -2861,17 +2873,24 @@ verb = "module"
 summary = "Manage app-owned modules."
 description = """
 `new NAME` creates modules/NAME and updates app.json.
-`install NAME` adds Apple camera, contacts, reminders, scanner or speech,
-Apple/Android storage, Android documents, web camera, maps or reading-text,
-Windows global-shortcuts or screen-capture, Linux process, Mac/Windows
-desktop-window or window-capture, Android/web microphone, audio or midi
-there and on standalone iOS, or speech-synthesis also on macOS.
-`inspect ios` lists members and grants."""
+`install NAME` adds a provider.
+Apple camera, contacts, reminders, scanner, speech
+Android documents
+Web camera, maps, reading-text
+Windows global-shortcuts, screen-capture
+Linux process
+Mac/Windows desktop-window, window-capture
+Apple/Android storage
+Android/web microphone
+iOS/Android/web audio, midi
+Apple/web gamepad
+Apple/Android/web speech-synthesis
+`inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"
 hosts = []
 target = { name = "action", required = true, help = "Use new, install or inspect." }
 args = [
-  { name = "name", type = "string", required = true, help = "Module name, or ios, android, macos or web for inspect.", positional = true },
+  { name = "name", type = "string", required = true, help = "Name or host (ios, android, macos, web).", positional = true },
   { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
   { name = "app", type = "string", required = false, help = "The app directory." },
 ]

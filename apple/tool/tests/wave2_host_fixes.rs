@@ -233,6 +233,9 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
     include_str!("navigation/StyleCornerClip.swift"),
     include_str!("../../swift/SnapAreas.swift"),
+    include_str!("../../swift/SnapRests.swift"),
+    include_str!("../../list-placement/AppliedPlacement.swift"),
+    include_str!("../../list-placement/ListPlacement.swift"),
 );
 
 #[test]
@@ -473,6 +476,8 @@ mod sidebar;
 
 const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../glass/ButtonConfiguration.swift"),
+    include_str!("navigation/BackTransition.swift"),
+    include_str!("../../swift/ClockScreen.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
 );
@@ -493,7 +498,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -501,6 +506,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         include_str!("../../system-bars/MenuCommands.swift"),
         include_str!("navigation/BarCommands.swift"),
         include_str!("../../swift/SheetBar.swift"),
+        include_str!("../../system-bars/BarScheme.swift"),
         include_str!("../../swift/BarInk.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
@@ -521,6 +527,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../scroll-edge/ClearBar.swift",
         "LeadingTitle.swift",
         "../title/TitleView.swift",
+        "../controls/RepeatTap.swift",
         "../title/TitleSegments.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
@@ -566,6 +573,19 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    seeds.push(if stdout.contains("CHROME_AUTOMATIC_CLOCK") {
+        (
+            "if #available(iOS 27, *) { return inherited }",
+            "",
+            "the bar disabled automatic clock contrast",
+        )
+    } else {
+        (
+            "return under > 0.18 ? .darkContent : .lightContent",
+            "return under > 0.18 ? .lightContent : .darkContent",
+            "a dark page hid the clock on a light strip",
+        )
+    });
     if stdout.contains("PLACED_COMMANDS_PASSED") {
         seeds.extend_from_slice(bar_item_seeds::MENU_SEEDS);
     }
@@ -947,6 +967,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
+        "panes/SidebarCount",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
@@ -1057,16 +1078,22 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
-    let viewport = include_str!("../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let joins = include_str!("../../keyboard/LayoutAnimation.swift");
     let (owner_report, _) = include_str!("../../swift/ContentOwners.swift")
         .split_once("\nextension OwnerReport")
         .unwrap();
     let join_path = tmp.path().join("JoinLayout.swift");
-    fs::write(&join_path, format!("{owner_report}\n//{joins}\n")).unwrap();
+    fs::write(&join_path, format!("{owner_report}\n{joins}\n")).unwrap();
+    let mount_path = tmp.path().join("Mount.swift");
+    let (_, placement) = include_str!("../../swift/ApplierMount.swift")
+        .split_once("  func placement(")
+        .unwrap();
+    let (_, stack) = include_str!("../../appearance/SessionAppearance.swift")
+        .split_once("  func stackLayer(")
+        .unwrap();
+    let (stack, _) = stack.split_once("\n  }").unwrap();
+    let mount = format!("import UIKit\nextension SessionView {{\n  func stackLayer({stack}\n  }}\n  func placement({placement}");
+    fs::write(&mount_path, &mount).unwrap();
     let bin = tmp.path().join("arrangement");
     compile_swift(
         &[
@@ -1074,10 +1101,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             &host_source,
             &pane_source,
             &join_path,
+            &mount_path,
             &clock,
             &probe,
         ],
-        &[],
+        &["NAVIGATION", "APPEARANCE"],
         &bin,
     );
     let Some(sim) = own_simulator::acquire_duo_or_ios_simulator() else {
@@ -1137,10 +1165,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
                 &host_source,
                 &pane_source,
                 &join_path,
+                &mount_path,
                 &clock,
                 &probe,
             ],
-            &[],
+            &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );
         let result = run_on_sim(&sim, &mutant);
@@ -1158,17 +1187,28 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             "retained arrangement snapped",
         ),
         (
+            "state.mount(host, pair.panes)",
+            "for child in children { host.mount(child) }",
+            "pane descendants",
+        ),
+        (
+            "arrangedParent(self, UInt32(at)) ?? ",
+            "",
+            "pane descendants",
+        ),
+        (
             "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        controller.view.frame = frame\n      }",
             "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        joinLayout(host) { controller.view.frame = frame }\n      }",
             "initial arrangement animated",
         ),
     ] {
-        assert_eq!(host_text.matches(from).count(), 1, "{from}");
+        assert_eq!(host_text.matches(from).count() + mount.matches(from).count(), 1, "{from}");
+        fs::write(&mount_path, mount.replace(from, to)).unwrap();
         fs::write(&host_seed, host_text.replace(from, to)).unwrap();
         let mutant = tmp.path().join("mutant_host");
         compile_swift(
-            &[&source, &host_seed, &pane_source, &join_path, &clock, &probe],
-            &[],
+            &[&source, &host_seed, &pane_source, &join_path, &mount_path, &clock, &probe],
+            &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );
         let result = run_on_sim(&sim, &mutant);

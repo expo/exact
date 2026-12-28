@@ -25,11 +25,14 @@ pub(super) struct Origin {
     pub(super) account: Option<String>,
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
+    pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
+    pub(super) account_modal_panels: bool,
     pub(super) account_clipboard: bool,
     pub(super) account_files: bool,
     /// The app can open a second window, so its scenes share one origin (LLP 1172.009.001).
     pub(super) account_windows: bool,
+    pub(super) account_streams: String,
 }
 
 impl Origin {
@@ -187,15 +190,11 @@ pub(super) fn select_collection(
             origin.account_files = true;
         }
         origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
+        origin.account_modal_panels = crate::selection::modal_panels(&plan.0);
         origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
         origin.account_images = crate::selection::native(&plan.0, "Image");
         origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
             && plan.1.compiled_app_root().join("app.ts").is_file();
-        // The account host runs `app.ts` without a secret store.
-        reject_if!(origin.account_sources
-            && exact_js_ts_build::calls::imports_secrets(plan.1.compiled_app_root()) =>
-            refusal(source, origin.range, "An iOS app with an account collection cannot load \
-                `exact:secrets`. Remove the import from `app.ts`.".into()));
     } else {
         reject_if!(!qualify => origin.account_required(source));
         reject_if!(crate::selection::paste(&plan.0) =>
@@ -203,7 +202,7 @@ pub(super) fn select_collection(
         reject_if!(exact_core_plan::uses_scroll_metrics(&plan.0) =>
             refusal(source, origin.range, "The iOS origin qualification archive does not support `scrollMetrics`.".into()));
         reject_if!(exact_apple_stamp::classify::unlinked_geometry(&plan.0).is_some() =>
-            refusal(source, origin.range, "The iOS origin qualification archive does not support `resize` or `intersect`.".into()));
+            refusal(source, origin.range, "The iOS origin qualification archive does not support `resize`, `intersect` or `truncationchange`.".into()));
         reject_if!(unsupported_dialogs(&plan.0, false) =>
             refusal(source, origin.range,
                 "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
@@ -280,9 +279,12 @@ impl Origin {
                             account: None,
                             account_images: false,
                             account_sources: false,
+                            account_secrets: false,
                             account_files: false,
                             account_windows: false,
+                            account_streams: String::new(),
                             account_gestures: false,
+                            account_modal_panels: false,
                             account_clipboard: false,
                         },
                     ));

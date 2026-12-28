@@ -135,15 +135,16 @@ session_jni!(Java_exact_android_Native_gestureNextDeadline(
 });
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_Native_gestureDetachNode(
+pub unsafe extern "C" fn Java_exact_android_Native_gestureUnregister(
     _env: JNIEnv,
     _class: JClass,
     handle: JLong,
     node_id: JLong,
+    replacing: JBoolean,
 ) {
     if handle != 0 {
         let session = &mut *(handle as *mut HybridGestureSession);
-        session.detach_node(node_id as u64);
+        session.unregister(node_id as u64, replacing != 0);
     }
 }
 
@@ -473,6 +474,15 @@ session_jni!(Java_exact_android_KeyframesNative_play(
     let wire = read_jstring(env, wire);
     let follows = session.play_keyframes(node as u64, &wire, now, still != 0);
     follows.map_or(0, |follows| 1 + JInt::from(follows))
+});
+
+#[cfg(exact_android_keyframes)]
+session_jni!(Java_exact_android_KeyframesNative_fill(
+    _env, session: &mut HybridGestureSession,
+    node: JLong,
+    resting: JInt,
+) -> JInt, fallback(resting) {
+    session.sample_fill(node as u64, resting as u32) as JInt
 });
 
 #[test]

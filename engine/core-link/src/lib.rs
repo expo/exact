@@ -20,7 +20,8 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
-#[cfg(not(exact_core_product))]
+// A host made for one app links this crate too, without the readers of features it lacks.
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
 pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
@@ -66,13 +67,14 @@ pub use reach::{instruction, kinds, Reach};
 pub mod reader;
 mod style;
 mod style_entries;
-pub use style::{app_accent, font_stack, loaded_input};
+pub use style::{app_accent, follows_view, font_stack, loaded_input, record_texts};
 use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
 
 pub use development::{
-    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+    apple_development, apple_window, development, dynamic_window, split_readers,
+    DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;
 pub use predicates::*;
@@ -140,6 +142,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
+        text_size_limit: exact_core_plan::text_size_limit(plan),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
         dials: plan.has_dials(),
@@ -244,33 +247,19 @@ fn prints_file_sizes(p: &Plan) -> bool {
 }
 
 /// Whether the app writes a time in its own language or reads the tag that names its hours.
-fn uses_format_hours(p: &Plan) -> bool {
+pub fn plan_uses_format_hours(p: &Plan) -> bool {
     use exact_plan::{Opcode, Stdlib};
-    let code = p.code_bytes();
-    let mut ops = exact_plan::bytecode::instructions(&code)
-        .flatten()
-        .peekable();
-    while let Some(op) = ops.next() {
-        let id = op.args[0] as usize;
-        let uses = match op.op {
-            Opcode::Call => {
-                let times = [Stdlib::FormatTime, Stdlib::FormatDay];
-                p.format.is_some() && times.iter().any(|f| *f as usize == id)
-            }
-            Opcode::LoadResource
-                if p.str(p.resources[id].source) == exact_origin_state::time::SOURCE =>
-            {
-                let tag = p.field_index(p.resources[id].ty, "formatLocale");
-                let field = ops.peek().filter(|next| next.op == Opcode::Field);
-                tag.is_some() && field.is_none_or(|next| Some(next.args[0] as usize) == tag)
-            }
-            _ => false,
-        };
-        if uses {
-            return true;
-        }
-    }
-    false
+    let writes_times = || {
+        exact_plan::bytecode::instructions(&p.code_bytes())
+            .flatten()
+            .any(|op| {
+                op.op == Opcode::Call
+                    && [Stdlib::FormatTime, Stdlib::FormatDay]
+                        .iter()
+                        .any(|f| *f as u64 == op.args[0])
+            })
+    };
+    exact_origin_state::time::reads_format_locale(p) || p.format.is_some() && writes_times()
 }
 
 // Keep the CSS parser in the generator. A replacement plan must match
@@ -332,11 +321,23 @@ fn link_product<const EMIT: bool>(
     let session =
         reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
+    if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
+        out.push_str(exact_plan::code_links::REQUEST_BODIES);
+    }
+    if any || exact_core_plan::needs_live_time(has) {
+        out.push_str(exact_plan::code_links::LIVE_TIME);
+    }
+    if any || exact_core_plan::needs_transitions(has) {
+        out.push_str(exact_plan::code_links::TRANSITIONS);
+    }
     if any || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
     }
     if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
+    }
+    if any || exact_core_plan::uses_fixed(p) {
+        out.push_str(exact_plan::code_links::FIXED_BOXES);
     }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
@@ -348,6 +349,9 @@ fn link_product<const EMIT: bool>(
     {
         out.push_str(exact_plan::code_links::FACE_OPTIONS);
     }
+    if any || host == AdmissionHost::UIKit && has("style.max_text_size") {
+        out.push_str(exact_plan::code_links::TEXT_SIZE_LIMIT);
+    }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
@@ -357,7 +361,10 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
-    let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+    let labels = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk
+    );
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }
@@ -390,7 +397,7 @@ fn link_product<const EMIT: bool>(
     if any || prints_file_sizes(p) {
         out.push_str(exact_plan::code_links::FILE_SIZES);
     }
-    if any || uses_format_hours(p) {
+    if any || plan_uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
     }
     if any || exact_origin_state::time::reads_first_day(p) {
@@ -416,6 +423,7 @@ fn link_product<const EMIT: bool>(
         return Ok((out, false, 0));
     }
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
+    let grid = grid || any || terminal_surface;
     let sheet_headers =
         host == AdmissionHost::UIKit && exact_core_plan::native_tables::needs_sheet_headers(p);
     let flex = flex || sheet_headers;
@@ -433,13 +441,16 @@ fn link_product<const EMIT: bool>(
     };
     let run = selected(session, "Some(exact_core_eval::run)");
     let (used_overflows, list_port) = exact_core_plan::bound_overflows(p);
-    let clips = match (!used_overflows.is_empty(), list_port) {
-        (true, true) => "Some(exact_core_plan::bound_clips::<true>())",
-        (true, false) => "Some(exact_core_plan::bound_clips::<false>())",
-        (false, _) => selected(
+    let clips = if used_overflows.is_empty() {
+        selected(
             p.nodes.iter().any(|n| exact_core_plan::needs_clips(p, &n)),
             "Some(exact_core_plan::CLIPS)",
-        ),
+        )
+        .into()
+    } else {
+        let chosen = p.nodes.iter().any(|n| exact_core_plan::clip_choice(p, &n));
+        let link = if chosen { "chosen" } else { "bound" };
+        format!("Some(exact_core_plan::{link}_clips::<{list_port}>())")
     };
     // Kept rows serve a keyed region; a plan whose regions are all conditional links none.
     // A navigation tab's panel beside a carried property is made by the panel link.
@@ -581,6 +592,7 @@ fn link_product<const EMIT: bool>(
         if has("resource.exactTime")
             || has("resource.exactDelivery")
             || has("resource.exactActivities")
+            || has("resource.placedWidgets")
             || (!terminal_surface && has("resource.exactSurface"))
             || activity
         {
@@ -724,11 +736,13 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
+            || host == AdmissionHost::UIKit && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
                 && (plan_uses_element_scroll(p)
                     || leaves_app
                     || has("command.fastSeek")
+                    || has("command.captureScreenshot")
                     || has("command.motion")
                     || has("command.requestPictureInPicture")
                     || has("command.exitPictureInPicture"))

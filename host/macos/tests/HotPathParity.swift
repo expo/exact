@@ -4,6 +4,11 @@
 
 // Host shims for isolated production Applier/Controls/Borders/Scroll/WorkspaceRules testing.
 let macosHasScroll = true
+let macosIsCanonical = false
+@MainActor func applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot) {
+}
+@MainActor func showMacCanonical(_ host: SessionView) {}
+@MainActor func scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ view: NSView) {}
 let macosHasHrefs = false
 let macosHasLinks = false
 let macosHasRouter = false
@@ -308,6 +313,7 @@ func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
 func syncMacFocusRing(_ v: NSView, _ flags: UInt32) {}
 func macHasTitle(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacTitle(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
+func macPanChanged(_ view: NSView, _ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macHasPointerTarget(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacPointerTarget(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
 func macWindowRegion(_ s: Snapshot, _ id: UInt32) -> MacWindowRegion { .around }
@@ -448,6 +454,7 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func applyAppMaterialOnBox(
   _ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, closed: Bool
 ) {}
+func shrinkMacTitle(_ f: MacButtonFace, _ s: Snapshot, _ id: UInt32) {}
 func tintMacButton(_ f: MacButtonFace, _ s: Snapshot, _ id: UInt32) {}
 func retintMacButtons(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
 struct MacButtonStack {

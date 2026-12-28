@@ -19,12 +19,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub mod app_http;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
-#[cfg(all(exact_native, exact_inline_atoms))]
+#[cfg(all(exact_native, exact_markdown_labels))]
 mod atoms;
 #[cfg(all(exact_native, exact_audio))]
 pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
+#[cfg(all(exact_native, exact_canvas_capture))]
+mod captures;
+#[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+mod collection;
 #[cfg(all(exact_native, exact_context_events))]
 mod context;
 mod core_engine;
@@ -51,11 +55,15 @@ pub mod flight;
 mod frames;
 pub mod gestures;
 #[cfg(all(exact_native, exact_gradients))]
+mod gradient_layers;
+#[cfg(all(exact_native, exact_gradients))]
 mod gradients;
 pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
+#[cfg(any(test, exact_app_secrets))]
+mod kept_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
@@ -76,7 +84,7 @@ mod placement;
 pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
-#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+#[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
 mod schemed_rows;
 #[cfg(exact_media_seek)]
 mod seeks;
@@ -89,7 +97,9 @@ pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
 #[cfg(exact_event_streams)]
-mod streams;
+pub mod streams;
+#[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+mod surfaces;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -113,7 +123,8 @@ pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
 #[cfg(exact_rust_sources)]
 pub use sources::{
-    SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession, SourceWake,
+    query_worker, SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession,
+    SourceWake,
 };
 
 #[cfg(not(exact_core_product))]
@@ -241,20 +252,27 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
 
-/// The linked `writeHtml` calls the package's sanitizer through JNI.
-#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+/// The linked `writeHtml` or `writePng` calls the package's sanitizer through JNI.
+#[cfg(all(
+    target_os = "android",
+    any(feature = "clipboard-html", feature = "clipboard-png")
+))]
 use exact_pkg_clipboard as _;
 
+#[cfg(not(any(exact_collection, not(any(target_os = "android", exact_core_product)))))]
 type ActiveEngine = core_engine::CoreEngine;
+#[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+use collection::ActiveEngine;
+use core_engine::core;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
     #[cfg(exact_android_diagnostics)]
     next_report: u64,
-    pub(crate) engine: core_engine::CoreEngine,
+    pub(crate) engine: ActiveEngine,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
-    loader: Loader<<ActiveEngine as Engine>::Capability>,
+    loader: Loader<<core_engine::CoreEngine as Engine>::Capability>,
     transport: QueueTransport,
     #[cfg(exact_rust_sources)]
     source_calls: sources::SourceCalls,
@@ -331,7 +349,7 @@ pub struct Session {
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
-    #[cfg(all(exact_native, exact_inline_atoms))]
+    #[cfg(all(exact_native, exact_markdown_labels))]
     pub(crate) atom_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_field_decorations))]
     pub(crate) decoration_schemes: schemed_rows::Schemes,
@@ -346,6 +364,7 @@ pub struct Session {
         exact_field_commands,
         exact_android_frames,
         exact_media_seek,
+        exact_canvas_capture,
         exact_motion_transaction,
         exact_video_picture
     ))]
@@ -357,8 +376,13 @@ pub struct Session {
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub(crate) native_view_colours: native_views::Colours,
     #[cfg(all(exact_native, exact_geometry_observers))]
     sizes: sizes::Sizes,
+    /// The last answer of `take_shown_surfaces`.
+    #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+    shown_surfaces: Vec<u8>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -379,6 +403,9 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    /// The rows of `event_streams`, as `Manifest::android_streams` gives them.
+    #[cfg(exact_event_streams)]
+    pub event_streams: &'a str,
     /// Explicit Rust drivers can supply names and drive SourceSession themselves.
     /// The JNI launcher always pairs the names with a factory via with_linked_sources.
     #[cfg(exact_rust_sources)]
@@ -507,7 +534,7 @@ impl Session {
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::open_window(engine, viewport, insets, inputs, "/", None)
+        Self::open_window(engine.into(), viewport, insets, inputs, "/", None)
     }
 
     fn open_window(
@@ -522,6 +549,8 @@ impl Session {
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(exact_event_streams)]
+        engine.declare_event_streams(inputs.event_streams);
         let dark = inputs.dark;
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
@@ -578,7 +607,7 @@ impl Session {
             errors.extend(engine.restore_nav_snapshot(bytes).err());
         }
         #[cfg(exact_native)]
-        let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
+        let shown_identity = exact_engine_api::ShownInputs::shown_identity(core(&mut engine));
         #[cfg(all(exact_native, exact_dialogs))]
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
         #[cfg(all(exact_native, exact_hrefs))]
@@ -588,7 +617,7 @@ impl Session {
             let mut d = deadlines::DeadlineState::default();
             let clock = std::rc::Rc::clone(&d.clock);
             if exact_engine_api::Deadlines::live_clock(
-                &mut engine,
+                core(&mut engine),
                 Box::new(move || clock.now_ms()),
             ) == Verdict::Accepted
             {
@@ -687,7 +716,7 @@ impl Session {
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
             gradient_schemes: BTreeMap::new(),
-            #[cfg(all(exact_native, exact_inline_atoms))]
+            #[cfg(all(exact_native, exact_markdown_labels))]
             atom_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_field_decorations))]
             decoration_schemes: BTreeMap::new(),
@@ -700,6 +729,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_motion_transaction,
                 exact_video_picture
             ))]
@@ -715,8 +745,12 @@ impl Session {
             live_native_views: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]
             live_native_view_flags: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_native_views))]
+            native_view_colours: BTreeMap::new(),
             #[cfg(all(exact_native, exact_geometry_observers))]
             sizes: Default::default(),
+            #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+            shown_surfaces: Vec::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -820,9 +854,7 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_android_toggles))]
         let changed = crate::fields::checked(&self.snapshot, node).is_some()
-            && self.edit_control(now_ms, |engine| {
-                engine.edit_control(node, exact_core_engine::forms::ControlEdit::Toggle)
-            });
+            && self.toggle_control(Target::new(revision, node, generation), now_ms);
         #[cfg(not(all(exact_native, exact_android_toggles)))]
         let changed = false;
         let event = Event::Press { node };
@@ -846,7 +878,7 @@ impl Session {
         _activates: bool,
     ) -> bool {
         if exact_engine_api::ShownInputs::post_shown(
-            &mut self.engine,
+            core(&mut self.engine),
             self.shown_identity,
             revision,
             generation,
@@ -911,6 +943,15 @@ impl Session {
                 let Some(choice) = crate::fields::shown_option(&choices, &value) else {
                     return false;
                 };
+                #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+                if matches!(self.engine, ActiveEngine::Kept(_)) {
+                    self.drain_engine();
+                    if !matches!(self.engine.choice_target(node, choice), Ok(Some(_))) {
+                        return false;
+                    }
+                    let target = Target::new(revision, node, generation);
+                    return self.collection_control(target, &choice.value, now_ms);
+                }
                 return self.edit_control(now_ms, |engine| engine.choose(node, choice));
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
@@ -929,6 +970,24 @@ impl Session {
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
         }
+    }
+
+    #[cfg(all(exact_native, exact_android_toggles))]
+    fn toggle_control(&mut self, target: Target, now_ms: u64) -> bool {
+        use exact_core_engine::forms::ControlEdit;
+        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+        if matches!(self.engine, ActiveEngine::Kept(_)) {
+            self.drain_engine();
+            let Some(exact_core_engine::forms::FormState::Toggle { checked, .. }) =
+                self.engine.form_state(target.node)
+            else {
+                return false;
+            };
+            return self.collection_control(target, &(!checked).to_string(), now_ms);
+        }
+        self.edit_control(now_ms, |engine| {
+            engine.edit_control(target.node, ControlEdit::Toggle)
+        })
     }
 
     /// Run a control's `input` and then its `change`. False if nothing listens.
@@ -960,7 +1019,7 @@ impl Session {
             }
             let identity = self.shown_identity;
             if exact_engine_api::ShownInputs::post_shown(
-                &mut self.engine,
+                core(&mut self.engine),
                 identity,
                 revision,
                 generation,
@@ -1037,6 +1096,25 @@ impl Session {
                 true,
             );
             return self.post_one(Event::Observed { record, value }, now_ms);
+        }
+        // How a reveal ended: its ticket, a space and the outcome. The ticket names the reveal,
+        // whatever revision the canvas shows by now.
+        #[cfg(all(exact_native, any(not(exact_core_product), exact_reveal_results)))]
+        if wire_kind == NativeEvent::RevealEnd as u32 {
+            let Some((ticket, outcome)) = value.split_once(' ') else {
+                return false;
+            };
+            let Ok(request) = ticket.parse() else {
+                return false;
+            };
+            let shown = self.snapshot.header.revision;
+            let event = Event::Native {
+                target: Target::new(shown, node, generation),
+                kind: NativeEvent::RevealEnd,
+                request,
+                value: outcome.into(),
+            };
+            return self.run_displayed(shown, generation, event.into(), now_ms, false);
         }
         #[cfg(exact_native)]
         {
@@ -1127,7 +1205,7 @@ impl Session {
                     ))
             {
                 let posted = exact_engine_api::ShownInputs::post_shown(
-                    &mut self.engine,
+                    core(&mut self.engine),
                     self.shown_identity,
                     revision,
                     generation,

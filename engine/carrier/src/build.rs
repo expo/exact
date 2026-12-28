@@ -199,6 +199,9 @@ fn named_tree(data: &Path, tree: &Path) -> Result<PathBuf, String> {
 
 const SEAM: &str = "data/seam";
 
+/// Cargo splits these flags at the unit separator, and those of the other variables at spaces.
+const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
+
 /// Run Cargo or the compiler for what it prints, or for the end of its complaint.
 fn run(command: &mut Command) -> Result<String, String> {
     let output = command
@@ -476,8 +479,27 @@ impl Inputs {
         options
     }
 
-    /// Whether Cargo's configuration has flags for the compiler.
+    /// The variables of the shell with flags that Cargo takes instead of `build.rustflags`.
+    /// `CARGO_ENCODED_RUSTFLAGS`, or else `RUSTFLAGS`, also replaces the flags of every target.
+    fn shell_rustflags(&self) -> Vec<(&str, &str)> {
+        let set = |name| Some((name, self.env.get(OsStr::new(name))?.to_str()?));
+        if let Some(all) = set(ENCODED_RUSTFLAGS).or_else(|| set("RUSTFLAGS")) {
+            return vec![all];
+        }
+        let vars = self.env.iter();
+        vars.filter_map(|(name, flags)| Some((name.to_str()?, flags.to_str()?)))
+            .filter(|(name, _)| name.starts_with("CARGO_TARGET_") && name.ends_with("_RUSTFLAGS"))
+            // Cargo passes over an empty list for a target, but not over an empty `RUSTFLAGS`.
+            .filter(|(_, flags)| !flags.trim().is_empty())
+            .collect()
+    }
+
+    /// Whether the shell or Cargo's configuration has flags that `--config build.rustflags` can
+    /// lose or not join.
     pub fn sets_rustflags(&self) -> Result<bool, String> {
+        if !self.shell_rustflags().is_empty() {
+            return Ok(true);
+        }
         for file in &self.files {
             let settings = read(file)?.parse::<toml::Table>().unwrap_or_default();
             let targets = settings.get("target").and_then(|t| t.as_table());
@@ -492,7 +514,8 @@ impl Inputs {
         Ok(false)
     }
 
-    /// Compile every crate with `cfgs` and with the flags of the app's Cargo configuration.
+    /// Compile every crate with `cfgs` and with the flags of the shell and the app's Cargo
+    /// configuration.
     pub fn configure(&self, cargo: &mut Command, cfgs: &[&str]) -> Result<(), String> {
         let ours: Vec<&str> = cfgs.iter().flat_map(|cfg| ["--cfg", cfg]).collect();
         let options = self.rustflags(cargo, &ours)?;
@@ -501,8 +524,8 @@ impl Inputs {
     }
 
     /// The options that compile every crate with the flags `ours`, none with a space, and with
-    /// those of the app's Cargo configuration. They belong after Cargo's subcommand: a `--config`
-    /// there replaces each one before it.
+    /// those of the shell and the app's Cargo configuration. They belong after Cargo's subcommand:
+    /// a `--config` there replaces each one before it.
     pub fn rustflags(&self, cargo: &mut Command, ours: &[&str]) -> Result<Vec<String>, String> {
         let name = "CARGO_BUILD_RUSTFLAGS";
         let text = ours.join(" ");
@@ -510,6 +533,16 @@ impl Inputs {
         all.push(" ");
         all.push(&text);
         cargo.env(name, all);
+        for (name, theirs) in self.shell_rustflags() {
+            let separator = if name == ENCODED_RUSTFLAGS {
+                "\u{1f}"
+            } else {
+                " "
+            };
+            let theirs = Some(theirs).filter(|flags| !flags.is_empty());
+            let all: Vec<&str> = theirs.into_iter().chain(ours.iter().copied()).collect();
+            cargo.env(name, all.join(separator));
+        }
         let (mut options, mut seen) = (Vec::new(), BTreeSet::new());
         // Cargo leaves out `build.rustflags` where a table for the target has flags.
         for file in &self.settings {
@@ -570,7 +603,7 @@ impl Inputs {
         product: &Path,
         built: [&Path; 2],
     ) -> Result<BTreeSet<PathBuf>, String> {
-        let home = self.home()?;
+        let own: BTreeSet<_> = self.own_files()?.collect();
         let folder = |name, folder| tool_home(&self.data, &self.env, name, folder);
         let cargo = folder("CARGO_HOME", ".cargo");
         let cargo = cargo.map(|cargo| [cargo.join("registry"), cargo.join("git")]);
@@ -583,7 +616,7 @@ impl Inputs {
         Ok(rust::build::recorded(&record)
             .filter(|path| {
                 let real = real(path);
-                let compared = self.files.contains(&real) && real.starts_with(home);
+                let compared = own.contains(&real);
                 let inside = self.inside(path) || self.inside(&real);
                 !compared && !inside && !pinned.iter().any(|folder| real.starts_with(folder))
             })
@@ -596,28 +629,40 @@ impl Inputs {
         crates.filter(|folder| **folder == self.data || !folder.starts_with(&self.tree))
     }
 
-    /// The nearest folder that holds the app and its crates. What is above it belongs to the
-    /// computer.
+    /// The nearest folder that holds the app and its crates, which can be the root.
     fn home(&self) -> Result<&Path, String> {
         let mut above = self.data.ancestors().skip(1);
         let holds = |folder: &&Path| {
             let mut inside = self.own_crates().chain([&self.lock_folder]);
-            folder.parent().is_some() && inside.all(|path| path.starts_with(folder))
+            inside.all(|path| path.starts_with(folder))
         };
         above
             .find(holds)
             .ok_or_else(|| format!("{} and its crates share no folder", self.data.display()))
     }
 
+    /// Those of `files` that the app brings. The others belong to Exact or to the computer, as
+    /// everything above the app's home does. In the root, the app has only its workspace and the
+    /// top folders of its crates.
+    fn own_files(&self) -> Result<impl Iterator<Item = &PathBuf>, String> {
+        let home = self.home()?;
+        let top = move |path: &Path| Some(path.strip_prefix(home).ok()?.iter().next()?.to_owned());
+        let tops: BTreeSet<_> = self.own_crates().filter_map(|folder| top(folder)).collect();
+        Ok(self.files.iter().filter(move |file| {
+            let own = home.parent().is_some()
+                || file.parent() == Some(&self.lock_folder)
+                || top(file).is_some_and(|top| tops.contains(&top));
+            own && file.starts_with(home) && !file.starts_with(&self.tree)
+        }))
+    }
+
     /// The digest of what the app brings: its lock, its local crates and Cargo's files beside
     /// them. A copy of the app in another folder has the same one.
     pub fn sources(&self) -> Result<[u8; 32], String> {
         let home = self.home()?;
-        let files = self.files.iter();
-        let files = files.filter(|file| file.starts_with(home) && !file.starts_with(&self.tree));
         let mut hash = CacheKey::default();
         hash.frame(self.app_lock.as_deref().unwrap_or_default().as_bytes());
-        hash_inputs(files, self.own_crates(), home, &mut hash)?;
+        hash_inputs(self.own_files()?, self.own_crates(), home, &mut hash)?;
         Ok(hash.0.finalize().into())
     }
 

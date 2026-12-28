@@ -2,6 +2,8 @@
 
 use super::diagnostics::{diagnostics, App};
 use std::fs;
+
+mod streams;
 const BUNDLE: &str = "app.bundle.mjs";
 const MANIFEST: &str = "app.bundle.json";
 const TS_MAP: &str = "app.bundle.mjs.map";
@@ -30,202 +32,6 @@ test "read":
     app.write("app.contract", &web);
     assert!(diagnostics(&app.run(&args), 0).is_empty());
     assert!(app.0.join("out.plan").is_file());
-}
-
-#[test]
-fn only_the_web_and_apple_targets_open_a_websocket_source() {
-    let app = App::new("socket-target");
-    let source = r#"type Update = {
-  message: string,
-}
-source updates() -> Update:
-  url "wss://example.test/updates"
-
-component App:
-  resource value = updates() as shape Update else empty()
-  state count = 0
-  action record:
-    count = count + 1
-  view:
-    text `${count} ${value.message}`
-"#;
-    app.write("app.contract", source);
-    app.write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.test","name":"Test"},
-          "grants":["net.websocket wss://example.test"],
-          "event_streams":{"value":{"on_event":"record","idle_ms":30000}}}"#,
-    );
-    let run = |target| {
-        let mut args = PLAIN.to_vec();
-        args.extend(["--target", target]);
-        app.run(&args)
-    };
-    let publish = || {
-        let path = app.0.join("app.contract");
-        contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new())
-    };
-    assert_eq!(publish().unwrap().0.fetches.len(), 1);
-    for target in ["ios", "macos"] {
-        assert!(run(target).status.success(), "{target}");
-    }
-    std::fs::remove_file(app.0.join("out.plan")).unwrap();
-    for target in ["android", "linux", "windows"] {
-        let errors = diagnostics(&run(target), 1);
-        assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
-        assert_eq!(errors[0]["line"], 4);
-        let message = errors[0]["message"].as_str().unwrap();
-        assert!(message.contains("requires the web publisher or an iOS or macOS build"));
-        assert!(!app.0.join("out.plan").exists());
-    }
-    // A browser cannot set a request header.
-    let header = |line: &str| {
-        let line = format!("/updates\"\n  header {line}\n");
-        app.write("app.contract", &source.replace("/updates\"\n", &line));
-    };
-    header(r#""Authorization" "Bearer key""#);
-    for target in ["ios", "macos"] {
-        assert!(run(target).status.success(), "{target}");
-    }
-    let refused = publish().err().unwrap();
-    assert!((refused[0].message).contains("A browser cannot set `Authorization`"));
-    header(r#""Sec-WebSocket-Key" "key""#);
-    assert_eq!(diagnostics(&run("ios"), 1)[0]["id"], "source-line");
-    let protocol = r#""Sec-WebSocket-Protocol" "prices""#;
-    header(protocol);
-    assert!(run("ios").status.success());
-    header(&format!("{protocol}\n  header {protocol}"));
-    let errors = diagnostics(&run("ios"), 1);
-    let message = errors[0]["message"].as_str().unwrap();
-    assert!(message.contains("is written twice"), "{message}");
-}
-
-#[test]
-fn a_target_without_a_stream_reader_refuses_the_declaration() {
-    let app = App::new("event-stream-target");
-    let source = r#"source updates() -> string:
-  url "https://example.test/updates"
-component App:
-  resource value = updates() as shape string else empty()
-  state count = 0
-  action record:
-    count = count + 1
-  view:
-    text `${count} ${value}`
-"#;
-    app.write("app.contract", source);
-    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
-      "event_streams":{"value":{"on_event":"record"}}}"#;
-    app.write("app.json", manifest);
-    for target in ["ios", "macos", "android", "linux", "windows"] {
-        let mut args = PLAIN.to_vec();
-        args.extend(["--target", target]);
-        let run = app.run(&args);
-        assert!(run.status.success(), "{target}: {run:?}");
-    }
-    let errors = diagnostics(&app.run(PLAIN), 1);
-    assert_eq!(errors[0]["id"], "event-stream-target");
-    let message = errors[0]["message"].as_str().unwrap();
-    assert!(message.contains("answers once"));
-    // A name outside the root component is an error on a native target too.
-    app.write("app.json", &manifest.replace("\"value\"", "\"other\""));
-    let mut args = PLAIN.to_vec();
-    args.extend(["--target", "ios"]);
-    let errors = diagnostics(&app.run(&args), 1);
-    let message = errors[0]["message"].as_str().unwrap();
-    assert!(message.contains("must select one declared root resource"));
-}
-
-/// Only a web page has a server to complete the path of `origin serving`.
-#[test]
-fn a_native_stream_needs_an_absolute_address() {
-    let app = App::new("event-stream-address");
-    app.write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.test","name":"Test"},
-          "event_streams":{"value":{"on_event":"record"}}}"#,
-    );
-    let write = |address: &str, gate: &str| {
-        let source = format!(
-            r#"type Page = {{ platform: string }}
-source updates() -> string:
-  {address}
-component App:
-  resource page = exactPage() as shape Page
-  derive web = page.platform == "web"
-  state open = true
-  resource value = updates(){gate} as shape string else empty()
-  state count = 0
-  action record:
-    count = count + 1
-  view:
-    text `${{count}} ${{value}}`
-"#
-        );
-        app.write("app.contract", &source);
-    };
-    let run = |address: &str, gate: &str, target: &str| {
-        write(address, gate);
-        app.run(&[PLAIN, &["--target", target]].concat())
-    };
-    let path = "origin serving\n  url \"/updates\"";
-    let full = "url \"https://example.test/updates\"";
-    for target in ["ios", "macos", "android", "linux", "windows"] {
-        assert!(run(full, "", target).status.success(), "{target}");
-        for gate in ["", " when open", " when open || web"] {
-            let errors = diagnostics(&run(path, gate, target), 1);
-            assert_eq!(errors[0]["id"], "source-line", "{target}{gate}: {errors:?}");
-            assert_eq!(errors[0]["line"], 3);
-            let message = errors[0]["message"].as_str().unwrap();
-            assert!(message.contains("write an absolute `url`"), "{message}");
-        }
-        // The gate never opens the stream here.
-        for gate in [" when web", " when open && page.platform == \"web\""] {
-            let run = run(path, gate, target);
-            assert!(run.status.success(), "{target}{gate}: {run:?}");
-        }
-    }
-    for address in [path, full] {
-        write(address, "");
-        let entry = app.0.join("app.contract");
-        contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
-    }
-}
-
-#[test]
-fn the_accept_header_of_a_stream_selects_ndjson_and_nothing_else() {
-    let app = App::new("event-stream-accept");
-    app.write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.test","name":"Test"},
-          "event_streams":{"value":{"on_event":"record"}}}"#,
-    );
-    let rows = |header: &str| {
-        let source = format!(
-            r#"source updates(kind: string) -> string:
-  url "https://example.test/updates"
-{header}component App:
-  resource value = updates("application/x-ndjson") as shape string else empty()
-  state count = 0
-  action record:
-    count = count + 1
-  view:
-    text `${{count}} ${{value}}`
-"#
-        );
-        let plan = contract::compile(&source).unwrap();
-        contract::Manifest::read(&app.0)
-            .unwrap()
-            .native_streams(&plan, true, false)
-    };
-    assert_eq!(rows("").unwrap(), "value record - - 60000 0 0");
-    let ndjson = rows("  header \"accept\" \"Application/X-NDJSON\"\n");
-    assert_eq!(ndjson.unwrap(), "value record - - 60000 0 1");
-    // The build chooses the reader, so an argument cannot name the format.
-    for value in ["application/json", "{kind}"] {
-        let refusal = rows(&format!("  header \"Accept\" \"{value}\"\n")).unwrap_err();
-        assert!(refusal.contains("`application/x-ndjson`"), "{refusal}");
-    }
 }
 
 #[test]
@@ -574,7 +380,7 @@ fn a_missing_standard_module_has_a_named_refusal_and_a_fix() {
 }
 
 #[cfg(unix)]
-fn install_driver(app: &App) -> std::path::PathBuf {
+pub(super) fn install_driver(app: &App) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
     let tools = app.0.join("tools");
@@ -678,6 +484,61 @@ esac
         assert_eq!(errors[0]["id"], "contract-ts-driver");
         assert_eq!(fs::read(&previous).unwrap(), b"previous");
         assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_driver_learns_that_the_sources_share_an_actor() {
+    let app = App::new("driver-actor");
+    app.write(
+        "app.contract",
+        r#"component App:
+  resource answer = countLetters("abc") as shape number
+  view:
+    text `${answer}`
+"#,
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    let tools = install_driver(&app);
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        r#"#!/bin/sh
+case "$(cat)" in
+  *'"actor":true'*'"stateless_native":false'*) why=actor ;;
+  *'"actor":false'*) why=shared ;;
+  *) why=unknown ;;
+esac
+echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
+"#,
+    )
+    .unwrap();
+    let manifest = |actor: &str| {
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"example.words","name":"Words"}}{actor}}}"#),
+        );
+    };
+    for (actor, expected) in [
+        (
+            r#","dataActor":{"scope":"session-reset","sources":["countLetters"]}"#,
+            "actor",
+        ),
+        ("", "shared"),
+    ] {
+        manifest(actor);
+        for map in [&[][..], &["--map"]] {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+                .args(["build", "app.contract", "--json", "-o", "out.plan"])
+                .args(["--target", "ios"])
+                .args(map)
+                .env("EXACT_TS_TOOLS_DIR", &tools)
+                .current_dir(&app.0)
+                .output()
+                .unwrap();
+            let errors = diagnostics(&output, 1);
+            assert_eq!(errors[0]["message"], expected, "{errors:?}");
+        }
     }
 }
 
@@ -1036,7 +897,7 @@ component App:
 }
 
 #[test]
-fn a_map_takes_points_from_a_file_on_android_and_the_web() {
+fn a_map_takes_points_from_a_file() {
     use exact_module_schema::local::maps::Level;
     let app = App::new("map-points");
     app.write("app.json", r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
@@ -1077,11 +938,7 @@ component App:
         assert_eq!(check(source, target), Ok(Level::Points), "{target}");
     }
     for target in ["ios", "macos"] {
-        let refused = check(source, target).unwrap_err();
-        assert!(
-            refused.contains("`map-points` needs Android or the web"),
-            "{target}: {refused}"
-        );
+        assert_eq!(check(source, target), Ok(Level::Points), "{target}");
         let without: Vec<_> = source
             .lines()
             .filter(|l| !l.contains("map-points"))
@@ -1165,7 +1022,7 @@ fn the_word_points_brings_no_records_of_points() {
 }
 
 #[test]
-fn only_the_web_draws_a_supplied_position() {
+fn maps_draw_a_supplied_position_on_every_provider() {
     use exact_module_schema::local::maps::Level;
     let app = App::new("map-user");
     app.write("app.json", r#"{"app":{"id":"example.position","name":"Position"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"https://example.com/style.json"}}}"#);
@@ -1204,18 +1061,8 @@ component Places:
     let portable = check(&unguarded, "web").unwrap();
     for target in ["ios", "macos", "android"] {
         assert_eq!(Level::of(&check(source, target).unwrap()), Level::Layers);
-        let errors = check(&unguarded, target).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e
-                .file
-                .as_deref()
-                .is_some_and(|f| f.ends_with("places.contract"))
-                && e.message.contains("`map-user`")
-                && e.message.contains("`map-marker`")),
-            "{target}: {errors:?}"
-        );
-        let saved = contract::check_plan_target(&portable, target, None, &path).unwrap_err();
-        assert!(saved[0].message.contains("`map-user`"), "{saved:?}");
+        assert_eq!(Level::of(&check(&unguarded, target).unwrap()), Level::User);
+        contract::check_plan_target(&portable, target, None, &path).unwrap();
     }
     let both = source.replace(
         "        map-user",
@@ -1431,6 +1278,127 @@ component App:
     diagnostics(&build(), 0);
     let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     assert!(contract::reached_module_slices(&plan).is_empty());
+}
+
+#[test]
+fn a_viewfinder_shares_the_camera_slice_and_framing_is_web_only() {
+    let app = App::new("viewfinder");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.scan","name":"Scan"},"packages":["@exact/media"],"grants":["media.camera"],"permissions":{"android.permission.CAMERA":"Photograph a card."},"apple":{"permissions":{"NSCameraUsageDescription":"Photograph a card."}}}"#,
+    );
+    let source = r#"use Viewfinder as camera-view, takePhoto from "@exact/media"
+component Scan:
+  state why = ""
+  state near = 1
+  mutation shot as shape string
+  action snap:
+    send shot = takePhoto()
+  action failed(reason: string):
+    why = reason
+  view:
+    column:
+      camera-view facingMode="environment" src=(why == "zoom" ? "" : "object-fit") object-fit="cover" zoom=near unavailable=failed width="100%" height=300 aria-label="Camera"
+      button "Take photo" press=snap
+      text why
+"#;
+    let file = app.0.join("out.plan");
+    let build = |text: &str| {
+        app.write("app.contract", text);
+        app.run(&[
+            "app.contract",
+            "--target",
+            "web",
+            "--json",
+            "-o",
+            "out.plan",
+        ])
+    };
+    diagnostics(&build(source), 0);
+    let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/media".into(), "camera".into())]
+    );
+    contract::preflight(&app.0, Some("web")).unwrap();
+    contract::check_plan_target(&plan, "web", None, &file).unwrap();
+    let shared = source.replace(r#" object-fit="cover" zoom=near"#, "");
+    diagnostics(&build(&shared), 0);
+    let plain = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    for target in ["macos", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
+        assert_eq!(errors[0].code, "contract-module-target-unsupported");
+        assert!(
+            errors[0].remedy.contains("Viewfinder") && errors[0].remedy.contains("web"),
+            "{target}: {errors:?}"
+        );
+        assert!(contract::check_plan_target(&plain, target, None, &file).is_err());
+    }
+    for target in ["ios", "android"] {
+        contract::preflight(&app.0, Some(target)).unwrap();
+        contract::check_plan_target(&plain, target, None, &file).unwrap();
+        let errors = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
+        for prop in ["zoom", "object-fit"] {
+            assert!(
+                errors.iter().any(|e| e.message.contains(prop)),
+                "{errors:?}"
+            );
+        }
+    }
+    for (remove, named) in [
+        (r#" object-fit="cover""#, "zoom"),
+        (" zoom=near", "object-fit"),
+    ] {
+        for target in ["ios", "android"] {
+            app.write("app.contract", &source.replace(remove, ""));
+            let errors = contract::CompileSession::new()
+                .check_target(
+                    &app.0.join("app.contract"),
+                    Some(target),
+                    &mut Default::default(),
+                )
+                .err()
+                .unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains(named) && e.message.contains("web")),
+                "{errors:?}"
+            );
+        }
+    }
+
+    for (from, to, named) in [
+        (r#""environment""#, r#""back""#, "user"),
+        (r#""cover""#, r#""fill""#, "contain"),
+        ("unavailable=failed", "error=failed", "error"),
+        ("facingMode=", "facing=", "facingMode"),
+    ] {
+        let refused = build(&source.replace(from, to));
+        assert!(
+            !refused.status.success() && String::from_utf8_lossy(&refused.stdout).contains(named),
+            "{to}: {refused:?}"
+        );
+    }
+
+    let still = source
+        .replace("Viewfinder as camera-view, ", "")
+        .lines()
+        .filter(|line| !line.contains("camera-view"))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    diagnostics(&build(&still), 0);
+    let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert!(plan.views.is_empty());
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/media".into(), "camera".into())]
+    );
+    for target in ["ios", "android"] {
+        let errors = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains("Viewfinder")));
+    }
 }
 
 #[test]

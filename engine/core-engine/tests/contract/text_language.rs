@@ -174,16 +174,18 @@ fn a_button_is_measured_in_the_language_its_caption_is_drawn_in() {
 }
 
 #[test]
-fn an_editable_field_keeps_the_language_of_the_system() {
+fn a_field_publishes_the_language_of_its_text_and_its_name() {
     let mut page = Page::open(
         r#"component App:
   state draft = "骨"
   view:
     column lang="ja" align-items="flex-start":
+      input value=draft lang="" aria-label="Title" testId="cleared"
       input value=draft aria-label="Draft" testId="field"
       text "骨" testId="text"
 "#,
     );
-    assert_eq!(page.text("field").0, "");
+    assert_eq!(page.text("cleared").0, "");
+    assert_eq!(page.text("field").0, "ja");
     assert_eq!(page.text("text").0, "ja");
 }

@@ -27,6 +27,9 @@ impl ObjectSubclass for PressableData {
 }
 
 impl ObjectImpl for PressableData {}
+// SAFETY: A pressable has no class structure of its own, so its subclass inherits only that of
+// `Button`.
+unsafe impl IsSubclassable<lined::PressData> for Pressable {}
 impl ButtonImpl for PressableData {
     fn clicked(&self) {
         self.parent_clicked();
@@ -51,6 +54,28 @@ impl WidgetImpl for PressableData {
         layout.set_attributes(Some(attrs));
         layout.set_ellipsize(pango::EllipsizeMode::End);
         text::draw_caption(snapshot, rect, &layout, &w.style_context().color());
+    }
+}
+
+/// The GTK face that shows the `buttonStyle` of a native button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ButtonLook {
+    Raised,
+    Flat,
+    Prominent,
+}
+
+impl ButtonLook {
+    pub(super) fn of(c: &Control) -> Self {
+        let style = usize::from(c.meta.button_style).checked_sub(1);
+        match style.and_then(|at| exact_schema::BUTTON_STYLES.get(at).copied()) {
+            _ if c.kind != Kind::Button => Self::Raised,
+            Some("filled" | "bordered-prominent" | "prominent-glass" | "prominent-clear-glass") => {
+                Self::Prominent
+            }
+            Some("plain" | "borderless") => Self::Flat,
+            _ => Self::Raised,
+        }
     }
 }
 

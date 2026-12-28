@@ -1,6 +1,7 @@
 //! Target admission for the exact declaration recorded by the compiler.
 
 use crate::{
+    map::SurfaceCalls,
     plan_digest, resolve,
     sources::{name_error, Sources},
     CompileError, Origin, SourceMap,
@@ -9,7 +10,7 @@ use contract_syntax::Span;
 use exact_core_plan::clipboard_identity::{PACKAGE_ID as CLIPBOARD, WRITE_TEXT};
 use exact_kernel_style::PropId;
 use exact_module_schema::local;
-use exact_plan::{BindingKind, Opcode, Plan, StrId};
+use exact_plan::{Opcode, Plan, StrId};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -47,7 +48,11 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         };
         Some((
             local::provider_interface(provider),
-            plan.str(view.tag),
+            if provider == local::MEDIA_PROVIDER {
+                local::media::VIEW
+            } else {
+                plan.str(view.tag)
+            },
             slice,
             digest.unwrap_or_default(),
         ))
@@ -207,7 +212,7 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
-    if map.is_none() && exact_core_plan::text_language(plan) {
+    if map.is_none() && exact_core_plan::declares_text_language(plan) {
         if let Some(error) = text_language_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
@@ -253,18 +258,45 @@ pub(crate) fn check_target(
     })
 }
 
-fn picks_map_type(plan: &Plan) -> bool {
-    let reads = |code, word: &str| {
-        exact_plan::bytecode::instructions(plan.code(code))
-            .flatten()
-            .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == word)
-    };
+fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
+    use exact_core_plan::BindingKey;
+    use exact_plan::bytecode::stack::{Detail, StackTypes};
     plan.nodes.iter().any(|node| {
-        let has = |prop: PropId, word| {
-            let mut props = node.bindings.iter().map(|id| plan.binding(id));
-            props.any(|b| b.kind == BindingKind::Prop && b.id == prop as u16 && reads(b.expr, word))
+        let binding = |id| {
+            node.bindings
+                .iter()
+                .map(|id| plan.binding(id))
+                .find(|b| b.is_prop(id))
+                .map(|b| b.expr)
         };
-        has(PropId::NativeViewModuleName, "exact-map") && has(PropId::NativeViewProps, "mapType")
+        let name = binding(PropId::NativeViewModuleName)
+            .and_then(|code| exact_core_plan::native_tables::literal_string(plan, code));
+        if name != Some(tag) {
+            return false;
+        }
+        let Some(code) = binding(PropId::NativeViewProps) else {
+            return false;
+        };
+        // A value expression can mention a property by name. Check the keys
+        // passed to NativeProps, falling back to literals for opaque code.
+        let mut found = None;
+        StackTypes::<0>::default().trace(
+            plan,
+            &plan.code_at(code),
+            |step| exact_core_link::loaded_input(plan, node.arm, step),
+            |step, stack| {
+                if step.op == Opcode::NativeProps {
+                    found = Some(stack.iter().step_by(2).any(
+                        |(_, key)| matches!(key, Detail::Literal(id) if plan.str(*id) == prop),
+                    ));
+                }
+            },
+        );
+        found.unwrap_or_else(|| {
+            exact_plan::bytecode::instructions(plan.code(code))
+                .flatten()
+                .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == prop)
+        })
     })
 }
 
@@ -289,19 +321,8 @@ fn check_target_with(
             return Err(vec![error]);
         }
     }
-    if matches!(target, "android" | "web") && picks_map_type(plan) {
+    if matches!(target, "android" | "web") && uses_view_prop(plan, "exact-map", "mapType") {
         let message = "`mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.";
-        return Err(vec![name_error(
-            "contract-view-prop",
-            message.into(),
-            Span::default(),
-        )]);
-    }
-    if let Some(error) = map_user_refusal(plan, target, sources) {
-        return Err(vec![error]);
-    }
-    if local::maps::Level::of(plan).has_points() && matches!(target, "ios" | "macos") {
-        let message = "`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.";
         return Err(vec![name_error(
             "contract-view-prop",
             message.into(),
@@ -328,6 +349,23 @@ fn check_target_with(
         error.file = Some(file.into());
         error
     };
+    let preview = plan
+        .views
+        .iter()
+        .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
+    if !preview
+        && matches!(target, "ios" | "android")
+        && plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::media::PACKAGE_ID
+                && plan.str(m.declared) == local::media::PHOTO
+        })
+    {
+        errors.push(at_use(
+            local::media::PHOTO,
+            "contract-module-target-unsupported",
+            "Place a Viewfinder from @exact/media to call takePhoto on the active camera.".into(),
+        ));
+    }
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.
     for (pkg, name, slice, digest) in
@@ -351,6 +389,8 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
+                } else if pkg == local::NOTIFICATIONS && package_reason.is_none() && matches!(slice, "badge" | "push") {
+                    format!("Remove `{name}` from `{pkg}` on `{target}`. {why}")
                 } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
@@ -469,6 +509,8 @@ struct SavedAdmission<T> {
     declarations: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_template: Option<String>,
+    #[serde(default, skip_serializing_if = "SurfaceCalls::is_empty")]
+    surface_calls: SurfaceCalls,
 }
 
 /// The build-only package record for a saved plan.
@@ -483,8 +525,26 @@ pub fn saved_package_admission(
     bytes: &[u8],
     map: &SourceMap,
     declarations: Option<String>,
+    surface_calls: SurfaceCalls,
 ) -> String {
-    encode_admission(bytes, map.parts().1, "app", None, declarations, None)
+    let sources = map.parts().1;
+    encode_admission(
+        bytes,
+        sources,
+        "app",
+        None,
+        (declarations, None, surface_calls),
+    )
+}
+
+/// The surface calls in the record beside a saved plan.
+pub fn saved_surface_calls(plan: &Path) -> Result<SurfaceCalls, String> {
+    let path = package_admission_path(plan);
+    let failed = |e: &dyn std::fmt::Display| format!("cannot read {}: {e}", path.display());
+    let text = std::fs::read(&path).map_err(|e| failed(&e))?;
+    let saved: SavedAdmission<serde::de::IgnoredAny> =
+        serde_json::from_slice(&text).map_err(|e| failed(&e))?;
+    Ok(saved.surface_calls)
 }
 
 pub(crate) fn saved_entry_admission(
@@ -493,7 +553,8 @@ pub(crate) fn saved_entry_admission(
     role: &str,
     template: Option<String>,
 ) -> String {
-    encode_admission(&plan.encode(), sources, role, Some(plan), None, template)
+    let extra = (None, template, SurfaceCalls::new());
+    encode_admission(&plan.encode(), sources, role, Some(plan), extra)
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
@@ -501,38 +562,41 @@ fn uses_clipboard_writer(plan: &Plan, package: &str) -> bool {
     if package != CLIPBOARD {
         return false;
     }
-    let Some(command) = exact_core_plan::builtin_clipboard_command(plan) else {
-        return false;
-    };
+    let image = exact_core_plan::COPY_IMAGE;
+    let commands = [
+        exact_core_plan::builtin_clipboard_command(plan),
+        plan.module_named(image).is_none().then_some(image),
+    ];
     plan.actions.iter().any(|action| {
         let code = plan.read_code(plan.code(action.body)).0;
         exact_plan::bytecode::instructions(code)
             .flatten()
             .any(|op| {
                 op.op == Opcode::Command
-                    && plan
-                        .strings
-                        .get(op.args[0] as usize)
-                        .is_some_and(|name| name == command)
+                    && plan.strings.get(op.args[0] as usize).is_some_and(|name| {
+                        commands.iter().flatten().any(|command| name == *command)
+                    })
             })
     })
 }
 
 #[test]
 fn a_saved_copy_action_without_a_handler_needs_no_native_writer() {
-    let mut plan = crate::compile(
-        r#"component App:
+    for command in [r#"copyText("tea")"#, r##"copyImage("#tea")"##] {
+        let mut plan = crate::compile(&format!(
+            r#"component App:
   action copy:
-    copyText("tea")
+    {command}
   view:
-    button "Copy" press=copy
-"#,
-    )
-    .unwrap();
-    assert!(exact_core_plan::clipboard_writer_required(&plan));
-    plan.handlers.clear();
-    assert!(!exact_core_plan::clipboard_writer_required(&plan));
-    assert!(uses_clipboard_writer(&plan, CLIPBOARD));
+    button "Copy" id="tea" press=copy
+"#
+        ))
+        .unwrap();
+        assert!(exact_core_plan::clipboard_writer_required(&plan));
+        plan.handlers.clear();
+        assert!(!exact_core_plan::clipboard_writer_required(&plan));
+        assert!(uses_clipboard_writer(&plan, CLIPBOARD));
+    }
 }
 
 fn encode_admission(
@@ -540,8 +604,7 @@ fn encode_admission(
     sources: &Sources,
     role: &str,
     entry: Option<&Plan>,
-    declarations: Option<String>,
-    text_template: Option<String>,
+    (declarations, text_template, surface_calls): (Option<String>, Option<String>, SurfaceCalls),
 ) -> String {
     let mut packages = sources.package_admission.clone();
     if let Some(plan) = entry {
@@ -566,12 +629,11 @@ fn encode_admission(
                 .collect();
             row.operations.retain(|name| {
                 operations.contains(name.as_str())
-                    || (row.name.starts_with("local/")
-                        && plan.views.iter().any(|view| {
-                            plan.str(view.package) == row.name
-                                && plan.str(view.tag)
-                                    == exact_module_schema::local::view_tag(&row.name, name)
-                        }))
+                    || plan.views.iter().any(|view| {
+                        let provider = plan.str(view.package);
+                        local::provider_interface(provider) == row.name
+                            && plan.str(view.tag) == local::view_tag(provider, name)
+                    })
                     || (name == WRITE_TEXT && uses_clipboard_writer(plan, &row.name))
             });
         }
@@ -587,6 +649,7 @@ fn encode_admission(
         packages,
         declarations,
         text_template,
+        surface_calls,
     })
     .expect("package admission is serializable")
 }
@@ -1131,7 +1194,7 @@ fn saved_requirements(
         error.file = Some(input.into());
         errors.push(error);
     }
-    for package in extensions {
+    for package in extensions.into_iter().map(local::provider_interface) {
         if record.packages.iter().all(|row| row.name != package) {
             let mut error = name_error(
                 "contract-use-declaration",

@@ -25,8 +25,9 @@ accessibility. A scroll node makes a `UIScrollView`; its content extent is
 recomputed through every node in its content space, stopping before a nested scroller's content. The platform owns live scroll offsets: in an app with a list, each
 scroll view's newest offset is posted as a scroll observation at most once a frame, before
 the run loop sleeps (`Reports.swift`), and the engine's list decides its window and edges
-from it. In an app with a timer, the session clock is the device's monotonic clock and one
-`DispatchSourceTimer` is armed for the engine's next deadline, or none (`Wake.swift`); its
+from it. In an app with a timer, the session clock is the device's monotonic clock, which counts
+the time asleep, and one `DispatchSourceTimer` is armed for the engine's next deadline, or none
+(`Wake.swift`). That timer stops during sleep, so it is armed again when the app returns. Its
 leeway is the timers' declared tolerance or a tenth of the wait. The development host keeps
 a seek clock that only `clock` moves, and carries the wake unarmed.
 
@@ -427,6 +428,21 @@ observed pair below; a notes development build compiles that file without the de
 for its geometry helper. An app observed so and launched with `--tree <name>` writes the
 three to `Documents/<name>` no sooner than its third display-link callback. The build
 refuses any other device executable that holds the observer's log subsystem.
+
+In both the app and the reference, `--tree` writes `sessions[i].traits` beside
+`viewport`. Each capture reads the mounted `SessionView`'s `traitCollection`.
+Two sessions in one window can differ. A descendant can override these values
+locally without changing the session sample.
+
+| Field | UIKit value |
+|---|---|
+| `userInterfaceStyle` | `light`, `dark` or `unspecified` |
+| `preferredContentSizeCategory` | The raw category string, such as `UICTContentSizeCategoryL` for Large or `UICTContentSizeCategoryAccessibilityM` for Accessibility 1 |
+| `accessibilityContrast` | `normal`, `high` or `unspecified` |
+| `layoutDirection` | `leftToRight`, `rightToLeft` or `unspecified` |
+
+An unrecognized style, contrast or direction reads as `unknown`. Check the
+sample against the intended settings before comparing screenshots.
 
 The tool builds device products (`prebuild device`, then `build device` with
 `development`, `reference`, `core` or `core-seed`) and reads their bytes. They are

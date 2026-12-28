@@ -21,6 +21,7 @@ pub use exact_route::{
     PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
+use exact_sort::SmallSort;
 
 /// Admit a document load or restore from outside the app on the web.
 /// A fragment belongs to the browser and is not passed here; supply the path and query.
@@ -138,6 +139,18 @@ fn typed_params<'a>(
             default_value: (!def.is_empty()).then_some(def),
         }
     })
+}
+
+/// Whether the type of this capture of a route, such as `:id`, admits `value`.
+pub fn capture_admits(plan: &Plan, route: &str, capture: &str, value: &str) -> bool {
+    let enums = enum_lists(plan);
+    let mut params = typed_params(plan, &enums);
+    let param = params.find(|p| {
+        let owner = plan.routes.get(p.route_index);
+        capture.strip_prefix(':') == Some(p.name)
+            && owner.is_some_and(|r| plan.str(r.name) == route)
+    });
+    param.is_none_or(|p| p.kind.admits(value))
 }
 
 /// Validate the open route patterns in a plan whose enumerated pages have already
@@ -311,7 +324,7 @@ impl Routes {
             exact_route::CheckedTable::new(route_table(p), indexed).map_err(|e| e.message)?;
         let names: Vec<String> = table.param_names().into_iter().map(str::to_owned).collect();
         let mut param_order: Vec<usize> = (0..names.len()).collect();
-        param_order.sort_by(|&a, &b| names[a].cmp(&names[b]));
+        param_order.small_sort_by(|&a, &b| names[a].cmp(&names[b]));
         let queries = p
             .query_params
             .iter()
@@ -357,7 +370,7 @@ impl Routes {
                 default_value: (!raw_default.is_empty()).then(|| Box::from(raw_default)),
             });
         }
-        typed_params.sort_by_key(|tp| tp.route_index);
+        typed_params.small_sort_by_key(|tp| tp.route_index);
         let mut presentations = Vec::with_capacity(p.routes.len());
         let mut detents = Vec::with_capacity(p.routes.len());
         for r in &p.routes {

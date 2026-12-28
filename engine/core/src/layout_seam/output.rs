@@ -22,9 +22,17 @@ pub struct LayoutOutput {
     /// nothing and still change which of two overlapping items is on top.
     #[cfg(exact_item_order)]
     pub(super) order: i32,
+    /// `position: fixed`, outside the layout wire format. A box that takes or loses it can
+    /// stay where it is and still be drawn by another box.
+    #[cfg(exact_fixed_boxes)]
+    pub fixed: bool,
     /// The box's mode, outside the layout wire format: its paint can read it.
     #[cfg(exact_theme_modes)]
     pub mode: u8,
+    /// The box's text size category, outside the layout wire format. A native control draws
+    /// with it, and a change of it can leave the frame as it is.
+    #[cfg(exact_text_limit)]
+    text_limit: u8,
     /// Bit 0 is direction and bit 1 is relative positioning. The remaining bits
     /// distinguish successive changes to a dial's paint outside the wire format.
     #[cfg(exact_packed_flow)]
@@ -77,7 +85,10 @@ pub(super) const IGNORES_BOTTOM: u8 = 1 << 6;
 // These bits belong to typography and pointer events on the layout wire.
 // Keep the vertical boundary policy here only for native change detection.
 pub(super) const OVERSCROLL_Y: u8 = 3 << 2;
-const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y;
+// Scroll spacing moves no box. This bit flips each time that of a snap port or area changes, so
+// that the snap row is published again. It belongs to the border on the layout wire.
+const SNAP_SPACING: u8 = 1;
+const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y | SNAP_SPACING;
 
 impl Extended {
     #[cfg(exact_native)]
@@ -92,6 +103,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
+            || cfg!(all(exact_native, exact_text_fit)) && self.bounds.width != 0
             || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
@@ -120,6 +132,13 @@ const _: () =
     assert!(core::mem::size_of::<LayoutOutput>() <= if cfg!(exact_item_order) { 96 } else { 88 });
 
 impl LayoutOutput {
+    /// The largest text size category in force on the box, or zero.
+    pub fn text_limit(&self) -> u16 {
+        #[cfg(exact_text_limit)]
+        return self.text_limit.into();
+        #[cfg(not(exact_text_limit))]
+        0
+    }
     #[inline]
     pub fn direction(&self) -> Direction {
         #[cfg(not(exact_packed_flow))]
@@ -155,6 +174,8 @@ impl LayoutOutput {
     pub(super) const PINNED_BOTTOM: u8 = 1 << 6;
     /// Keep demand changes visible even when the image frame stays the same.
     pub const IMAGE_SIZE: u8 = 1 << 7;
+    /// Any other node has its clip here, which a state can change without moving a box.
+    const CLIPS: u8 = Self::IMAGE_SIZE;
 
     /// A height change moves the top edge of an absolute box with only a bottom inset.
     #[cfg(exact_native)]
@@ -254,7 +275,8 @@ impl LayoutRow {
             && style.position == 2
             && style.insets[0] == Auto
             && style.insets[2] != Auto;
-        let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
+        let image = self.kind == LayoutKind::Image;
+        let measure = ANDROID_IMAGE_SIZES && image;
         let (text, font_size) = (style.text, style.font_size);
         #[cfg(exact_text_fit)]
         let (text, font_size) = match self.shrunk {
@@ -270,8 +292,12 @@ impl LayoutRow {
                 2 | 4 => 0,
                 _ => style.order(),
             },
+            #[cfg(exact_fixed_boxes)]
+            fixed: style.position == 4,
             #[cfg(exact_theme_modes)]
             mode: style.mode,
+            #[cfg(exact_text_limit)]
+            text_limit: style.text_limit() as u8,
             #[cfg(exact_packed_flow)]
             flow: {
                 let flow = style.direction as u8 | (u8::from(style.relative) << 1);
@@ -286,7 +312,8 @@ impl LayoutRow {
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
-                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
+                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE)
+                | (u8::from(!image && style.clips()) * LayoutOutput::CLIPS),
             #[cfg(not(exact_packed_flow))]
             relative: style.relative,
             parent: self.parent,
@@ -303,15 +330,21 @@ impl LayoutRow {
     pub(super) fn extended(
         &self,
         borders: Option<BorderReader>,
-        body: BodyFont,
+        seam: &LayoutSeam,
     ) -> Option<Extended> {
-        self.extended_with_style(&self.style.get(), borders, body)
+        self.extended_with_style(&self.style.get(), borders, seam)
+    }
+    fn snap_spacing(&self) -> u8 {
+        #[cfg(exact_native)]
+        return u8::from(self.respaced) * SNAP_SPACING;
+        #[cfg(not(exact_native))]
+        0
     }
     pub(super) fn extended_with_style(
         &self,
         style: &ComputedStyle,
         borders: Option<BorderReader>,
-        body: BodyFont,
+        seam: &LayoutSeam,
     ) -> Option<Extended> {
         let (waivers, _, route) = if cfg!(exact_native) {
             style.safe_area_policy()
@@ -320,7 +353,7 @@ impl LayoutRow {
         };
         let e = Extended {
             paint_body: if self.reads_body {
-                body.points().to_bits()
+                seam.body.limited(style.text_limit()).points().to_bits()
             } else {
                 0
             },
@@ -348,6 +381,18 @@ impl LayoutRow {
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
                         [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
                     }
+                    // A native title has no scroll port. Keep its limit in the unused
+                    // width so a change reaches the host even at identical bounds.
+                    #[cfg(all(exact_native, exact_text_fit))]
+                    if let Some(limit) = style.text_fit() {
+                        let parent = || self.parent.and_then(|id| seam.rows.get(id));
+                        if self.kind == LayoutKind::Button
+                            || self.kind == LayoutKind::Text
+                                && parent().is_some_and(|p| p.kind == LayoutKind::Button)
+                        {
+                            bounds.width = limit.to_bits() as i32;
+                        }
+                    }
                     bounds
                 }
             },
@@ -356,7 +401,9 @@ impl LayoutRow {
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),
             snap: style.snap(),
-            edge_flags: self.edge_flags(style) | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM,
+            edge_flags: self.edge_flags(style)
+                | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM
+                | self.snap_spacing(),
         };
         (e.bits() != 0 || e.has_extra()).then_some(e)
     }

@@ -18,9 +18,6 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     }) {
         return Err("Set background-image on a view containing the text or image.".into());
     }
-    if crate::plan_uses_background_layers(plan) {
-        return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
-    }
     let looks = || plan.looks.iter().flat_map(|look| look.bindings.iter());
     if looks().any(|id| plan.binding(id).is_style(BoxShadow)) {
         return Err("Android draws no box-shadow in a state block such as :hover. Set box-shadow on the view itself.".into());
@@ -52,6 +49,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     {
         return Err("An inline text run supports text, color, font styles and letter spacing. Set padding and background-color on the paragraph. Place images outside it.".into());
     }
+    let text_value =
+        |b: BindingsRow| b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
     let supported = |b: BindingsRow, button: bool, field: bool| {
         if field {
             if b.is_prop(PropId::Value) {
@@ -82,7 +81,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                 .is_some_and(|src| src.starts_with("assets/"));
         }
         if b.is_prop(PropId::Text) {
-            return b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
+            return text_value(b);
         }
         let style = match b.style_id() {
             Some(
@@ -104,6 +103,14 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                     || crate::parse_style(plan, &b, &value).is_some()
             })
     };
+    let image_label = |n: &exact_plan::NodesRow, b: BindingsRow| {
+        n.node_type == NodeType::Image as u8 && b.is_prop(PropId::AccessibilityLabel)
+    };
+    if plan.nodes.iter().any(|n| {
+        exact_core_plan::node_bindings(plan, &n).any(|b| image_label(&n, b) && !text_value(b))
+    }) {
+        return Err("On Windows, write an image's alt as text or as a template of local state, such as alt=`Photo ${count}`. For another alt, supply --host-pack STAGE.".into());
+    }
     if !plan.nodes.iter().all(|n| {
         let button = exact_core_plan::button_box(plan, &n) || exact_core_plan::button(plan, &n);
         let input = exact_core_plan::handles(plan, &n, exact_plan::EventKind::Input);
@@ -118,7 +125,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                     NodeType::from_wire(n.node_type),
                     Some(NodeType::View | NodeType::Text | NodeType::Image)
                 )))
-            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
+            && exact_core_plan::node_bindings(plan, &n)
+                .all(|b| image_label(&n, b) || supported(b, button, field))
     }) || !looks().all(|id| supported(plan.binding(id), false, false))
         || !interactive::supported(plan)
         || !plan.resources.is_empty()
@@ -147,17 +155,21 @@ pub fn check_android_commands(
     plan: &Plan,
     fields: bool,
     reveals: bool,
+    captures: bool,
 ) -> Result<(), &'static str> {
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
         check = match (name, arity) {
-            ("focus", 1) | ("blur", 0 | 1) if fields => Ok(()),
-            ("focus" | "blur", _) => {
-                Err("Use focus(id), blur() or blur(id) with --cfg exact_field_commands")
+            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange", _) if fields => Ok(()),
+            ("focus" | "selectText" | "blur" | "setSelectionRange", _) => {
+                Err("Use focus(id), selectText(id), blur(), blur(id) or setSelectionRange(id, start, end) with --cfg exact_field_commands")
             }
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
                 Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")
+            }
+            ("captureScreenshot", _) if !captures => {
+                Err("captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture")
             }
             _ => Ok(()),
         };
@@ -180,10 +192,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
+        PivotTracks,
+        OpenBackground,
         HitSlop,
         InitialColour,
         Input(String),
         DateStep,
+        MarkdownField,
         Frame(String),
         FrameCommand(String),
         Decorations(String),
@@ -224,6 +239,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         if let Some(step) = exact_core_plan::unkept_date_step(p, &node) {
             let site = AdmissionSite::NodeBinding(NodesId(i as u32), step);
             record(Gap::DateStep, site);
+        }
+        if let Some(id) = crate::atoms::markdown_field(p, &node) {
+            record(
+                Gap::MarkdownField,
+                AdmissionSite::NodeBinding(NodesId(i as u32), id),
+            );
         }
         for b in exact_core_plan::node_bindings(p, &node) {
             let kind = if field {
@@ -311,6 +332,18 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 && product_forms(p, &b, ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
+            } else if pivots.contains(&id)
+                && !crate::appkit::all_stops(p, &b, |s| s.translate.is_none() && s.rotate.is_none())
+            {
+                record(Gap::PivotTracks, site);
+            }
+        } else if b.is_style(StyleId::BackgroundImage) {
+            // Admission names a listed value that Android cannot draw.
+            let any = |_: &Plan, _: &BindingsRow, _: &_| Some(exact_core_plan::Declaration::Clear);
+            if crate::literal_value(p, &b).is_none()
+                && exact_core_plan::guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, any).is_none()
+            {
+                record(Gap::OpenBackground, site);
             }
         } else if b.id == StyleId::Transition as u16 {
             // One entry the row cannot carry drops the whole list.
@@ -356,6 +389,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.animation".into(),
                 "Android cannot read every value of this animation.".into(),
                 "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
+            Gap::PivotTracks => (
+                "host.android.animation.transform-origin".into(),
+                "Android keeps a `transform-origin` still only while the keyframes leave `rotate` and `translate` alone.".into(),
+                "Move the `rotate` or `translate` keyframes to a box around this one, or remove `transform-origin`.".into(),
+            ),
+            Gap::OpenBackground => (
+                "host.android.background-image".into(),
+                "Android cannot read every value of this `background-image`.".into(),
+                "Write one complete linear gradient as a literal, or choose between complete literals, as in `background-image=(on ? \"linear-gradient(red, blue)\" : \"none\")`.".into(),
             ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),
@@ -409,7 +452,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             Gap::Frame(message) => (
                 "host.android.iframe".into(),
                 message,
-                r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, and message with `messageOrigins`."#.into(),
+                r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, message with `messageOrigins`, and newwindow with a `partition`."#.into(),
+            ),
+            Gap::MarkdownField => (
+                "prop.markup".into(),
+                r#"Android edits a plain `textarea` and cannot display `markup="markdown"` in it."#.into(),
+                r#"Remove `markup` to edit the source or use `text` with `markup="markdown"` for a preview."#.into(),
             ),
             Gap::Atoms(message) => (
                 "prop.atomFaces".into(),

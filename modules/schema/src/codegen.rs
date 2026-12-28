@@ -756,12 +756,14 @@ fn kotlin_header(schema: &ModuleSchema, label: &str) -> String {
     out
 }
 
+/// An optional field defaults to null, so adding one keeps the callers of the class compiling.
 fn emit_kotlin_fields(out: &mut String, fields: &[FieldDecl]) {
     for (i, f) in fields.iter().enumerate() {
+        let default = if f.optional { " = null" } else { "" };
         let comma = if i + 1 == fields.len() { "" } else { "," };
         writeln!(
             out,
-            "    val {}: {}{comma}",
+            "    val {}: {}{default}{comma}",
             kotlin(&f.name),
             KotlinType(&f.ty, f.optional)
         )
@@ -946,6 +948,9 @@ pub struct {}(pub String);\n",
             writeln!(out, "    {},", rust_case(m)).unwrap();
         }
         writeln!(out, "}}\n").unwrap();
+        if linux {
+            service::choices(&mut out, e);
+        }
     }
 
     for s in &types.shapes {
@@ -1070,7 +1075,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     );
     out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
     service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &operations, streams, &mut out)?;
+    service::operations(HOST, &schema.enums, &operations, streams, &mut out)?;
     Ok(out)
 }
 
@@ -1088,7 +1093,10 @@ fn split_streams(schema: &ModuleSchema) -> (ModuleSchema, Vec<StreamDecl>) {
 /// The build puts it beside the provider and the `module` that runs it.
 pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
     let (id, system) = (&schema.package_id, target.as_str());
-    let sends = matches!(target, Target::Android | Target::Linux | Target::Windows);
+    let sends = matches!(
+        target,
+        Target::Ios | Target::Macos | Target::Android | Target::Linux | Target::Windows
+    );
     if let Some(value) = schema.published_values.first() {
         let remedy = match sends {
             true => ". Declare it as a `latest-value` stream",
@@ -1102,13 +1110,13 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     let (schema, streams) = &split_streams(schema);
     if let Some(stream) = streams.first().filter(|_| !sends) {
         return Err(format!(
-            "A provider in Rust sends streams on Android, Linux and Windows alone, so {system} refuses `stream {}` of {id}",
+            "A provider in Rust sends streams on iOS, macOS, Android, Linux and Windows alone, so {system} refuses `stream {}` of {id}",
             stream.name
         ));
     }
     let host = service::Host {
         name: "Rust",
-        bytes: target == Target::Android,
+        bytes: matches!(target, Target::Ios | Target::Macos | Target::Android),
         nested: matches!(target, Target::Linux | Target::Windows),
     };
     let operations = worker_operations(host, schema)?;
@@ -1128,7 +1136,7 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
-    service::operations(host, &operations, streams, &mut out)?;
+    service::operations(host, &schema.enums, &operations, streams, &mut out)?;
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
     for op in operations {

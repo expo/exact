@@ -17,7 +17,8 @@ const UIKIT: &str = r#"
 class UIView: UIResponder {}
 class UIViewController: UIResponder {}
 final class SessionView: UIView {}
-final class AppDelegate: UIResponder {}
+final class AppDelegate: UIResponder { var hearsReminders = false }
+@MainActor func receiveReminderTaps(_ app: AppDelegate) { app.hearsReminders = true }
 @MainActor final class UIApplication {
   struct LaunchOptionsKey: Hashable {}
   static let shared = UIApplication()
@@ -44,7 +45,7 @@ final class Recorder: ExactModule { var launches = 0 }
 func installAppTransport(_: UIViewController, _: SessionView) {}
 func installIbexCarrier(_: UIViewController, _: SessionView) {}
 func followPage(_: UIViewController, _: SessionView) {}
-func followActivities(_: SessionView) {}
+func followPlacedWidgets(_: SessionView) {}
 
 @main struct Check {
   @MainActor static func main() {
@@ -57,6 +58,7 @@ func followActivities(_: SessionView) {}
     let delegate = AppDelegate()
     app.delegate = delegate
     check(delegate.application(app, willFinishLaunchingWithOptions: nil), true)
+    check(delegate.hearsReminders, true)
     let launched = recorder(AppModuleHost.attached(to: delegate))
     check(launched?.launches, 1)
     let (screen, first, second) = (UIViewController(), SessionView(), SessionView())
@@ -108,9 +110,12 @@ fn seeded_launches_are_refused() {
     let launch = "launchAppModules(AppModuleHost.owned(by: self))";
     assert_eq!(APP.matches(call).count(), 1);
     assert_eq!(HOOK.matches(launch).count(), 1);
+    let taps = "receiveReminderTaps(self)";
+    assert_eq!(HOOK.matches(taps).count(), 1);
     for (tag, app, hook) in [
         ("launch-kept", APP.replace(call, ""), HOOK.into()),
         ("launch-idle", APP.into(), HOOK.replace(launch, "")),
+        ("launch-deaf", APP.into(), HOOK.replace(taps, "")),
     ] {
         assert!(!run(tag, &app, &hook).status.success(), "{tag}");
     }
@@ -157,7 +162,7 @@ protocol ExactBackgroundRegistrationStore: Sendable {
   func loadAccountEpoch(accountId: String) throws -> UInt64
   func load(taskId: String) throws -> ExactBackgroundRegistration?
 }
-typealias ExactBackgroundInvoke =
+typealias ExactBackgroundRunHandler =
   @Sendable (String, ExactBackgroundWakeContext) -> ExactBackgroundHandlerOutcome
 
 func fail(_ why: String) -> Never { print(why); exit(1) }
@@ -247,16 +252,21 @@ fn seeded_module_runs_are_refused() {
 const SLEEP: &str =
     include_str!("../tool/tests/fixtures/sleep-probe/modules/sleep/ios/Sleep.swift");
 
-/// Stand-ins for HealthKit and the module host.
+/// Stand-ins for UIKit, HealthKit and the module host.
 const PHONE: &str = r#"
 import Foundation
 @MainActor final class Phone {
+  enum State { case inactive, active, background }
+  var applicationState = State.inactive
   var (observed, enabled, locked) = (0, 0, false)
   var query: HKObserverQuery?
   var events: [String] = []
   var kept: [String: String] = [:]
+  var counts: [String: Int] = [:]
   func set(_ value: String, forKey key: String) { kept[key] = value }
+  func set(_ value: Int, forKey key: String) { counts[key] = value }
   func string(forKey key: String) -> String? { kept[key] }
+  func integer(forKey key: String) -> Int { counts[key] ?? 0 }
 }
 @MainActor let phone = Phone()
 final class HKHealthStore: Sendable {
@@ -308,16 +318,23 @@ struct LocalSleep_ShowArgs { let text: String }
 struct LocalSleep_ShownArgs { let kept: Bool }
 
 @main struct Check {
-  @MainActor static func main() async {
+  @MainActor static func main() async throws {
     func check<T: Equatable>(_ got: T, _ wanted: T, line: UInt = #line) {
       guard got != wanted else { return }
       print("line \(line): got \(got), wanted \(wanted)")
       exit(1)
     }
-    // Each process makes a new module.
-    for launch in 1...2 {
-      SleepModule().launch()
-      check([phone.observed, phone.enabled], [launch, launch])
+    // Each process makes a new module but reads the same defaults.
+    let launches: [(Phone.State, Int)] = [
+      (.inactive, 0), (.background, 1), (.background, 2), (.inactive, 2), (.active, 2)
+    ]
+    for (index, (state, count)) in launches.enumerated() {
+      phone.applicationState = state
+      let module = SleepModule()
+      module.launch()
+      check([phone.observed, phone.enabled], [index + 1, index + 1])
+      let shown = try await module.shown(context: CallContext(), args: .init(kept: true))
+      check(shown, "No samples yet\nBackground launches: \(count)")
     }
     func deliver(_ error: Error? = nil) async -> [String] {
       phone.events = []
@@ -337,8 +354,10 @@ struct LocalSleep_ShownArgs { let kept: Bool }
 "#;
 
 fn deliver(tag: &str, module: &str) -> std::process::Output {
-    let (_, module) = module.split_once("import HealthKit\n").unwrap();
-    let module = module.replace("UserDefaults.standard", "phone");
+    let module = &module[module.find("final class SleepModule").unwrap()..];
+    let module = module
+        .replace("UserDefaults.standard", "phone")
+        .replace("UIApplication.shared", "phone");
     let source = format!("{PHONE}{module}");
     compile_and_run(tag, &[("Sleep.swift", &source)], &["-parse-as-library"])
 }
@@ -350,14 +369,13 @@ fn a_health_module_observes_in_each_launch_and_answers_every_delivery() {
     assert!(output.status.success(), "{log}");
     let answer = "        defer { answer() }\n";
     let run = "        _ = await context.runBackgroundTask(\"nights\")\n";
-    let launch = "func launch() { observe() }";
-    for text in [answer, run, launch] {
+    for text in [answer, run] {
         assert_eq!(SLEEP.matches(text).count(), 1);
     }
     let late = SLEEP
         .replace(answer, "")
         .replace(run, &format!("{run}        answer()\n"));
     assert!(!deliver("sleep-late", &late).status.success());
-    let once = SLEEP.replace(launch, "func launch() {}");
+    let once = SLEEP.replacen("    observe()\n", "", 1);
     assert!(!deliver("sleep-once", &once).status.success());
 }

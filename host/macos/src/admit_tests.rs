@@ -86,7 +86,7 @@ fn macos_presents_an_own_spinbutton_that_hears_the_arrow_keys() {
 }
 
 #[test]
-fn macos_refuses_a_pan_event_after_bound_arguments() {
+fn macos_accepts_a_pan_event_after_bound_arguments() {
     let src = r#"component App:
   state x = 0
   action settle(n: number, vx: number, vy: number, e: PanEvent):
@@ -96,12 +96,32 @@ fn macos_refuses_a_pan_event_after_bound_arguments() {
 "#;
     let dir = tempfile::tempdir().unwrap();
     let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
-    let errors = check(src).unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("PanEvent")
-        && e.guidance
-            .as_deref()
-            .is_some_and(|g| g.contains("without gesture"))));
+    check(src).unwrap();
     check(&src.replace(", e: PanEvent", "").replace("e.dx", "vx")).unwrap();
+}
+
+#[test]
+fn macos_links_scroll_drags_for_either_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::MacosAppConfig::defaults_for("drag");
+    for binding in ["", "scrolldragstart=tick", "scrolldragend=tick"] {
+        let plan = contract::compile(&format!(
+            "component App\n  state n = 0\n  action tick\n    n = n + 1\n  view\n    scroll height=120 {binding}\n      text `${{n}}` height=300\n"
+        )).unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::build::emit_links(&selected);
+        let hears = !binding.is_empty();
+        assert_eq!(selected.native_events, hears);
+        assert_eq!(args.join(" ").contains("exact_scroll_drags"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrolldragstart"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrolldragend"), hears);
+        let mask = links
+            .lines()
+            .find(|line| line.starts_with("let macInputEvents:"))
+            .unwrap();
+        assert_eq!(mask.contains(".scrollWheel"), hears);
+    }
 }
 
 #[test]

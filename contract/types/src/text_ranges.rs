@@ -43,7 +43,7 @@ fn built_in(shapes: &Shapes) -> bool {
     fields.is_some_and(|f| f.iter().any(|(name, _)| name == TEXT_RANGE_TEXT))
 }
 
-/// The parameter types of `commitTextRange(range, replacement)`, or `None` for another source.
+/// The parameter types of `commitTextRange`, or `None` for another source.
 pub(crate) fn send(
     source: &str,
     args: &[Expr],
@@ -69,13 +69,18 @@ pub(crate) fn send(
             span,
         );
     }
-    let params = vec![
+    let mut params = vec![
         Ty::Record(TEXT_RANGE.into()),
         Ty::Option(Box::new(Ty::String)),
     ];
+    if args.len() == 4 {
+        params.extend([Ty::Number, Ty::Number]);
+    }
     for ((arg, want), usage) in args.iter().zip(&params).zip([
         "`range=` takes the `TextRange` that a field's `selectionchange` or a selection action gave",
         "`replacement=` takes the new text as `some(text)`, or `none` to only check the range",
+        "`start=` takes a UTF-16 offset at or before the saved start",
+        "`end=` takes a UTF-16 offset at or after the saved end",
     ]) {
         let ty = infer(arg, scope, shapes)?;
         if want.unify(&ty).is_none() || !enums::accepts_expr(want, arg, &ty, scope, shapes) {

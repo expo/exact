@@ -13,6 +13,9 @@ def host = tasks.register('hostSources', Sync) {
         // tests/updates.rs compiles the host with updates. Ibex carries the app sources here.
         // tests/jvm_regressions.rs compiles FrameTabs, which needs androidx.webkit.
         exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt', '**/FrameTabs.kt'
+        // The tests take the markdown text with inline atoms.
+        exclude '**/atoms/MarkdownLabels.kt'
+        exclude '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
         if (plain) exclude '**/FieldLength.kt', '**/WindowScheme.kt', '**/AppScheme.kt', '**/settings/**'
     }
     from("$repo/android/hybrid/app/src/main/java") {
@@ -21,8 +24,10 @@ def host = tasks.register('hostSources', Sync) {
     }
     from("$repo/android/hybrid/app/src/material/controls") { into 'controls' }
     from("$repo/android/hybrid/tests/jvm/url/Grants.kt")
+    from("$repo/android/hybrid/tests/jvm/capture/CaptureGrants.kt")
     // The build writes these constants from the app's configuration.
     from("$repo/android/hybrid/tests/jvm/SoundSession.kt")
+    from("$repo/android/hybrid/tests/jvm/DeclaredWidgets.kt")
     from("$repo/modules/packages/clipboard/android/ClipboardText.kt")
     into layout.buildDirectory.dir('host')
 }
@@ -38,6 +43,11 @@ android {
     sourceSets.main {
         java.srcDirs = ["$repo/android/shell/java"]
         kotlin.srcDirs = [layout.buildDirectory.dir('host').get().asFile]
+    }
+    // WidgetPaintTest draws with the layouts that the build gives a widget.
+    sourceSets.debug {
+        res.srcDirs = ['widget/res']
+        assets.srcDirs = ['widget/assets']
     }
     // DocumentsTest declares the types that a build generates for the provider.
     sourceSets.test.kotlin.srcDirs = [projectDir, "$repo/modules/schema/src/local/install/documents"]

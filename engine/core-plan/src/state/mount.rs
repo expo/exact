@@ -104,8 +104,11 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
     #[cfg(exact_theme_modes)]
     {
         let parse = links.styles.map(|unit| unit.parse);
+        let window = carry.as_deref().filter(|_| CARRY).map_or(0, |seed| {
+            crate::modes::carried(&seed.carry.old_plan, seed.carry.mode, p)
+        });
         core.link_modes(crate::theme::in_batch(&links, p, || {
-            crate::modes::open(p, parse, 0)
+            crate::modes::open(p, parse, window)
         }));
     }
     if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
@@ -309,7 +312,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         data,
         live_times: links
             .selected_columns::<SELECT>()
-            .filter(|_| used.contains_key("prop.datetime") || used.contains_key("prop.start"))
+            .filter(|_| crate::needs_live_time(|key| used.contains_key(key)))
             .map(|columns| {
                 Box::new(crate::live_time::LiveTimes::new(
                     columns,
@@ -835,7 +838,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             image.questions = Some(&questions);
             image.shared = core::mem::take(&mut shared);
             let value = match evaluator(&body, p, &mut image) {
-                Err(e) if e.refused() && field.unsets_on_refusal() => None,
+                Err(e)
+                    if e.refused()
+                        && (field.unsets_on_refusal() || settlement::mode_pin(field)) =>
+                {
+                    None
+                }
                 v => Some(v.map_err(|e| format!("binding {}: {e:?}", index.0))?),
             };
             let patched_body = patched.then(|| alloc::rc::Rc::<[Step]>::from(body));
@@ -915,6 +923,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         reads,
                     });
                 }
+            }
+            #[cfg(exact_localized)]
+            if let Some((_, tag)) = locale.filter(|_| node.parent.is_none()) {
+                locale::root_style(turn, p, site, &node, tag)?;
             }
             if let Some((parent, cut, ..)) = &region {
                 if order[index] == *parent {

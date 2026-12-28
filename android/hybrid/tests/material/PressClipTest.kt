@@ -21,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 /** The highlight of a press stays in the boxes that cut the pressed element, and text in a box that cuts it. */
 @RunWith(RobolectricTestRunner::class)
@@ -99,6 +100,60 @@ class PressClipTest {
     private fun press(x: Float, y: Float) {
         page.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, x, y, 0))
         shadowOf(activity.mainLooper).idleFor(Duration.ofSeconds(1))
+    }
+
+    /** Release the press and draw the middle of its fade. */
+    private fun fade(x: Float, y: Float, vararg points: Triple<Int, Int, Boolean>) {
+        page.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, x, y, 0))
+        ShadowSystemClock.advanceBy(Duration.ofMillis(60))
+        image.eraseColor(Color.TRANSPARENT)
+        page.draw(Canvas(image))
+        lit(*points)
+    }
+
+    @Test fun aCardCutsTheCircleOfASwitchThatItsLabelPresses() {
+        // The label fills the card, and its switch stands in the round corner.
+        scene.nodes.getValue(2).children = intArrayOf(6)
+        node(6, 2, 0f, 0f, 100f, 40f).run {
+            flags = FLAG_TOGGLE_LABEL
+            children = intArrayOf(7)
+        }
+        val switch = node(7, 6, 0f, 0f, 52f, 32f)
+        switch.kind = KIND_SWITCH
+        switch.flags = FLAG_PRESSABLE
+        scene.trackToggle(switch)
+        // The circle of the thumb has its middle at (26, 26). The switch itself reaches from (10, 10) to (62, 42).
+        val points = arrayOf(
+            Triple(40, 14, true), Triple(26, 44, true), Triple(12, 34, true),
+            Triple(12, 12, false), Triple(14, 14, false), Triple(8, 26, false), Triple(26, 8, false),
+        )
+        for (x in listOf(90f, 40f)) {
+            assertEquals(7, hitTestScene(scene, 0, { null }, x, 30f).pressableId)
+            press(x, 30f)
+            // Only the wave shows, not the switch under it.
+            scene.toggles.clear()
+            expect(page, *points)
+            fade(x, 30f, *points)
+            scene.trackToggle(switch)
+            shadowOf(activity.mainLooper).idleFor(Duration.ofSeconds(1))
+            page.draw(Canvas(image))
+        }
+    }
+
+    @Test fun aColumnCutsTheHighlightOfARowThatReachesPastIt() {
+        // Two columns of 90 stand side by side, and a row of the first one is as wide as both.
+        scene.nodes.getValue(2).clipEnabled = false
+        scene.nodes.getValue(3).width = 180f
+        node(6, 0, 0f, 0f, 90f, 200f)
+        for ((id, x) in listOf(1 to 0f, 6 to 90f)) scene.entryByNode[id] = SceneEntry(
+            visit = id.toLong(), nodeId = id, outlet = 1, colX = x, colW = 90f, order = 0, modalGroup = 0,
+            column = if (id == 1) 0 else 1, presentation = 0, selected = true, backGuarded = false, isPlaceholder = false,
+        )
+        scene.roots = intArrayOf(1, 6)
+        val points = arrayOf(Triple(12, 30, true), Triple(88, 30, true), Triple(92, 30, false), Triple(180, 30, false))
+        press(60f, 30f)
+        expect(page, *points)
+        fade(60f, 30f, *points)
     }
 
     @Test fun aCardCutsTheHighlightOfItsRow() {

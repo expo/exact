@@ -59,6 +59,7 @@ path = "koma/main.rs"
 required-features = ["koma"]
 
 [features]
+surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 shell = [
     "display/clear-ground",
@@ -100,6 +101,8 @@ loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
 event-streams = ["reads", "display/event-streams", "windows-sys/Win32_System_IO"]
+# Those that open a WebSocket (LLP 1016.000 D14).
+socket-streams = ["event-streams", "display/socket-streams"]
 web-pictures = ["reads", "picture-preview", "exact-linux-api/local-photos"]
 # Run the native modules that an app's own program links. A provider can call
 # these parts of `windows-sys` (LLP 1271.008).
@@ -302,6 +305,7 @@ files = [
     "windows/Win32_Storage_FileSystem",
 ]
 directwrite = [
+    "display/drawn-tiles",
     "dep:windows-numerics",
     "windows/Win32_Graphics_DirectWrite",
     "windows/Win32_Graphics_Imaging",

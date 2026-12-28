@@ -523,8 +523,8 @@ extension ExactWindow {
   @inline(__always) func holdDefaultAction(_ host: SessionView, _ event: NSEvent, _ responder: NSResponder, _ target: ExactSceneTarget) -> Bool {
     queryAppNativeDecisionAllowed(host.session!, 0, target.node) == false
   }
-  @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
-    postAppNativeEvent(session, target, 6, macKeyboardPayload(event, composing: composing), snapshot)
+  @MainActor @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
+    postAppNativeEvent(session, target, 6, macKeyboardPayload(host.macKeyFocus, target.node, event, composing: composing), snapshot)
   }
   @inline(__always) func post(_ host: SessionView, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ activation: UInt64 = 0, _ value: String = "") -> Bool {
     postAppPress(host.session!, target, snapshot)
@@ -538,6 +538,16 @@ extension ExactWindow {
         include_str!("../../../apple/motion/GestureEvents.swift"),
         include_str!("../swift/GestureInput.swift")
     ]);
+    if gestures {
+        swift_sources!(swift; selected.swipe_cues => [
+            "let changesSwipeCues = true\n",
+            include_str!("../swift/SwipeCues.swift")
+        ] else r#"let changesSwipeCues = false
+@MainActor extension MacGestureInput {
+  func playHaptic(_: UInt32, in _: SessionView, swipe _: Bool) {}
+}
+"#);
+    }
     swift_sources!(swift; selected.reorder => [
         include_str!("../../../apple/motion/AppleReorder.swift"),
         &include_str!("../swift/Reorder.swift").replace("/* $final */", optional(!selected.swipes, "final")),
@@ -582,7 +592,19 @@ extension SessionView {
 "#);
     swift_sources!(swift; selected.hover || selected.pointer => [include_str!("../swift/LeafPad.swift")]
         else "@inline(__always) func syncMacLeafPad(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode) {}\n");
+    swift_sources!(swift; selected.archive_plan.layout_pan => [r#"
+@MainActor func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  let box = view as? SceneBoxView ?? (view as? SceneIdentifiedView)?.pad as? SceneBoxView
+  let row: ExactSceneTransform? = snapshot.row(id, .transform)
+  return ((box?.pointerTarget.touch ?? 0) ^ (row?.touch_action ?? 0)) & ~UInt32(59) != 0
+}
+"#] else "@inline(__always) func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     swift_sources!(swift; selected.pointer => [
+        if selected.pointer_movement {
+            "struct MacMovement { var previous: NSPoint? }\n"
+        } else {
+            "struct MacMovement { var previous: NSPoint? { get { nil } set {} } }\n"
+        },
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!gestures, "final"))
     ]
         else r#"struct MacPointerTarget {
@@ -594,6 +616,7 @@ struct MacPointerInput {
   @inline(__always) func end(_ host: SessionView) {}
   @inline(__always) func revalidate(_ host: SessionView) {}
   @inline(__always) func cancel() {}
+  @inline(__always) func leaveHover() {}
   @inline(__always) func moved(_ host: SessionView, _ event: NSEvent, _ hit: NSView?) {}
   @inline(__always) func cursor(_ hit: NSView?) -> NSCursor? { nil }
 }

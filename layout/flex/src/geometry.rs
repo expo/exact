@@ -207,6 +207,8 @@ pub(crate) struct Container {
     pub break_height: Option<U>,
     /// The inner maximum height, also while the box is measured without its bounds.
     height_limit: Option<U>,
+    /// The height of the page, where vertical text in the container can read it.
+    page: Option<U>,
     pub ratio_axis: Option<usize>,
     pub main: usize,
     pub reverse: [bool; 2], // physical reversal by logical axis
@@ -232,13 +234,32 @@ pub(crate) fn gaps(
     ])
 }
 
+pub(crate) fn item_block_basis(s: &BoxStyle, space: &ConstraintSpace, own: Option<U>) -> Option<U> {
+    if s.part == Some(BoxPart::VirtualRow) {
+        space.percent_basis[1]
+    } else {
+        own
+    }
+}
+
 impl Container {
-    /// The room that a definite height, else a maximum, gives the lines of an orthogonal item
-    /// (CSS Writing Modes 4 §7.3.1).
+    pub fn on_page(mut self, tree: &dyn LayoutTree, node: NodeKey) -> Self {
+        if tree.deps(node).viewport != 0 && !tree.style(node).writing.mode.is_vertical() {
+            self.page = tree.page_height(node);
+        }
+        self
+    }
+    /// The room for the lines of an orthogonal item: a definite height, else a maximum. In a
+    /// row also the height of the page (CSS Writing Modes 4 §7.3.1).
     pub fn orthogonal_room(&self) -> Option<U> {
+        let page = self.page.filter(|_| self.main == 0);
+        self.orthogonal_height(page)
+    }
+    fn orthogonal_height(&self, page: Option<U>) -> Option<U> {
+        let limits = [self.height_limit, page];
         self.inner[1]
             .filter(|_| self.definite[1])
-            .or(self.height_limit)
+            .or_else(|| limits.into_iter().flatten().min())
     }
     #[inline(never)]
     pub fn new(
@@ -323,7 +344,7 @@ impl Container {
         let offer = space
             .block_measurement_target()
             .map(|v| (v - metrics.edges[1]).max(ZERO));
-        let block_basis = inner[1].filter(|_| definite[1]).or(offer);
+        let block_basis = item_block_basis(s, space, inner[1].filter(|_| definite[1]).or(offer));
         if let Some(target) = offer.filter(|_| s.has_content_block_limits()) {
             inner[1] = Some(target);
             definite[1] = true;
@@ -352,6 +373,7 @@ impl Container {
             definite,
             break_height,
             height_limit,
+            page: None,
             ratio_axis,
             main,
             reverse,
@@ -441,7 +463,11 @@ impl Container {
     }
     /// The percentage basis of an item, in the container's axes.
     pub fn item_basis(&self, orthogonal: bool) -> [Option<U>; 2] {
-        let room = || orthogonal.then(|| self.orthogonal_room()).flatten();
+        let room = || {
+            orthogonal
+                .then(|| self.orthogonal_height(self.page))
+                .flatten()
+        };
         [self.inner[0], self.block_basis.or_else(room)]
     }
     pub fn sides(&self, axis: usize) -> [usize; 2] {

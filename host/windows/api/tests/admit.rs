@@ -138,6 +138,18 @@ fn a_list_of_each_style_is_accepted() {
     }
 }
 
+#[test]
+fn only_a_slider_takes_suggestions() {
+    let input = |attributes: &str| {
+        view(&format!(
+            "input {attributes} list=\"goals\" aria-label=\"Goal\"\n      datalist id=\"goals\":\n        option \"20\""
+        ))
+    };
+    assert_eq!(refused(&input("type=\"range\"")), "");
+    let field = "Windows does not support the property List yet.";
+    assert_eq!(refused(&input("")), field);
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]
@@ -180,7 +192,15 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "`border-style-top` only as a literal `solid`, `none`",
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
+        (
+            r#"image "symbol:play-fill" -exact-symbol-effect="replace""#,
+            "Remove `-exact-symbol-effect`",
+        ),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        (
+            "row -exact-max-text-size=\"xxx-large\"",
+            "Omit `-exact-max-text-size`",
+        ),
         ("text \"a\" text-fit=\"shrink 90%\"", "Put `text-fit`"),
         (
             "button \"a\" white-space=\"nowrap\" text-fit=\"shrink 90%\"",
@@ -188,6 +208,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ),
         ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
+        (
+            "input aria-label=\"Word\" -exact-smart-insert-delete=false",
+            "Omit `-exact-smart-insert-delete`",
+        ),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
         ("input type=\"radio\" aria-label=\"Yes\"", "`radio`"),
         ("column transition=\"opacity 1s\"", "`transition"),
@@ -302,6 +326,21 @@ fn seeded_hover_press_and_links_work_inside_a_paragraph() {
 }
 
 #[test]
+fn decimal_binding_names_the_missing_blur_and_a_working_draft() {
+    let source = r#"component App:
+  state speed = 1.25
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed"
+"#;
+    let why = refused(&plan(source));
+    for word in ["`blur`", "`bind`", "decimal", "string", "`parseNumber`"] {
+        assert!(why.contains(word), "{why}");
+    }
+    let draft = plan(&source.replace("1.25", r#""1.25""#));
+    admit(&draft, &App::default()).unwrap();
+}
+
+#[test]
 fn a_drag_of_a_list_is_refused_with_what_windows_has() {
     for event in ["scrolldragstart", "scrolldragend"] {
         let why = refused(&plan(&format!(
@@ -323,6 +362,19 @@ fn a_snap_change_is_refused_with_what_windows_has() {
         why.contains("`scrollsnapchange`") && why.contains("button"),
         "{why}"
     );
+}
+
+#[test]
+fn a_pinch_is_refused_with_what_windows_has() {
+    for event in ["pinch", "pinchrelease"] {
+        let why = refused(&plan(&format!(
+            "component App:\n  state size = 1\n  action zoom(scale: number, x: number, y: number):\n    size = scale\n  view:\n    column gesture=\"pinch\" {event}=zoom:\n      text `${{size}}`\n",
+        )));
+        assert!(
+            why.contains(&format!("`{event}`")) && why.contains("buttons"),
+            "{why}"
+        );
+    }
 }
 
 #[test]
@@ -499,6 +551,36 @@ fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
 }
 
 #[test]
+fn seeded_a_list_can_start_with_a_font_that_the_app_declares() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("assets")).unwrap();
+    std::fs::write(folder.path().join("assets/clock.ttf"), "").unwrap();
+    let entry = folder.path().join("app.contract");
+    let page = |family: &str| {
+        let source = format!(
+            "font \"Clock\" = \"assets/clock.ttf\"\n\ncomponent App:\n  state on = true\n  action turn:\n    on = !on\n  view:\n    button press=turn:\n      text \"1:22\" font-family={family}\n"
+        );
+        std::fs::write(&entry, source).unwrap();
+        contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}"))
+    };
+    for family in [
+        r#""Clock""#,
+        r#""clock, Georgia, serif""#,
+        r#"(on ? "Clock, monospace" : "serif")"#,
+    ] {
+        let plan = page(family);
+        assert_eq!(refused(&plan), "", "{family}");
+        // Only this program has a reader for the file.
+        assert_eq!(admit(&plan, &App::default()).unwrap(), Runner::Standard);
+    }
+    // The declared font does not come first, so the page would open in another one.
+    for family in [r#""Georgia, Clock""#, r#"(on ? "Clock" : "Georgia")"#] {
+        let found = refused(&page(family));
+        assert!(found.contains("declares with `font`"), "{family}: {found}");
+    }
+}
+
+#[test]
 fn seeded_a_theme_names_only_families_that_are_drawn() {
     let page = |token: &str, style: &str| {
         let folder = tempfile::tempdir().unwrap();
@@ -659,6 +741,56 @@ fn seeded_keydown_needs_the_standard_program() {
     ] {
         assert_eq!(on(element), "");
     }
+    for element in [
+        "text \"A\"",
+        "image \"https://example.com/a.png\" alt=\"A\"",
+    ] {
+        assert_eq!(on(&format!("{element} tabindex=0 keydown=hear")), "");
+    }
+    for part in [
+        "text \"A\" tabindex=0",
+        "text \"A\" href=\"\" tabindex=0 keydown=hear",
+    ] {
+        let message = on(&format!("text:\n        {part}"));
+        assert!(message.contains("no focus to a `text` inside"), "{message}");
+    }
+    for link in ["href=\"/\"", "press=hear(\"\") role=\"button\""] {
+        let part = format!("text:\n        text \"A\" {link} tabindex=-1 keydown=hear");
+        assert_eq!(on(&part), "", "{link}");
+    }
+    // A screen reader reads what is in these as one element.
+    for around in [
+        "button press=hear(\"\")",
+        "link href=\"/\"",
+        "row role=\"option\" press=hear(\"\")",
+    ] {
+        let within = |element| on(&format!("{around}:\n        text \"A\"\n        {element}"));
+        for element in [
+            "box tabindex=0",
+            "text \"B\" tabindex=-1",
+            "progress value=0.5 aria-label=\"P\" tabindex=0",
+        ] {
+            let message = within(element);
+            assert!(
+                message.contains("a part of a button"),
+                "{around} {element}: {message}"
+            );
+        }
+    }
+    let choice = |select, option| {
+        on(&format!(
+            "select aria-label=\"Plan\" {select}:\n        option \"Team\" {option}"
+        ))
+    };
+    let message = choice("", "tabindex=0");
+    assert!(message.contains("own to an `option`"), "{message}");
+    assert_eq!(choice("tabindex=0", ""), "");
+    let row = "row role=\"option\" press=hear(\"\"):\n        text \"A\"\n        ";
+    assert_eq!(on(&format!("{row}button \"B\" tabindex=-1")), "");
+    assert_eq!(
+        on("label:\n        text \"A\" tabindex=0\n        input"),
+        ""
+    );
     for event in ["keyup", "keycapture"] {
         let message = refused(&page(event));
         let expected = format!("deliver `{event}` yet");
@@ -810,12 +942,29 @@ fn seeded_an_app_id_cannot_leave_its_folder() {
 }
 
 #[test]
-fn an_app_surface_is_refused_by_the_build() {
+#[cfg(feature = "surfaces")]
+fn a_canvas_needs_its_own_drawer() {
     let dir = tempfile::tempdir().unwrap();
     let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
     std::fs::write(dir.path().join("app.json"), app).unwrap();
-    let why = describe(dir.path(), false).unwrap_err();
-    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.");
+    let app = describe(dir.path(), false).unwrap();
+    let canvas = view(r#"canvas surface=meter() width=320 height=200 aria-label="Surface""#);
+    assert_eq!(admit(&canvas, &app).unwrap(), Runner::Standard);
+    assert!(refused(&canvas).contains("meter"));
+    let canvas = plan(
+        r#"component App:
+  state failure = ""
+  action failed(why: string):
+    failure = why
+  view:
+    column:
+      canvas surface=meter(level=1) error=failed width=32 height=20 aria-label="Meter"
+      text failure
+"#,
+    );
+    let bytes = encode(&app, &canvas, &Art::default()).unwrap();
+    let (read, _, _) = decode(&bytes, Runner::Standard).unwrap();
+    assert_eq!(read.surfaces, ["meter"]);
 }
 
 #[test]
@@ -838,9 +987,14 @@ fn seeded_a_hint_is_text_that_a_button_names() {
     }
     for (hint, reason) in [
         (
+            "column id=\"tip\" popover=\"hint\":\n        text \"Save\" tabindex=0",
+            "`tabindex`",
+        ),
+        (
             "column id=\"tip\" popover=\"hint\":\n        button \"More\"",
             "Put only `text`",
         ),
+        (&format!("{text} tabindex=0"), "`tabindex`"),
         (
             &format!("{text}\n      text \"Other\" id=\"other\" popover=\"hint\""),
             "only as the menu of a button",
@@ -1040,6 +1194,16 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
     assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
     assert!(decode(&bytes, Runner::Web).is_err());
+    // A WebSocket needs the program that opens one.
+    let socket = plan(
+        "source feed() -> string:\n  url \"wss://example.test/feed\"\nsource say(text: string) -> bool:\n  socket feed\n  body json\ncomponent App:\n  mutation said as shape bool\n  resource event = feed() as shape string else empty()\n  action speak:\n    send said = say(\"more\")\n  view:\n    text event\n",
+    );
+    assert!(refused(&socket).contains("Windows cannot send `GET wss://"));
+    let mut opened = app.clone();
+    opened.streams = "event record - - 60000 0 socket".into();
+    let bytes = encode(&opened, &socket, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Sockets).is_ok());
+    assert!(decode(&bytes, Runner::Streams).is_err());
     let secret = header.replace("Bearer x", "Bearer {secret:token}");
     assert!(admit(&feed(&secret), &app).is_err());
     let rows = exact_linux_api::Binding {

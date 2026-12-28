@@ -53,6 +53,8 @@ pub enum PaintValue {
     Role(u8),
     /// A role that the platform draws in the accent, where a presentation can dim it.
     AccentRole(u8),
+    /// A role beside its pair, which a host without the role draws.
+    RolePair(u8, [u32; 2]),
     Points(u32),
     Em(u32),
     Rem(u32),
@@ -177,6 +179,16 @@ pub mod hover;
 pub use exact_schema::gradient as shape;
 pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
 
+/// The authored pivot of a scale, relative to the centre of the mounted box.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ScaleOrigin {
+    /// The place in the box that is mounted now.
+    pub at: [f32; 2],
+    /// The same place in a box of any size: a length and a percentage of the box on each axis.
+    pub length: [f32; 2],
+    pub percent: [f32; 2],
+}
+
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
@@ -197,6 +209,7 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
+    pub symbol_replace: bool,
     pub symbol_palette: Option<Palette>,
     pub tint: Option<Tint>,
     pub corners: Corners,
@@ -224,8 +237,10 @@ pub struct PaintInputs<'a> {
     pub transition: Option<&'a crate::presentation::CssList>,
     /// The duration a mount's layout choice selects, in seconds.
     pub layout_duration: Option<f32>,
-    /// Position of the authored pivot relative to the centre of the mounted box.
-    pub scale_origin: Option<[f32; 2]>,
+    /// The text of a `transform` list, for a host that draws one on a box.
+    #[cfg(not(exact_core_product))]
+    pub transform_list: Option<&'a str>,
+    pub scale_origin: Option<ScaleOrigin>,
     pub color_scheme: Option<u8>,
     pub accent_color: Option<ScopeColor>,
     pub caret_color: Option<ScopeColor>,
@@ -236,6 +251,8 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
+    /// One plus the schema colour role that `press_background_color` resolves, or 0.
+    pub press_background_role: u8,
     /// The declaration of the control around the node whose press these rows show, where that is
     /// not the node itself. `press_scale` then replaces the node's scale.
     pub press_owner: Option<u32>,
@@ -256,7 +273,9 @@ impl PaintInputs<'_> {
             .then(|| self.symbol_palette.as_deref())
             .flatten()
             .unwrap_or_default();
-        (self.symbol_rendering, palette)
+        // ImageStyle reserves the low two bits for the kernel rendering mode.
+        let flags = self.symbol_rendering | (u32::from(self.symbol_replace) << 2);
+        (flags, palette)
     }
 }
 
@@ -372,6 +391,7 @@ impl PaintOp {
     scalar!(layout_duration, Transition, Points, optional_float);
     scalar!(fit => object_fit, ObjectFit, Fit, identity);
     scalar!(symbol_rendering, SymbolRendering, Fit, identity);
+    scalar!(symbol_replace, SymbolEffect, Fit, |n| n != 0);
     scalar!(press_haptic, PressHaptic, Fit, identity);
     #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
     scalar!(popover_side, PositionArea, Fit, identity);
@@ -405,6 +425,16 @@ impl PaintOp {
     pair!(background, Background, identity);
     pair!(glass_tint, GlassTint, Some);
     pair!(press_background_color, PressBackgroundColor, Some);
+    pub fn press_background_role(role: u8, pair: [u32; 2]) -> Self {
+        Self::new(
+            PaintField::PressBackgroundColor,
+            PaintValue::RolePair(role, pair),
+            |out, pair, [role, _], _| {
+                out.press_background_color = Some(pair);
+                out.press_background_role = role as u8;
+            },
+        )
+    }
     pair!(translate, Translate, optional_pair);
     pair!(translate_percent, TranslatePercent, optional_pair);
     pair!(scale, Scale, optional_pair);
@@ -497,8 +527,9 @@ impl PaintOp {
                 PaintField::Corner(i),
                 PaintValue::Rem(n.to_bits()),
                 |out, [n, _], [i, _], basis| {
-                    out.corners[i as usize] =
-                        [basis.core.body_font().points() * f32::from_bits(n); 2];
+                    let limit = basis.row.layout.map_or(0, |l| l.text_limit());
+                    let body = basis.core.body_font().limited(limit);
+                    out.corners[i as usize] = [body.points() * f32::from_bits(n); 2];
                     out.corners_written = true;
                 },
             )
@@ -526,16 +557,19 @@ impl PaintOp {
             PaintField::TransformOrigin,
             PaintValue::Origin(bits, percent),
             |out, bits, [percent, _], basis| {
-                out.scale_origin = Some(core::array::from_fn(|i| {
-                    let size = basis.size[i];
+                let mut origin = ScaleOrigin::default();
+                for i in 0..2 {
                     let value = f32::from_bits(bits[i]);
-                    let point = if percent & (1 << i) != 0 {
-                        value * 0.01 * size
+                    let (length, share) = if percent & (1 << i) != 0 {
+                        (0., value)
                     } else {
-                        value
+                        (value, 0.)
                     };
-                    point - 0.5 * size
-                }));
+                    origin.length[i] = length;
+                    origin.percent[i] = share - 50.;
+                    origin.at[i] = length + (share - 50.) * 0.01 * basis.size[i];
+                }
+                out.scale_origin = Some(origin);
             },
         )
     }
@@ -605,6 +639,8 @@ enum Op {
         #[cfg(exact_dials)]
         dialed: Option<Box<crate::modes::Moded>>,
     },
+    #[cfg(not(exact_core_product))]
+    TransformList(alloc::sync::Arc<str>),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -689,6 +725,10 @@ impl Op {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
                     }
+                    V::RolePair(role, pair) => {
+                        detail[0] = role.into();
+                        pair
+                    }
                     V::Display(radius) => {
                         detail = [radius.least, radius.without];
                         [radius.by, radius.plus]
@@ -718,6 +758,8 @@ impl Op {
             Declaration::Dashes(d) => Some(Self::Dashes(d)),
             Declaration::Gradient(g) => Some(Self::Gradient(g)),
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
+            #[cfg(not(exact_core_product))]
+            Declaration::TransformList(text) => Some(Self::TransformList(text)),
             #[cfg(not(exact_core_no_std))]
             Declaration::Transition(list) => Some(Self::Transition(list)),
             Declaration::Timeline(t) => Some(Self::Timeline(t)),
@@ -1136,6 +1178,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Dashes(d) => out.dashes = Some(d.clone()),
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
+            #[cfg(not(exact_core_product))]
+            Op::TransformList(text) => out.transform_list = Some(text),
             #[cfg(not(exact_core_no_std))]
             Op::Transition(list) => out.transition = Some(list),
             Op::Timeline(t) => t.apply(&mut out.timeline),

@@ -9,9 +9,12 @@ use std::{
 
 /// Compilation flags that are set only in an app that links the file. `native_session.rs` in the
 /// build names more of them. Add the pair for a new use.
-const FLAGS: [(&str, &str); 24] = [
+const FLAGS: [(&str, &str); 31] = [
     ("ACCESSIBILITY_HIDDEN", "accessibility/Accessibility.swift"),
+    ("APPEARANCE", "appearance/SessionAppearance.swift"),
     ("AUTHORED_INERT", "accessibility/Accessibility.swift"),
+    ("CANONICAL", "canonical/Pages.swift"),
+    ("CANONICAL", "canonical/UIKitPages.swift"),
     ("CANVAS", "canvas/swift/CanvasView.swift"),
     ("CANVAS", "canvas/swift/ResidentCanvas.swift"),
     ("CANVAS_DEVELOPMENT", "canvas/swift/CanvasView.swift"),
@@ -25,10 +28,14 @@ const FLAGS: [(&str, &str); 24] = [
     ("NAVIGATION", "swift/ModalPresent.swift"),
     ("NAVIGATION", "swift/Navigation.swift"),
     ("NAV_CHROME", "swift/Chrome.swift"),
+    ("NOTES", "list-placement/ReadingPosition.swift"),
+    ("NOTES", "scroll/ScrollExtents.swift"),
     ("OBSERVATION", "swift/Observation.swift"),
     ("RESIDENT", "development/Input.swift"),
     ("RESIDENT", "development/Listener.swift"),
     ("ROUTED_PAINT", "swift/Navigation.swift"),
+    ("SCROLL", "list-placement/ReadingPosition.swift"),
+    ("SCROLL", "scroll/ScrollExtents.swift"),
     ("SELECT_CONTROL", "swift/Select.swift"),
     ("SNAP", "swift/SnapAreas.swift"),
     ("STATUS_ANNOUNCEMENTS", "accessibility/Accessibility.swift"),
@@ -201,10 +208,10 @@ fn unlinked(files: &BTreeMap<String, String>, build: &str) -> Vec<String> {
     found
 }
 
-/// The build's own source, with the files that it copies for an app without test identifiers,
-/// without content that scrolls to the left or without symbol variants.
+/// The build's own source and the fallback implementations it selects.
 fn build_source(root: &Path) -> String {
     let mut out = fs::read_to_string(root.join("tool/src/build.rs")).unwrap();
+    out += &fs::read_to_string(root.join("accessibility/FlatAccessibility.swift")).unwrap();
     out += &fs::read_to_string(root.join("swift/NoTestIdentifiers.swift")).unwrap();
     out += &fs::read_to_string(root.join("swift/NoLeftwardScrolls.swift")).unwrap();
     out += &fs::read_to_string(root.join("fonts/FaceOptionsStub.swift")).unwrap();

@@ -46,11 +46,16 @@ const SYSTEM_LIBRARY_RULES = [
 export const SURFACE_LIBRARY = 'host/linux/src/desktop/surface/library.rs';
 const SURFACE_LIBRARY_RULES = [
   ['second-library-load', 'loads a library in more than one place', code =>
-    (code.match(FORBIDDEN_CRATES_ANYWHERE) ?? []).length === 2 && /\blibloading::Library::new\(file\)/.test(code) &&
-      /\blibloading::Error\b/.test(code) && !code.match(LOADERS)],
-  SYSTEM_LIBRARY_RULES[1],
+    // One declaration and one call per platform.
+    (code.match(LOADERS) ?? []).length === 4 && /\bfn dlopen\(/.test(code) &&
+      /\bfn LoadLibraryExW\(/.test(code) && !code.match(FORBIDDEN_CRATES_ANYWHERE)],
+  PROVIDER_LIBRARY_RULES[1],
   ['library-path', 'takes another file than the one that its caller has checked', code =>
     (code.match(/\bLibrary::open\(/g) ?? []).length === 1 &&
+      /#\[cfg\(windows\)\]\s*fn open\(file: &Path\)/.test(code) &&
+      code.includes('let path: Vec<_> = file.as_os_str().encode_wide().chain([0]).collect();') &&
+      code.includes('LoadLibraryExW(path.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)') &&
+      /#\[cfg\(not\(windows\)\)\]\s*fn open\(file: &Path\)[^{]*\{\s*let path = CString::new\(file\.[^;]*;[\s\S]*\bdlopen\(path\.as_ptr\(\)/.test(code) &&
       /pub fn open\(file: &Path, [^)]*\)[^{]*\{\s*let library = Library::open\(file\)/.test(code)],
 ];
 const LOADED_LIBRARIES = new Map([

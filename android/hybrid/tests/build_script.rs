@@ -20,6 +20,7 @@ profile=host-dev
 api_level=29
 rustflags="--cfg exact_native"
 cargo_feature_flags=app-modules
+has_sounds=0
 links="$stage/core-links.rs"
 rec() {{ android_recipe "$stage/libexact_android.so"; }}
 expected=$(rec)
@@ -49,6 +50,18 @@ for file in jni.map core-links.rs libexact_android.so; do
     test "$expected" != "$(rec)"
     mv "$stage/save" "$stage/$file"
 done
+has_sounds=1
+printf mixer > "$stage/libexact_sound.so"
+sounds=$(rec)
+test "$sounds" != "$expected"
+mkdir "$stage/hosts/$sounds" "$stage/taken"
+cp "$stage/libexact_android.so" "$stage/hosts/$sounds/"
+if select_android_library "$stage/hosts" "$stage/taken/host"; then exit 1; fi
+printf wrong > "$stage/hosts/$sounds/libexact_sound.so"
+if select_android_library "$stage/hosts" "$stage/taken/host"; then exit 1; fi
+cp "$stage/libexact_sound.so" "$stage/hosts/$sounds/"
+select_android_library "$stage/hosts" "$stage/taken/host"
+cmp "$stage/taken/libexact_sound.so" "$stage/libexact_sound.so"
 "#
     );
     assert!(std::process::Command::new("/bin/sh")
@@ -56,6 +69,37 @@ done
         .status()
         .unwrap()
         .success());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_installed_toolchain_packages_its_sound_library() {
+    let delivery = include_str!("../delivery.sh");
+    let strip = &delivery[delivery.find("strip_library() {").unwrap()..];
+    let strip = strip.split_once("\n}\n").unwrap().0;
+    let probe = format!(
+        r#"set -eu
+{strip}
+}}
+host_library() {{ exit 1; }}
+exec 3>&1
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/unstripped" "$stage/lib/arm64-v8a"
+printf mixer > "$stage/unstripped/libexact_sound.so"
+installed=1 has_background_playback=0 strip_bin=
+packed() {{ sound_session=$1; . "$2"; sound_library; ls "$stage/lib/arm64-v8a"; }}
+test -z "$(packed 0 "$1")"
+test "$(packed ambient "$1")" = libexact_sound.so
+cmp "$stage/lib/arm64-v8a/libexact_sound.so" "$stage/unstripped/libexact_sound.so"
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe, "sh"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/sounds.sh"))
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]
@@ -110,27 +154,47 @@ printf '%s' "$f""#
 
 #[cfg(unix)]
 #[test]
-fn a_hover_look_selects_its_own_link_tool_and_builds_it_with_the_look() {
+fn a_scene_row_selects_its_own_link_tool_here_and_in_an_installed_toolchain() {
     let script = include_str!("../build.sh");
-    let start = script
-        .find("link_cfg=\"--cfg exact_android_canvas")
-        .unwrap();
-    let end = start + script[start..].find("\nlink_dir=").unwrap();
-    let select = &script[start..end];
-    let run = |look: u8| {
+    let part = |from: &str, to: &str| {
+        let start = script.find(from).unwrap();
+        &script[start..start + script[start..].find(to).unwrap()]
+    };
+    let rows = part("scene_cfg=\"\"", "\n# A pill");
+    let select = part("link_cfg=\"--cfg exact_android_canvas", "\nlink_dir=");
+    let key = part("    key=$(python3", "\n");
+    // `stage_android` in toolchain/pack.py installs a link tool under the digest of its flags.
+    let installed =
+        "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())";
+    let run = |name: &str, value: u8| {
         // An unset name is empty, as an option that no plan asked for.
-        let probe = format!("has_hover_look={look}\n{select}\necho \"$link_cfg:$selection\"");
+        let probe = format!(
+            r#"has_{name}={value}
+{rows}
+{select}
+{key}
+printf '%s\n' "$link_cfg" "$selection" "$key"
+printf %s "$link_cfg" | python3 -c '{installed}'
+echo "app$rustflags""#
+        );
         let out = std::process::Command::new("/bin/sh")
             .args(["-ec", &probe])
             .output()
             .unwrap();
-        String::from_utf8(out.stdout).unwrap()
+        let said = String::from_utf8(out.stdout).unwrap();
+        <[String; 5]>::try_from(said.lines().map(str::to_owned).collect::<Vec<_>>()).unwrap()
     };
-    let [plain, look] = [0, 1].map(run);
-    let [(plain_cfg, plain_dir), (look_cfg, look_dir)] =
-        [&plain, &look].map(|line| line.split_once(':').unwrap());
-    assert_eq!(look_cfg, format!("{plain_cfg} --cfg exact_hover_look"));
-    assert_ne!(look_dir, plain_dir);
+    for name in ["text_language", "scroll_clip", "hover_look"] {
+        let [plain, with] = [0, 1].map(|value| run(name, value));
+        let flag = format!("--cfg exact_{name}");
+        for ([link, _, key, installed, app], with) in [(&plain, false), (&with, true)] {
+            assert_eq!(link.ends_with(&flag), with, "{link}");
+            assert_eq!(app.ends_with(&flag), with, "{app}");
+            assert_eq!(key, installed, "{name}");
+        }
+        assert_ne!(with[1], plain[1], "{name}");
+        assert_ne!(with[2], plain[2], "{name}");
+    }
 }
 
 #[cfg(unix)]
@@ -236,6 +300,8 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
         .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
     assert_eq!(builds.len(), 3);
+    let queries = include_str!("../rust-queries.sh");
+    let queries = &queries[queries.find("query_flags() {").unwrap()..];
     let probe = format!(
         r#"set -e
 {helper}
@@ -247,10 +313,12 @@ root="$stage/Project SDK, copy"
 storage="$root/target/android"
 mkdir -p "$storage" unstripped
 echo world_multi_touch=1 > world-table.meta
+{queries}
 {cfgs}
 has_native_views=0
 has_local_calls=0
 has_app_http=0
+rust_queries=0
 {flags}
 set -u
 android_lock="$storage/android.lock"
@@ -260,6 +328,7 @@ clang=clang
 ar_bin=ar
 links=""
 cat >probe.py <<'PY'
+#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
@@ -269,7 +338,17 @@ if ("link-arg=-Wl,--build-id=sha1" in flags) != play or (
         os.environ.get("CARGO_PROFILE_RELEASE_DEBUG") == "line-tables-only") != play:
     sys.exit("Play needs build IDs and debug lines in both native libraries")
 maps = [f for f in flags if "--version-script" in f]
-if "--profile" in sys.argv:
+if "build-queries" in sys.argv:
+    assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
+    # Cargo runs in the data crate, but the target belongs to the caller.
+    assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
+    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
+    assert "exact_rust_sources" in flags
+    assert "link-arg=-Wl,--icf=all" in flags
+    assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
+    assert "link-arg=-Wl,--exclude-libs,ALL" not in flags
+    assert "link-arg=-Wl,--no-eh-frame-hdr" not in flags
+elif "--profile" in sys.argv:
     path = Path.cwd() / "Project SDK, copy/target/android/jni.map"
     arg = f"link-arg=--version-script={{path}}"
     if maps != [arg] or flags[-4:] != ["-C", "link-arg=-Xlinker", "-C", arg]:
@@ -286,6 +365,18 @@ Path("library.so").touch()
 print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=["library.so"])))
 PY
 export play_input=""
+profile=release
+app_dir="$root/app"
+EXACT_ANDROID_TOOLS="$stage/probe.py"
+chmod +x probe.py
+(
+export CARGO_TARGET_DIR="target/custom build"
+rust_queries=1
+set +u
+{flags}
+set -u
+query_library
+)
 profile=web
 ({})
 export CARGO_ENCODED_RUSTFLAGS="--cfg=inherited"
@@ -429,9 +520,10 @@ printf '%s' "$out_apk"
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(stdout.lines().last(), expected.to_str());
 
-    // Verify every run_locked_cdylib_build block in build.sh runs in a subshell so exported
+    // Verify every run_locked_cdylib_build block runs in a subshell so exported
     // Android RUSTFLAGS do not leak into subsequent host cargo invocations under POSIX /bin/sh.
-    let lines: Vec<&str> = script.lines().collect();
+    let queries = include_str!("../rust-queries.sh").replace("query_library() (", "(");
+    let lines: Vec<&str> = script.lines().chain(queries.lines()).collect();
     let mut blocks = 0usize;
     for (idx, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
@@ -464,7 +556,7 @@ printf '%s' "$out_apk"
                 .join("\n");
             let exports = |body: &str| {
                 let probe = format!(
-                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs= app_dir=app stage=stage profile=release cargo_feature_flags=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
                 );
                 let out = Command::new("/bin/sh")
                     .env_remove("RUSTFLAGS")
@@ -496,8 +588,8 @@ printf '%s' "$out_apk"
         }
     }
     assert_eq!(
-        blocks, 3,
-        "expected 3 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
+        blocks, 4,
+        "expected 4 isolated run_locked_cdylib_build subshell blocks in the build scripts"
     );
 }
 
@@ -730,6 +822,14 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 mod host_products;
 
 #[cfg(unix)]
+#[path = "build_script/link_flags.rs"]
+mod link_flags;
+
+#[cfg(unix)]
+#[path = "build_script/widgets.rs"]
+mod widgets;
+
+#[cfg(unix)]
 #[test]
 fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
     let build = include_str!("../build.sh");
@@ -742,9 +842,18 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
             .unwrap()
             .0
     };
-    let metadata = section("> \"$stage/providers.meta\"\n", "api_level=");
+    let (metadata, _) = include_str!("../provider-flags.sh")
+        .split_once("api_level=")
+        .unwrap();
     let fonts = section("has_scene_admission=0\n", "if [ \"$has_clock\"");
     let selection = section("links=\"\"\nstub_gestures=0\n", "sysroot=\"\"");
+    let queries = include_str!("../rust-queries.sh");
+    let queries = &queries[queries.find("query_flags() {").unwrap()..];
+    let features = include_str!("../plan-features.sh");
+    let (_, font_files) = features
+        .split_once("# A font file in the app counts")
+        .unwrap();
+    let (_, font_files) = font_files.split_once('\n').unwrap();
     let probe = format!(
         r#"set -eu
 stage=$(mktemp -d)
@@ -754,11 +863,14 @@ dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
+has_collection=0
+rust_queries=0
 has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
 has_clipboard_html=0
+has_clipboard_png=0
 has_color_scheme=0
 has_accent_color=0
 has_head=0
@@ -773,13 +885,14 @@ case "$3" in
     image-events) has_images=1; has_image_events=1 ;;
 esac
 case "$3" in
-    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1" ;;
-    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0" ;;
-    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0" ;;
+    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1 vector_loops=1" ;;
+    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0 vector_loops=0" ;;
+    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0 vector_loops=0" ;;
 esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
+has_line_room=0
 has_text_decoration=0
 has_text_language=0
 has_scroll_clip=0
@@ -797,6 +910,7 @@ has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
+{queries}
 printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
@@ -810,6 +924,7 @@ esac
 case "$3" in
     scheme|scoped) has_color_scheme=1 ;;
 esac
+{font_files}
 {fonts}
 links=""
 stub_gestures=0
@@ -938,10 +1053,10 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
-    for (assets, shapes, dashes, outlines) in [
-        ("chart", true, false, true),
-        ("gauge", true, true, false),
-        ("", false, false, false),
+    for (assets, shapes, dashes, outlines, loops) in [
+        ("chart", true, false, true, true),
+        ("gauge", true, true, false, false),
+        ("", false, false, false, false),
     ] {
         let out = select("release", "text_root=0", "gestures=0", assets, plain);
         assert!(out.status.success(), "{out:?}");
@@ -951,10 +1066,11 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             [
                 "exact_bound_shapes",
                 "exact_bound_dashes",
-                "exact_bound_path"
+                "exact_bound_path",
+                "exact_vector_loops"
             ]
             .map(linked),
-            [shapes, dashes, outlines],
+            [shapes, dashes, outlines, loops],
             "{assets}"
         );
     }
@@ -1036,10 +1152,16 @@ echo "$f"
             "has_snap_changes",
             "scroll/SnapChanges.kt",
         ),
+        ("PinchesStub.kt", "has_pinch", "gestures/Pinches.kt"),
         (
             "PullRefreshStub.kt",
             "has_pull_refresh",
             "scroll/PullRefresh.kt",
+        ),
+        (
+            "RevealResultsStub.kt",
+            "has_reveal_results",
+            "lists/RevealResults.kt",
         ),
         (
             "ScrollZoomStub.kt",
@@ -1051,6 +1173,17 @@ echo "$f"
             "has_key_routes",
             "keyboard/KeySurface.kt",
         ),
+        (
+            "EventFactsStub.kt",
+            "has_event_facts",
+            "press/EventFacts.kt",
+        ),
+        (
+            "FocusStopsStub.kt",
+            "has_key_routes",
+            "keyboard/FocusStops.kt",
+        ),
+        ("FocusStopsStub.kt", "has_slider", "keyboard/FocusStops.kt"),
         (
             "FocusPairsStub.kt",
             "has_focus_pairs",
@@ -1067,6 +1200,11 @@ echo "$f"
             "fields/Disclosure.kt",
         ),
         (
+            "DialogBackdropStub.kt",
+            "has_dialog_backdrop",
+            "dialogs/DialogBackdrop.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",
@@ -1078,7 +1216,10 @@ echo "$f"
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &select])
                 .env("base", base)
-                .envs([("has_keyboard", "0"), ("has_frames", "0")])
+                .envs(
+                    ["has_keyboard", "has_frames", "has_key_routes", "has_slider"]
+                        .map(|f| (f, "0")),
+                )
                 .env(flag, value)
                 .output()
                 .unwrap();
@@ -1088,97 +1229,6 @@ echo "$f"
                 format!("host/{expected}")
             );
         }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
-    let script = include_str!("../build.sh");
-    let from = script.find(
-        "if [ \"$has_native_views$has_local_calls$has_event_streams\" != 000 ]; then\n    cargo_",
-    );
-    let block = &script[from.unwrap()..];
-    let block = &block[..block.find("\nfi\n").unwrap() + 4];
-    let probe = format!("set -eu\ncargo_feature_flags= rustflags=\n{block}echo \"$rustflags\"\n");
-    for (shares, profile, omits) in [
-        ("0", "release", true),
-        ("1", "release", false),
-        ("0", "web", true),
-        ("1", "web", false),
-        ("0", "host-dev", false),
-    ] {
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .envs([("has_native_views", "1"), ("has_local_calls", "1")])
-            .env("has_event_streams", "0")
-            .envs([("profile", profile), ("shared_streams", shares)])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let flags = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            flags.contains("exact_no_shared_streams"),
-            omits,
-            "{shares} {profile}"
-        );
-    }
-}
-
-/// Requests of `app.ts` use the queue of module calls, and the bridge only when a module does.
-#[cfg(unix)]
-#[test]
-fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
-    let script = include_str!("../build.sh");
-    let block = &script[script
-        .find("if [ \"$has_local_calls$has_app_http\" != 00 ]")
-        .unwrap()..];
-    let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
-    let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
-    for (calls, http, upload, download, flags) in [
-        ("0", "0", "0", "0", ""),
-        ("1", "0", "0", "0", "--cfg exact_local_calls"),
-        (
-            "0",
-            "1",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "1",
-            "0",
-            "--cfg exact_app_upload --cfg exact_app_http --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "0",
-            "1",
-            "--cfg exact_app_download --cfg exact_app_http --cfg exact_local_calls",
-        ),
-    ] {
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .envs([
-                ("has_local_calls", calls),
-                ("has_app_http", http),
-                ("has_app_upload", upload),
-                ("has_app_download", download),
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
     }
 }
 
@@ -1202,7 +1252,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0 has_event_streams=0
+rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done
@@ -1226,8 +1276,10 @@ printf '%s' "$rustflags""#
         "--has-slider",
         "--has-pull-refresh",
         "--has-scroll-zoom",
+        "--has-reveal-results",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-selection-events",
         "--has-text-groups",
         "--has-resize",
         "",
@@ -1246,8 +1298,10 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
             "--cfg exact_scroll_zoom ",
+            "--cfg exact_reveal_results ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_selection_events ",
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
@@ -1342,73 +1396,6 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-/// The script of `package-apk.sh` that packages what `assets` in `app.json` lists.
-#[cfg(unix)]
-#[test]
-fn the_build_stages_the_files_that_an_app_lists() {
-    let script = include_str!("../package-apk.sh");
-    let (_, listed) = script
-        .split_once("# The files that `assets` in app.json lists")
-        .unwrap();
-    let (listed, _) = listed.split_once("delivery_assets\n").unwrap();
-    let root = std::env::temp_dir().join(format!("exact-listed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let probe = format!(
-        r#"set -e
-app_dir=$1/app stage=$1/stage
-mkdir -p "$app_dir/assets/words/nl" "$stage/assets"
-cd "$app_dir/assets"
-for file in words/en.wav words/nl/een.txt words/.note one.json draft.json; do echo data > $file; done
-echo '{{"assets":["assets/words","assets/one.json"]}}' > ../app.json
-#{listed}
-cd "$stage/assets"
-test "$(find . -type f | sort | tr '\n' ' ')" = "./app_assets/one.json ./app_assets/words/en.wav ./app_assets/words/nl/een.txt "
-rm -r app_assets "$app_dir/app.json"
-#{listed}
-test ! -e app_assets
-"#
-    );
-    let status = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe, "sh"])
-        .arg(&root)
-        .status()
-        .unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert!(status.success());
-}
-
-/// The markers of a map take their pictures from the APK, also in an app without an `image`.
-#[cfg(unix)]
-#[test]
-fn a_map_with_markers_packages_the_pictures() {
-    let script = include_str!("../package-apk.sh");
-    let (_, pictures) = script.split_once("has_pictures=$has_images\n").unwrap();
-    let (pictures, _) = pictures
-        .split_once("# The files that `assets` in app.json lists")
-        .unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let probe = format!(
-        r#"set -eu
-app_dir=$1/app stage=$1/stage nv_stage=$1/nv
-has_images=0 has_video=0 has_audio=0 has_fonts=0 has_sounds=0 has_background_playback=0 has_media_artwork=0
-mkdir -p "$app_dir/assets" "$nv_stage/src"
-touch "$app_dir/assets/shop.png" "$app_dir/assets/notes.txt"
-has_pictures=$has_images
-{pictures}
-test ! -e "$stage"
-touch "$nv_stage/src/MapLayers.kt"
-{pictures}
-test "$(ls "$stage/assets/app_assets")" = shop.png
-"#
-    );
-    let status = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe, "sh"])
-        .arg(root.path())
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
 #[cfg(unix)]
 #[test]
 fn only_a_development_host_has_features_that_the_plan_does_not_use() {
@@ -1419,7 +1406,7 @@ fn only_a_development_host_has_features_that_the_plan_does_not_use() {
         .unwrap();
     let probe = format!(
         r#"set -eu
-all_features=$1 profile=$2 tier=$3 root=$4 installed=0 world_game= export_kit=
+all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit=
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir='app with spaces'

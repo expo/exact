@@ -1,6 +1,6 @@
 //! Package images and network origins. Picked images stay in the live session.
 use super::*;
-use exact_core_plan::direct;
+use exact_core_plan::{direct, icons};
 use exact_plan::{Opcode, TypeKind};
 use image::{ImageDecoder, ImageFormat};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +13,10 @@ pub struct Images {
     #[cfg(feature = "transfers")]
     #[serde(skip)]
     pub photos: photos::Photos,
+    /// The app's folder, once a presenter with the app's own modules opens the package.
+    #[cfg(feature = "providers")]
+    #[serde(skip)]
+    pub folder: Option<std::path::PathBuf>,
     /// Installed from the binary section before checking the plan.
     #[serde(skip)]
     pub files: BTreeMap<String, Vec<u8>>,
@@ -151,6 +155,38 @@ pub fn sources(
         .or_else(|| row_images(plan, node, source))
 }
 
+/// Package symbols under the keys the engine publishes. An open binding
+/// can name any retained icon, but still needs its own network permission.
+pub fn packaged_sources(plan: &Plan, domain: Option<BTreeSet<String>>) -> BTreeSet<String> {
+    match domain {
+        Some(names) if plan.icons.is_empty() => names,
+        Some(names) => names
+            .into_iter()
+            .map(|name| icons::resolve_source(plan, &name).unwrap_or(name))
+            .collect(),
+        None => plan
+            .icons
+            .iter()
+            .filter_map(|row| icons::icon_of(plan, row))
+            .map(|icon| format!("symbol:{}", icon.form()))
+            .collect(),
+    }
+}
+
+/// Whether `source` names a file that a module of the app saves (LLP 1231.000 D29).
+pub fn own_file(source: &str) -> bool {
+    source.starts_with("app:/data/")
+}
+
+/// Whether the app has a module of its own, which can save a picture.
+fn saves_files(_plan: &Plan) -> bool {
+    #[cfg(feature = "providers")]
+    return (_plan.modules.iter())
+        .any(|m| exact_module_schema::local::app_owned(_plan.str(m.package)));
+    #[cfg(not(feature = "providers"))]
+    false
+}
+
 fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {
     if len > 8 * MIB {
         return Err(format!("{name} exceeds 8 MiB"));
@@ -237,6 +273,12 @@ impl Images {
         Ok(body)
     }
 
+    /// Let an app with a module of its own show what the module saves in `folder`.
+    #[cfg(feature = "providers")]
+    pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
+        self.folder = folder.filter(|_| saves_files(plan));
+    }
+
     pub fn remote(&self) -> bool {
         !self.urls.is_empty() || !self.origins.is_empty()
     }
@@ -257,14 +299,22 @@ impl Images {
 
     fn required(plan: &Plan, mut first: Option<&mut FirstFrame>) -> Result<Self, String> {
         let mut images = Self::default();
-        for node in plan.nodes.iter() {
+        let saves = saves_files(plan);
+        let inline = exact_core_plan::run_images(plan);
+        for (index, node) in plan.nodes.iter().enumerate() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
                 if item.kind != BindingKind::Prop || item.id != PropId::ImageSource as u16 {
                     continue;
                 }
                 if let Some(id) = direct(plan.code(item.expr), Opcode::Str) {
                     let path = plan.str(exact_plan::StrId(id));
-                    images.require(path, true)?;
+                    let resolved = icons::resolve_source(plan, path);
+                    let path = resolved.as_deref().unwrap_or(path);
+                    if saves && own_file(path) {
+                        continue;
+                    }
+                    // Inline images have no icon widget. Both presenters draw their vector path.
+                    images.require(path, true, inline.contains(&index))?;
                     if let Some(slots) = first.as_deref_mut() {
                         if node.arm.is_none() && images.files.contains_key(path) {
                             slots.entry(path.into()).or_default();
@@ -280,30 +330,32 @@ impl Images {
                     for url in urls.filter(|url| read_url(url)) {
                         images.origins.insert(origin(url).unwrap().to_owned());
                     }
-                    if images.origins.is_empty() {
+                    // A module can answer the address of a picture that it saved.
+                    if images.origins.is_empty() && !(saves && domain.is_none()) {
                         let reason = "Linux needs a declared data origin for dynamic image URLs";
                         return Err(reason.into());
                     }
                 }
-                for value in domain.into_iter().flatten() {
-                    images.require(&value, false)?;
+                for value in packaged_sources(plan, domain) {
+                    if !(saves && own_file(&value)) {
+                        images.require(&value, false, false)?;
+                    }
                 }
             }
         }
         Ok(images)
     }
 
-    fn require(&mut self, value: &str, direct: bool) -> Result<(), String> {
+    fn require(&mut self, value: &str, direct: bool, inline: bool) -> Result<(), String> {
         let allowed =
             !direct && read_url(value) && origin(value).is_some_and(|o| self.origins.contains(o));
-        if symbol(value).is_some() || allowed {
+        if !inline && symbol(value).is_some() || allowed {
             return Ok(());
         }
         let local = if let Some(name) = value.strip_prefix("symbol:") {
             exact_schema::symbol_path(name).is_some()
         } else {
-            let image = value.ends_with(".png")
-                || value.ends_with(".svg")
+            let image = matches!(&*extension(value), "png" | "svg")
                 || heif::named(value)
                 || photo_format(value).is_some();
             image
@@ -389,7 +441,7 @@ impl Images {
                         .checked_sub(bytes.len())
                         .ok_or("image sources exceed 16 MiB")?;
                 }
-                if source.ends_with(".svg") {
+                if svg(source) {
                     *bytes = artwork::compile(bytes).map_err(|e| format!("{source}: {e}"))?;
                 } else if heif::named(source) {
                     heif::heif_size(bytes).map_err(|e| format!("{source}: {e}"))?;
@@ -435,7 +487,7 @@ impl Images {
                 }
                 continue;
             }
-            if name.ends_with(".svg") {
+            if svg(name) {
                 illustration(data).map_err(|e| format!("{name}: {e}"))?;
                 continue;
             }
@@ -541,8 +593,19 @@ impl Checked {
     }
 }
 
+/// The extension of a file name in lower case. A camera writes `IMG_0001.JPG`.
+pub(super) fn extension(source: &str) -> String {
+    let (_, end) = source.rsplit_once('.').unwrap_or_default();
+    end.to_ascii_lowercase()
+}
+
+/// Whether a packaged file is a drawing.
+pub fn svg(source: &str) -> bool {
+    extension(source) == "svg"
+}
+
 fn photo_format(source: &str) -> Option<ImageFormat> {
-    match source.rsplit_once('.')?.1 {
+    match &*extension(source) {
         "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
         "webp" => Some(ImageFormat::WebP),
         _ => None,
@@ -683,9 +746,7 @@ fn reduced<const OWN: bool>(
             "it has {w} by {h} pixels. The limit for a JPEG is 64 megapixels"
         ));
     }
-    // A phone can append a video or its own records to the picture.
-    let end = bytes.windows(2).rposition(|b| b == [0xff, 0xd9]);
-    let end = end.ok_or("the JPEG is incomplete")? + 2;
+    let picture = jpeg_picture(bytes).ok_or("the JPEG is incomplete")?;
     let turn = decoder.exif_data().and_then(Orientation::from_exif_chunk);
     let turned = turn.is_some_and(|turn| turn.to_exif() >= 5);
     let upright = |(w, h)| if turned { (h, w) } else { (w, h) };
@@ -703,7 +764,7 @@ fn reduced<const OWN: bool>(
         .or_else(|| steps().last())
         .ok_or("the JPEG is too narrow to reduce")?;
     if step == 8 && whole {
-        return raster_of::<OWN>(&bytes[..end]).map(|raster| Some(Still::whole(raster)));
+        return raster_of::<OWN>(picture).map(|raster| Some(Still::whole(raster)));
     }
     let (rw, rh) = size(step);
     let damaged = |e: jpeg_decoder::Error| e.to_string();
@@ -752,9 +813,13 @@ fn raster_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
     let input = std::io::Cursor::new(bytes);
     match image::guess_format(bytes).ok() {
         Some(ImageFormat::Png) => png_of::<OWN>(bytes),
-        Some(ImageFormat::Jpeg) if bytes.ends_with(&[0xff, 0xd9]) => photograph::<OWN>(
-            image::codecs::jpeg::JpegDecoder::new(input).map_err(|e| e.to_string())?,
-        ),
+        Some(ImageFormat::Jpeg) => {
+            let picture = jpeg_picture(bytes).ok_or("the JPEG is incomplete")?;
+            let input = std::io::Cursor::new(picture);
+            photograph::<OWN>(
+                image::codecs::jpeg::JpegDecoder::new(input).map_err(|e| e.to_string())?,
+            )
+        }
         Some(ImageFormat::WebP)
             if bytes.len() >= 12
                 && u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize
@@ -767,6 +832,27 @@ fn raster_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
             photograph::<OWN>(webp)
         }
         _ => Err("expected a complete PNG, JPEG or WebP".into()),
+    }
+}
+
+/// The JPEG up to its end marker (ITU-T T.81, annex B). A camera can append a video, a second
+/// picture or its own records. A segment before the end, such as Exif, can hold a thumbnail
+/// with an end marker of its own.
+fn jpeg_picture(bytes: &[u8]) -> Option<&[u8]> {
+    let mut at = 2;
+    loop {
+        // Skips the coded data of a scan, where 0 follows each 255 that is no marker.
+        at += bytes.get(at..)?.iter().position(|&b| b == 0xff)? + 1;
+        match *bytes.get(at)? {
+            0xd9 => return bytes.get(..=at),
+            // A stuffed or fill byte, or a marker without a segment.
+            0xff => {}
+            0 | 0x01 | 0xd0..=0xd8 => at += 1,
+            _ => {
+                let length = bytes.get(at + 1..at + 3)?;
+                at += 1 + usize::from(u16::from_be_bytes([length[0], length[1]]));
+            }
+        }
     }
 }
 
@@ -904,4 +990,50 @@ fn read_png(
     };
     reader.finish().map_err(|e| e.to_string())?;
     Ok((reader.info().width, reader.info().height, pixels))
+}
+
+#[test]
+fn record_icons_use_the_runtime_key_without_granting_an_origin() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = root.path().join("app.contract");
+    fs::write(
+        root.path().join("app.forma"),
+        "forma editor\nicons\n  icon.gestures = icon(sf \"hand.tap\", role \"pencil\")\n",
+    )
+    .unwrap();
+    let fixed = r#"type Entry = { icon: string }
+component App:
+  derive entries = [Entry(icon="symbol:icon.gestures")]
+  view:
+    column:
+      for entry in entries key=entry.icon:
+        image entry.icon
+"#;
+    let mutable = fixed.replace("derive entries", "state entries: Entry[]");
+    let compile = |source: &str| {
+        fs::write(&entry, source).unwrap();
+        contract::compile_path(&entry).unwrap()
+    };
+    let dynamic = compile(&mutable);
+    assert!(describe(root.path(), &dynamic, false)
+        .err()
+        .unwrap()
+        .contains("declared data origin"));
+    let with_count = mutable.replace(
+        "  view:",
+        "  resource count = fetch() as shape number\n  view:",
+    );
+    let origin =
+        format!("source fetch() -> number:\n  url \"https://example.org/count\"\n{with_count}");
+    for source in [origin.as_str(), fixed] {
+        let plan = compile(source);
+        let app = describe(root.path(), &plan, false).unwrap();
+        let (mut loaded, plan) = decode(&encode(&app, &plan).unwrap()).unwrap();
+        let key = exact_core_plan::icons::resolve_source(&plan, "symbol:icon.gestures").unwrap();
+        assert_eq!(
+            loaded.images.files.remove(&key),
+            Some(artwork::glyph("pencil").unwrap())
+        );
+        assert!(decode(&encode(&loaded, &plan).unwrap()).is_err());
+    }
 }

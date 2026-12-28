@@ -3,7 +3,7 @@
 //! `math: None` and link zero bytes of comparison-tree evaluation.
 use super::*;
 use exact_core::{
-    layout_seam::{FontCalculation, FontSize, LayoutEnv, MeasureFont},
+    layout_seam::{FontBases, FontCalculation, FontSize, LayoutEnv, MeasureFont},
     style_ir::{named::line_and_room, BodyFont, ComputedStyle, StyleValue},
 };
 pub use exact_layout::{
@@ -25,7 +25,7 @@ pub struct MathEnv<'a> {
     root_font: f32,
     /// The element's used line height in px, asked only by a length that reads it.
     line: Option<&'a dyn Fn() -> Option<f64>>,
-    font: Option<(f32, &'a Cell<FontCalculation>)>,
+    font: Option<(&'a FontBases<'a>, &'a Cell<FontCalculation>)>,
     local: [i32; 5],
     regional: Option<&'a [[i32; 4]; 5]>,
     margins: observations::Margins,
@@ -106,18 +106,29 @@ impl MathEnv<'_> {
         if self.font.is_none() && amount == 0. {
             return Some(0.);
         }
-        let (parent, _) = self.font?;
+        let (bases, _) = self.font?;
         self.mark_font(|r| r.reads_parent = true);
-        Some(f64::from(parent) * amount / 100.)
+        Some(f64::from(bases.parent) * amount / 100.)
     }
 
     fn container_length(&self, axis: ViewportAxis, n: f64) -> f64 {
         self.mark_read(|r| r.container = true);
-        let size = core::array::from_fn(|i| {
-            self.pane
-                .and_then(|q| q.size[i])
-                .map_or(self.viewport[i], |v| v as f32 / 64.)
-        });
+        let axes = match self.font {
+            Some((bases, _)) => {
+                let axes = (bases.pane)();
+                self.mark_font(|r| {
+                    r.reads_pane = true;
+                    r.reads_viewport |= match axis {
+                        ViewportAxis::Width => axes[0].is_none(),
+                        ViewportAxis::Height => axes[1].is_none(),
+                        ViewportAxis::Min | ViewportAxis::Max => axes.contains(&None),
+                    };
+                });
+                axes
+            }
+            None => self.pane.map(|q| q.size).unwrap_or_default(),
+        };
+        let size = core::array::from_fn(|i| axes[i].map_or(self.viewport[i], |v| v as f32 / 64.));
         f64::from(vp_basis(axis, size)) * n / 100.
     }
 
@@ -462,19 +473,17 @@ pub fn eval_font_ops(
     ops: &[MathOp],
     root: u16,
     input_px: f64,
-    viewport: [f32; 2],
-    root_font: f32,
-    parent: f32,
+    bases: FontBases<'_>,
 ) -> Option<FontCalculation> {
     let document = LayoutEnv {
-        viewport,
+        viewport: bases.viewport,
         ..LayoutEnv::default()
     };
     let reads = Cell::new(FontCalculation::default());
     let env = MathEnv {
         input_px,
-        root_font,
-        font: Some((parent, &reads)),
+        root_font: bases.root,
+        font: Some((&bases, &reads)),
         ..MathEnv::from(&document)
     };
     let points = narrow_px(eval_scalar(ops, root, &env)?).max(0.);
@@ -485,16 +494,9 @@ pub fn eval_font_ops(
 }
 
 impl MathTable {
-    pub fn font(
-        &self,
-        id: u32,
-        input_px: f64,
-        viewport: [f32; 2],
-        root_font: f32,
-        parent: f32,
-    ) -> Option<FontCalculation> {
+    pub fn font(&self, id: u32, input_px: f64, bases: FontBases<'_>) -> Option<FontCalculation> {
         let root = *self.roots.get(id.checked_sub(1)? as usize)?;
-        eval_font_ops(self.ops, root, input_px, viewport, root_font, parent)
+        eval_font_ops(self.ops, root, input_px, bases)
     }
 }
 
@@ -512,10 +514,35 @@ fn linear_px(px: f64) -> CalcValue {
     CalcValue::Linear(CalcExpression::pixels(px))
 }
 
+/// Whether a calculation has only the binding's number and constants.
+fn settled(ops: &[MathOp], idx: u16) -> bool {
+    let all = |start: u16, len: u16| (start..start.saturating_add(len)).all(|i| settled(ops, i));
+    match ops.get(usize::from(idx)) {
+        Some(MathOp::InputPx | MathOp::Px(_) | MathOp::Number(_)) => true,
+        Some(&(MathOp::Input(i) | MathOp::Negate(i) | MathOp::Invert(i))) => settled(ops, i),
+        Some(
+            &(MathOp::Sum(s, l) | MathOp::Product(s, l) | MathOp::Min(s, l) | MathOp::Max(s, l)),
+        ) => all(s, l),
+        Some(&MathOp::Clamp(lo, value, hi)) => [lo, value, hi]
+            .into_iter()
+            .all(|i| i == u16::MAX || settled(ops, i)),
+        _ => false,
+    }
+}
+
 fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
     let op = operation(ops, idx, env)?;
     if let Some(px) = px_leaf(op, env) {
         return px.map(linear_px);
+    }
+    // Such a calculation is one value to the parser when the number is written out. Evaluating it
+    // whole keeps the terms from being narrowed before they are added.
+    if settled(ops, idx) {
+        match scalar_check(ops, idx, &mut false)?.0 {
+            0 => return eval_scalar(ops, idx, env).map(CalcValue::Number),
+            1 => return eval_scalar(ops, idx, env).map(linear_px),
+            _ => {}
+        }
     }
     match op {
         MathOp::Percent(p) => Some(CalcValue::Linear(linear(f64::from(p), 0.))),
@@ -607,22 +634,13 @@ pub fn eval_ops<'a>(
                 LengthValue::Percent(p / 100.0)
             })
         }
-        MathOp::Calc(0., _) => expression(ops, root, env, signed, intern_calc),
-        MathOp::Calc(p, v) => {
-            let expr = linear(f64::from(p), f64::from(v));
-            let val = if signed {
-                CalcValue::Linear(expr)
+        MathOp::Calc(p, v) if p != 0. => {
+            let expr = CalcValue::Linear(linear(f64::from(p), f64::from(v)));
+            Some(LengthValue::Calc(intern_calc(if signed {
+                expr
             } else {
-                CalcValue::compare(
-                    CalcFunction::Max,
-                    vec![
-                        CalcValue::Linear(CalcExpression::default()),
-                        CalcValue::Linear(expr),
-                    ],
-                )
-                .ok()?
-            };
-            Some(LengthValue::Calc(intern_calc(val)))
+                expr.at_least_zero()
+            })))
         }
         MathOp::Viewport(axis, n) => clamp_px(vp_basis(axis, env.viewport) * n / 100.0, signed),
         _ => expression(ops, root, env, signed, intern_calc),
@@ -696,6 +714,16 @@ fn scalar_check(ops: &[MathOp], idx: u16, percent: &mut bool) -> Option<(i8, usi
     }
 }
 
+/// A length that still needs a definite basis.
+fn zero_percent(px: f32) -> CalcValue {
+    CalcExpression {
+        px: f64::from(px),
+        percent: AuthoredPercentage::from_basis_points(0),
+        ..Default::default()
+    }
+    .into()
+}
+
 // Evaluate all terms before narrowing a length or clamping a size.
 fn expression(
     ops: &[MathOp],
@@ -712,12 +740,8 @@ fn expression(
     if scalar_check(ops, root, &mut percent).is_some() {
         let px = narrow_px(eval_scalar(ops, root, env)?);
         if percent {
-            let value = CalcExpression {
-                px: f64::from(if signed { px } else { px.max(0.) }),
-                percent: AuthoredPercentage::from_basis_points(0),
-                ..Default::default()
-            };
-            return Some(LengthValue::Calc(intern_calc(value.into())));
+            let px = if signed { px } else { px.max(0.) };
+            return Some(LengthValue::Calc(intern_calc(zero_percent(px))));
         }
         return clamp_px(px, signed);
     }
@@ -726,14 +750,13 @@ fn expression(
         let v = narrow_px(eval_scalar(ops, root, env)?);
         return clamp_px(v, signed);
     }
-    let val = if signed {
+    // CSS Values 4 §10.9: a calculation that is not a number is zero, whatever its percentage.
+    let val = if calc.has_nan() {
+        zero_percent(0.)
+    } else if signed {
         calc
     } else {
-        CalcValue::compare(
-            CalcFunction::Max,
-            vec![CalcValue::Linear(CalcExpression::default()), calc],
-        )
-        .ok()?
+        calc.at_least_zero()
     };
     Some(LengthValue::Calc(intern_calc(val)))
 }
@@ -758,6 +781,9 @@ pub(super) struct BoxMath {
     lines: Option<LineHeight>,
     /// The font of the box being solved, when `lines` reads it.
     font: Option<FontSize>,
+    /// The text size category that limits the box being solved, or zero.
+    #[cfg(exact_text_limit)]
+    limit: u16,
     pub root: BodyFont,
     pub before: Option<BodyFont>,
     pub(super) nodes: BTreeSet<SlotId>,
@@ -817,6 +843,8 @@ pub fn with_math(
             resolve: resolver,
             lines: None,
             font: None,
+            #[cfg(exact_text_limit)]
+            limit: 0,
             root: BodyFont::default(),
             before: None,
             nodes,
@@ -886,6 +914,10 @@ impl CoreLayoutDriver {
         }
         let measurer = &self.measurer;
         let line = math.lines.zip(math.font);
+        #[cfg(exact_text_limit)]
+        let root = math.root.limited(math.limit);
+        #[cfg(not(exact_text_limit))]
+        let root = math.root;
         let line = line.map(|(height, font)| move || height(&measurer.borrow(), font));
         let input = MathEnv {
             input_px,
@@ -893,7 +925,7 @@ impl CoreLayoutDriver {
             pane: slot.and_then(|s| self.observations.as_ref()?.queries.get(&s)),
             rtl: self.math_slot.is_some_and(|(_, rtl)| rtl),
             document: &env,
-            root_font: math.root.points(),
+            root_font: root.points(),
             font: None,
             local,
             regional: reader.and_then(|r| r.regions.as_deref()),
@@ -984,6 +1016,11 @@ impl CoreLayoutDriver {
         let present = self.math.is_some() && has_math(style);
         self.set_math_tracked(slot, present);
         let math = self.math.as_deref_mut().filter(|_| present);
+        #[cfg(exact_text_limit)]
+        let math = math.map(|math| {
+            math.limit = style.text_limit();
+            math
+        });
         if let Some(math) = math.filter(|m| m.lines.is_some()) {
             math.font = Some(font_size(LayoutKind::Text, style));
         }

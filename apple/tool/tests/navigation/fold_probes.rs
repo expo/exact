@@ -2,10 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn scroll_methods() -> String {
-    let source = include_str!("../../../swift/Applier.swift");
-    let start = source.find("  #if SCROLL || NOTES").unwrap();
-    let end = source.rfind("#if SCROLL && VIEWPORT").unwrap();
-    format!("extension SessionView {{\n{}\n", &source[start..end])
+    let reader = include_str!("../../../list-placement/ReadingPosition.swift");
+    let extents = include_str!("../../../scroll/ScrollExtents.swift");
+    let applier = include_str!("../../../swift/Applier.swift");
+    let order = crate::applier_helpers::extract_applier_order_methods(applier);
+    let dismissal = crate::applier_helpers::keyboard_dismissal();
+    format!("{reader}\n{extents}\n{order}\n{dismissal}\n")
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its
@@ -30,14 +32,12 @@ pub fn compile_applier_probe(
     let style = include_str!("../../../swift/Style.swift");
     let border = &style[style.find("  @MainActor func scrollBorder(").unwrap()..];
     let (border, _) = border.split_once("\n#endif").unwrap();
-    let viewport = include_str!("../../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let resize = include_str!("../../../keyboard/FieldResize.swift");
+    let frame = exact_apple_tool::build::frame_layer_hook(true, false);
+    let joins = include_str!("../../../keyboard/LayoutAnimation.swift");
     fs::write(
         &links_path,
-        format!("{hooks}\n//{joins}\n{extents}\n{border}\n"),
+        format!("{hooks}\n{resize}\nextension SessionView {{\n{frame}}}\n{joins}\n{extents}\n{border}\n"),
     )
     .unwrap();
 
@@ -77,9 +77,21 @@ pub fn compile_applier_probe(
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
         (
+            "skip_width_reader",
+            "resizedReaders[n.node] = readingPosition(n.node, resizing: true)",
+            "",
+            "width 867.0 showed row",
+        ),
+        (
+            "skip_height_change",
+            "|| old?.height != n.height",
+            "|| false && old?.height != n.height",
+            "a scroll to the top was undone at 600.0 + 0.0",
+        ),
+        (
             "skip_reader_capture",
-            "whole ? [] : revision.scroll_extents.compactMap(readingPosition)",
-            "[ReadingPosition]()",
+            "resizedReaders[extent.node] == nil ? readingPosition(extent) : nil",
+            "nil as ReadingPosition?",
             "reply growth moved the next row",
         ),
         (
@@ -111,6 +123,18 @@ pub fn compile_applier_probe(
             "      placeField?()\n",
             "",
             "a taller port did not place its field again",
+        ),
+        (
+            "style_moved_box",
+            "emptyBox(n.node) || view.superview",
+            "view.superview",
+            "a box that only moved was styled again",
+        ),
+        (
+            "style_moved_box_after_removal",
+            "(removed.isEmpty || emptyBox(id))",
+            "removed.isEmpty",
+            "a removal styled a box that only moved again",
         ),
         (
             "leaf_rows_only",
@@ -149,8 +173,14 @@ pub fn compile_applier_probe(
             "rotation snapped to final width",
         ),
         (
+            "snap_edit",
+            "(publishesLayout(self) || joinsFieldResize(self))",
+            "publishesLayout(self)",
+            "edit snapped to final width",
+        ),
+        (
             "animate_ordinary_placement",
-            "prevAnim && publishesLayout(self) && !whole",
+            "prevAnim && (publishesLayout(self) || joinsFieldResize(self)) && !whole",
             "prevAnim && !whole",
             "an ordinary placement inherited a rotation",
         ),
@@ -229,8 +259,73 @@ pub fn compile_applier_probe(
             fs::write(&seed_path, applier_src.replacen(old, new, 1)).unwrap();
             compile(&seed_path, &mount_path, &probe_path, &out);
         }
-        seeds.push((out, expected, true));
+        // These fail before the probe needs the hinge.
+        let any_ios = matches!(name, "skip_width_reader" | "skip_height_change");
+        seeds.push((out, expected, !any_ios));
     }
+    let links = fs::read_to_string(&links_path).unwrap();
+    for (name, old, new, expected) in [
+        (
+            "keep_scrolled_reader",
+            "revealing || old.scrolledAway ||",
+            "revealing ||",
+            "a scroll to the top was undone at 480.0 + 0.0",
+        ),
+        (
+            "keep_reader_before_growth",
+            "    if let saved { return saved }",
+            "    if resizing, let saved { return saved }",
+            "a scroll to the top was undone at 480.0 + 200.0",
+        ),
+        (
+            "keep_revealed_reader",
+            "if let old = saved, revealing ||",
+            "if let old = saved, !revealing,",
+            "a width change undid an animated scroll",
+        ),
+        (
+            "keep_replaced_reader",
+            " || !old.holdsRow(in: self)",
+            "",
+            "width 382.0 showed row 71",
+        ),
+        (
+            "lose_shorter_row",
+            "resizing ? max(row.top, pixel - box.height) : row.top",
+            "row.top",
+            "a shorter row left the top edge",
+        ),
+        (
+            "keep_panned_reader",
+            "scroll.panGestureRecognizer.addTarget(self, action: #selector(cancel))",
+            "",
+            "a pan kept the old row",
+        ),
+        (
+            "keep_reader",
+            "DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.cancel() }",
+            "",
+            "the reading position outlived the fold",
+        ),
+        (
+            "forget_first_reader",
+            "    if let saved { return saved }",
+            "",
+            "the longer row lost its reading point",
+        ),
+    ] {
+        assert_eq!(
+            links.matches(old).count(),
+            1,
+            "missing reader anchor {old:?}"
+        );
+        fs::write(&links_path, links.replacen(old, new, 1)).unwrap();
+        let out = tmp.join(name);
+        compile(&applier_path, &mount_path, &probe_path, &out);
+        // UIKit names a scroll animation since iOS 17.4.
+        seeds.push((out, expected, name == "keep_revealed_reader"));
+    }
+    fs::write(&links_path, links).unwrap();
     // Also verify omitting the reversal apply or disabling its animation fails FoldApplierProbe.
     let probe_src = fs::read_to_string(&probe_path).unwrap();
     for (name, old, new, expected) in [
@@ -460,8 +555,7 @@ void exact_session_free(void *raw) { (void)raw; }
         format!(
             "{fold_hooks}\n{hatch_hooks}\n\
              @MainActor @inline(__always) func syncLinkedFaces(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
-             {extents}\n\
-             private func scrollBorder<T>(_: T?) -> CGFloat {{ 0 }}\n"
+             {extents}\n"
         ),
     )
     .unwrap();

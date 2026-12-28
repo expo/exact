@@ -52,6 +52,53 @@ final class Observe: XCTestCase {
     XCTAssertTrue(banner.waitForExistence(timeout: 20), home.debugDescription, line: line)
   }
 
+  @MainActor func reminderRoute() {
+    for cold in [false, true] {
+      app.launch()
+      XCTAssertTrue(app.buttons["Remind"].waitForExistence(timeout: 30), app.debugDescription)
+      app.buttons["Remind"].tap()
+      if !cold { answer("Allow") }
+      remindsOverTheApp()
+      if cold {
+        app.terminate()
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.001))
+          .press(
+            forDuration: 0.1,
+            thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85)))
+      }
+      let title = NSPredicate(format: "label CONTAINS %@", "Cards ready")
+      let reminder = home.descendants(matching: .any).matching(title).firstMatch
+      XCTAssertTrue(reminder.waitForExistence(timeout: 15), home.debugDescription)
+      if cold { reminder.swipeRight() } else { reminder.tap() }
+      shows("Import 42")
+      app.terminate()
+    }
+  }
+
+  @MainActor func pushRoute() throws {
+    app.launch()
+    XCTAssertTrue(app.buttons["Enable"].waitForExistence(timeout: 30))
+    app.buttons["Enable"].tap()
+    answer("Allow")
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    try Data().write(to: URL(fileURLWithPath: "SIGNALS/Here"))
+    try Data().write(to: URL(fileURLWithPath: "SIGNALS/Elsewhere"))
+    remindsOverTheApp()
+    app.terminate()
+    home.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.001))
+      .press(
+        forDuration: 0.1,
+        thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85)))
+    func alert(_ name: String) -> XCUIElement {
+      let label = NSPredicate(format: "label CONTAINS %@", name)
+      return home.descendants(matching: .any).matching(label).firstMatch
+    }
+    XCTAssertTrue(alert("Elsewhere").waitForExistence(timeout: 15), home.debugDescription)
+    XCTAssertFalse(alert("Here").exists, home.debugDescription)
+    alert("Elsewhere").swipeRight()
+    shows("Import 42")
+  }
+
   @MainActor func granted() {
     app.launch()
     press("Both")

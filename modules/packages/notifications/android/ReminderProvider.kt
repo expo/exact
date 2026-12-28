@@ -19,6 +19,9 @@ import kotlin.coroutines.suspendCoroutine
 /** The channel of a post that names none. */
 internal const val CHANNEL = "default"
 
+/** The preference that is set once the person has answered the permission request. */
+private const val ASKED = "asked"
+
 /** A channel in the app's `host.android.notificationChannels`. `sound` names a raw resource. */
 internal class ReminderChannel(val id: String, val name: String, val importance: Int, val sound: String? = null)
 
@@ -41,7 +44,7 @@ private fun ReminderChannel.build(context: Context) = NotificationChannel(id, na
 /** A post that its tap removes. */
 internal fun note(context: Context, channel: String, tag: String, title: CharSequence, body: String?, path: String?) =
     Notification.Builder(context, channel)
-        .setSmallIcon(android.R.drawable.ic_popup_reminder)
+        .setSmallIcon(icon(context))
         .setContentTitle(title)
         .setContentText(body)
         .setStyle(Notification.BigTextStyle().bigText(body))
@@ -59,8 +62,39 @@ private fun tap(context: Context, tag: String, path: String?): PendingIntent {
     return PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 
-/** Posts the reminders of one session. */
-internal class ReminderProvider(private val declared: List<ReminderChannel> = emptyList()) : AutoCloseable {
+/** The declaration's `NotificationSettings`. */
+internal class NotificationSettings(val authorizationStatus: String, val alertSetting: String, val badgeSetting: String)
+
+/** What a reminder shows, and where. */
+internal class Reminder(
+    val tag: String, val title: String, val body: String?, val path: String?,
+    val channel: String, val group: String?, val summary: Boolean,
+) {
+    fun post(context: Context, id: Int = 0) {
+        val post = note(context, channel, tag, title, body, path)
+            .setGroup(group)
+            .setGroupSummary(summary)
+            // An app posts the summary beside a new reminder. Only the reminder makes a sound.
+            .setGroupAlertBehavior(if (summary) Notification.GROUP_ALERT_CHILDREN else Notification.GROUP_ALERT_ALL)
+        context.getSystemService(NotificationManager::class.java).notify(tag, id, post.build())
+    }
+}
+
+/** Keeps the reminders that have a time. The build links one for an app that passes `at` or `daily`. */
+internal interface ReminderClock {
+    /** When the reminder is due next, in epoch milliseconds. Refuses a time that no clock shows. */
+    fun due(at: Double?, daily: String?): Long
+    /** Posts the reminder when it is due, which can be now. Replaces the one with its tag. */
+    fun keep(context: Context, reminder: Reminder, due: Long, daily: String?)
+    /** Removes the reminder that waits or shows. */
+    fun drop(context: Context, tag: String)
+}
+
+/** Posts the reminders of one session. A reminder with a time belongs to the app and outlives the session. */
+internal class ReminderProvider(
+    private val declared: List<ReminderChannel> = emptyList(),
+    private val clock: ReminderClock? = null,
+) : AutoCloseable {
     // Reminders without a destination leave the screen with the activity that posted them. The value
     // is the group that a summary stands for.
     private val undirected = HashMap<String, String?>()
@@ -86,7 +120,7 @@ internal class ReminderProvider(private val declared: List<ReminderChannel> = em
         at: Double?,
         daily: String?,
     ) {
-        require(at == null && daily == null) { "Android shows a reminder when the call runs" }
+        val due = if (at == null && daily == null) null else checkNotNull(clock) { "This build has no clock for reminders" }.due(at, daily)
         require(id.isNotBlank()) { "Use a reminder id that is not blank" }
         require(tapUrl?.startsWith("/") != false) { "Use a path of the app for tapUrl" }
         require(group?.isNotBlank() != false) { "Use a group that is not blank" }
@@ -105,18 +139,20 @@ internal class ReminderProvider(private val declared: List<ReminderChannel> = em
         if (manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) {
             throw ExactPermissionDenied("Allow the channel $channel of this app in Settings")
         }
-        val post = note(activity, channel, tag, title, body, tapUrl)
-            .setGroup(group)
-            .setGroupSummary(groupSummary == true)
-            // An app posts the summary beside a new reminder. Only the reminder makes a sound.
-            .setGroupAlertBehavior(if (groupSummary == true) Notification.GROUP_ALERT_CHILDREN else Notification.GROUP_ALERT_ALL)
-            .build()
+        val reminder = Reminder(tag, title, body, tapUrl, channel, group, groupSummary == true)
         synchronized(undirected) {
             check(!closed) { "The session has closed" }
             if (!newest.remove(tag, turn)) return
             owner = activity
+            if (due != null) {
+                undirected.remove(tag)
+                manager.cancel(tag, 0)
+                checkNotNull(clock).keep(activity, reminder, due, daily)
+                return
+            }
+            clock?.drop(activity, tag)
             if (tapUrl == null) undirected[tag] = group.takeIf { groupSummary == true } else undirected.remove(tag)
-            manager.notify(tag, 0, post)
+            reminder.post(activity)
         }
     }
 
@@ -140,16 +176,36 @@ internal class ReminderProvider(private val declared: List<ReminderChannel> = em
             // A call that retires can lose its request.
             context.onStop { release(false) }
             // The host refuses a request that no press started.
-            release(runCatching { context.requestPermission(POST_NOTIFICATIONS) }.isSuccess)
+            val answered = runCatching { context.requestPermission(POST_NOTIFICATIONS) }.isSuccess
+            if (answered) asked(checkNotNull(context.androidContext)).edit().putString(ASKED, "yes").apply()
+            release(answered)
         }
     }
 
-    /** Removes a reminder that this run of the app or an earlier one posted. */
+    /** Reads the current choices of the person. Android itself reports the time before the first request as a refusal. */
+    suspend fun notificationSettings(context: ExactModuleContext): NotificationSettings {
+        val activity = checkNotNull(context.androidContext) as Activity
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        val allowed = manager.areNotificationsEnabled()
+        val waits = Build.VERSION.SDK_INT >= 33 && ASKED !in asked(activity).all
+        val channels = manager.notificationChannels
+        val shows = allowed && (channels.isEmpty() || channels.any { it.importance != NotificationManager.IMPORTANCE_NONE })
+        return NotificationSettings(
+            authorizationStatus = if (allowed) "authorized" else if (waits) "undetermined" else "denied",
+            alertSetting = if (shows) "enabled" else "disabled",
+            badgeSetting = "notSupported",
+        )
+    }
+
+    private fun asked(context: Context) = context.getSharedPreferences("exact.notifications", Context.MODE_PRIVATE)
+
+    /** Removes a reminder that waits or shows, also one of an earlier run of the app. */
     suspend fun cancelLocal(context: ExactModuleContext, id: String) {
         val activity = checkNotNull(context.androidContext) as Activity
         synchronized(undirected) {
             newest.remove(tag(id))
             undirected.remove(tag(id))
+            clock?.drop(activity, tag(id))
             activity.getSystemService(NotificationManager::class.java).cancel(tag(id), 0)
         }
     }
@@ -164,8 +220,8 @@ internal class ReminderProvider(private val declared: List<ReminderChannel> = em
             val manager = activity.getSystemService(NotificationManager::class.java)
             val shown = manager.activeNotifications
             for ((tag, group) in undirected) {
-                // Android removes the whole group with its summary, also a reminder that has a destination.
-                val stays = group != null && shown.any { it.notification.group == group && it.tag !in undirected }
+                // Android removes the whole group with its summary, also a reminder that has a destination or a time.
+                val stays = group != null && shown.any { it.notification.group == group && (it.id != 0 || it.tag !in undirected) }
                 if (!stays) manager.cancel(tag, 0)
             }
         }

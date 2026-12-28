@@ -74,6 +74,12 @@ private val ExactModuleContext.pickedPhotos
 suspend fun openSession(context: ExactModuleContext, createAfterSignOut: Boolean): String =
     context.withSession { open(createAfterSignOut) }
 
+suspend fun renewSession(context: ExactModuleContext, login: String): Boolean =
+    context.request(login) { true }
+
+suspend fun linkApple(context: ExactModuleContext, login: String, idToken: String, nonce: String): Boolean =
+    context.withSession { api -> link(login) { tokens, started -> api.linkApple(tokens.access, idToken, nonce, started) } }
+
 suspend fun signOut(context: ExactModuleContext, login: String): Boolean = context.withSession {
     signOut(login).also { context.pickedPhotos.deleteRecursively() }
 }
@@ -121,6 +127,10 @@ suspend fun uploadPhoto(context: ExactModuleContext, login: String, photo: Strin
 
 suspend fun listPhotos(context: ExactModuleContext, login: String): List<String> =
     context.request(login) { listPhotos(it) }
+
+/** An address that shows the photo for an hour to anyone who has it. */
+suspend fun photoUrl(context: ExactModuleContext, login: String, photo: String): String =
+    context.request(login) { photoUrl(it, photo) }
 
 suspend fun removePhoto(context: ExactModuleContext, login: String, photo: String): Boolean =
     context.request(login) { removePhoto(it, photo) }

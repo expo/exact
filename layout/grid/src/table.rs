@@ -10,6 +10,7 @@ use crate::table_rows::TableRows;
 use crate::tracks::{Contribution, Track};
 use crate::{GridFrame, MAX_GRID_TRACKS};
 use exact_layout::*;
+use exact_sort::SmallSort;
 
 /// The most columns a table's grid has. Cells past them share the last one.
 pub const MAX_TABLE_COLUMNS: u32 = MAX_GRID_TRACKS as u32;
@@ -139,7 +140,7 @@ impl TableGroup {
         }
         self.downward.append(&mut self.next);
         self.downward
-            .sort_unstable_by(|a, b| a.start.cmp(&b.start).then_with(|| b.end.cmp(&a.end)));
+            .small_sort_by(|a, b| a.start.cmp(&b.start).then_with(|| b.end.cmp(&a.end)));
         self.downward.dedup_by(|cell, prev| {
             let joins = prev.end_row == cell.end_row && prev.end >= cell.start;
             if joins {

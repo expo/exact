@@ -162,7 +162,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(name) = name.as_ref().filter(|_| reads.langs) {
                 geometry.langs.push((name.clone(), lang(&reader, row.id)));
             }
-            let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
+            let scrolls = node.flags & exact_scene::flag::SCROLLS != 0;
+            // A test's drag also scrolls a box by its `overflow`.
+            #[cfg(exact_engine_development)]
+            let scrolls = scrolls || view.numbers.moved(row.id);
+            let travel = if scrolls {
                 Self::travel(session, &view.numbers, row.id)
             } else {
                 [0.; 2]
@@ -207,7 +211,51 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Value {
         let [x, y] = release.client.map(f64::from);
         let offset = Self::release_offset(view, session, node, release);
-        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+        let record =
+            exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset);
+        Self::press_facts(view, session, node, release.modifiers, Some(offset), record)
+    }
+
+    /// Adds the fields that this app reads to the record of a press with a pointer. `at` is
+    /// its place in the padding box.
+    pub(super) fn press_facts(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        flags: u8,
+        at: Option<[f64; 2]>,
+        record: Value,
+    ) -> Value {
+        if !exact_core_plan::EVENT_FACTS {
+            return record;
+        }
+        let [left, top] = view.scene.snapshot().padding_edge(node);
+        let point = at.map(|[x, y]| [x + left, y + top]);
+        match Self::event_target(view, session, node, point) {
+            Some(inner) => {
+                exact_core_plan::with_facts(record, session.press_facts(inner, Some(flags)))
+            }
+            None => record,
+        }
+    }
+
+    pub(super) fn event_target(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        border: Option<[f64; 2]>,
+    ) -> Option<SlotId> {
+        let scene = view.scene.snapshot();
+        let reader = session.reader();
+        let slot = |node| view.numbers.resolve(&reader, node);
+        let travel =
+            |port| slot(port).map_or([0.; 2], |slot| Self::travel(session, &view.numbers, slot));
+        let hears = |child| {
+            let style = slot(child).and_then(|slot| reader.extended(slot));
+            style.and_then(|style| style.interactive) != Some(false)
+        };
+        let inner = border.map_or(node, |point| scene.innermost(node, point, travel, hears));
+        slot(inner).or_else(|| slot(node))
     }
 
     /// The place of a pointer in the padding box of an element.
@@ -309,6 +357,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         numbers: &exact_core::scene_names::NodeNumbers,
         id: exact_core::SlotId,
     ) -> [f64; 2] {
+        #[allow(unused_mut)]
+        let mut travelled = Self::travel_along(session, numbers, id);
+        #[cfg(not(exact_core_product))]
+        if let Some(style) = session.core().computed_style(id) {
+            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
+        }
+        travelled
+    }
+
+    fn travel_along(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
         if let Some((top, _)) = session.observed_window_position(id) {
             return [0., top];
         }
@@ -376,6 +438,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Read a scalar resource's settled value by its declared Contract name.
     pub fn resource_by_name(&self, name: &str) -> Option<&Value> {
         self.session.as_ref()?.resource_by_name(name)
+    }
+
+    /// The type and the value of the `derive`, `state` or `resource` of the root component that
+    /// `names` starts with. The rest of `names`, separated by NUL, are the resources that it reads:
+    /// none while one of them has no answer (LLP 1126.000 D8).
+    pub fn answered_value(&self, names: &str) -> Option<(exact_plan::TypesId, &Value)> {
+        let mut names = names.split('\0');
+        let name = names.next()?;
+        if !names.all(|name| self.resource_is_current(name)) {
+            return None;
+        }
+        let plan = &*self.plan;
+        let derives = plan.derives.iter().filter(|row| row.owner.is_none());
+        let slots = plan.slots.iter().filter(|row| row.owner.is_none());
+        let types = derives.map(|row| (row.name, row.ty));
+        let types = types.chain(slots.map(|row| (row.name, row.ty)));
+        let mut types = types.chain(plan.resources.iter().map(|row| (row.name, row.ty)));
+        let (_, ty) = types.find(|(row, _)| plan.str(*row) == name)?;
+        let value = self.derive_by_name(name);
+        let value = value.or_else(|| self.slot_by_name(name));
+        Some((ty, value.or_else(|| self.resource_by_name(name))?))
     }
 
     /// Whether the resource `name` shows an answer for its present arguments.
@@ -893,13 +976,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .collect();
         }
         self.queue.drain(..).map(|item| item.event).collect()
-    }
-
-    /// Restore drained events back onto the input queue.
-    pub fn restore_posted_events(&mut self, events: Vec<Event>) {
-        for event in events {
-            let _ = self.enqueue(event, false, false);
-        }
     }
 }
 

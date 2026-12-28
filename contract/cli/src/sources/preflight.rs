@@ -68,7 +68,7 @@ fn has_manifest_refusal(diagnostics: &[PreflightDiagnostic]) -> bool {
     diagnostics.iter().any(|issue| {
         !issue.pointer.is_empty()
             || issue.code.starts_with("manifest-")
-            || issue.source_span().is_some()
+            || issue.call_span().is_some()
     })
 }
 
@@ -400,18 +400,6 @@ impl Loader<'_, '_> {
                 );
             }
         }
-        let surfaces = manifest.json["surfaces"].as_object();
-        if surfaces.is_some_and(|rows| !rows.is_empty()) {
-            for (host, name) in [("android", "Android"), ("windows", "Windows")] {
-                if crate::preflight::selected_targets(&manifest.json, target).contains(&host) {
-                    issues.add(
-                        "contract-module-target-unsupported",
-                        "/surfaces",
-                        format!("{name} does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out."),
-                    );
-                }
-            }
-        }
         if let (Some("ios"), Some(parts)) = (target, manifest.json["launch"].as_array()) {
             for (index, part) in parts.iter().enumerate() {
                 let Some(name) = part.as_str() else { continue };
@@ -421,7 +409,7 @@ impl Loader<'_, '_> {
                     name,
                     format!(
                         "iOS cannot run the `{name}` launch module or read `moduleConfig.{name}`. \
-                         Remove `{name}` from `launch` in app.json for iOS."
+                         Move `{name}` from `launch` to `host.macos.launch` in app.json, which iOS does not read."
                     ),
                 );
             }
@@ -656,16 +644,6 @@ impl Loader<'_, '_> {
         if let Some(host) = target.filter(|host| *host != "web") {
             if self.units.iter().any(|u| !u.file.collections().is_empty()) {
                 self.refuse_calls_beside_collection(&own, host, &mut issues);
-            } else if let ("ios" | "macos", Some(feature)) =
-                (host, manifest.rust_drawing_keys().next())
-            {
-                use exact_module_schema::local::browser;
-                let mut own = own.iter().map(|(_, package)| package);
-                if let Some(reader) = own.find(|p| {
-                    p.name == browser::PACKAGE_ID && p.operations.contains_key(browser::OPEN)
-                }) {
-                    needs_standalone(&mut issues, browser::OPEN, reader.name, host, feature);
-                }
             }
         }
         // Each loaded interface's web provider is selected once: admission
@@ -972,7 +950,7 @@ impl Loader<'_, '_> {
         calls
     }
 
-    // Match admission's reachable, unshadowed copyText calls before allocating plan names.
+    // Match admission's reachable, unshadowed copyText and copyImage calls before allocating plan names.
     pub(super) fn load_implicit_clipboard(&mut self) -> Result<(), Vec<CompileError>> {
         let imports = (self.units.len() > 1)
             .then(|| self.import_scopes())
@@ -1001,12 +979,12 @@ impl Loader<'_, '_> {
         .map_err(|(id, message)| vec![super::name_error(id, message, span)])?;
         if !matches!(resolved.origin, Origin::Pinned(_)) {
             return Err(vec![super::name_error("contract-use-declaration",
-                "`copyText` requires the SDK clipboard writer. Import the installed package's write operation to use it.".into(), span)]);
+                "`copyText` and `copyImage` require the SDK clipboard writer. Import the installed package's write operation to use it.".into(), span)]);
         }
         self.load_resolved(
             resolved,
             crate::module_targets::PackageStep::data(name, String::new()),
-            "the clipboard writer used by `copyText`",
+            "the clipboard writer used by `copyText` and `copyImage`",
             span,
         )
     }
@@ -1129,17 +1107,23 @@ impl Loader<'_, '_> {
                     .map(move |m| scoped(imports, unit, super::Kind::Call, &m.name).to_owned())
             })
             .collect();
+        let writers = ["copyText", exact_core_plan::COPY_IMAGE];
         let clipboard_aliases: BTreeSet<_> = (0..self.units.len())
-            .filter(|&unit| clipboard && self.names_module(unit, "copyText"))
+            .filter(|_| clipboard)
+            .flat_map(|unit| writers.map(|name| (unit, name)))
+            .filter(|&(unit, name)| self.names_module(unit, name))
             .collect();
         for &(unit, index) in reached {
             let loaded = &mut self.units[unit];
             let component = &mut loaded.file.components[index];
             let mut names = |unit: usize, component: &mut contract_syntax::Component| {
-                let shadowed = clipboard_aliases.contains(&unit)
-                    || component.actions.iter().any(|a| a.name == "copyText");
+                let shadowed = writers.map(|writer| {
+                    clipboard_aliases.contains(&(unit, writer))
+                        || component.actions.iter().any(|a| a.name == writer)
+                });
                 contract_syntax::scope::component_source_sites(component, |name| {
-                    writes_clipboard |= clipboard && name == "copyText" && !shadowed;
+                    let writer = writers.iter().position(|&writer| writer == name);
+                    writes_clipboard |= clipboard && writer.is_some_and(|i| !shadowed[i]);
                 })
                 .into_iter()
                 .map(move |site| source(unit, site))

@@ -58,6 +58,7 @@ fn main() {
     }
 
     indexed_plans::write(&output);
+    clip_choice(&output);
     any_expression(&output);
 
     let engine = "../core-engine/tests/fixtures";
@@ -77,6 +78,11 @@ fn main() {
         ("display-fill", plan, "display-length-fill"),
         ("display-nested", plan, "display-length-nested"),
         ("route", "fixtures", "route-product"),
+        ("extreme-math", "fixtures", "extreme-math"),
+        ("theme-or-live", "fixtures", "theme-or-live"),
+        ("live-lengths", "fixtures", "live-lengths"),
+        ("invalid-height", "fixtures", "invalid-height"),
+        ("compact-top", "fixtures", "compact-top"),
     ];
     let fixtures = sources.into_iter().map(|(name, dir, stem)| {
         let path = format!("{dir}/{stem}.contract");
@@ -88,6 +94,7 @@ fn main() {
     let write = |name: &str, variant: &str, plan: exact_plan::Plan, native: bool| {
         let links = match (name, native) {
             ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
+            ("compact-top", _) => emit_appkit(&plan, false, false, true, false),
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
             _ => emit(&plan),
@@ -99,21 +106,25 @@ fn main() {
         }
     };
     for (name, plan) in fixtures.chain(selection_cases::length_aliases(&output)) {
-        let native = matches!(
-            name,
-            "line-clamp" | "grouped-button" | "optional-footer" | "direct" | "alias" | "override"
-        );
-        if name == "optional-footer" {
+        let all_native = matches!(name, "optional-footer" | "invalid-height");
+        let native = all_native
+            || matches!(
+                name,
+                "line-clamp" | "grouped-button" | "direct" | "alias" | "override"
+            );
+        if all_native {
             let mac = emit_appkit(&plan, false, false, true, false).unwrap();
-            fs::write(output.join("optional-footer.mac.rs"), mac).unwrap();
+            fs::write(output.join(format!("{name}.mac.rs")), mac).unwrap();
             let android = exact_core_link::emit_android(&plan).unwrap();
-            fs::write(output.join("optional-footer.android.rs"), android).unwrap();
+            fs::write(output.join(format!("{name}.android.rs")), android).unwrap();
         }
         if name == "grouped-button" {
             let mac = emit_appkit(&plan, false, false, true, false).unwrap();
             fs::write(output.join("grouped-button.mac.rs"), mac).unwrap();
             let mac = emit_appkit_development(&plan, false, false, true, false).unwrap();
             fs::write(output.join("grouped-button.mac-development.rs"), mac).unwrap();
+            let ios = emit_uikit_development(&plan, false, false, true, false).unwrap();
+            fs::write(output.join("grouped-button.ios-development.rs"), ios).unwrap();
         }
         write(name, "links", plan, native);
     }
@@ -151,6 +162,41 @@ fn main() {
                 write(name, variant, plan, native);
             }
         }
+    }
+}
+
+/// An app that toggles its clips and hidden texts, and the two apps that write each state.
+fn clip_choice(output: &Path) {
+    let path = "fixtures/clip-choice.contract";
+    println!("cargo:rerun-if-changed={path}");
+    let source = fs::read_to_string(path).unwrap();
+    let plan = contract::compile(&source).unwrap();
+    fs::write(output.join("clip-choice.plan"), plan.encode()).unwrap();
+    for (name, links) in [
+        ("generic", emit(&plan)),
+        ("android", exact_core_link::emit_android(&plan)),
+        ("ios", emit_uikit(&plan, false, false, true, false)),
+        ("mac", emit_appkit(&plan, false, false, true, false)),
+    ] {
+        let links = links.unwrap_or_else(|e| panic!("{name}: {e}"));
+        fs::write(output.join(format!("clip-choice.{name}.rs")), links).unwrap();
+    }
+    for (state, arm) in [("on", 0), ("off", 1)] {
+        let fixed = source.lines().map(|line| {
+            let Some((before, choice)) = line.rsplit_once(" ? ") else {
+                return format!("{line}\n");
+            };
+            let (arms, after) = choice.split_once(')').unwrap();
+            let (before, _) = before.rsplit_once("=(").unwrap();
+            let word = arms.split(" : ").nth(arm).unwrap();
+            format!("{before}={word}{after}\n")
+        });
+        let plan = contract::compile(&fixed.collect::<String>()).unwrap();
+        fs::write(
+            output.join(format!("clip-choice.{state}.plan")),
+            plan.encode(),
+        )
+        .unwrap();
     }
 }
 

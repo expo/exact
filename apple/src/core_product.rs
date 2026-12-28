@@ -57,10 +57,11 @@ const LINKS: exact_core_plan::Links = {
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
 #[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
 const LINKS: exact_core_plan::Links = {
-    let mut links = exact_core_link::dynamic_window(COLUMN, cfg!(exact_canvas_images))
+    let mac = cfg!(exact_host_appkit);
+    let mut links = exact_core_link::apple_window(mac, cfg!(exact_canvas_images))
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(exact_wakelock));
-    if cfg!(exact_host_appkit) {
+    if mac {
         links.columns = Some(exact_core_link::STATUS_COLUMNS);
     }
     // The full text engine attaches its shaper to a driver of its own.
@@ -96,11 +97,11 @@ pub(super) type Interim = exact_core_engine::CoreEngine<
 pub(super) type Interim = exact_core_engine::CoreEngine;
 
 /// Keep per-app and stamped products on the same style metrics.
-pub(super) const COLUMN: Column = if cfg!(all(
-    not(exact_core_product),
-    any(
-        exact_button_metrics,
-        all(exact_key_routes, not(target_os = "ios"))
+pub(super) const COLUMN: Column = if cfg!(any(
+    target_os = "ios",
+    all(
+        not(exact_core_product),
+        any(exact_button_metrics, exact_key_routes)
     )
 )) {
     // The portable worker harness requests the same UIKit admission as a device.
@@ -187,11 +188,7 @@ fn product(
     let host = HostInputs {
         viewport,
         platform: measure.for_plan(plan.plan()),
-        column: if cfg!(target_os = "ios") {
-            Column::Ios
-        } else {
-            COLUMN
-        },
+        column: COLUMN,
     };
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
     let (links, card_floor) = {
@@ -397,6 +394,39 @@ pub(super) fn engine<M: Measurer>(
 
 pub const ROUTES_LINKED: bool = exact_core_engine::routes(&LINKS);
 
+/// Fixed products share the session's plan validator with preload.
+pub const LAUNCH_TABLES: u128 = launch_tables(&LINKS);
+
+const fn launch_tables(links: &exact_core_plan::Links) -> u128 {
+    if links.product.is_some() {
+        links.admitted_tables_mask()
+    } else {
+        exact_plan::table_id::ALL_MASK
+    }
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn launch_tables_follow_the_product() {
+    use exact_core_plan::{Decoder, Links, Product, TEXT_ROOT};
+    use exact_plan::table_id::ALL_MASK;
+
+    let fixed = Links {
+        product: Some(&Product {
+            flex: false,
+            grid: false,
+            buttons: false,
+            bound_edges: &[],
+        }),
+        property_mask: TEXT_ROOT,
+        decoder: Decoder::new(TEXT_ROOT, false),
+        ..LINKS
+    };
+    assert_ne!(fixed.admitted_tables_mask(), ALL_MASK);
+    assert_eq!(launch_tables(&fixed), fixed.admitted_tables_mask());
+    assert_eq!(LAUNCH_TABLES, ALL_MASK);
+}
+
 #[cfg(exact_host_appkit)]
 pub const PAGE_LINKED: bool = match LINKS.data {
     Some(data) => data.reads_page(),
@@ -408,7 +438,7 @@ pub const PAGE_LINKED: bool = match LINKS.data {
 mod local;
 
 #[cfg(any(exact_wall_clock, all(test, unix)))]
-fn wall_clock(
+pub fn wall_clock(
     facts: &mut exact_core_plan::host_facts::HostFacts,
 ) -> Result<(f64, f64), &'static str> {
     let mut now = core::mem::MaybeUninit::<libc::timespec>::uninit();

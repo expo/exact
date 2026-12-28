@@ -3,7 +3,7 @@ import ObjectiveC
 import UIKit
 
 /// UIKit gestures, ink and accessibility for Tier-2 glyphs (LLP 1186.003 D4).
-class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
+class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerDelegate {
   typealias DecodedLine = ExglWire.DecodedLine
 
   weak var host: SessionView?
@@ -39,6 +39,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     let longPress = UILongPressGestureRecognizer(
       target: self, action: #selector(handleLongPress(_:)))
     longPress.minimumPressDuration = 0.28
+    longPress.delegate = self
     addGestureRecognizer(longPress)
 
     let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
@@ -113,6 +114,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       accessibilityLabel = sourceText.isEmpty ? nil : sourceText
       // Reflow keeps the selection. New text must not expose the old selected word to VoiceOver.
       if selectedRange != nil, !old.utf8.elementsEqual(sourceText.utf8) { clearSelection() }
+      setNeedsLayout()
     }
     setNeedsDisplay()
   }
@@ -203,12 +205,26 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       ?? CGRect(origin: configuration.sourcePoint, size: .zero)
   }
 
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layGlyphControls(self)
+  }
+
+  // A long press on a control belongs to the control, not to the selection.
+  func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    !(touch.view is UIControl)
+  }
+
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
       setNeedsDisplay()
     }
   }
+
+  #if CANONICAL
+    override class var layerClass: AnyClass { CanonicalTextLayer.self }
+  #endif
 
   override func draw(_ rect: CGRect) {
     var at = superview
@@ -222,14 +238,16 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       ctx.setFillColor(color.resolvedColor(with: traitCollection).cgColor)
       ctx.fill(document.selectionRects(for: highlight.bytes))
     }
-    if let sel = selectedRange { drawSelection(document.selectionRects(for: sel), in: ctx) }
+    drawSelection(in: ctx)
     Self.drawLines(
       decodedLines, in: ctx, session: session, originX: 0, originY: 0, canvasHeight: bounds.height,
       ink: inkColor.resolvedColor(with: traitCollection).cgColor, inks: inlineInks,
       dark: traitCollection.userInterfaceStyle == .dark)
   }
 
-  private func drawSelection(_ rects: [CGRect], in ctx: CGContext) {
+  func drawSelection(in ctx: CGContext) {
+    guard let sel = selectedRange else { return }
+    let rects = document.selectionRects(for: sel)
     guard let first = rects.first, let last = rects.last else { return }
     let tint = tintColor ?? UIColor.systemBlue
     ctx.saveGState()
@@ -255,6 +273,9 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       color: { rgba($0).cgColor })
   }
 }
+
+// A paragraph with a control inside it links the concrete overload.
+@inline(__always) private func layGlyphControls<T: UIView>(_: T) {}
 
 /// Session-owned observer invalidating Tier-2 CoreText caches and layout
 /// `EnvRevision` on Dynamic Type, Bold Text, locale, or font changes (`P12`).

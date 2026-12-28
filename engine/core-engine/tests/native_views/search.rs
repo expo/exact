@@ -17,13 +17,15 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
     isSearch = !isSearch
   view:
     column:
-      input type="search" value=query input=edit aria-label="Bare search" testId="bare-search"
+      input type="search" list="cities" value=query input=edit aria-label="Bare search" testId="bare-search"
       input type="search" value=query input=edit aria-label="Overridden search" enterkeyhint="done" inputmode="numeric" testId="override-search"
       input type="text" value=query input=edit aria-label="Text with search hints" enterkeyhint="search" inputmode="search" testId="text-search-hints"
       input type="search" appearance="none" value=query input=edit aria-label="Unstyled search" testId="appearance-none-search"
       input type="search" background-color="transparent" value=query input=edit aria-label="Custom search" testId="painted-search"
       input type="search" padding-top=6 padding-right=12 padding-bottom=8 padding-left=16 value=query input=edit aria-label="Padded search" testId="padded-search"
       input type=(isSearch ? "search" : "text") value=query input=edit aria-label="Dynamic field" testId="dynamic-field"
+      datalist id="cities" testId="cities":
+        option "東京" value="Tokyo" title="とうきょう" aria-label="Tokyo city"
       button "Toggle" press=toggle testId="toggle"
 "#,
     )
@@ -49,6 +51,23 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
         other => panic!("missing testId `{id}`: {other:?}"),
     };
     let bare = find(&mut engine, "bare-search");
+    let cities = find(&mut engine, "cities");
+    let city = snapshot.item(cities).unwrap().children[0];
+    let suggestion = |id| {
+        snapshot
+            .row::<exact_scene::Suggestion>(id)
+            .unwrap()
+            .1
+            .as_str()
+    };
+    assert_eq!(suggestion(bare), "cities");
+    assert_eq!(suggestion(cities), "cities");
+    assert_eq!(suggestion(city), "とうきょう");
+    assert_eq!(snapshot.row::<exact_scene::Text>(city).unwrap().1, "東京");
+    assert_eq!(
+        snapshot.row::<exact_scene::Label>(city).unwrap().1,
+        "Tokyo\0Tokyo city"
+    );
     let overridden = find(&mut engine, "override-search");
     let text_hints = find(&mut engine, "text-search-hints");
     let unstyled = find(&mut engine, "appearance-none-search");

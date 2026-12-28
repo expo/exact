@@ -3,7 +3,7 @@
 //! saved there gives.
 
 use std::{
-    io::Write,
+    io::{ErrorKind, Write},
     path::PathBuf,
     process::{Command, Output, Stdio},
 };
@@ -25,9 +25,25 @@ fn run(dir: &Dir, args: &[&str], stdin: Option<&str>) -> Output {
         .spawn()
         .unwrap();
     let mut input = child.stdin.take().unwrap();
-    input.write_all(stdin.unwrap_or("").as_bytes()).unwrap();
+    match input.write_all(stdin.unwrap_or("").as_bytes()) {
+        // A command that refuses its arguments exits without reading.
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => {}
+        written => written.unwrap(),
+    }
     drop(input);
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_command_that_exits_without_reading_stdin_still_reports_its_refusal() {
+    let dir = Dir(std::env::temp_dir().join(format!("exact-unread-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    // More than a pipe holds, so the write cannot end before the command does.
+    let text = "x".repeat(1 << 20);
+    let refused = run(&dir, &["build", "--stdin", "--no-such-flag"], Some(&text));
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("[contract-build-usage]"), "{said}");
 }
 
 #[test]

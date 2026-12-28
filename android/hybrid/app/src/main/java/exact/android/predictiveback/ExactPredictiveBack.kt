@@ -96,6 +96,8 @@ internal object ExactPredictiveBack {
         val incomingAlpha: Float = 1f,
         /** The pages fade one after the other over their outlet, so neither needs a surface behind it. */
         val slides: Boolean = false,
+        /** Only the outgoing page moves. The incoming one is in its place. */
+        val over: Boolean = false,
     )
 
     /** Clamp raw progress to `[0, 1]`, treating `NaN` or non-finite inputs as `0`. */
@@ -641,6 +643,31 @@ internal class PredictiveBackController : RouteZoom() {
     /** Whether pages move without a finger. */
     val sliding get() = slide.running
 
+    /** Only the old page moves, as a picture over the new one. */
+    val slidesOver get() = slide.over
+
+    /** Whether the page that `leavingPage` gave will go over the one beneath it. */
+    val leavesOver get() = slide.leavesOver
+    val leavesTo get() = slide.leavesTo
+
+    /** The page beneath the one that slides in, or 0. */
+    val coveredNodeId get() = slide.covered
+    val incomingNodeId get() = target?.primaryIncomingNodeId ?: 0
+    val incomingNodeIds get() = target?.incomingNodeIds ?: SceneNode.EMPTY_INTS
+
+    /** The page that a finger moves, or that returns from there, or 0. */
+    val followed get() = if (sliding || zooming || phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) 0 else outgoingNodeId
+
+    /** How far that page has moved, from 0 to 1. */
+    val easedProgress get() = ExactPredictiveBack.easeProgress(progress)
+
+    /** That page fades as it moves, because its elements go to the page beneath. */
+    var fades = false
+        set(value) {
+            if (field != value) invalidateCachedFrame()
+            field = value
+        }
+
     private var cachedFrame: ExactPredictiveBack.StackFrame? = null
     private var cachedFrameW: Float = -1f
     private var cachedFrameH: Float = -1f
@@ -657,7 +684,7 @@ internal class PredictiveBackController : RouteZoom() {
 
     /** A page that moves or fades, so that what is behind it shows. */
     val movingNodeId: Int
-        get() = if (sliding && outgoingNodeId == 0) target?.primaryIncomingNodeId ?: 0 else outgoingNodeId
+        get() = if (sliding && outgoingNodeId == 0) incomingNodeId else outgoingNodeId
 
     fun isIncomingNode(nodeId: Int): Boolean =
         isActive && (target?.containsIncoming(nodeId) == true)
@@ -757,7 +784,7 @@ internal class PredictiveBackController : RouteZoom() {
 
     /**
      * Let the page that a change has opened grow out of its source or slide in, or let the one that it
-     * has closed slide away. Returns true if that needs frames.
+     * has closed slide away. A page that does not grow slides. Returns true if that needs frames.
      */
     fun onPagesChanged(
         scene: SceneState,
@@ -766,6 +793,7 @@ internal class PredictiveBackController : RouteZoom() {
         widthPx: Float,
         heightPx: Float,
         nowMs: Long,
+        grows: Boolean = true,
     ): Boolean {
         val before = shown
         shown = scene.entries.filter { scene.nodes[it.nodeId]?.isCovered == false }.map { it.visit }.toLongArray()
@@ -775,10 +803,10 @@ internal class PredictiveBackController : RouteZoom() {
         if (still || inProgress && !pressed) return false
         val closed = left?.let { slide.close(scene, it, density) }
         val page = closed ?: ExactPredictiveBack.resolveStackTarget(scene).let { top ->
-            growing(scene, top, before, density, widthPx, heightPx) ?: slide.open(scene, top, before, density)
+            (if (grows) growing(scene, top, before, density, widthPx, heightPx) else null) ?: slide.open(scene, top, before, density)
         } ?: return false
         target = page
-        if (closed != null) {
+        if (closed != null || slidesOver) {
             commitExitStartMs = nowMs
             phase = ExactPredictiveBack.Phase.SETTLING_COMMIT
         } else {
@@ -864,7 +892,7 @@ internal class PredictiveBackController : RouteZoom() {
     private fun stepCommitExit(nowMs: Long): Boolean {
         if (phase != ExactPredictiveBack.Phase.SETTLING_COMMIT || target == null) return false
         val elapsed = (nowMs - commitExitStartMs).coerceAtLeast(0L)
-        val duration = if (sliding) PAGE_SLIDE_MS else ExactPredictiveBack.COMMIT_EXIT_MS
+        val duration = if (sliding) slide.duration else ExactPredictiveBack.COMMIT_EXIT_MS
         if (elapsed >= duration) {
             resetPreviewOnly()
             return false
@@ -981,11 +1009,12 @@ internal class PredictiveBackController : RouteZoom() {
                 return true
             }
             val liveIncoming = filterLiveUncoveredIncoming(scene, cur.incomingNodeIds)
-            if (liveIncoming.isEmpty() ||
+            val conflicts = !slidesOver && (
                 ExactPredictiveBack.anyHasEditableDescendant(scene, liveIncoming) ||
-                anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck) ||
-                cannotSlide(scene, liveIncoming)
-            ) {
+                    anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck) ||
+                    cannotSlide(scene, liveIncoming)
+                )
+            if (liveIncoming.isEmpty() || conflicts) {
                 resetPreviewOnly()
                 return true
             }
@@ -1153,7 +1182,7 @@ internal class PredictiveBackController : RouteZoom() {
                 containerHeightPx = containerHeightPx,
                 density = density,
                 backGuarded = cur.backGuarded,
-            )
+            ).let { if (fades) it.copy(outgoingAlpha = 1f - easedProgress) else it }
         }
         cachedFrame = frame
         cachedFrameW = containerWidthPx
@@ -1240,6 +1269,7 @@ internal class PredictiveBackController : RouteZoom() {
         commitExpectedVisit = ExactPredictiveBack.UNSET_VISIT
         priorCommitVisit = ExactPredictiveBack.UNSET_VISIT
         bypassCacheIds = SceneNode.EMPTY_INTS
+        fades = false
         endZoom()
         slide.end()
         invalidateCachedFrame()

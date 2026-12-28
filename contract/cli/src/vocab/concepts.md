@@ -50,11 +50,13 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
-- On iOS and macOS, `then=finished(ticket)` runs `action finished(ticket: number, outcome:
-  string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
-  `"interrupted"`, `"superseded"` or `"removed"`.
+- On the web, iOS, macOS and Android, `then=finished(ticket)` runs `action finished(ticket:
+  number, outcome: string)` once when the scroll is over. The outcome is `"arrived"`,
+  `"unchanged"`, `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
-  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`),
+  also when `scrollIntoView` or a new layout moved it. A person scrolling sends
+  `scrolldragstart` (iOS, Android, macOS).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
   (`contract vocab snap`).
 
@@ -554,7 +556,8 @@ component App
         text "Log"
 ```
 
-- Store `at`. The timer reads milliseconds since launch, which restart at zero.
+- Store `at`. The timer reads milliseconds since launch, which restart at zero and, on
+  Linux and in most browsers, leave out the time that the device sleeps. `at` counts it.
   Tick every minute for a date, every second for a clock. The current `utcOffset`
   follows daylight saving and zone changes.
 - In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
@@ -585,10 +588,10 @@ component App
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
   record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
-  web) is not saved, and only the log says so: bound a list. Keep data that must survive in
-  a source (`contract vocab files-and-grants`). Only the root's state persists. A test's
-  `reload` relaunches on the same store; so does a drive with `--storage s1` (on the web,
-  with `--keep-storage` too).
+  web) is not saved; only the log says so. Bound lists. Keep data that must survive in a
+  source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
+  keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
+- The action statement `forget units` removes it (web, Linux).
 
 More: `contract vocab persisted-setting`
 
@@ -746,8 +749,11 @@ custom action on the content.
 
 On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
 and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
-where `event.newState` is `"open"` or `"closed"`. On iOS and macOS it also works on a
-`scroll` with `SwipeActions`. The other hosts refuse it on both.
+where `event.newState` is `"open"` or `"closed"`. On iOS, macOS and
+the web it also works on a `scroll` with `SwipeActions`. The other hosts refuse it on both.
+
+The web takes `swipeTrailing=SwipeActions(ids=[…])` and shows its buttons. It refuses
+`swipeLeading`, `allowsFullSwipe=true` and `delete=`.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 
@@ -1210,7 +1216,7 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 ## color-picker: the platform's own picker for a color
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
-`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
 `#rrggbb` text without opacity. `input` runs for each color a person tries and
 `change` once, when the picker closes on another color:
 
@@ -1228,8 +1234,9 @@ component App:
       text "Highlighted text" background-color=tint
 ```
 
-Android and Windows refuse it, and Linux shows a text field. Offer the colors as
-buttons or in a `select` there.
+On Linux it opens GTK's color dialog, which gives one color when the person
+presses Select, so `input` and `change` run once each. Android and Windows refuse
+it. Offer the colors as buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -1246,9 +1253,8 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
-On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
-percentage stops. Conic and repeating layers and px stops need the web. Android takes one
-linear gradient with percentage stops.
+On iOS, macOS and Android, each `background-image` layer on a view can be linear or radial,
+with percentage stops. Conic and repeating layers and px stops need the web.
 
 ```contract
 component Hatch
@@ -1668,9 +1674,11 @@ the keyboard and assistive technology reach it.
 `-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
 gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
 Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often.
-Set `disabled` to dim the action in the menu. To remove it, put the field and the button together
-inside `if`: an `if` around the button alone is refused. A Contract test taps the button by its
-`testId`. Without `only`, a button that `display="none"` hides is not in the menu either.
+Set `disabled` to dim the action in the menu. To leave it out while the selection does not suit it,
+write a condition: `display=(last <= 2 ? "flex" : "none")`, with `last` from the field's
+`selectionchange`. Its shortcut does nothing then, and the field stays as it is. An `if` around the
+button alone is refused. A Contract test taps the button by its `testId`. Without `only`, a button
+that `display="none"` hides is not in the menu either.
 
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
@@ -1727,13 +1735,17 @@ field with `multiple` and a field whose `type` is not a literal take no action. 
 ## text-range: replace the text that a late answer belongs to, and learn what a field selected
 names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
-On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
-and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
-the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
+On the web, iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has
+`start` and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain
+field, or the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
 
 `commitTextRange(range=saved, replacement=some(text))` replaces the range if it still belongs to the
 field's text, as one step of the system's Undo. The answer is a `RangeResult` with a `status` and
 the `range` of the inserted text. `replacement=none` changes nothing and only checks the range.
+
+To include the surrounding word, give both `start=` and `end=` in UTF-16 units from the start of
+the field. For the last 日 in `今日と今日`, `commitTextRange(range=saved, start=3, end=5, replacement=some("きょう"))`
+checks the saved selection at `[4, 5)` and gives `今日ときょう`. A check alone returns the wider range.
 
 ```contract
 component App
@@ -1762,7 +1774,8 @@ component App
 
 - `applied`: the text is in the field. `current`: a check found the range unchanged.
 - `stale`: the range has ended, and nothing changed. `composing`: an input method has marked text in
-  the field. `readonly`: the field refuses the edit. `invalid`: the offsets split a character.
+  the field. `readonly`: the field refuses the edit. `invalid`: the range misses part of the saved selection or an offset
+  is fractional, outside the text or inside a surrogate pair.
 - A range ends with any edit, also one that puts the same text back, with a composition, Undo, a
   write by the app that changes the text, and when the field is removed. Losing the focus, moving
   the selection and changing other state leave it valid.
@@ -1770,7 +1783,7 @@ component App
   that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
 - A password field gives no range. Other hosts refuse the type with `lower-text-range`.
 
-`selectionchange` runs only when a selection changes. On the web, iOS and macOS, `then=` on
+`selectionchange` runs only when a selection changes. On the web, iOS, macOS and Linux, `then=` on
 `setSelectionRange` runs an action once for each call, also when the field already had the range.
 The action takes the values you pass, then `outcome: string, start: number, end: number`.
 
@@ -2166,8 +2179,14 @@ names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, t
 
 Contract has no camera tag. A camera is a view of a package.
 
-- For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
+- For a live picture on iOS, macOS, Android and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
+  Its `shutter` command holds a picture in the view for review. `retake` discards it
+  and resumes the preview. On Android, approve `android.permission.CAMERA` in
+  `android.permissions`.
+- To show the camera and take a photo on iOS, Android or the web, list `@exact/media` in
+  `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
+  Set `facingMode="user"` for the front camera.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.
@@ -2578,4 +2597,4 @@ component App:
 
 - The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
 - Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
-- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.
+- VoiceOver on iOS and macOS has each term and its description under More Content. On Linux and the web, a screen reader can follow the attribute to the list. Android and Windows refuse it.

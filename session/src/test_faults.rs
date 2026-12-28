@@ -10,6 +10,7 @@ use exact_engine_api::{
 use exact_js_value::Shape;
 use exact_session_api::ReplySelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -87,7 +88,9 @@ pub enum Release<'a> {
 
 struct Armed {
     word: String,
-    unmet: Option<Span>,
+    /// The line that arms it.
+    at: Span,
+    unmet: bool,
     reply: Result<Reply, Failure>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
@@ -109,13 +112,12 @@ impl Armed {
 
     fn accept(&mut self) {
         self.left = self.left.map(|n| n - 1);
-        self.unmet = None;
+        self.unmet = false;
     }
 
     fn unmet(&self) -> Option<(Span, String)> {
-        let span = self.unmet?;
-        let why = format!("line {}: `{}` matched no release", span.line, self.word);
-        Some((span, why))
+        let why = || format!("line {}: `{}` matched no release", self.at.line, self.word);
+        self.unmet.then(|| (self.at, why()))
     }
 }
 
@@ -584,6 +586,11 @@ pub(crate) struct Table {
     /// failed. Another call can have made that request.
     pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
+    /// The resources whose source answers an `Image`.
+    pictures: BTreeSet<String>,
+    /// The app's folder, whose pictures `answer fetch` names.
+    pub root: PathBuf,
+    browser: bool,
     /// See [`renamed`].
     renamed: HashMap<String, String>,
     /// The sources that read the clipboard, which in a test holds only what the app copied.
@@ -593,6 +600,12 @@ pub(crate) struct Table {
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
+    /// The directory of the test's files.
+    pub fixtures: std::path::PathBuf,
+    /// The files that `pick` steps chose in this launch, by their `app:/` paths.
+    pub picked: HashMap<String, std::path::PathBuf>,
+    /// The line that answers each request or call of this launch, also while a deferral holds it.
+    pub answers: BTreeMap<Ticket, Span>,
     pub active_step: Span,
     pub unpresented_command: Option<String>,
     pub watch_failures: bool,
@@ -649,14 +662,22 @@ impl Table {
 
     /// Only the enclosing TypeScript call has an engine ticket to record in `hits`.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, CallFailure> {
+    pub(super) fn local_reply(
+        &mut self,
+        source: &str,
+        provider: bool,
+    ) -> Option<Result<Vec<u8>, CallFailure>> {
+        // A depleted fixture still owns its operation.
+        if provider && !self.calls.contains_key(source) {
+            return None;
+        }
         let Some((armed, name)) = self.lookup(Release::Call(source)) else {
-            return Err(self.missing_module(source));
+            return Some(Err(self.missing_module(source)));
         };
         let Reply::Called(result) = armed.take(name) else {
             unreachable!("a call fixture always returns a call reply")
         };
-        result
+        Some(result)
     }
 
     /// Reply to a request from `app.ts`. The function waits for the reply, so a request with
@@ -747,6 +768,7 @@ impl Table {
     /// The browser has native modules of its own, so their calls need no double.
     pub fn prepare_browser(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
         self.prepare_calls(plan)?;
+        self.browser = true;
         self.modules.clear();
         self.clipboard_reads.clear();
         Ok(())
@@ -774,9 +796,17 @@ impl Table {
             .collect();
         self.clipboard_reads = clipboard_reads(plan)?;
         self.accounts = offline_account(plan)?;
+        self.pictures = (plan.resources.iter())
+            .filter(|r| {
+                let fetch = plan.fetch_named(plan.str(r.source));
+                fetch.is_some_and(|f| plan.answers_picture(f))
+            })
+            .map(|r| plan.str(r.name).to_owned())
+            .collect();
         self.secret_headers.clear();
         self.unsigned.clear();
         self.settled.clear();
+        self.answers.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
             if self.secrets.signed_in()? {
@@ -803,7 +833,7 @@ impl Table {
     }
 
     pub fn arm(&mut self, step: &Step) -> bool {
-        if crate::test_driver::activities_answer(step).is_some() {
+        if crate::test_driver::host_answer(step).is_some() {
             return false;
         }
         if let Step::Prefer { name, value, span } = step {
@@ -821,7 +851,8 @@ impl Table {
         }
         let armed = |word, reply, left: Option<u32>| Armed {
             word,
-            unmet: left.map(|_| step.span()),
+            at: step.span(),
+            unmet: left.is_some(),
             reply,
             left,
         };
@@ -990,12 +1021,17 @@ impl Table {
     pub fn deliver(
         &mut self,
         release: Release<'_>,
+        ticket: Ticket,
         door: impl FnOnce(Reply, bool) -> Result<Option<Work<CapabilityInfo>>, String>,
     ) -> bool {
         #[cfg(test)]
         if self.counts.seed {
             let _ = self.lookup(release);
         }
+        let pictures =
+            matches!(release, Release::Fetch(work) if self.pictures.contains(&work.target))
+                .then(|| self.root.clone());
+        let browser = self.browser;
         let Some((armed, name)) = self.lookup(release) else {
             let source = match release {
                 Release::Call(source) => source,
@@ -1021,11 +1057,20 @@ impl Table {
             }
             return true;
         };
-        let reply = armed.reply(name);
+        let mut reply = armed.reply(name);
+        if let Some(root) = &pictures {
+            if let Err(why) = picture_reply(root, browser, &mut reply) {
+                let refusal = format!("{}: {why}", armed.word);
+                self.error(refusal);
+                return true;
+            }
+        }
         match door(reply.clone(), true) {
             Ok(work) => {
                 // Reserve a counted fault once, even if delivery waits for the last input.
                 armed.accept();
+                let at = armed.at;
+                self.answers.insert(ticket, at);
                 if let Some(work) = work {
                     self.hits.push(Hit { work, reply });
                 }
@@ -1072,6 +1117,42 @@ impl Table {
         out.sort_by(|a, b| a.1.cmp(&b.1));
         out
     }
+}
+
+/// Give the picture that the body of `reply` names by its path in the app: to a page its bytes, and
+/// to the engine what a host answers once it holds them. Any other body is no picture.
+fn picture_reply(root: &Path, browser: bool, reply: &mut Reply) -> Result<(), String> {
+    let Reply::Response {
+        status: 200..=299,
+        headers,
+        body,
+    } = reply
+    else {
+        return Ok(());
+    };
+    let path = std::str::from_utf8(body).unwrap_or_default();
+    let packaged = path.starts_with("assets/") && !path.split('/').any(|part| part == "..");
+    if packaged {
+        let bytes = std::fs::read(root.join(path)).map_err(|why| format!("{path}: {why}"))?;
+        use imagesize::ImageType::{Gif, Jpeg, Png, Webp};
+        let known = matches!(imagesize::image_type(&bytes), Ok(Png | Jpeg | Gif | Webp));
+        let size = (known.then(|| imagesize::blob_size(&bytes).ok()).flatten())
+            .ok_or_else(|| format!("{path}: Use a PNG, JPEG, GIF or WebP file."))?;
+        if browser {
+            headers.retain(|(name, _)| name != "content-type");
+            *body = bytes;
+        } else {
+            let (width, height) = (size.width, size.height);
+            let image = serde_json::json!({"src": path, "width": width, "height": height});
+            *body = image.to_string().into_bytes();
+        }
+    } else if !browser {
+        *reply = Reply::Failed {
+            kind: FailureKind::Decode,
+            message: "the reply is no picture".into(),
+        };
+    }
+    Ok(())
 }
 
 fn secret_unmet(name: &str, span: Span) -> (Span, String) {

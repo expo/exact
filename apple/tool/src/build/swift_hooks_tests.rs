@@ -194,6 +194,24 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
 }
 
 #[test]
+fn rust_queries_and_module_views_share_one_pump() {
+    let queries = include_str!("../../../queries/Queries.swift");
+    for app_modules in [true, false] {
+        let mut hooks = String::new();
+        SwiftHooks {
+            rust_queries: true,
+            app_modules,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut hooks);
+        let linked = format!("{hooks}{queries}");
+        assert_eq!(linked.matches("func pumpIbexCarrier(").count(), 1);
+        assert_eq!(linked.contains("view.pumpAppModules()"), app_modules);
+        assert!(hooks.contains("return pumpQueries(view)"));
+    }
+}
+
+#[test]
 fn delivery_hooks_are_emitted_only_when_opted_in() {
     let mut plain = String::new();
     SwiftHooks::default().emit(&mut plain);
@@ -943,20 +961,34 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         ))
         .unwrap();
         let mut links = String::new();
-        SwiftHooks {
+        let mut hooks = SwiftHooks {
             images: true,
-            image_edges: crate::build::images::uses_edges(&plan),
-            symbol_paint: crate::build::images::uses_symbol_paint(&plan),
-            ..SwiftHooks::default()
+            ..Default::default()
+        };
+        hooks.select_image_readers(&plan, false);
+        hooks.emit(&mut links);
+        for boxes in [false, true] {
+            let mut swift = links.clone();
+            let config = crate::build::CoreArchivePlan {
+                box_edges: boxes,
+                ..Default::default()
+            };
+            hooks
+                .link_images(&config, false, false, &mut String::new(), &mut swift)
+                .unwrap();
+            assert_eq!(
+                swift.matches("func bindEdgeBands(").count(),
+                usize::from(boxes || attr.contains("extend"))
+            );
+            assert_eq!(swift.contains("class BoxMirror"), boxes);
+            assert_eq!(
+                swift.contains("UIBackgroundExtensionView()"),
+                attr.contains("extend")
+            );
         }
-        .emit(&mut links);
         assert_eq!(
             links.contains("nativeSymbolInk"),
             attr.contains("symbol-rendering")
-        );
-        assert_eq!(
-            links.contains("UIBackgroundExtensionView()"),
-            attr.contains("extend")
         );
     }
 }
@@ -1241,4 +1273,77 @@ fn viewport_scroll_selects_the_gesture_base_and_editor_reveal() {
             assert!(links.contains(&format!("typealias PlatformScroll = {expected}")));
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_batch_between_display_frames_keeps_the_next_rows_coming() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Later.swift");
+    let fixture = include_str!("../../tests/navigation/Later.swift");
+    std::fs::write(&source, format!("{fixture}\n{}", super::LATER_ROWS_HOOK)).unwrap();
+    let bin = dir.path().join("later");
+    assert!(std::process::Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library"])
+        .arg(source)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(bin).status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn rust_queries_report_a_failed_worker_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = dir.path().join("main.swift");
+    std::fs::write(
+        &stub,
+        r#"
+import Foundation
+class ScreenController {}
+@MainActor class SessionView: NSObject {
+  var session: Int? = 1
+  var refusals = 0
+  func take() { _ = pumpQueries(self) }
+  func refuse(_ message: String) { refusals += 1 }
+}
+protocol AppWorkerOwner {}
+class AppWorker {
+  class Wake {}
+  let wake = Wake()
+  let raw = 0
+  @MainActor init?(owner: SessionView, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
+    if owner.session == 1 { return nil }
+  }
+}
+func exact_mac_calls_pump(_ worker: Int, _ session: Int) -> Bool { false }
+for session in [1, 2] {
+  let view = SessionView()
+  view.session = session
+  installIbexCarrier(ScreenController(), view)
+  view.take()
+  view.take()
+  closeIbexCarrierHost(view)
+  view.take()
+  print(view.refusals)
+}
+"#,
+    )
+    .unwrap();
+    let bin = dir.path().join("probe");
+    assert!(std::process::Command::new("xcrun")
+        .args(["swiftc", "-swift-version", "6"])
+        .arg(crate::root().join("apple/queries/Queries.swift"))
+        .arg(stub)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    let result = std::process::Command::new(bin).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"1\n1\n");
 }

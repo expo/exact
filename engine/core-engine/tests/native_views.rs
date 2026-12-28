@@ -1118,15 +1118,18 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
 }
 
 #[test]
-fn file_cancel_and_switch_press_need_no_carried_properties() {
+fn file_listeners_and_switch_press_need_no_carried_properties() {
     let plan = contract::compile(
         r#"component App:
   state cancelled = false
   action stop:
     cancelled = true
+  action failed(message: string):
+    cancelled = false
   view:
     column:
       input type="file" cancel=stop aria-label="Import"
+      input type="file" error=failed aria-label="Retry"
       input type="checkbox" switch press=stop aria-label="Stop"
       input type="checkbox" switch aria-label="Unbound"
 "#,
@@ -1158,6 +1161,7 @@ fn file_cancel_and_switch_press_need_no_carried_properties() {
         controls.collect::<Vec<_>>(),
         [
             (Kind::File, Some(64)),
+            (Kind::File, Some(256)),
             (Kind::Switch, Some(128)),
             (Kind::Switch, None),
         ]
@@ -1172,6 +1176,8 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
   state replaced = false
   action cancelled:
     log = log + "cancel "
+  action failed(message: string):
+    log = log + message + " "
   action preview(files: Picked[]):
     log = log + files.map(f => f.name).join(",")
   action picked(files: Picked[]):
@@ -1181,9 +1187,9 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     column:
       input type="file" multiple change=picked aria-label="Upload" testId="plain"
       if replaced:
-        input type="file" cancel=cancelled aria-label="New draft" testId="replacement"
+        input type="file" cancel=cancelled error=failed aria-label="New draft" testId="replacement"
       else:
-        input type="file" accept="image/*" multiple input=preview change=picked cancel=cancelled aria-label="Choose Photos" testId="files"
+        input type="file" accept="image/*" multiple input=preview change=picked cancel=cancelled error=failed aria-label="Choose Photos" testId="files"
       text log testId="log"
 "#).unwrap();
     let mut engine = CoreEngine::new(
@@ -1216,7 +1222,7 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     assert_eq!(scene.row::<exact_scene::Text>(file).unwrap().1, "image/*");
     let flags = |id| scene.row::<exact_scene::FormControl>(id).unwrap().0.flags;
     assert_eq!(flags(find("plain")), 32);
-    assert_eq!(flags(file), 32 | 64);
+    assert_eq!(flags(file), 32 | 64 | 256);
     let target = Target::new(scene.header.revision, file, node.generation);
     let post = |engine: &mut CoreEngine, target: Target, kind, value: &str| {
         let event = Event::Native {
@@ -1243,6 +1249,15 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut scene);
     assert_eq!(scene.row::<exact_scene::Text>(log).unwrap().1, "cancel ");
+    post(&mut engine, target, NativeEvent::FileError, "private.txt");
+    assert_eq!(engine.run(), Verdict::AppRefused);
+    post(&mut engine, target, NativeEvent::FileError, "");
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    assert_eq!(
+        scene.row::<exact_scene::Text>(log).unwrap().1,
+        "cancel copy-failed "
+    );
     let wire = [
         "app:/tmp/picked/a/0",
         "one.png",
@@ -1263,10 +1278,12 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     }
     post(&mut engine, target, NativeEvent::FileCancel, "");
     assert_eq!(engine.run(), Verdict::Dropped);
+    post(&mut engine, target, NativeEvent::FileError, "");
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert!(engine.take_revision().unwrap().is_none());
     assert_eq!(
         scene.row::<exact_scene::Text>(log).unwrap().1,
-        "cancel one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
+        "cancel copy-failed one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
     );
 }
 
@@ -1417,6 +1434,26 @@ mod pickers;
 mod search;
 
 #[test]
+fn grapheme_boundary_keeps_the_utf16_budget_per_field() {
+    let plan = contract::compile(r#"component App:
+  state draft = ""
+  view:
+    column:
+      textarea bind=draft maxlength=2 -exact-maxlength-boundary="grapheme" aria-label="Answer" testId="area"
+      textarea bind=draft maxlength=2 -exact-keyboard-accessory="done" aria-label="Done" testId="done"
+      textarea bind=draft maxlength=2 -exact-keyboard-accessory="done" -exact-maxlength-boundary="grapheme" aria-label="Both" testId="both"
+      input bind=draft maxlength=2 aria-label="Code" testId="plain"
+      input bind=draft maxlength=0 -exact-maxlength-boundary="grapheme" aria-label="Name" testId="field"
+"#).unwrap();
+    let (_, scene, nodes) = mount(plan, &["area", "done", "both", "plain", "field"]);
+    let fields = [(3, 32), (3, 16), (3, 48), (3, 0), (1, 32)];
+    for (node, expected) in nodes.into_iter().zip(fields) {
+        let (row, _) = scene.row::<exact_scene::FieldHints>(node).unwrap();
+        assert_eq!((row.max_length_plus_one, row.editor_events), expected);
+    }
+}
+
+#[test]
 fn markdown_return_mode_tracks_the_live_editor() {
     let manifest = r#"{"name":"Notes","app":{"id":"org.example.notes","name":"Notes"},"data":["markdown-paragraphs"]}"#;
     let source = r#"component App:
@@ -1429,7 +1466,7 @@ fn markdown_return_mode_tracks_the_live_editor() {
       textarea bind=body testId="body" aria-label="Body" markup=(step == 2 ? "none" : "markdown") data-markdown-paragraphs=(step == 0 ? none : some(step == 3 ? "false" : "true"))
       textarea bind=body testId="blocks" aria-label="Blocks" markup="markdown" -exact-block-handles=true data-markdown-paragraphs=(step == 1 ? some("true") : none)
       textarea bind=body testId="smart" aria-label="Smart" markup="markdown" -exact-smart-dashes=true
-      textarea bind=body testId="own" aria-label="Own words" writingsuggestions=(step == 1)
+      textarea bind=body testId="own" aria-label="Own words" writingsuggestions=(step == 1) -exact-smart-insert-delete=(step == 1)
       button "Next" testId="next" press=advance
 "#;
     let names = ["body", "blocks", "smart", "own", "next"];
@@ -1451,7 +1488,7 @@ fn markdown_return_mode_tracks_the_live_editor() {
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(own).unwrap();
         assert_eq!(
             row.substitutions_off,
-            if step == 1 { 0 } else { 8 },
+            if step == 1 { 0 } else { 24 },
             "step {step}"
         );
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(blocks).unwrap();

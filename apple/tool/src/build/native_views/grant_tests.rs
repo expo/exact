@@ -546,3 +546,40 @@ fn passkeys_name_their_domain_in_the_entitlements_and_pin_it() {
     let refusal = build(&domain("https://example.org")).err().unwrap();
     assert!(refusal.contains("passkeys.rpId"));
 }
+
+#[test]
+fn passkeys_link_only_the_requested_operations() {
+    let apps = root().join("modules/packages/passkeys/tests");
+    for name in ["signing", "probe", "account", "support"] {
+        let app = apps.join(name);
+        for host in ["ios", "macos"] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&app.join("app.contract"), host).unwrap()
+            else {
+                panic!()
+            };
+            let packages = if host == "ios" {
+                ios(&plan, &app)
+            } else {
+                macos(&plan, &app)
+            }
+            .unwrap();
+            let sources = &packages.providers[0].sources;
+            let links = |file: &str| sources.iter().any(|path| path.ends_with(file));
+            assert_eq!(
+                links("Capabilities.swift"),
+                matches!(name, "probe" | "account")
+            );
+            assert_eq!(
+                links("Support.swift"),
+                matches!(name, "support" | "account")
+            );
+            let ceremony = matches!(name, "signing" | "account");
+            assert_eq!(links("Passkeys.swift"), ceremony);
+            assert_eq!(links("PasskeyOptions.swift"), ceremony);
+            assert_eq!(links("Immediate.swift"), name == "account");
+            assert_eq!(links("Standard.swift"), name == "signing");
+            assert!(!links("Details.swift"));
+        }
+    }
+}

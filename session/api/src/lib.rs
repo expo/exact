@@ -130,7 +130,11 @@ pub enum Op {
         times: Option<u32>,
     },
     TestDismissBrowser,
-    TestPointerMount(u32),
+    /// What a finger does that lands on this node and moves this far.
+    TestPointerMount {
+        node: u32,
+        by: [f64; 2],
+    },
     /// The generation of a mounted view that listens for this event.
     TestViewMount {
         node: u32,
@@ -159,6 +163,8 @@ pub enum Op {
     /// The controls with this accessible name that a person could press in the settled
     /// hostless scene, in reading order.
     Named(String),
+    /// The actions that assistive technology offers on this node in the settled hostless scene.
+    ElementActions(u32),
     TestName(String),
     TestFocus(String),
     DragOffer(String),
@@ -212,6 +218,9 @@ pub enum Op {
     Turns(u64),
     /// Read the engine position without transferring turn records.
     Progress,
+    /// [`Op::Progress`] of an engine that starts as this platform if none has started. The
+    /// answer names the platform of an engine that already runs.
+    RunAs(String),
     /// Report the effects of turns from this index. The delivery report already
     /// accounts for a refused commit on the named reply.
     Effects {
@@ -355,6 +364,9 @@ pub struct Progress {
     pub now_ms: f64,
     /// The clamped position if the last turn scrolled.
     pub position: Option<exact_engine_api::ScrollPosition>,
+    /// The platform whose files the engine runs. An older session does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -395,6 +407,8 @@ pub enum Answer {
     ImageNodes(Vec<u32>),
     Layout(Result<Vec<f64>, Unmeasured>),
     Named(Result<Vec<u32>, String>),
+    /// Each action's name, the button that it presses and whether that button is disabled.
+    ElementActions(Result<Vec<(String, u32, bool)>, String>),
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
@@ -402,8 +416,10 @@ pub enum Answer {
         node: u32,
         role: String,
     },
+    /// The finger scrolls the node this far, along the axes that the node scrolls.
     TestScrollPort {
         horizontal: bool,
+        by: [f64; 2],
     },
     TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),

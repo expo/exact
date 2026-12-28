@@ -21,6 +21,9 @@ class GestureController(
     internal val canvasRoot get() = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
     internal val handoffPointerId get() = -1
     internal val autoScrollListId get() = 0
+    internal var pressWaits: Boolean
+        get() = false
+        set(_) {}
 
     internal var onTransformUpdated: (() -> Unit)? = null
     val hiddenReorderRowId get() = 0
@@ -43,6 +46,7 @@ class GestureController(
     internal fun fadesFrom(id: Int) = Float.NaN
     fun isAnimating() = false
     internal fun showsClear(node: SceneNode) = false
+    internal fun swapFills() {}
     fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? = null
     fun onTouchEvent(event: MotionEvent, chain: IntArray, scrollId: Int) = TouchDecision.PASS_THROUGH
     internal fun retireScrollHandoff(id: Int) = false

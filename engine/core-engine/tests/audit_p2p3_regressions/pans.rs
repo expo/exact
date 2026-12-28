@@ -23,6 +23,7 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
     column:
       view testId="drag" pan=move panrelease=lift pancancel=restore touch-action="pan-y" height=50
       view testId="free" pan=move height=50
+      view testId="edge" direction="rtl" pan=move -exact-pan-start="inline-start 20.5px" height=50
       view testId="blocked" pan=move inert=true height=50
       view testId="scroll" touch-action="pan-x" height=50
 "#,
@@ -38,11 +39,13 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
     ack(&mut engine, &revision);
     let [drag, free, blocked, scroll] =
         ["drag", "free", "blocked", "scroll"].map(|id| find_node(&mut engine, id));
+    let edge = find_node(&mut engine, "edge");
     let policy = |id| snap.row::<Transform>(id).unwrap().0.touch_action;
     assert_eq!(
         [policy(drag), policy(free), policy(scroll)],
         [3 | 4 | 8 | 16, 4, 2]
     );
+    assert_eq!(policy(edge), (20.5f32.to_bits() << 1) | 64 | 4);
     let pan = NativeEvent::named("pan").unwrap();
     let mut send = |node, kind, value: &str| {
         let generation = snap.item(node).unwrap().node.generation;
@@ -119,6 +122,12 @@ fn a_pan_turned_off_during_a_contact_ends_it_with_one_cancellation() {
       button "Mode" testId="mode" press=mode
 "#;
     for (source, bits, end, next) in [
+        (
+            source.replace(" panrelease=grade pancancel=restore", ""),
+            0,
+            "",
+            "",
+        ),
         (source.to_owned(), 8 | 16, "cancel,", "release 3,"),
         (
             source.replace(" pancancel=restore", ""),
@@ -177,8 +186,10 @@ fn a_pan_turned_off_during_a_contact_ends_it_with_one_cancellation() {
             send(&mut engine, card, NativeEvent::Pan, "5,0"),
             Verdict::Dropped
         );
-        let lift = send(&mut engine, card, NativeEvent::PanRelease, "70,0");
-        assert_eq!(lift, Verdict::Accepted);
+        if bits != 0 {
+            let lift = send(&mut engine, card, NativeEvent::PanRelease, "70,0");
+            assert_eq!(lift, Verdict::Accepted);
+        }
         assert_eq!(engine.slot_by_name("moved"), Some(&Value::Number(9.)));
         assert_eq!(ended(&engine), Some(Value::str(end)));
 

@@ -54,8 +54,13 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
-    let parts = tray.into_iter().chain(reader).chain(surface);
-    parts.chain(streams).collect()
+    let sockets = api::sockets(&app.streams);
+    let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
+    let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
+    let context = api::context_part(app, plan);
+    let context = context.then_some((api::CONTEXT, api::CONTEXT_REPAIR));
+    let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
+    parts.chain(streams).chain(sockets).chain(clock).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -87,7 +92,7 @@ impl Product {
     }
 }
 
-pub(super) fn collection(
+fn collection(
     map: &contract::SourceMap,
     bytes: Vec<u8>,
     plan: &exact_plan::collection::CollectionPlan,
@@ -101,22 +106,41 @@ pub(super) fn collection(
             declaration.name
         ));
     }
+    if exact_core_plan::native_tables::plan_uses_transfers(plan.plan()) {
+        return Err(format!(
+            "A Linux window with the collection `{}` cannot drag. Remove the drag sources and drop targets from the Linux entry, and move the item with a button.",
+            declaration.name
+        ));
+    }
     let root = map.compiled_app_root();
-    contract::Manifest::read(root)?.native_streams(plan.plan(), false, false)?;
+    let manifest = contract::Manifest::read(root)?;
+    let streams = match plan.account_partition() {
+        Some(_) => manifest.stream_rows(plan.plan(), dev)?,
+        None => manifest.native_streams(plan.plan(), false, false)?,
+    };
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
     let drawing = drawing::setting(root)?;
-    if api::providers::reminders(plan.plan()) {
+    let reminders = api::providers::reminders(plan.plan());
+    if reminders {
         providers::check_settings(plan.plan(), drawing.is_some())?;
-        if plan.account_partition().is_some() {
-            return Err("Use scheduleLocal or cancelLocal with a device-local collection on Linux. Omit the account partition.".into());
-        }
-        let app = providers::reminders(map, plan.plan(), dev, release, Some(bytes))?;
-        return Ok((app, plan.plan().clone()));
     }
     if drawing.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
+    }
+    if reminders || api::providers::clipboard(plan.plan()) {
+        if plan.account_partition().is_some() {
+            let uses = match reminders {
+                true => "scheduleLocal, cancelLocal or setAppBadge",
+                false => "the clipboard",
+            };
+            return Err(format!(
+                "Use {uses} with a device-local collection on Linux. Omit the account partition."
+            ));
+        }
+        let app = providers::window(map, plan.plan(), dev, release, Some(bytes))?;
+        return Ok((app, plan.plan().clone()));
     }
     let script = root.join("app.ts").exists();
     if script
@@ -139,7 +163,7 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?.auth()?.ok_or(
+    let auth = manifest.auth()?.ok_or(
         "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
     )?;
     let kept = contract::kept_secret_names(root);
@@ -161,11 +185,25 @@ pub(super) fn collection(
         scopes: auth.scopes,
         callback_uri: auth.callback,
         access_secret: auth.secret,
+        token_request: auth
+            .token_request
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| format!("app.json auth.tokenRequest: {error}"))?,
     };
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
-    api::account::prepare(root, bytes, config, dev, module)
+    api::account::prepare(root, bytes, config, dev, module, &streams)
+}
+
+pub(super) fn check_collection(
+    map: &contract::SourceMap,
+    bytes: Vec<u8>,
+    plan: &exact_plan::collection::CollectionPlan,
+) -> Result<(), String> {
+    let (app, plan) = collection(map, bytes, plan, false, false)?;
+    surface::library(map, &plan, &app).map(drop)
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -191,7 +229,7 @@ fn ordinary(
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
     let manifest = contract::Manifest::read(map.compiled_app_root())?;
-    let streams = manifest.native_streams(plan, true, false)?;
+    let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
     app.streams = streams;
     app.drag_reads = drag_reads(map, plan, &app)?;
@@ -270,7 +308,7 @@ fn described(
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
         return Ok((
-            providers::reminders(map, plan, dev, release.is_some(), None)?,
+            providers::window(map, plan, dev, release.is_some(), None)?,
             None,
         ));
     }
@@ -302,7 +340,8 @@ fn described(
         if package.is_some() {
             return Err("Linux module calls cannot be combined with a Rust query worker".into());
         }
-        return Ok((providers::describe(root, plan, dev)?, None));
+        let app = providers::describe(map, plan, dev, release.is_some())?;
+        return Ok((app, None));
     }
     if let Some(package) = package {
         if root.join("logic").exists() {
@@ -397,8 +436,12 @@ fn compile(
             Ok((app, folded.unwrap_or(plan), extras))
         }
         contract::PortCompiled::Collection(c) => {
-            collection(&c.map, c.envelope, &c.plan, dev, release.is_some())
-                .map(|(app, plan)| (app, plan, Extras::default()))
+            let (app, plan) = collection(&c.map, c.envelope, &c.plan, dev, release.is_some())?;
+            let extras = Extras {
+                surfaces: surface::library(&c.map, &plan, &app)?,
+                ..Default::default()
+            };
+            Ok((app, plan, extras))
         }
     }
 }
@@ -416,7 +459,13 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     use api::Provider::*;
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
-        || matches!(provider, OriginCommands | OriginScript)
+        || matches!(
+            provider,
+            OriginCommands
+                | OriginScript
+                | OriginScriptHttp
+                | MotionWindow(api::MotionWindow::Origin)
+        )
         || (provider == Origin && extended_origin)
 }
 
@@ -452,6 +501,15 @@ fn stamp(
     let dir = (|| -> std::io::Result<_> {
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
+        let mut drawn;
+        let app = if let Some(surfaces) = surfaces {
+            drawn = app.clone();
+            let sources = surfaces.build(root, dir.path(), &mut drawn);
+            read.extend(sources.map_err(std::io::Error::other)?);
+            &drawn
+        } else {
+            app
+        };
         let Some(host) = host else {
             if drawing {
                 let signed = updates
@@ -491,12 +549,6 @@ fn stamp(
             bound = app.clone();
             api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
             &bound
-        } else if let Some(surfaces) = surfaces {
-            bound = app.clone();
-            read = surfaces
-                .build(root, dir.path(), &mut bound)
-                .map_err(std::io::Error::other)?;
-            &bound
         } else {
             app
         };
@@ -505,6 +557,7 @@ fn stamp(
         Ok(dir)
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
+    copy_fonts(root, plan, dir.path()).map_err(|e| format!("bundled font: {e}"))?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = plan.root_settings_required();
@@ -515,6 +568,7 @@ fn stamp(
         || needs_verification(provider, extended_origin)
         || api::field_groups(plan)
         || plan.reads_focus_pairs()
+        || plan.reads_event_facts()
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
@@ -540,6 +594,17 @@ fn stamp(
     })
 }
 
+/// Copies the files of the plan's fonts below another folder.
+fn copy_fonts(from: &Path, plan: &exact_plan::Plan, to: &Path) -> std::io::Result<()> {
+    for face in &plan.faces {
+        let source = Path::new(plan.str(face.source));
+        let file = to.join(source);
+        fs::create_dir_all(file.parent().unwrap_or(to))?;
+        fs::write(&file, fs::read(from.join(source))?)?;
+    }
+    Ok(())
+}
+
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
@@ -557,7 +622,11 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         ]);
     }
     let world = app.world;
-    if app.provider(plan).app_http() {
+    let secure_source = plan.fetches.iter().any(|request| {
+        let origin = plan.str(request.origin);
+        origin.starts_with("https://") || origin.starts_with("wss://")
+    });
+    if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
     }
     if app.provider(plan).base() == api::Provider::Account {
@@ -587,13 +656,22 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
-/// A photo's place stays empty without a decoder, so the app can go without one.
-fn recommends(images: &api::Images) -> &'static str {
+/// What the app can go without: a photo's place stays empty without a decoder, and a search of
+/// the network is `unavailable` without Avahi.
+fn recommends(images: &api::Images, plan: &exact_plan::Plan) -> String {
+    use exact_module_schema::local::{local_network, provider_interface};
+    let mut packages = Vec::new();
     if images.photos() {
-        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
-    } else {
-        ""
+        packages.extend(["heif-gdk-pixbuf", "libheif-plugin-libde265"]);
     }
+    let mut modules = plan.modules.iter();
+    if modules.any(|m| provider_interface(plan.str(m.package)) == local_network::PACKAGE_ID) {
+        packages.push("avahi-daemon");
+    }
+    if packages.is_empty() {
+        return String::new();
+    }
+    format!("Recommends: {}\n", packages.join(", "))
 }
 
 fn debian(
@@ -622,12 +700,11 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
-    let mut modules = Vec::new();
+    copy_fonts(dir, plan, &lib)?;
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {
             fs::copy(dir.join(&name), lib.join(&name))?;
-            modules.push((lib.join(name), 0o644));
         }
     }
     if dir.join("evolution.json").is_file() {
@@ -637,9 +714,7 @@ fn debian(
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
     }
     if app.surfaces.is_some() {
-        let file = lib.join(api::surfaces::FILE);
-        fs::copy(dir.join(api::surfaces::FILE), &file)?;
-        modules.push((file, 0o644));
+        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
@@ -648,21 +723,15 @@ fn debian(
     } else {
         Default::default()
     };
-    let recommended = recommends(&app.images);
+    let recommended = recommends(&app.images, plan);
     fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
-        let service = services.join(format!("{id}.service"));
         fs::write(
-            &service,
+            services.join(format!("{id}.service")),
             format!("[D-BUS Service]\nName={id}\nExec=/usr/lib/{id}/app --dbus\n"),
         )?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(service, fs::Permissions::from_mode(0o644))?;
-        }
         "\nDBusActivatable=true".into()
     } else if matches!(app.payload, Some(api::Payload::Account(_))) {
         format!(" %u\nMimeType=x-scheme-handler/{id};")
@@ -670,24 +739,11 @@ fn debian(
         String::new()
     };
     fs::write(menu.join(format!("{id}.desktop")),format!("[Desktop Entry]\nType=Application\nName={name}\n{comment}Exec=/usr/lib/{id}/app{handler}\nTerminal=false\nCategories={category};\n"))?;
-    #[cfg(unix)]
-    if !handler.is_empty() {
-        use std::os::unix::fs::PermissionsExt;
-        for (item, mode) in [
-            (lib.clone(), 0o755),
-            (lib.join("app"), 0o755),
-            (lib.join("app.exact"), 0o644),
-            (menu.join(format!("{id}.desktop")), 0o644),
-        ]
-        .into_iter()
-        .chain(modules)
-        {
-            fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
-        }
-    }
     if api::iframe(plan) {
         app_armor(root, id)?;
     }
+    #[cfg(unix)]
+    share(root, &[lib.join("app"), control.join("postinst")])?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
@@ -700,6 +756,22 @@ fn debian(
         ));
     }
     Ok(dest)
+}
+
+/// Lets every user read a package that was built under a strict umask.
+#[cfg(unix)]
+fn share(path: &Path, programs: &[PathBuf]) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = path.is_dir();
+    let runs = folder || programs.iter().any(|p| p == path);
+    let mode = if runs { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    if folder {
+        for item in fs::read_dir(path)? {
+            share(&item?.path(), programs)?;
+        }
+    }
+    Ok(())
 }
 
 /// Let the app start the sandbox of WebKitGTK where AppArmor keeps user namespaces from programs
@@ -718,23 +790,18 @@ fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
     let script = format!(
         "#!/bin/sh\nset -e\nif [ \"$1\" = configure ] && aa-enabled --quiet 2>/dev/null; then\n  apparmor_parser -r -T -W /etc/apparmor.d/{id} || true\nfi\n"
     );
-    fs::write(&load, script)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(folder.join(id), fs::Permissions::from_mode(0o644))?;
-        fs::set_permissions(load, fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
+    fs::write(&load, script)
 }
 
 pub(super) fn build(request: &Request) -> Outcome {
     match build_inner(request) {
         Ok(out) => out,
-        Err(error) => Outcome::refused(vec![Diagnostic::new(
-            ids::CHECK_FINDING,
-            format!("Linux build: {error}"),
-        )]),
+        Err(error) => Outcome::refused(vec![crate::module_error(
+            &request.cwd,
+            &error,
+            &request.argv,
+        )
+        .unwrap_or_else(|| build_refusal(&error))]),
     }
 }
 
@@ -790,7 +857,7 @@ fn compact_pngs(images: &mut api::Images) {
     let mut files: Vec<_> = images
         .files
         .iter_mut()
-        .filter(|(path, _)| path.ends_with(".png"))
+        .filter(|(path, _)| path.to_ascii_lowercase().ends_with(".png"))
         .collect();
     files.sort_unstable_by(|(_, a), (_, b)| (a.len(), a).cmp(&(b.len(), b)));
     let mut groups: Vec<_> = files.chunk_by_mut(|a, b| a.1 == b.1).collect();
@@ -810,8 +877,20 @@ fn compact_pngs(images: &mut api::Images) {
     });
 }
 
-fn build_inner(r: &Request) -> Result<Outcome, String> {
-    let release = r.flag("release");
+/// What the options of a Linux build have wrong by themselves.
+pub(super) fn refused_options(r: &Request) -> Option<Outcome> {
+    let why = check_options(r).err()?;
+    Some(Outcome::refused(vec![build_refusal(&why)]))
+}
+
+fn build_refusal(why: &str) -> Diagnostic {
+    Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {why}"))
+}
+
+const BUILD_NUMBER: &str =
+    "use --release --build-number with an app that reads exactDelivery.buildNumber";
+
+fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
             v.is_some() && !matches!(k, "profile" | "out" | "version" | "build-number")
@@ -825,10 +904,23 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
                 .into(),
         );
     }
-    let version = r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"));
-    if (!release && r.string("version").is_some()) || !api::delivery::numeric(version) {
+    if (!r.flag("release") && r.string("version").is_some()) || !api::delivery::numeric(version(r))
+    {
         return Err("use --release --version with a dotted numeric Debian version".into());
     }
+    if !r.flag("release") && r.string("build-number").is_some() {
+        return Err(BUILD_NUMBER.into());
+    }
+    Ok(())
+}
+
+fn version(r: &Request) -> &str {
+    r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+fn build_inner(r: &Request) -> Result<Outcome, String> {
+    let release = r.flag("release");
+    let version = version(r);
     let build_number = r.string("build-number");
     platform()?;
     let (mut app, plan, mut extras) = compile(
@@ -841,11 +933,8 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     )?;
     let updates = &extras.updates;
     let installed = api::delivery::installed(&app);
-    if build_number.is_some() && (!release || installed.and_then(|id| id.build_number()).is_none())
-    {
-        return Err(
-            "use --release --build-number with an app that reads exactDelivery.buildNumber".into(),
-        );
+    if build_number.is_some() && installed.and_then(|id| id.build_number()).is_none() {
+        return Err(BUILD_NUMBER.into());
     }
     if release && !r.cwd.join("app.json").is_file() {
         return Err("set a unique app id in app.json before making a Debian package".into());
@@ -853,7 +942,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
-    if updates.is_some() {
+    if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }
     let mut result = json!({
@@ -984,7 +1073,8 @@ pub(super) fn dev(r: &Request) -> Outcome {
                 |p| format!("Run {}", p.display()),
             ),
         ),
-        Err(e) => Outcome::refused(vec![Diagnostic::new(ids::DEV_REFUSED, e)]),
+        Err(e) => Outcome::refused(vec![crate::module_error(&r.cwd, &e, &r.argv)
+            .unwrap_or_else(|| Diagnostic::new(ids::DEV_REFUSED, e))]),
     }
 }
 

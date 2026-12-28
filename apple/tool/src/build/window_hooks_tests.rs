@@ -111,6 +111,12 @@ fn only_a_button_that_names_a_controller_links_its_reader() {
         let mut source = String::new();
         hooks.emit(&mut source);
         let linked = source.contains("class PadKeys");
+        assert!(!source.contains("sendPadKey"));
+        assert!(!source.contains("ExactPadChanged"));
+        hooks.field_keys = true;
+        source.clear();
+        hooks.emit(&mut source);
+        assert_eq!(source.contains("sendPadKey"), linked);
         // A fullscreen route covers the first page.
         let above = source.contains("soleSession?.modals.presentedWindow");
         assert!(above || !linked, "{keys}");
@@ -1012,5 +1018,49 @@ fn the_scenes_of_an_account_open_the_windows_that_it_asks_for() {
             .lines()
             .find(|line| line.contains("func drainWindowIntents()"));
         assert!(drain.is_some_and(|line| line.contains(drains)), "{drain:?}");
+    }
+}
+
+#[test]
+fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
+    use super::super::SwiftHooks;
+    for (action, follows) in [
+        (
+            r#"scrollIntoView("feed", block="end", behavior="instant")"#,
+            true,
+        ),
+        (r#"scrollBy("feed", 0, 16)"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action move():
+    {action}
+  view:
+    list id="feed" height=180:
+      button "Move" press=move
+"#
+        ))
+        .unwrap();
+        for viewport in [false, true] {
+            let mut links = String::new();
+            SwiftHooks {
+                owner: owner_policy(&plan),
+                scroll: true,
+                viewport,
+                ..Default::default()
+            }
+            .emit(&mut links);
+            let base = if viewport {
+                "ViewportScroll"
+            } else {
+                "UIScrollView"
+            };
+            assert_eq!(
+                links.contains(&format!("typealias ResizeScrollBase = {base}")),
+                follows
+            );
+            let class = if follows { "ResizeScroll" } else { base };
+            assert!(links.contains(&format!("typealias PlatformScroll = {class}")));
+        }
     }
 }

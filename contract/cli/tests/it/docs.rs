@@ -426,7 +426,7 @@ fn intersect_help_and_paging_guide_match_native_admission() {
     let guide = entries[2]["recipe"]["text"].as_str().unwrap();
     for help in [note, guide] {
         for term in [
-            "The web, macOS and standalone iOS apps deliver `intersect`",
+            "The web, macOS, Linux and standalone iOS apps deliver `intersect`",
             "iOS",
             "`reachend=`",
             "`list virtualized=true`",
@@ -586,6 +586,14 @@ fn compile_example(
     };
     if web_only(block) {
         return publish();
+    }
+    // A package's calls link only in the plan of a host that answers them.
+    if let ([host], true) = (&block.targets[..], is_recipe(&block.doc)) {
+        let compiled = contract::compile_path_ported_for_target(path, host)?;
+        return Ok(match compiled {
+            contract::PortCompiled::Ordinary(plan, _) => Some(plan),
+            _ => None,
+        });
     }
     contract::compile_path_all(path, false)
         .map(|(plan, _)| Some(plan))

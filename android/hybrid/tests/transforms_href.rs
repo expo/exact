@@ -184,7 +184,7 @@ component Login
 
         let app = |place: &str, next: &str| {
             format!(
-                "style Moved:\n  translate=\"{place}\"\nstyle Plain:\n  color=\"#ffffff\"\n\ncomponent App:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column:\n      button press=toggle:\n        text \"Turn\"\n      view width=200 height=80 gesture=\"pan\" {next}\n"
+                "style Moved:\n  translate=\"{place}\"\nstyle Plain:\n  color=\"#ffffff\"\n\ncomponent App:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column:\n      button press=toggle:\n        text \"Turn\"\n      view width=200 height=80 gesture=\"pan\" opacity=0.5 {next}\n"
             )
         };
         let pixels = r#"translate=(on ? "50% 3px" : "0px 3px")"#;
@@ -218,6 +218,7 @@ component Login
                 .find_map(|id| snapshot.row::<exact_scene::Gesture>(id))
                 .unwrap()
                 .0;
+            assert_eq!((row.style_mask & 8, row.opacity), (8, 0.5));
             let share = extract_extf(&delta).map_or([0.; 2], |tail| {
                 let [(node, [0., 0., x, y, 0., 0.])] = tail.upserts[..] else {
                     panic!("{:?}", tail.upserts)
@@ -257,9 +258,12 @@ component Login
             assert_eq!(delta[12] == 1, whole);
             let resent = [
                 &row.node.to_le_bytes()[..],
-                &[row.style_mask as u8],
+                &[(row.style_mask & !8) as u8],
                 &0f32.to_le_bytes(),
                 &top.to_le_bytes(),
+                &1f32.to_le_bytes(),
+                &0f32.to_le_bytes(),
+                &1f32.to_le_bytes(), // Paint already carries the half opacity.
             ];
             let resent = resent.concat();
             assert!(
@@ -636,7 +640,7 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         a11y_kt.contains("exposed(virtualViewId)?.takeIf { !it.isDisabled && !it.isPointerNone }")
     );
     assert!(build_sh.contains("Java_exact_android_HrefNative_*;"));
-    assert!(build_sh.contains("proguard-hrefs.pro"));
+    assert!(build_sh.contains("$has_hrefs:hrefs\" \""));
     assert!(canvas_kt.contains("scene.transforms.dx(child) + (cgt?.tx ?: 0f)"));
     assert!(hit_kt.contains("val offX = root.shownX + colX + scene.transforms.dx(root)"));
     assert!(video_kt.contains("+ scene.transforms.dx(child)"));

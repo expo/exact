@@ -8,6 +8,13 @@ pub(super) fn uses_share(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == "share")
 }
 
+pub(super) fn uses_show_picker(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+}
+
+pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
+    "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.";
+
 type Refusal = (&'static str, &'static str);
 
 /// The build, iOS check and resident preflight share the limits of each session.
@@ -45,15 +52,20 @@ pub(super) fn select(
     let reveal_results = !plan.reveal_actions().is_empty();
     let selection_results = range && (captured || !plan.selection_actions().is_empty());
     let open_url = captured || uses_open_url(plan);
+    let show_picker = captured || uses_show_picker(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
     reject_if!(selection_results && !field => (
         "command.setSelectionRange.then",
         "setSelectionRange with then= needs an `input` or a `textarea` in the app",
     ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
-    reject_if!(limited && crate::selection::scroll_drag_start(plan) => (
+    reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
+        "handlers.event.scrolldragend",
+        SCROLL_DRAG_END_REFUSAL,
+    ));
+    reject_if!(limited && exact_core_plan::scroll_drags(plan) => (
         "handlers.event.scrolldragstart",
-        "scrolldragstart requires the captured UIKit session",
+        "scrolldragstart requires a standalone UIKit app. Use scroll to follow movement.",
     ));
     macro_rules! captured_only {
         ($name:literal) => {
@@ -78,6 +90,7 @@ pub(super) fn select(
     reject_if!(limited && share && (canvas || plan.account_call().is_none()) =>
         captured_only!("share"));
     reject_if!(limited && open_url => captured_only!("openURL"));
+    reject_if!(limited && show_picker => captured_only!("showPicker"));
     reject_if!(limited && reveal_results => (
         "command.scrollIntoView.then",
         "scrollIntoView with then= requires the captured UIKit session",
@@ -108,11 +121,13 @@ pub(super) fn select(
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
+        copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_html: captured || exact_core_plan::share_html_required(plan),
         reveal_results: captured || reveal_results,
         selection_results,
         text_ranges,
         open_url,
+        show_picker,
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
         }),
@@ -188,6 +203,7 @@ pub(super) struct Commands {
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub copy_image: bool,
     pub share_html: bool,
     pub reveal: bool,
     pub reveal_results: bool,
@@ -195,6 +211,7 @@ pub(super) struct Commands {
     pub text_ranges: bool,
     pub scheme: bool,
     pub open_url: bool,
+    pub show_picker: bool,
     pub player: bool,
     /// An action has a command for a document in an `iframe`.
     pub documents: bool,
@@ -230,6 +247,7 @@ pub(super) fn emit(
             || commands.reveal
             || commands.scheme
             || commands.open_url
+            || commands.show_picker
             || commands.player
             || commands.documents
             || commands.key_surface)
@@ -251,6 +269,11 @@ pub(super) fn emit(
         );
     }
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.show_picker, "controls/ShowPicker");
+    sources.swift(
+        commands.share || commands.copy_image,
+        "clipboard/MountedPicture",
+    );
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));

@@ -4,7 +4,7 @@ use crate::no_std_collections::HashSet;
 use core::num::NonZeroU64;
 
 /// For each run of a cold pass, which counted on from this serial, the serial it shares with
-/// another run of its box, or 0.
+/// another run of its box, 0, or [`REPLACED`].
 #[derive(Clone, Copy)]
 pub(crate) struct Shared<'a>(
     pub(crate) u64,
@@ -15,15 +15,41 @@ pub(crate) struct Shared<'a>(
 impl Shared<'_> {
     pub(super) fn with(self, run: u64) -> Option<u64> {
         let at = run.checked_sub(self.0 + 1)?;
-        self.1.get(at as usize).copied().filter(|&run| run != 0)
+        let shares = |run: &u64| *run != 0 && *run != REPLACED;
+        self.1.get(at as usize).copied().filter(shares)
+    }
+
+    pub(super) fn replaced(self, run: u64) -> bool {
+        let at = run.checked_sub(self.0 + 1);
+        at.and_then(|at| self.1.get(at as usize)) == Some(&REPLACED)
     }
 }
+
+/// Instead of a serial: the run shares none with the later runs of its box that share one. What it
+/// asked would take the place of the records those hold in common.
+const REPLACED: u64 = u64::MAX;
 
 /// The layouts that measured the height of a box's content, each with the layout the parent
 /// placed, where the records below the box hold what both asked.
 pub(crate) type Measured = HashSet<(FragmentId, FragmentId)>;
 
 impl ColdObs {
+    /// The record of a child as wide as its content within `room`, with what that width took from
+    /// the content's widths: `sizes`, whose minimum need not be exact where it is not over `room`.
+    pub fn fitted(mut self, sizes: MinMaxSizes, room: LayoutUnit) -> Self {
+        self.max_content_only = sizes.max_content <= room;
+        self.allows = !self.max_content_only && sizes.min_content <= room;
+        self.intrinsic_sizes = Some(match sizes {
+            _ if self.allows => MinMaxSizes::fixed(room),
+            _ if self.max_content_only => MinMaxSizes {
+                min_content: LayoutUnit::ZERO,
+                ..sizes
+            },
+            _ => sizes,
+        });
+        self
+    }
+
     /// The space in which the parent measured the height of the child's content.
     pub fn content_space(&self, arena: &FragmentArena) -> ConstraintSpace {
         let mut space = arena.with_space(self.fragment, |_, space| *space);
@@ -78,6 +104,12 @@ impl<T: LayoutTree> Asking<'_, T> {
         let mut joined = HashSet::new();
         // A box's answer is recorded after what it asked.
         for rec in records.iter().rev() {
+            let asking = at(rec.parent_run);
+            if let Some(at) = asking.filter(|&at| shared[at] == 0) {
+                if below.contains_key(&rec.parent) {
+                    shared[at] = REPLACED;
+                }
+            }
             let observed = self.state.caches.observation(&rec.child);
             // Of a box without children, no record below it holds what was asked.
             let below_it = || !self.tree.children(rec.child).is_empty();
@@ -97,7 +129,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             let Some(run) = at(child_run) else {
                 continue;
             };
-            let joins = at(rec.parent_run).map(|at| shared[at]);
+            let joins = asking.map(|at| shared[at]);
+            let joins = joins.map(|run| if run == REPLACED { 0 } else { run });
             // A caller that shares nothing holds only what stands.
             let stands = |o: &ObservedNode| o.standing != 0;
             let asked = joins != Some(0) || observed.is_some_and(|obs| stands(obs));

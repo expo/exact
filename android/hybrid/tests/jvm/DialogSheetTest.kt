@@ -263,7 +263,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(0, capped.selectedIndex, "wrap to the next distinct height")
 
     // 6. EXDG dialog tail decode round-trip and fail-closed validation.
-    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0, open: Boolean = true, place: List<Int>? = null, commanded: Int = 1, stop: Int = 0, request: Int = 0): ByteBuffer {
+    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0, open: Boolean = true, place: List<Int>? = null, commanded: Int = 1, stop: Int = 0, request: Int = 0, backdrop: DialogBackdrop? = null): ByteBuffer {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         fun putStr(s: String) {
             val raw = s.toByteArray(Charsets.UTF_8)
@@ -282,6 +282,8 @@ internal fun testDialogSheetDetentsAndGrabber() {
         buf.putInt(root)
         if (root != 0) buf.putInt(stop).putInt(request)
         place?.forEach(buf::putInt)
+        buf.put(if (backdrop != null) 1.toByte() else 0.toByte())
+        backdrop?.run { buf.putInt(argb).putFloat(blur) }
         putStr(title)
         putStr(detents)
         putStr("") // message
@@ -291,6 +293,13 @@ internal fun testDialogSheetDetentsAndGrabber() {
         buf.flip()
         return buf
     }
+    for (scheme in 1..2) {
+        val panel = encodeExdg(GRABBER_VISIBLE or (scheme shl 2), "", "45% large")
+        val scoped = ExactDialogHost.decodeTail(panel)!!.first.single()
+        requireHybridEquals(scheme == 2, scoped.panelDark, "panel scheme")
+        requireHybridEquals(GRABBER_VISIBLE, scoped.grabber, "scheme preserves grabber")
+    }
+    requireThrows("invalid EXDG panel scheme") { ExactDialogHost.decodeTail(encodeExdg(12, "", "")) }
     val decoded = ExactDialogHost.decodeTail(encodeExdg(GRABBER_VISIBLE, "", "45% large"))
     requireHybridTrue(decoded != null && decoded.first.size == 1) { "valid EXDG decodes" }
     val spec = decoded!!.first[0]
@@ -312,6 +321,12 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals("Panel", panel.title, "title after the place")
     requireHybridEquals(0, placed.remaining(), "complete popover tail")
     requireHybridEquals(null, spec.place, "a sheet has no place")
+    val backdrop = DialogBackdrop(0x40112233, 8f)
+    val covered = encodeExdg(GRABBER_AUTO, "Panel", "", backdrop = backdrop)
+    val cover = ExactDialogHost.decodeTail(covered)!!.first.single()
+    requireHybridEquals(backdrop, cover.backdrop, "decoded backdrop")
+    requireHybridEquals("Panel", cover.title, "title after the backdrop")
+    requireHybridEquals(null, spec.backdrop, "a sheet without a backdrop")
     requireThrows("invalid EXDG grabber") { ExactDialogHost.decodeTail(encodeExdg(3, "", "large")) }
     requireThrows("invalid EXDG detents") { ExactDialogHost.decodeTail(encodeExdg(0, "", "large medium")) }
 

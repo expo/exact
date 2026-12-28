@@ -9,7 +9,8 @@ pub mod env;
 pub use env::{LayoutEnv, LayoutRegions, SegmentRect, ViewportFold};
 pub(crate) mod insets;
 pub use insets::{
-    enable as enable_insets, enable_with_env as enable_layout_env, FontCalculation, FontResolver,
+    enable as enable_insets, enable_with_env as enable_layout_env, FontBases, FontCalculation,
+    FontResolver,
 };
 #[cfg(exact_button_metrics)]
 mod button;
@@ -19,7 +20,10 @@ pub use button::{ButtonMetrics, ButtonRequest};
 mod kind;
 #[cfg(exact_theme_modes)]
 pub use crate::style_ir::modes::Modes;
-pub use kind::{form_control_size, measured_button_ordinal, native_button_size, LayoutKind};
+pub use kind::{
+    form_control_size, measured_button_ordinal, measured_button_size, native_button_size,
+    LayoutKind,
+};
 mod output;
 pub use output::{Extended, LayoutOutput, ScrollPort};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
@@ -43,6 +47,9 @@ pub struct AtomSource {
     pub faces: alloc::string::String,
 }
 mod session;
+mod shift;
+#[cfg(exact_text_limit)]
+mod text_limit;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
     LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds,
@@ -126,6 +133,8 @@ pub struct FontSize {
     pub alignment: u8,
     /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor, bit 6: Markdown, bit 7: AppKit field without the system's border.
     flags: u8,
+    /// The `text-transform` of a Markdown source, for its reader to apply.
+    transform: u8,
     /// A named style's leading times the size; `None` is normal.
     leading_bits: u32,
     pub face: crate::style_ir::TextFace,
@@ -149,8 +158,10 @@ impl FontSize {
     pub fn field(self) -> bool {
         self.flags & 1 != 0
     }
-    pub fn with_markdown(mut self, enabled: bool) -> Self {
-        self.flags = (self.flags & !64) | (u8::from(enabled) << 6);
+    /// The font of a Markdown source, whose reader applies `transform` to the words it shows.
+    pub fn with_markdown(mut self, transform: u8) -> Self {
+        self.flags |= 64;
+        self.transform = transform;
         self
     }
     pub fn is_markdown(self) -> bool {
@@ -209,6 +220,11 @@ pub trait TextMeasurer {
     fn min_content(&self, text: &str, size: MeasureFont<'_>) -> Result<Measurement, CoreFault>;
     /// The host answers in points, and positions follow its receipts.
     fn point_geometry(&self) -> bool;
+    /// The height of the platform's slider, where that is not the control table's.
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> Option<i32> {
+        None
+    }
 }
 /// A hostless measurer on the 1/64 grid: one question, no point receipts.
 pub trait GridMeasure {
@@ -387,6 +403,9 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
+    /// Flips when the scroll spacing of a snap port or area changes.
+    #[cfg(exact_native)]
+    respaced: bool,
     /// Zero until a step changes the box's paint, then 1 and 2 by turns.
     #[cfg(exact_dials)]
     dial: u8,
@@ -400,8 +419,8 @@ pub(crate) struct LayoutRow {
     parent: Option<SlotId>,
     first: CompactSlot,
     last: CompactSlot,
-    prev: Option<SlotId>,
-    next: Option<SlotId>,
+    prev: CompactSlot,
+    next: CompactSlot,
     subscribers: Subscribers,
     inherit_prev: CompactSlot,
     inherit_next: CompactSlot,
@@ -613,7 +632,7 @@ impl LayoutSeam {
         let style = row.style.get();
         Some((
             self.row_output(row, &style),
-            row.extended_with_style(&style, borders, self.body),
+            row.extended_with_style(&style, borders, self),
         ))
     }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
@@ -627,7 +646,7 @@ impl LayoutSeam {
         id: SlotId,
         borders: Option<BorderReader>,
     ) -> Option<Extended> {
-        self.rows.get(id)?.extended(borders, self.body)
+        self.rows.get(id)?.extended(borders, self)
     }
     pub fn style(&self, id: SlotId) -> Option<Ref<'_, ComputedStyle>> {
         self.rows.get(id).map(|r| r.style.get())
@@ -771,7 +790,7 @@ impl LayoutSeam {
             }
             if let Some(prev) = prev {
                 let row = self.edit(prev, j)?;
-                row.next = Some(id);
+                row.next = CompactSlot::some(id);
                 if row.site.last(&mut row.state, false)? {
                     self.restyle(prev, j, driver)?;
                 }
@@ -811,21 +830,35 @@ impl LayoutSeam {
                 self.mount_cascades += 1;
             }
             let parent_style = parent.and_then(|p| self.style(p));
-            #[cfg_attr(not(exact_theme_modes), allow(unused_mut))]
-            let mut style = site.compute(
-                &state,
-                &inline,
-                parent_style.as_deref(),
-                self.column(),
-                kind,
-                self.body,
-                &self.token_work,
-                self.insets.as_deref(),
-                self.border_grid,
-            )?;
+            let pane = || self.font_pane(driver.as_deref(), id, parent);
+            let compute = |parent: Option<&ComputedStyle>| {
+                site.compute(
+                    &state,
+                    &inline,
+                    parent,
+                    self.column(),
+                    kind,
+                    self.body,
+                    &self.token_work,
+                    self.insets.as_deref().map(|e| (e, &pane as _)),
+                    self.border_grid,
+                )
+            };
+            #[cfg_attr(not(any(exact_theme_modes, exact_text_limit)), allow(unused_mut))]
+            let mut style = compute(parent_style.as_deref())?;
+            #[cfg(exact_text_limit)]
+            let lowered = self.limited_parent(parent, &style, driver.as_deref())?;
+            #[cfg(exact_text_limit)]
+            if lowered.is_some() {
+                style = compute(lowered.as_ref())?;
+            }
             #[cfg(exact_theme_modes)]
             self.modes.resolve(&mut style, parent_style.as_deref())?;
-            let cacheable = inline.is_empty().then_some(mount_key);
+            let cacheable = (inline.is_empty() && style.inset_readers() & insets::FONT_PANE == 0)
+                .then_some(mount_key);
+            // The key names the parent's style, not those above it.
+            #[cfg(exact_text_limit)]
+            let cacheable = cacheable.filter(|_| lowered.is_none());
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
             if let Some(insets) = &mut self.insets {
@@ -848,6 +881,8 @@ impl LayoutSeam {
             atoms: None,
             formatted_time: false,
             reads_body: false,
+            #[cfg(exact_native)]
+            respaced: false,
             #[cfg(exact_dials)]
             dial: 0,
             kind,
@@ -862,8 +897,8 @@ impl LayoutSeam {
             inherit_prev: CompactSlot::NONE,
             first: CompactSlot::NONE,
             last: CompactSlot::NONE,
-            prev,
-            next: None,
+            prev: CompactSlot::from_option(prev),
+            next: CompactSlot::NONE,
             space,
             #[cfg(exact_typography)]
             content_baseline: 0,
@@ -1077,23 +1112,36 @@ impl LayoutSeam {
             let new = match borrowed.as_deref() {
                 Some(style) => style,
                 None => {
-                    let style = fresh.insert(row.site.compute(
-                        &row.state,
-                        &row.inline,
-                        row.parent.and_then(|p| self.style(p)).as_deref(),
-                        self.column(),
-                        row.kind,
-                        self.body,
-                        &self.token_work,
-                        self.insets.as_deref(),
-                        self.border_grid,
-                    )?);
+                    let pane = || self.font_pane(driver.as_deref(), id, row.parent);
+                    let compute = |parent: Option<&ComputedStyle>| {
+                        row.site.compute(
+                            &row.state,
+                            &row.inline,
+                            parent,
+                            self.column(),
+                            row.kind,
+                            self.body,
+                            &self.token_work,
+                            self.insets.as_deref().map(|e| (e, &pane as _)),
+                            self.border_grid,
+                        )
+                    };
+                    let style =
+                        fresh.insert(compute(row.parent.and_then(|p| self.style(p)).as_deref())?);
+                    #[cfg(exact_text_limit)]
+                    if let Some(parent) =
+                        self.limited_parent(row.parent, style, driver.as_deref())?
+                    {
+                        *style = compute(Some(&parent))?;
+                    }
                     #[cfg(exact_theme_modes)]
                     self.modes
                         .resolve(style, row.parent.and_then(|p| self.style(p)).as_deref())?;
                     style
                 }
             };
+            #[cfg(exact_native)]
+            let respaced = new.snap_respaced(&row.style.get());
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {
@@ -1123,7 +1171,12 @@ impl LayoutSeam {
             };
             drop(borrowed);
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
-            self.edit(id, j)?.style = new;
+            let row = self.edit(id, j)?;
+            row.style = new;
+            #[cfg(exact_native)]
+            {
+                row.respaced ^= respaced;
+            }
             #[cfg(exact_dials)]
             self.sync_dial(id, j)?;
             #[cfg(exact_text_fit)]

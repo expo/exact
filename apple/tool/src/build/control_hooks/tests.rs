@@ -71,15 +71,15 @@ fn markdown_menu_links_only_for_source_editors() {
     for (props, expected) in [
         ("", false),
         (r#" markup="none" bind=body"#, false),
-        (r#" markup="markdown" bind=body readonly=true"#, false),
-        (r#" markup="markdown" value=body"#, false),
-        (r#" markup="markdown" value="Preview" readonly=true"#, false),
+        (r#" markup="markdown" bind=body readonly=true"#, true),
+        (r#" markup="markdown" value=body"#, true),
+        (r#" markup="markdown" value="Preview" readonly=true"#, true),
         (
             " markup=\"markdown\" readonly=true\n      textarea bind=body aria-label=\"Plain\"",
-            false,
+            true,
         ),
-        (r#" markup="markdown" bind=body disabled=true"#, false),
-        (r#" markup="markdown" bind=body inert=true"#, false),
+        (r#" markup="markdown" bind=body disabled=true"#, true),
+        (r#" markup="markdown" bind=body inert=true"#, true),
         (r#" markup="markdown" bind=body"#, true),
         (r#" markup="markdown""#, true),
         (r#" markup="markdown" value="Draft""#, true),
@@ -96,7 +96,7 @@ fn markdown_menu_links_only_for_source_editors() {
         assert!(markdown_source(&plan, textarea, true));
         assert!(!markdown_source(&plan, false, true));
         let (mut sources, mut header) = (Vec::new(), String::new());
-        link_markdown(selected, false, &mut sources, &mut header);
+        link_markdown(selected, false, false, &mut sources, &mut header);
         for (growing, base) in [(false, "SceneTextArea"), (true, "GrowingTextArea")] {
             let hooks = emit(growing, selected);
             assert_eq!(hooks.contains("MarkdownTextArea.self"), expected);
@@ -125,7 +125,7 @@ fn block_moves_link_only_for_an_action_that_names_one() {
         .unwrap();
         let (mut sources, mut header) = (Vec::new(), String::new());
         let moves = crate::selection::block_moves(&plan);
-        link_markdown(true, moves, &mut sources, &mut header);
+        link_markdown(true, false, moves, &mut sources, &mut header);
         sources
     };
     for (command, expected) in [
@@ -317,12 +317,20 @@ fn a_selection_action_selects_no_other_menu() {
         ("selection only", true, false),
         ("app", false, true),
     ] {
-        let plan = contract::compile(&format!(
+        let source = format!(
             "component App\n  state n = 0\n  action act\n    n = 1\n  view\n    column\n      input id=\"word\" aria-label=\"Word\"\n      button \"Act\" aria-controls=\"word\" -exact-menu=\"{menu}\" press=act\n"
-        ))
-        .unwrap();
+        );
+        let plan = contract::compile(&source).unwrap();
         assert_eq!(crate::selection::selection_actions(&plan), action, "{menu}");
         assert_eq!(crate::selection::menu_commands(&plan), command, "{menu}");
+        if menu == "selection only" {
+            // A condition computes the placement, and links nothing more.
+            let condition = "display=(n == 0 ? \"flex\" : \"none\") press=";
+            let computed = contract::compile(&source.replace("press=", condition)).unwrap();
+            assert!(crate::selection::selection_actions(&computed));
+            assert!(!crate::selection::menu_commands(&computed));
+            assert!(!crate::selection::icon_rows(&computed));
+        }
     }
 }
 
@@ -352,12 +360,13 @@ fn writing_suggestions_link_only_where_a_field_sets_them() {
 }
 
 #[test]
-fn smart_typing_links_only_for_quotes_and_dashes() {
+fn smart_typing_links_only_for_quotes_dashes_and_spaces() {
     for (attribute, linked) in [
         ("", false),
         ("-exact-text-replacement=false", false),
         ("-exact-smart-quotes=curly", true),
         ("-exact-smart-dashes=false", true),
+        ("-exact-smart-insert-delete=false", true),
     ] {
         let source = format!(
             r#"component App:

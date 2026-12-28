@@ -4,7 +4,8 @@ export function implementation(context, host = globalThis) {
   // How the last utterances end, for a caller that asks later. The names of the errors are those
   // of the Web Speech API.
   const ends = new Map();
-  let active, began, settle, serial = 0;
+  const pending = new Map();
+  let serial = 0;
   let state = {utterance: "", charIndex: 0, charLength: 0};
 
   function publish(utterance, charIndex = 0, charLength = 0) {
@@ -14,20 +15,25 @@ export function implementation(context, host = globalThis) {
     for (const reader of readers) reader.notify();
   }
 
-  function finish(error = null) {
-    active = null;
-    settle({utterance: state.utterance, error});
-    publish("");
+  function finish(id, error = null) {
+    const request = pending.get(id);
+    if (!request) return;
+    pending.delete(id);
+    const end = {utterance: id, error};
+    request.settle(end);
+    ends.set(id, request.answer);
+    if (ends.size > 32) ends.delete(ends.keys().next().value);
+    if (!pending.size) publish("");
   }
 
   function cancelSpeech() {
-    if (!active) return;
-    finish(began ? "interrupted" : "canceled");
+    if (!pending.size) return;
+    for (const [id, request] of pending) finish(id, request.began ? "interrupted" : "canceled");
     voice.cancel();
   }
 
   return {
-    speak({text, lang, rate}) {
+    speak({text, lang, rate, queue}) {
       if (!voice || !text || !lang) throw Error("Speech requires a voice, text and language");
       if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
       const u = new host.SpeechSynthesisUtterance(text);
@@ -36,20 +42,23 @@ export function implementation(context, host = globalThis) {
       const id = String(++serial);
       const splitsPair = i => i < text.length && (text.charCodeAt(i) & 0xfc00) === 0xdc00;
       u.onboundary = ({charIndex: start, charLength: length}) => {
-        if (active !== u || !Number.isInteger(start) || !Number.isInteger(length) ||
+        if (!pending.has(id) || state.utterance !== id || !Number.isInteger(start) || !Number.isInteger(length) ||
             start < 0 || length <= 0 || start + length > text.length ||
             splitsPair(start) || splitsPair(start + length)) return;
         publish(id, start, length);
       };
-      u.onstart = () => { if (active === u) began = true; };
-      u.onend = () => { if (active === u) finish(); };
-      u.onerror = event => { if (active === u) finish(event?.error || "synthesis-failed"); };
-      cancelSpeech();
-      active = u;
-      began = false;
-      ends.set(id, new Promise(resolve => { settle = resolve; }));
-      if (ends.size > 33) ends.delete(ends.keys().next().value);
-      publish(id);
+      u.onstart = () => {
+        const request = pending.get(id);
+        if (!request || request.began) return;
+        request.began = true;
+        publish(id);
+      };
+      u.onend = () => finish(id);
+      u.onerror = event => finish(id, event?.error || "synthesis-failed");
+      if (!queue) cancelSpeech();
+      const request = {began: false};
+      request.answer = new Promise(resolve => { request.settle = resolve; });
+      pending.set(id, request);
       try {
         voice.speak(u);
       } catch (error) {
@@ -59,7 +68,7 @@ export function implementation(context, host = globalThis) {
       return {id};
     },
     speechSynthesisEnd({utterance}) {
-      const end = ends.get(utterance);
+      const end = pending.get(utterance)?.answer ?? ends.get(utterance);
       if (!end) throw Error("Pass the ID of one of the last utterances");
       return end;
     },

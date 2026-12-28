@@ -1,0 +1,79 @@
+//! An app that chooses the canonical renderer, in its window (LLP 1172.023.007 D11).
+use super::*;
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn the_canonical_renderer_draws_the_page_beneath_its_views() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/control/canonical");
+    let cache = workspace_root().join("target/macos-drawn");
+    let host = exact_macos::build::build_or_stamp_dev_host(&app, &cache).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for (scheme, paper) in [("light", 255), ("dark", 0)] {
+        let window = Control::start(&host.executable, &["--exact-appearance", scheme]);
+        window.send(r#"{"op":"resize","width":300,"height":240}"#);
+        let (paper, ink) = ([paper; 3], [255 - paper; 3]);
+        let shows = |what: &str, at: &[((usize, usize), [u8; 3])]| {
+            let png = out.path().join("page.png");
+            let request = json!({"op": "snapshot", "path": png}).to_string();
+            let shown = || {
+                assert_eq!(window.send(&request)["ok"], true);
+                let picture = Picture::read(&png);
+                // The screen's profile moves a colour a little.
+                let full = |channel: u8| if channel > 127 { 255 } else { 0 };
+                let points = at.iter().map(|((x, y), _)| picture.pixel(*x, *y).map(full));
+                points.collect::<Vec<_>>()
+            };
+            let wanted: Vec<_> = at.iter().map(|(_, colour)| *colour).collect();
+            let asked = Instant::now();
+            // The GPU draws a page after the reply to what changed it.
+            while shown() != wanted && asked.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(shown(), wanted, "{scheme}, {what}");
+        };
+        // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
+        // gradient, a picture, two letters of the platform's fonts, and where a box moves to and
+        // from.
+        let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
+        let page = |card, row| {
+            let points = [
+                (50, 40),
+                (3, 3),
+                (50, 130),
+                (200, 40),
+                (260, 20),
+                (260, 80),
+                (250, 140),
+                (260, 190),
+                (150, 200),
+                (150, 150),
+            ];
+            let colours = [
+                card,
+                paper,
+                row,
+                paper,
+                blue,
+                [255, 0, 255],
+                red,
+                green,
+                blue,
+                paper,
+            ];
+            points.into_iter().zip(colours).collect::<Vec<_>>()
+        };
+        shows("at launch", &page(ink, red));
+        window.send(r#"{"op":"scroll","testId":"rows","offset":100}"#);
+        shows("scrolled", &page(ink, ink));
+        window.send(r#"{"op":"press","testId":"card"}"#);
+        shows("pressed", &page(paper, ink));
+        // A dialog opens and closes without a new scene.
+        window.send(r#"{"op":"press","testId":"open"}"#);
+        shows("a dialog", &[((100, 30), green)]);
+        window.send(r#"{"op":"press","testId":"close"}"#);
+        shows("closed", &page(paper, ink));
+        // A field is the platform's own.
+        let typed = window.send(r#"{"op":"type","testId":"name","text":"Ada"}"#);
+        assert_eq!(typed["ok"], true, "{typed}");
+    }
+}

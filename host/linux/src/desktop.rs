@@ -1,10 +1,11 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+mod details;
 mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
-#[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
+#[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
@@ -12,6 +13,7 @@ pub use documents::run as run_documents;
 pub use script::run as run_script;
 #[cfg(feature = "activities")]
 pub mod activity;
+mod announce;
 mod appearance;
 mod backend;
 #[cfg(feature = "camera")]
@@ -23,6 +25,8 @@ pub mod canvas;
 mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
+#[cfg(feature = "commands")]
+mod contacts;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
 pub mod data;
 #[cfg(feature = "wayland-desktop")]
@@ -33,6 +37,8 @@ mod drag;
 pub mod editor;
 #[cfg(feature = "facts")]
 mod facts;
+mod folders;
+mod fonts;
 #[cfg(feature = "commands")]
 mod forms;
 #[cfg(feature = "notifications")]
@@ -46,12 +52,15 @@ mod ground;
 mod heif;
 mod height;
 mod hint;
+mod inline;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
 mod motion;
 mod native;
+#[cfg(feature = "commands")]
+mod pads;
 mod photo;
 mod raster;
 #[cfg(feature = "reader")]
@@ -69,6 +78,8 @@ pub mod updates;
 mod vector;
 #[cfg(feature = "providers")]
 pub mod views;
+#[cfg(all(test, any(feature = "origin", feature = "signed-live")))]
+mod wait_tests;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
 mod entry;
@@ -85,8 +96,10 @@ mod workspace;
 #[path = "../trials/gtk/world_backend.rs"]
 pub mod world;
 use crate::{settings, Http};
+use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
+pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
     future::{select, Either},
@@ -98,7 +111,7 @@ use gtk4::{
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
-
+use scroll::place;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -128,32 +141,6 @@ fn drawing_area(widget: &Widget) -> DrawingArea {
     }
 }
 
-/// Ask the screen reader to say `message`. A window that no screen reader can reach says nothing.
-fn announce(
-    from: &impl IsA<gtk4::Accessible>,
-    message: &str,
-    priority: gtk4::AccessibleAnnouncementPriority,
-) {
-    use glib::translate::{from_glib_full, ToGlibPtr};
-    // `at_context` does not allow for the null that GTK returns with `GTK_A11Y=none`.
-    let context: Option<gtk4::ATContext> = unsafe {
-        let from = from.as_ref().to_glib_none();
-        from_glib_full(gtk4::ffi::gtk_accessible_get_at_context(from.0))
-    };
-    // Without an accessibility bus GTK uses its test context, whose class has no `announce`.
-    // GTK calls the missing function (4.14 to 4.20).
-    if context.is_some_and(|context| context.type_().name() != "GtkTestATContext") {
-        from.announce(message, priority);
-    }
-}
-
-type Gesture = fn(
-    &Control,
-    &Widget,
-    Sender<Action>,
-    Rc<Cell<Receipt>>,
-) -> Result<Rc<Cell<photo::Pose>>, String>;
-
 type Widgets = HashMap<Target, Native>;
 
 fn refill(map: &mut Widgets, spare: Option<Widgets>, count: usize) -> Widgets {
@@ -179,7 +166,7 @@ struct WindowState {
     workspace: Option<workspace::Workspace>,
     #[cfg(feature = "tray")]
     tray: Option<tray::Tray>,
-    gesture: Option<Gesture>,
+    gesture: Option<gesture::Attach>,
     motion: Option<Box<dyn motion::Play>>,
     reorder: Option<reorder::Update>,
     receipt: Rc<Cell<Receipt>>,
@@ -190,11 +177,13 @@ struct WindowState {
     #[cfg(feature = "world-trial")]
     game_output: Option<world::Output>,
     fixed: Fixed,
+    pins: Rc<scroll::Pins>,
     layers: layers::Display,
     editors: Rc<native::Editors>,
     body: gtk4::ScrolledWindow,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
+    veil: native::veil::Veil,
     mounts: native::Mounts,
     return_to: Option<glib::WeakRef<Widget>>,
     back: Option<Button>,
@@ -204,23 +193,11 @@ struct WindowState {
     spare: Option<Widgets>,
     /// The editors in closed disclosures, with their selection and undo.
     parked: Widgets,
+    details: details::Details,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
     input: Sender<Action>,
-}
-
-fn place(container: &Fixed, widget: &Widget, rect: crate::Rect) {
-    // A gesture or sticky header can have moved the child since its last layout.
-    let at = (rect.x as f32, rect.y as f32);
-    use gsk::TransformCategory::{_2dTranslate, Identity};
-    let transform = container.child_transform(widget);
-    let placed = transform.map_or(at == (0., 0.), |t| {
-        matches!(t.category(), _2dTranslate | Identity) && t.to_translate() == at
-    });
-    if !placed {
-        container.move_(widget, f64::from(rect.x), f64::from(rect.y));
-    }
 }
 
 impl WindowState {
@@ -327,6 +304,12 @@ impl WindowState {
             }
             None => (),
         }
+        if frame.watch_focus {
+            native::hover::follow_focus(self.window.upcast_ref());
+        }
+        if frame.observed && !self.ground.imp().follows.replace(true) {
+            scroll::follow_page(&self.body, &self.input);
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -361,7 +344,13 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            match &self.motion {
+                Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
+                _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
+            }
         }
+        let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
+        self.veil.set(&self.layers.root, &self.body, veil);
         let mut extent = (320, 360);
         let mut mounts = Vec::new();
         let mut order = Vec::new();
@@ -381,6 +370,7 @@ impl WindowState {
             .iter()
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
+        let mut held = None;
         let mut autofocus = None;
         let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
@@ -407,10 +397,14 @@ impl WindowState {
         } else {
             controls
         };
-        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some());
+        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
+        self.pins.clear();
         while let Some(mut c) = controls.next() {
+            if c.pinned {
+                self.pins.shift(&mut c.rect);
+            }
             if let Some(handle) = &mut c.handle {
                 handle.deliveries = frame.receipt.deliveries;
             }
@@ -448,6 +442,7 @@ impl WindowState {
                         &new.widget,
                         self.input.clone(),
                         self.receipt.clone(),
+                        self.motion.as_ref().map(|m| m.dragged()),
                     )?);
                 }
                 if c.meta.interest.is_some() {
@@ -466,10 +461,34 @@ impl WindowState {
                 }
                 new
             };
-            if reuse && native.widget.parent().is_none() {
-                self.editors.keep(&native);
-                self.container(c.parent, c.modal)
-                    .put(&native.widget, 0., 0.);
+            let mut joins = !reuse;
+            if reuse && !popup {
+                let home = self.container(c.parent, c.modal);
+                let away = native.widget.parent();
+                if away.as_ref() != Some(home.upcast_ref()) {
+                    // A box or button that changes its role gets a new widget, and what it
+                    // held moves there.
+                    if let Some(away) = away.and_downcast::<Fixed>() {
+                        held = held.or_else(|| {
+                            let inside =
+                                |w: &Widget| *w == native.widget || w.is_ancestor(&native.widget);
+                            gtk4::prelude::GtkWindowExt::focus(&self.window).filter(inside)
+                        });
+                        let shown = old.values().chain(self.widgets.values());
+                        let selected = disclosure::selections(shown.chain([&native]));
+                        away.remove(&native.widget);
+                        disclosure::reselect(selected);
+                    }
+                    self.editors.keep(&native);
+                    home.put(&native.widget, 0., 0.);
+                    // The controls in a box that moves into a button need their clicks too.
+                    for n in old.values() {
+                        if n.widget.is_ancestor(&native.widget) {
+                            disclosure::yield_clicks(&n.widget, n.kind);
+                        }
+                    }
+                    joins = true;
+                }
             }
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
@@ -515,7 +534,7 @@ impl WindowState {
             if ordering
                 && c.enabled
                 && !c.hidden
-                && !c.meta.negative_tab_index
+                && !c.meta.negative_tab_index()
                 && (matches!(
                     parts.get(&target.node),
                     Some(exact_core_engine::ReorderPart::Handle {
@@ -550,7 +569,7 @@ impl WindowState {
                 motion.place(&c, &native.widget);
             }
             native::record(&mut siblings, container, &native.widget);
-            if !reuse && c.parent.is_some() {
+            if joins && c.parent.is_some() {
                 disclosure::yield_clicks(&native.widget, c.kind);
             }
             if let Some(sticky) = c.sticky {
@@ -563,7 +582,9 @@ impl WindowState {
                     headers.push(native.widget.clone());
                 }
             }
-            if !c.modal && c.parent.is_none() {
+            if c.pinned {
+                self.pins.add(&native.widget);
+            } else if !c.modal && c.parent.is_none() {
                 extent.0 = extent.0.max(c.rect.x.saturating_add(c.rect.w));
                 extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
             }
@@ -580,14 +601,14 @@ impl WindowState {
                         .map_or_else(|| native.widget.clone(), |view| view.upcast()),
                 );
             }
-            // A tab change gives the surviving buttons new input identities.
+            // A tab change gives the surviving buttons new input identities, and a button
+            // whose parent changes gets a new widget.
             // Restore the keyboard target when the authored node survives.
             if !modal_changed
                 && c.enabled
+                && !reuse
                 && focused.is_some_and(|old| {
-                    old.visit != target.visit
-                        && old.node == target.node
-                        && old.generation == target.generation
+                    old.node == target.node && old.generation == target.generation
                 })
             {
                 focus = Some(native.widget.clone());
@@ -619,6 +640,7 @@ impl WindowState {
                 }
             }
         }
+        details::relate(&mut self.details, frame.details, &self.widgets);
         let folded = frame.folded;
         // The focus in content that closes goes to the button that opens it again.
         let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)
@@ -635,13 +657,17 @@ impl WindowState {
         self.parked = old
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
             .collect();
+        if let Some(motion) = self.motion.as_ref().filter(|_| !frame.lost.is_empty()) {
+            motion.lose(&frame.lost);
+        }
         self.leave(&mut old, frame.visits, &folded);
+        let selected = (!self.parked.is_empty())
+            .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);
-        let selections: Vec<_> = kept.clone().map(disclosure::selection).collect();
         let retiring = old.values().map(|n| &n.widget).chain(kept);
         native::restack(siblings, retiring, &self.layers.root, &self.editors);
-        for restore in selections {
-            restore();
+        if let Some(selected) = selected {
+            disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
         if let Some(motion) = &self.motion {
@@ -656,12 +682,13 @@ impl WindowState {
         }
         if frame.blur.is_some_and(|field| self.editors.owns(field)) {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+            held = None;
         }
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
         if let Some(widget) = menu_focus {
             layers::refocus(&widget);
-        } else if let Some(widget) = autofocus.or(focus).or(opener) {
-            widget.grab_focus();
+        } else if let Some(widget) = autofocus.or(focus).or(opener).or(held) {
+            layers::refocus(&widget);
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
                 .return_to
@@ -696,6 +723,7 @@ impl WindowState {
             &self.editors,
             aim,
             frame.edit,
+            &self.input,
         ));
         if let Some(update) = &self.reorder {
             update(mounts, order, frame.receipt);
@@ -743,6 +771,9 @@ pub use start::{present, run};
 struct Options {
     #[cfg(feature = "notifications")]
     reminders: Option<reminders::Receiver>,
+    /// The numbers of `setAppBadge`, for the status item.
+    #[cfg(all(feature = "notifications", feature = "tray"))]
+    badges: Option<futures_channel::mpsc::UnboundedReceiver<u32>>,
     #[cfg(feature = "wayland-desktop")]
     first: Option<direct::First>,
     #[cfg(feature = "wayland-desktop")]
@@ -754,6 +785,8 @@ struct Options {
     entry: LaunchUrl,
     system_titlebar: bool,
     skip_theme_row: bool,
+    #[cfg(feature = "commands")]
+    slider: bool,
     #[cfg(feature = "signed-updates")]
     witness: Option<updates::Witness>,
     #[cfg(feature = "signed-live")]
@@ -785,7 +818,7 @@ struct Options {
     dev: bool,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
-    gesture: Option<Gesture>,
+    gesture: Option<gesture::Attach>,
     motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
     reorder: bool,
     drain_on_close: bool,
@@ -861,6 +894,8 @@ impl Options {
             surfaces: surface::App::new(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
+            #[cfg(feature = "commands")]
+            slider: exact_core_plan::needs_slider(plan),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
             #[cfg(feature = "commands")]
             commands: (provider.base() == api::Provider::Commands || provider.data_commands())
@@ -872,7 +907,7 @@ impl Options {
 
 fn window(
     name: String,
-    options: Options,
+    #[cfg_attr(not(feature = "tray"), allow(unused_mut))] mut options: Options,
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     #[cfg(feature = "wayland-desktop")]
@@ -885,6 +920,10 @@ fn window(
         }
     }
     gtk4::init().map_err(|e| e.to_string())?;
+    #[cfg(feature = "tray")]
+    if let Some(spec) = &mut options.tray {
+        spec.launches = options.entry.launches();
+    }
     glib::MainContext::default().block_on(session(name, options, launch))
 }
 
@@ -1045,7 +1084,12 @@ async fn session(
         let quit = port.as_ref().map_or(quit, |port| Box::new(port.quit()));
         #[cfg(not(feature = "commands"))]
         let kept = Rc::default();
-        tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit)
+        let tray = tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit);
+        #[cfg(feature = "notifications")]
+        if let Some(counts) = options.badges {
+            tray.follow_badge(counts);
+        }
+        tray
     });
     // A pending kinetic scroll can still ask for its frame clock in the
     // same main-loop iteration. Keep the window mapped until the loop exits.
@@ -1054,8 +1098,17 @@ async fn session(
         glib::Propagation::Stop
     });
     let context = window.pango_context();
+    let [row, edges] = text::theme_row(options.skip_theme_row);
     let font = text::Font {
-        row: text::theme_row(options.skip_theme_row),
+        row,
+        edges,
+        #[cfg(feature = "commands")]
+        slider: options
+            .slider
+            .then(forms::slider_height)
+            .unwrap_or_default(),
+        #[cfg(not(feature = "commands"))]
+        slider: 0.,
         round: context.is_round_glyph_positions(),
         theme: Some(context.font_description().unwrap_or_default()),
     };
@@ -1080,7 +1133,10 @@ async fn session(
         #[cfg(feature = "event-streams")]
         streams: options.streams,
         settings: options.settings,
-        system,
+        seen: appearance::Seen {
+            system,
+            ..Default::default()
+        },
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),
@@ -1130,11 +1186,13 @@ async fn session(
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
+        pins: scroll::Pins::watch(&scroll),
         layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
         body: scroll,
         card,
         card_background: native::Background::default(),
+        veil: Default::default(),
         mounts,
         return_to: None,
         back,
@@ -1143,6 +1201,7 @@ async fn session(
         widgets: HashMap::new(),
         spare: None,
         parked: Widgets::new(),
+        details: Default::default(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,
@@ -1272,6 +1331,20 @@ async fn session(
             tray::ask(state.tray.as_ref(), *ask);
             continue;
         }
+        #[cfg(feature = "signed-live")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    fonts: Some(change),
+                    ..
+                })),
+                _,
+            )) => {
+                change.run();
+                continue;
+            }
+            event => event,
+        };
         if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
             #[cfg(feature = "tray")]
             if let Some(tray) = &state.tray {
@@ -1280,6 +1353,19 @@ async fn session(
             window.close();
             continue;
         }
+        #[cfg(feature = "commands")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    ranges: Some(ask), ..
+                })),
+                _,
+            )) => {
+                ask.answer(&state.widgets);
+                continue;
+            }
+            event => event,
+        };
         #[cfg(feature = "surfaces")]
         let event = match event {
             Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {
@@ -1339,6 +1425,9 @@ async fn session(
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
     };
+    // The app no longer answers its icon or a later launch.
+    #[cfg(feature = "tray")]
+    drop(state.tray.take());
     #[cfg(feature = "notifications")]
     if let Some(task) = listener {
         task.abort();
@@ -1400,28 +1489,4 @@ async fn session(
         return Err(message);
     }
     result
-}
-
-pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
-    app_dir(&app.id, app.dev)
-}
-
-fn app_dir(id: &str, dev: bool) -> Result<std::path::PathBuf, String> {
-    let space = if dev { "dev" } else { "apps" };
-    Ok(data_root()?.join(space).join(id))
-}
-
-fn data_root() -> Result<std::path::PathBuf, String> {
-    use std::path::PathBuf;
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".local/share"))
-        })
-        .ok_or("set HOME or XDG_DATA_HOME to an absolute path")?;
-    Ok(base.join("exact"))
 }

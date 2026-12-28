@@ -82,6 +82,38 @@ pub(in super::super) fn sanitize_range_value(
     tidy(snapped).clamp(min, max)
 }
 
+/// Keep the step grid anchored at the track minimum. An inverted pair disables selection.
+#[cfg(all(exact_native, exact_slider_limits))]
+pub(in super::super) fn slider_limits(properties: &Properties) -> Option<(f64, f64)> {
+    let set = properties.carried()?;
+    let low = range_number(set.as_ref(), PropId::EnabledMin);
+    let high = range_number(set.as_ref(), PropId::EnabledMax);
+    if low.is_none() && high.is_none() {
+        return None;
+    }
+    let (min, max, step) = range_bounds_from_props(properties);
+    let low = low.unwrap_or(min).max(min);
+    let high = high.unwrap_or(max).min(max);
+    let snap = |x| sanitize_range_value(min, max, step, x);
+    let first = snap(low);
+    let last = snap(high);
+    let stride = step.unwrap_or(0.);
+    let first = if first < low {
+        snap(first + stride)
+    } else {
+        first
+    };
+    let last = if last > high {
+        snap(last - stride)
+    } else {
+        last
+    };
+    if first < low || last > high || first > last {
+        return Some((1., 0.));
+    }
+    Some((first, last))
+}
+
 /// Shared form-control row and authored state for native controls
 /// (`LLP 1258.001` D1, `P11`). Emits nothing for unpresented `Radio`.
 #[cfg(exact_native)]
@@ -95,6 +127,18 @@ pub(in super::super) fn form_control_row(
     match kind {
         Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
             Some(FormControl::new(node, 1 << 8, 0., 0., 0., 0.))
+        }
+        #[cfg(any(not(exact_core_product), exact_select_wheel))]
+        Kind::Select if properties.flag(PropId::SelectWheel as u16) == Some(true) => {
+            Some(FormControl::new(node, 1 << 10, 0., 0., 0., 0.))
+        }
+        #[cfg(any(not(exact_core_product), exact_select_push))]
+        Kind::Select
+            if properties
+                .carried()
+                .is_some_and(|c| c.get(PropId::NavigationPresentation as u16).is_some()) =>
+        {
+            Some(FormControl::new(node, 1 << 9, 0., 0., 0., 0.))
         }
         Kind::Checkbox | Kind::Switch => {
             let crate::forms::FormState::Toggle { checked, mixed } =
@@ -117,7 +161,22 @@ pub(in super::super) fn form_control_row(
         Kind::Date | Kind::Time | Kind::DateTimeLocal => {
             use crate::input::controls::{bounds_row, limit};
             let set = properties.carried()?;
-            bounds_row(node, kind, |id| limit(kind, set.as_ref(), id))
+            let bounds = bounds_row(node, kind, |id| limit(kind, set.as_ref(), id));
+            #[cfg(any(not(exact_core_product), exact_multiple_dates))]
+            if kind == Kind::Date && properties.flag(PropId::Multiple as u16) == Some(true) {
+                let mut row = bounds.unwrap_or_else(|| FormControl::new(node, 0, 0., 0., 0., 0.));
+                row.flags |= 1 << 6;
+                return Some(row);
+            }
+            #[cfg(exact_suggestions)]
+            if kind == Kind::Date
+                && matches!(set.get(PropId::ListOnly as u16), Some(Value::Bool(true)))
+            {
+                let mut row = bounds.unwrap_or_else(|| FormControl::new(node, 0, 0., 0., 0., 0.));
+                row.flags |= 1 << 5;
+                return Some(row);
+            }
+            bounds
         }
         Kind::Range | Kind::Stepper => {
             let crate::forms::FormState::Range {
@@ -131,6 +190,9 @@ pub(in super::super) fn form_control_row(
             };
             range_position(value, min, max, authored_state);
             let flags = 1 << 2;
+            #[cfg(any(not(exact_core_product), exact_slider_thumbless))]
+            let flags = flags
+                | (u32::from(properties.flag(PropId::SliderThumbless as u16) == Some(true)) << 3);
             #[cfg(any(not(exact_core_product), exact_slider_neutral))]
             let flags = flags | neutral_flags(properties, min, max);
             Some(FormControl::new(

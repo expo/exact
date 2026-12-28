@@ -27,6 +27,10 @@ use std::{
 #[path = "../../src/desktop/vulkan.rs"]
 mod vulkan;
 
+#[path = "field_key.rs"]
+mod field_key;
+use field_key::field_key;
+
 #[path = "artwork.rs"]
 mod artwork;
 pub(super) use artwork::container;
@@ -511,7 +515,7 @@ fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         if verify {
             return Ok(());
         }
-        entry.check(&local.plan)?;
+        entry.admit(&local.plan)?;
         let ready = installed_ready(local, drawing, file.clone(), entry.clone(), dev)?;
         if present(ready, data, scale, painter, hosts)? == Exit::Closed {
             return Ok(());
@@ -1145,6 +1149,7 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
     fn surface(&self) -> Surface<'_> {
         Surface {
             view: View {
+                plan: self.engine.plan(),
                 snapshot: &self.scene,
                 companion: &self.display,
                 menus: None,
@@ -1424,7 +1429,7 @@ impl FieldEvents {
                 }
                 engine.terminal_focus(t.node, entered, other)?;
             }
-            Action::FieldKey(t, key)
+            Action::FieldKey(t, key, locks)
                 if current(t)
                     && self.active.is_some_and(|(active, _)| active == t)
                     && display
@@ -1432,7 +1437,7 @@ impl FieldEvents {
                         .get(&t.node)
                         .is_some_and(|m| m.has_key && !m.secure) =>
             {
-                engine.dispatch_terminal_key(Some(t.node), None, &key)?;
+                engine.dispatch_display_key(Some(t.node), None, &key, None, locks)?;
             }
             Action::Hover(t, over)
                 if current(t)
@@ -1459,41 +1464,15 @@ impl Display {
         let tx = input.clone();
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        keys.connect_key_pressed(move |_, key, _, mods| {
+        keys.connect_key_pressed(move |keys, key, _, mods| {
             if let Some(name) = field_key(key, mods) {
-                let _ = tx.send(Action::FieldKey(target, name));
+                let locks = keys
+                    .current_event()
+                    .map_or(0, |event| native::aim::locks(&event));
+                let _ = tx.send(Action::FieldKey(target, name, locks));
             }
             glib::Propagation::Proceed
         });
         widget.add_controller(keys);
     }
-}
-
-fn field_key(key: gdk::Key, mods: gdk::ModifierType) -> Option<String> {
-    use gdk::{Key as K, ModifierType as M};
-    if mods.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK | M::HYPER_MASK)
-    {
-        return None;
-    }
-    let name = match key {
-        K::Return | K::KP_Enter => "Enter",
-        K::BackSpace => "Backspace",
-        K::Delete | K::KP_Delete => "Delete",
-        K::Tab | K::ISO_Left_Tab => "Tab",
-        K::Up | K::KP_Up => "ArrowUp",
-        K::Down | K::KP_Down => "ArrowDown",
-        K::Left | K::KP_Left => "ArrowLeft",
-        K::Right | K::KP_Right => "ArrowRight",
-        K::Home | K::KP_Home => "Home",
-        K::End | K::KP_End => "End",
-        K::Page_Up | K::KP_Page_Up => "PageUp",
-        K::Page_Down | K::KP_Page_Down => "PageDown",
-        _ => {
-            return key
-                .to_unicode()
-                .filter(|c| !c.is_control())
-                .map(|c| c.to_string())
-        }
-    };
-    Some(name.into())
 }

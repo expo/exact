@@ -61,7 +61,6 @@ pub(crate) fn scroll_container(
             [Some((_, Definite(true))), Some((_, Definite(true)))]
         )
         && tree.children(node).len() <= CHUNK_SIZE * 64
-        && tree.deps(node).viewport == 0
         // The parent has fixed the port's height. Check descendants at each row.
         && (!tree.deps(node).reads_basis(1, false)
             || s.only_height_reads_block_basis(tree.calc_table()))
@@ -239,6 +238,8 @@ pub(crate) fn compute_baselines(
     if len == 0 {
         return Some(bl);
     }
+    // Vertical text gives a horizontal block no baseline.
+    let vertical = |i: usize| tree.style(children[i]).writing.mode.is_vertical();
     let front_end = if len <= BASELINE_SCAN * 2 {
         len
     } else {
@@ -246,7 +247,8 @@ pub(crate) fn compute_baselines(
     };
     for i in 0..front_end {
         let p = list.get(i)?;
-        if let Some(first) = arena.with(p.fragment, |f| f.baselines.first) {
+        let first = arena.with(p.fragment, |f| f.baselines.first);
+        if let Some(first) = first.filter(|_| !vertical(i)) {
             bl.first = Some(y_in_flow(p, tree.style(children[i]), tree.calc_table())? + first);
             break;
         }
@@ -262,8 +264,8 @@ pub(crate) fn compute_baselines(
     for i in (back_start..len).rev() {
         let p = list.get(i)?;
         let disp = tree.style(children[i]).display;
-        if let Some(last) = arena.with(p.fragment, |f| super::alignment_baseline(disp, f.baselines))
-        {
+        let last = arena.with(p.fragment, |f| super::alignment_baseline(disp, f.baselines));
+        if let Some(last) = last.filter(|_| !vertical(i)) {
             bl.last = Some(y_in_flow(p, tree.style(children[i]), tree.calc_table())? + last);
             break;
         }
@@ -505,15 +507,8 @@ impl Resuming for Resume {
         }
 
         let avail_w = (inner_w - m.left - m.right).max(Z);
-        let block = if cs.display == Display::Block
-            && space.needs_orthogonal_fallback(ctx.tree.deps(key))
-        {
-            space.orthogonal_fallback()
-        } else {
-            Available::MaxContent
-        };
         let child_space = ConstraintSpace {
-            available: [Available::Definite(avail_w), block],
+            available: [Available::Definite(avail_w), Available::MaxContent],
             percent_basis: [Some(inner_w), None],
             new_formatting_context: bfc,
             margin_strut: if bfc { MarginStrut::default() } else { strut },

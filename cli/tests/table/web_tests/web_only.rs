@@ -12,17 +12,19 @@ fn check(host: &str, app: &str) -> super::super::Envelope {
 }
 
 #[test]
-fn fixed_position_is_web_only_and_outside_virtual_rows() {
+fn fixed_position_names_the_hosts_that_draw_it_and_stays_outside_virtual_rows() {
     let page = "component App:\n  view:\n    box position=\"fixed\" bottom=16 right=16 width=48 height=48\n";
-    let web = check("web", page);
-    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["ios", "android", "macos", "linux", "windows"] {
+    for host in ["web", "linux"] {
+        let out = check(host, page);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for host in ["ios", "android", "macos", "windows"] {
         let out = check(host, page);
         assert_ne!(out.exit_code, 0, "{host}");
         assert!(
             out.findings.iter().any(|f| f
                 .message
-                .contains(r#"`position="fixed"` is drawn on the web only"#)
+                .contains(r#"`position="fixed"` is drawn on the web and in Linux windows only"#)
                 && f.message.contains("absolute")
                 && f.range.is_some()),
             "{host}: {:?}",
@@ -35,10 +37,9 @@ fn fixed_position_is_web_only_and_outside_virtual_rows() {
     box position=(pinned ? "fixed" : "absolute") right=16
 "#;
     let inactive = check("ios", choice);
-    assert!(inactive
-        .findings
-        .iter()
-        .any(|f| f.message.contains("drawn on the web only")));
+    assert!(inactive.findings.iter().any(|f| f
+        .message
+        .contains("drawn on the web and in Linux windows only")));
     let list = r#"component App:
   view:
     list virtualized=true height=240:
@@ -77,9 +78,10 @@ component Badge:
       text label position="fixed" top=0
 "#;
     assert_eq!(contract::compile(shared).unwrap().component_defs.len(), 1);
-    for source in [list, guarded, shared] {
-        let out = check("web", source);
-        assert_ne!(out.exit_code, 0);
+    let drawn = ["web", "linux"].map(|host| [list, guarded, shared].map(|source| (host, source)));
+    for (host, source) in drawn.into_iter().flatten() {
+        let out = check(host, source);
+        assert_ne!(out.exit_code, 0, "{host}");
         assert!(
             out.findings
                 .iter()
@@ -90,10 +92,9 @@ component Badge:
     }
     let native = check("ios", guarded);
     assert!(
-        native
-            .findings
-            .iter()
-            .any(|f| f.message.contains("drawn on the web only")),
+        native.findings.iter().any(|f| f
+            .message
+            .contains("drawn on the web and in Linux windows only")),
         "{:?}",
         native.findings
     );
@@ -143,7 +144,7 @@ fn the_advice_for_an_unbounded_page_scroller_works_on_every_host() {
 }
 
 #[test]
-fn transform_lists_of_css_are_web_only() {
+fn transform_lists_of_css_are_drawn_on_the_web_and_linux() {
     let sway = |rule: &str| {
         format!("fn lean(on: bool) -> string:\n  on ? \"skewX(5deg)\" : \"none\"\nkeyframes k:\n{rule}component App:\n  view:\n    box animation=\"k 1s\"\n")
     };
@@ -175,17 +176,27 @@ fn transform_lists_of_css_are_web_only() {
         ),
         (sway("  to transform=\"none\"\n"), "this `transform` list"),
     ] {
-        let web = check("web", &list);
-        assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-        for host in ["ios", "android", "macos", "linux", "windows"] {
+        for host in ["web", "linux"] {
+            let out = check(host, &list);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+        for host in ["ios", "android", "macos", "windows"] {
             let out = check(host, &list);
             assert_ne!(out.exit_code, 0, "{host}: {list}");
-            let refusal = format!("{named} is drawn on the web only");
+            let refusal = format!("{named} is not drawn on `{host}`, only on the web and Linux");
             assert!(
                 (out.findings.iter()).any(|f| f.message.contains(&refusal) && f.range.is_some()),
                 "{host}: {list}{:?}",
                 out.findings
             );
         }
+    }
+    // This one plays as the individual properties. Windows plays no keyframes.
+    let rows = sway(
+        "  from transform=\"translateY(8px) rotate(5deg) scale(2)\"\n  to transform=\"none\"\n",
+    );
+    for host in ["web", "ios", "android", "macos", "linux"] {
+        let out = check(host, &rows);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }

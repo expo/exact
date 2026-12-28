@@ -82,6 +82,7 @@ impl Session {
             exact_field_commands,
             all(exact_native, exact_android_frames),
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
             exact_video_picture,
             exact_app_scheme,
@@ -117,10 +118,16 @@ impl Session {
                 SeekMedia(..) => self.host_commands.push(command),
                 #[cfg(exact_video_picture)]
                 FloatVideo(..) => self.host_commands.push(command),
+                #[cfg(exact_canvas_capture)]
+                CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
+                #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
+                RevealTicket(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
-                Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => {
+                    self.host_commands.push(command)
+                }
                 // The engine has stored it.
                 SetScheme(_) => {}
                 _ => {}
@@ -160,6 +167,7 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
             exact_video_picture
         ))]
@@ -195,7 +203,7 @@ impl Session {
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
         self.gradient_schemes.clear();
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         self.atom_schemes.clear();
         #[cfg(all(exact_native, exact_field_decorations))]
         self.decoration_schemes.clear();
@@ -227,7 +235,10 @@ impl Session {
         if !theme_only {
             #[cfg(all(exact_native, exact_dialogs))]
             if self.dialogs.dialog_commands_enabled {
-                match exact_engine_api::DialogCommands::acknowledge_dialogs(&mut self.engine, ack) {
+                match exact_engine_api::DialogCommands::acknowledge_dialogs(
+                    crate::core_engine::core(&mut self.engine),
+                    ack,
+                ) {
                     Ok(cmds) => dialog_commands = cmds,
                     Err(_) => return false,
                 }
@@ -277,6 +288,7 @@ impl Session {
                     exact_field_commands,
                     exact_android_frames,
                     exact_media_seek,
+                    exact_canvas_capture,
                     exact_video_picture
                 )
             ))]
@@ -306,6 +318,12 @@ impl Session {
         if self.flight.is_in_flight() {
             return None;
         }
+        // The writer wakes the owner when the first window of records is ready.
+        // Later writes can show their changes before the store answers.
+        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+        if self.next_flight_seq == 0 && self.engine.awaiting_records() {
+            return None;
+        }
         // Deliver the accepted scene's commands with its dialog stack before
         // another revision can replace their targets.
         #[cfg(all(
@@ -315,6 +333,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_video_picture
             )
         ))]
@@ -332,6 +351,11 @@ impl Session {
                 .then_some(|node| self.test_ids.get(&node).map(String::as_str));
             match self.engine.take_revision_with_test_ids(previous) {
                 Ok(Some((rev, renamed))) => {
+                    // The rows that show are known once the scene is laid out.
+                    #[cfg(exact_android_diagnostics)]
+                    while let Some(warning) = self.engine.next_limit() {
+                        crate::log_warning(Some(warning));
+                    }
                     let h = rev.header;
                     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
                     #[cfg(not(exact_dynamic_colours))]
@@ -444,6 +468,7 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
             exact_video_picture
         ))]
@@ -477,6 +502,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_video_picture
             )
         ))]
@@ -497,6 +523,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_video_picture
             )
         ))]

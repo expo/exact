@@ -152,6 +152,17 @@ public final class GestureHandoffTest {
         send(c, ACTION_UP, 7, 60, -1, 0);
         expect("7:0:20", cues, "7:1:60",
                 "retune 1 swipe(both, haptic=both) > swipe(both, knee=80, haptic=both)", "7:3:0");
+        node.setGestureSpec("swipe(both, commit=110)");
+        c.syncFromScene();
+        Native.replacing = false;
+        node.setGestureSpec("swipe(both, commit=120)");
+        c.syncFromScene();
+        if (!Native.replacing || !node.getGestureSpec().equals(Native.registered)) {
+            throw new AssertionError("the new swipe must keep the open card's position");
+        }
+        node.setGeneration(2);
+        c.syncFromScene();
+        if (Native.replacing) throw new AssertionError("a recycled card kept the old position");
     }
 
     public static void main(String[] args) throws ReflectiveOperationException {
@@ -194,6 +205,9 @@ public final class GestureHandoffTest {
         KeyboardDismissalTest.run();
         ScrollDragsTest.run();
         SnapChangesTest.run();
+        PinchTest.run();
+        InterruptedScrollTest.run();
+        RevealResultsTest.run();
         PullRefreshTest.run();
         TileReorderTest.run();
         ExitMotionTest.run();
@@ -211,10 +225,14 @@ final class Native {
 
     static long gestureCreate(double touchSlop) { return 1L; }
     static final java.util.Set<Long> handoff = new java.util.HashSet<>();
-    static void gestureDetachNode(long handle, long id) {
+    static boolean replacing;
+    static String registered;
+    static void gestureUnregister(long handle, long id, boolean replacement) {
+        replacing = replacement;
         handoff.remove(id);
     }
     static int gestureRegisterDsl(long handle, long id, String spec, boolean height) {
+        registered = spec;
         if (spec.contains("scroll=handoff")) handoff.add(id);
         else handoff.remove(id);
         return 1;
@@ -286,6 +304,8 @@ final class Native {
     }
 
     static double[] style;
+    /** Without animations, an element that a finger lets go is at rest in the next sample. */
+    static boolean landsOnLift;
     static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
             double w, double width, double height, int curve, double duration, double delay,
             double p1, double p2, double p3, double p4, double now) {
@@ -312,12 +332,15 @@ final class Native {
     }
 
     static double liftY;
+    /** What the next samples report. */
+    static final java.util.ArrayDeque<Integer> steps = new java.util.ArrayDeque<>();
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
             double time, double leading, double trailing, long[] hits, boolean still) {
         Native.still = still;
+        if (phase == 2 && still && landsOnLift) style[0] = 0;
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
-        return 0;
+        return steps.isEmpty() ? 0 : steps.remove();
     }
 
     /** The quiet interval that core answers, if it has one. */
@@ -330,7 +353,13 @@ final class Native {
 
     static double gestureNextDeadline(long handle) { return -1; }
     static int[] gestureTakeHaptics(long handle) { return null; }
-    static String[] gestureTakeCommits(long handle) { return null; }
+    /** What the arena reports, one row for each sample that asks. */
+    static final java.util.ArrayDeque<String[]> commits = new java.util.ArrayDeque<>();
+    static int takes;
+    static String[] gestureTakeCommits(long handle) {
+        takes++;
+        return commits.poll();
+    }
     static int liftedRow;
     static boolean gestureReorderLifted(long handle, double time, long[] nodes, double[] values) {
         nodes[0] = nodes[2] = liftedRow;

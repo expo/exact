@@ -69,8 +69,10 @@ pub fn standalone_plan(
     {
         return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
     }
+    let release = request.flag("release");
+    let flavor = if release { "release" } else { "development" };
     let mut result = serde_json::json!({
-        "target":"ios","release":false,"profile":"direct","flavor":"development","sdk":sdk.as_str(),
+        "target":"ios","release":release,"profile":"direct","flavor":flavor,"sdk":sdk.as_str(),
         "build_mode":"local-xcode","stampable":false,"distributable":false,
         "permits_native_code_ota":false,"privacy_manifest":null,"symbol_archive":null
     });
@@ -78,7 +80,7 @@ pub fn standalone_plan(
         result["state"] = serde_json::json!("prepared");
     }
     let text = format!(
-        "Link a standalone {} development bundle locally with Xcode.",
+        "Link a standalone {} {flavor} bundle locally with Xcode.",
         sdk.as_str()
     );
     Ok((sdk, exact_op::Outcome::new(result, text)))
@@ -286,11 +288,20 @@ pub(crate) fn classify_and_compile(
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
         let unused = unused_local_packages(req.app_dir, &manifest, &packages, map.used_elsewhere());
+        let pictures_missing =
+            !template.clipboard_pictures && exact_core_plan::copy_image_required(&plan);
         stock_copy = writer == Ok(true)
+            && !pictures_missing
             && template.supports_copy_text(req.sdk)
             && packages.is_empty()
             && (unused || manifest.json.get("packages").is_none());
-        if writer == Ok(true) && !stock_copy {
+        if pictures_missing {
+            contract_reason(
+                &mut reasons,
+                "clipboard_pictures_unsupported",
+                "For copyImage, update the iOS host pack or build a standalone app from source.",
+            );
+        } else if writer == Ok(true) && !stock_copy {
             contract_reason(
                 &mut reasons,
                 "clipboard_writer_unlinked",
@@ -433,6 +444,15 @@ pub(crate) fn classify_and_compile(
         }
         if manifest.runs_at_launch() {
             standalone("app_launch_unsupported", "app.launch support");
+        }
+        if local::subscribes_to_push(&plan) {
+            standalone("push_unsupported", "support for `subscribePush`");
+        }
+        if local::routed_reminders(&plan) {
+            standalone(
+                "reminder_path_unsupported",
+                "support for a reminder's `tapUrl`",
+            );
         }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
@@ -725,6 +745,7 @@ fn classify_native_key(
 ) {
     let list = value.as_array();
     let (kind, detail) = match key {
+        "quiet_push_when_shown" if value == false => return,
         "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
         "color_scheme_dark" if value.get("icons").is_none() => return,
@@ -870,7 +891,7 @@ fn contract_reason(out: &mut Vec<NativeReason>, kind: &str, detail: impl Into<St
 
 pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action` value. "auto" leaves scrolling to UIKit, "none" blocks it, "pan-x" allows left and right, and "pan-y" allows up and down."#;
 
-pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
+pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.";
 
 pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
     let style = StyleId::from_name(name)?;
@@ -921,6 +942,13 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if !template.show_picker && exact_core_plan::any_command(plan, |name, _| name == "showPicker") {
+        contract_reason(
+            reasons,
+            "show_picker_unlinked",
+            "For showPicker, update the iOS host pack or build the app from source.",
+        );
+    }
     if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {
         contract_reason(reasons, "uikit_popover_unsupported", message);
     }

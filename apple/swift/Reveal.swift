@@ -1,5 +1,12 @@
 import UIKit
 
+@MainActor @inline(__always) private func resizeAnimation(
+  _: some UIView, _ layer: CALayer, matching matches: (CABasicAnimation) -> Bool
+) -> CABasicAnimation? {
+  layer.animationKeys()?.lazy.compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
+    .last(where: matches)
+}
+
 extension SessionView {
   // Resolve relative movement against UIKit's live offset, including any
   // earlier commands in this batch. Insets extend the reachable range.
@@ -52,7 +59,7 @@ extension SessionView {
     if kind >= 32 && followTarget(scroll, aim) { return next }
     scroll.setContentOffset(next, animated: animated)
     if !animated {
-      joinResize(scroll, from: place)
+      joinResize(scroll, from: place, end: kind & 3 == 2)
       acceptScrollMovement(scroll, id: id, from: current, clamp: clamp)
     }
     return next
@@ -61,14 +68,22 @@ extension SessionView {
   // A reveal that answers a resize lands a turn after it. While that resize still animates the
   // port, the content travels with the edge instead of arriving first. What the reveal moves
   // beyond the edge lands at once.
-  private func joinResize(_ scroll: UIScrollView, from: CGPoint) {
+  private func joinResize(_ scroll: UIScrollView, from: CGPoint, end: Bool) {
     let layer = scroll.layer
-    let resize = layer.animationKeys()?.lazy
-      .compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
-      .last { $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero }
+    let resize = resizeAnimation(self, layer) {
+      $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero
+    }
     guard let edge = resize?.fromValue as? CGSize, let shown = layer.presentation()?.bounds.size,
       let travel = resize?.copy() as? CABasicAnimation
-    else { return }
+    else {
+      if end {
+        joinEndResize(scroll, from: from, owner: self)
+      } else {
+        clearEndResize(scroll)
+      }
+      return
+    }
+    clearEndResize(scroll)
     let key = revealTravel
     let earlier = (layer.animation(forKey: key) as? CABasicAnimation)?.fromValue as? CGPoint
     // The copy is as far along as the resize, so its start is the distance over the part of the
@@ -85,14 +100,7 @@ extension SessionView {
       x: begin(earlier?.x, from.x - to.x, edge.width, shown.width - port.width),
       y: begin(earlier?.y, from.y - to.y, edge.height, shown.height - port.height))
     guard start != .zero else { return layer.removeAnimation(forKey: key) }
-    travel.keyPath = "bounds.origin"
-    travel.fromValue = start
-    travel.toValue = CGPoint.zero
-    travel.delegate = nil
-    travel.isRemovedOnCompletion = true
-    layer.add(travel, forKey: key)
-    // A drag and a scroll to the top end the travel.
-    if scroll.delegate == nil { scroll.delegate = self as UIView as? any UIScrollViewDelegate }
+    showRevealTravel(scroll, travel, from: start, owner: self)
   }
 
   // Hosts link only the viewport, list and animation hooks their commands use.
@@ -187,13 +195,42 @@ extension SessionView {
   }
 }
 
-private let revealTravel = "exact-reveal"
+let revealTravel = "exact-reveal"
+
+@MainActor func showRevealTravel(
+  _ scroll: UIScrollView, _ travel: CABasicAnimation, from start: CGPoint, owner: UIView?
+) {
+  travel.keyPath = "bounds.origin"
+  travel.fromValue = start
+  travel.toValue = CGPoint.zero
+  travel.delegate = nil
+  travel.isRemovedOnCompletion = true
+  scroll.layer.add(travel, forKey: revealTravel)
+  // A drag and a scroll to the top end the travel.
+  if scroll.delegate == nil { scroll.delegate = owner as? any UIScrollViewDelegate }
+}
+
+private func clearEndResize(_: some UIScrollView) {}
+private func joinEndResize(_: some UIScrollView, from: CGPoint, owner: SessionView) {}
+
+@MainActor private func placeReveal(_ scroll: some UIScrollView, _ offset: CGPoint) {
+  scroll.contentOffset = offset
+}
 
 /// Ends the travel of a reveal with the content where the screen shows it.
 @MainActor func endRevealTravel(_ scroll: UIScrollView) {
+  clearEndResize(scroll)
   let layer = scroll.layer
-  guard layer.animation(forKey: revealTravel) != nil else { return }
+  // When a growing port reaches the end, UIKit animates its own offset correction.
+  // The finger takes over both offsets while the port continues to grow.
+  let resizing =
+    scroll.panGestureRecognizer.state == .began && layer.animation(forKey: "bounds.origin") != nil
+    && layer.animationKeys()?.contains {
+      (layer.animation(forKey: $0) as? CABasicAnimation)?.keyPath == "bounds.size"
+    } == true
+  guard resizing || layer.animation(forKey: revealTravel) != nil else { return }
   let shown = layer.presentation()?.bounds.origin
+  if resizing { layer.removeAnimation(forKey: "bounds.origin") }
   layer.removeAnimation(forKey: revealTravel)
   guard let shown else { return }
   let inset = scroll.adjustedContentInset
@@ -201,9 +238,49 @@ private let revealTravel = "exact-reveal"
   let port = scroll.bounds.size
   // The caller can run inside an animation of UIKit's.
   UIView.performWithoutAnimation {
-    scroll.contentOffset = CGPoint(
+    let offset = CGPoint(
       x: max(-inset.left, min(shown.x, size.width + inset.right - port.width)),
       y: max(-inset.top, min(shown.y, size.height + inset.bottom - port.height)))
+    placeReveal(scroll, offset)
+    if resizing, shown.y > offset.y {
+      holdEnd(scroll, shown.y - offset.y)
+    }
+  }
+}
+
+// The port already has its final height. Putting the extra distance into
+// contentOffset would make UIKit damp the drag as a bounce from the first step.
+@MainActor private func holdEnd(_ scroll: UIScrollView, _ distance: CGFloat) {
+  let hold = CABasicAnimation()
+  hold.isAdditive = true
+  hold.duration = 1
+  hold.speed = 0
+  showRevealTravel(scroll, hold, from: CGPoint(x: 0, y: distance), owner: nil)
+  scroll.panGestureRecognizer.addTarget(EndDrag.self, action: #selector(EndDrag.lift))
+}
+
+@MainActor private final class EndDrag {
+  @objc static func lift(_ pan: UIPanGestureRecognizer) {
+    guard pan.state == .ended || pan.state == .cancelled || pan.state == .failed,
+      let scroll = pan.view as? UIScrollView
+    else { return }
+    pan.removeTarget(self, action: #selector(lift))
+    let layer = scroll.layer
+    guard let hold = layer.animation(forKey: revealTravel) as? CABasicAnimation,
+      hold.speed == 0, let delta = hold.fromValue as? CGPoint
+    else { return }
+    layer.removeAnimation(forKey: revealTravel)
+    let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+    var offset = scroll.contentOffset
+    let shown = offset.y + delta.y
+    offset.y = min(shown, end)
+    placeReveal(scroll, offset)
+    guard shown > end else { return }
+    let bounce = CABasicAnimation()
+    bounce.isAdditive = true
+    bounce.duration = 0.25
+    bounce.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    showRevealTravel(scroll, bounce, from: CGPoint(x: 0, y: shown - end), owner: nil)
   }
 }
 

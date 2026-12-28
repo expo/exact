@@ -11,6 +11,7 @@ use exact_kernel_style::StyleId;
 /// chrome and arbitrary inner layout remain the platform's to draw.
 pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::ControlSize,
+    StyleId::MaxTextSize,
     StyleId::ControlCornerStyle,
     StyleId::FlexDirection,
     StyleId::RowGap,
@@ -22,6 +23,7 @@ pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::FontFamily,
     StyleId::WhiteSpace,
     StyleId::LineClamp,
+    StyleId::Fit,
     StyleId::TextAlign,
     StyleId::TextColor,
     StyleId::BorderRadiusTopLeft,

@@ -51,6 +51,7 @@ extension SessionView {
     resetRecycledGesture(view)
     resetRecycledGlyphText(view)
     resetLinkedView(self, id, view)
+    applyBoxEdges(view, 0)
     // UIView keeps a system colour that is cleared after its layer lost the fill. The next box with
     // that colour would then look painted and stay empty.
     if view.backgroundColor != nil { view.backgroundColor = nil }
@@ -96,7 +97,7 @@ extension SessionView {
     -> RowRecyclePlan
   {
     guard revision.header.whole == 0, !revision.replaces.isEmpty, !removed.isEmpty else {
-      return []
+      return pagePairs(self, snapshot, revision, removed)
     }
     let gone = Set(removed)
     var rows: [UInt32: ExactSceneNode] = [:]
@@ -205,6 +206,7 @@ private func resetPooledLayerMotion(_: some UIView, _: CALayer) {}
 
 private func resetRecycledSelectHook(_: some UIView, _: UIView) {}
 
+private func applyBoxEdges(_: some UIView, _: UInt32) {}
 private func resetGradient(_: some UIView) {}
 
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
@@ -218,3 +220,7 @@ private func resetViewMargins(_: some UIView, _: UIView) {}
 @MainActor private func cancelFoldPaintTree(_: some UIView, _: CALayer) {}
 
 private func resetInspectorCard(_: some UIView, _: UInt32, _: UIView) {}
+
+@MainActor private func pagePairs(
+  _: some UIView, _: Snapshot, _: Revision, _: [UInt32]
+) -> RowRecyclePlan { [] }

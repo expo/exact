@@ -34,7 +34,7 @@ plan_answers() {
 delivery_assets() {
     [ "$has_delivery" = 1 ] || return 0
     {
-        printf 'cleartext=%s\nopen-url=%s\nworld=%s\n' "$allow_cleartext" "$has_open_url" "$world_game"
+        printf 'cleartext=%s\nopen-url=%s\ndrawn=%s\n' "$allow_cleartext" "$has_open_url" "$drawn"
         # The code has these two compiled in, so an update cannot turn them off either.
         [ "$back_to_first_tab" = 1 ] && choice=on || choice=off
         echo "back-to-first-tab=$choice"
@@ -63,11 +63,19 @@ delivery_assets() {
         "$stage/delivery.facts" "$nv_stage/src"
 }
 
-# Builds `libexact_$1.so`, which exports the native methods of the class $2. It holds no part of a
-# plan, so it is the same for every app.
+strip_library() {
+    if [ -x "$strip_bin" ]; then
+        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_$1.so" "$stage/unstripped/libexact_$1.so"
+    else
+        cp "$stage/unstripped/libexact_$1.so" "$stage/lib/arm64-v8a/libexact_$1.so"
+    fi
+}
+
+# Builds `libexact_$1.so`, which exports the native methods of the class $2, with the flags $3 for
+# the compiler. It holds no part of a plan, so it is the same for every app.
 host_library() {
     printf '{\n  global:\n    Java_exact_android_%s_*;\n  local:\n    *;\n};\n' "$2" > "$stage/$1.map"
-    library=$1
+    library=$1 library_options=${3-}
     library_map="$root/target/android/$1.map"
     if ! cmp -s "$stage/$1.map" "$library_map"; then
         # Another build can read the shared file meanwhile.
@@ -75,7 +83,7 @@ host_library() {
         mv "$library_map.$$" "$library_map"
     fi
     set --
-    library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
+    library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384 $library_options"
     if [ "$profile" = web ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
         set -- -Z build-std=std,panic_abort
         library_flags="$library_flags -Zunstable-options -C panic=immediate-abort"
@@ -92,11 +100,7 @@ host_library() {
             --target aarch64-linux-android --message-format=json-render-diagnostics "$@"
     )
     unset RUSTC_BOOTSTRAP
-    if [ -x "$strip_bin" ]; then
-        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_$library.so" "$stage/unstripped/libexact_$library.so"
-    else
-        cp "$stage/unstripped/libexact_$library.so" "$stage/lib/arm64-v8a/libexact_$library.so"
-    fi
+    strip_library "$library"
 }
 
 delivery_library() {

@@ -46,6 +46,8 @@ pub(crate) struct Options {
     pub(crate) client_shell: bool,
     /// The document of an embedded app stands for all of its routes.
     pub(crate) embedded: bool,
+    /// The app is a part of another page, which can make the element around it inert.
+    pub(crate) hosted: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
     pub(crate) slide: bool,
     preserve_query_order: bool,
@@ -70,12 +72,12 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
     let shared = exact_core_route::check_open_patterns(plan) == Ok(true);
     let plain = plan.route_params.is_empty() && plan.redirects.is_empty();
-    plan.facts.route_options.reserve_literals =
-        shared || plain && opts["reserved_literals"] == true;
-    if shared {
-        if let Some(why) = contract::shared_urls_refusal(plan) {
-            return Err(why.into());
-        }
+    let admits = |r: &str, s: &str, v: &str| exact_core_route::capture_admits(plan, r, s, v);
+    plan.facts.route_options.reserve_literals = shared
+        || plain && opts["reserved_literals"] == true
+        || contract_types::routes::shares_pages(&exact_core_route::route_table(plan), admits);
+    if let Some(why) = (shared.then(|| contract::shared_urls_refusal(plan))).flatten() {
+        return Err(why.into());
     }
     if let Some(names) = opts["numbered_queries"].as_array() {
         for name in names {

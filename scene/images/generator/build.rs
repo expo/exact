@@ -407,6 +407,7 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
         )
     });
     let size = lines(&arrays, |a| format!("+ self.{}.len() * size_of::<{}>()", a.field, a.rust));
+    let filled = lines(&arrays, |a| format!("{}: from.fill(Array::{}),", a.field, camel(a.field)));
     let (few, common): (Vec<_>, Vec<_>) =
         sides.iter().copied().partition(|t| t["sparse_extension"] == true);
     let field = |t: &&Value| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t));
@@ -430,7 +431,11 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
          impl Revision {{\n/// An array's elements for a C reader: their address and count.\n\
          pub fn array(&self, array: Array) -> (*const u8, usize) {{ match array {{\n{at}}} }}\n\
          /// The bytes a consumer reads: the header and every array.\n\
-         pub fn size(&self) -> usize {{ use core::mem::size_of;\nsize_of::<Header>()\n{size}}}\n}}\n\
+         pub fn size(&self) -> usize {{ use core::mem::size_of;\nsize_of::<Header>()\n{size}}}\n\
+         /// A revision of the arrays that `from` gives, which can be another library's.\n\
+         pub fn filled(header: Header, from: &mut impl Fill) -> Self {{ Self {{ header,\n{filled}}} }}\n}}\n\
+         /// Gives a revision's arrays, each by the type of its rows.\n\
+         pub trait Fill {{ fn fill<T: Clone>(&mut self, array: Array) -> Vec<T>; }}\n\
          /// Each side table's rows by key, with the string each carries.\n\
          #[cfg_attr(not(test), derive(Clone))]\n\
          #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]\n\
@@ -612,9 +617,11 @@ fn main() {
         "vector_images",
         "sdui",
         "text_language",
+        "box_edges",
         "scroll_clip",
         "hover_look",
         "scroll_zoom",
+        "text_size_limit",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -688,6 +695,9 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    if !optional::named("box_edges") {
+        omit(&mut table, &["tables"], "box_edges");
+    }
     native_build::select_fields(&mut table);
     codegen_layout::select_keyboard_text(&mut table);
     select_geometry(&mut table, env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some());
@@ -742,7 +752,9 @@ fn main() {
     select_standalone(&mut table, |name| !runtime.native && optional::named(name));
     runtime.filter(&mut table);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        for feature in ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom"] {
+        for feature in
+            ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom", "text_size_limit"]
+        {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);
             }

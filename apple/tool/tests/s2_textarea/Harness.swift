@@ -149,10 +149,20 @@ final class TestWindow: UIWindow {
   override var isKeyWindow: Bool { true }
 }
 
+private protocol ReloadCounting: TextInputView {
+  var reloads: Int { get }
+}
+
 // This probe runs without UIApplication to dispatch target actions.
-private final class ReplyField: UITextField {
+private final class ReplyField: UITextField, ReloadCounting {
   var forwardEdits = false
   var onFocus: (() -> Void)?
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
+  }
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
@@ -178,6 +188,15 @@ private final class ReplyField: UITextField {
     } else {
       super.sendAction(action, to: target, for: event)
     }
+  }
+}
+
+private final class ReplyArea: SceneTextArea, ReloadCounting {
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
   }
 }
 
@@ -234,7 +253,18 @@ final class SessionView: UIView {
   func rememberFloatingSearch(_ field: UITextField) {}
   func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }
   func sessionError() -> String { "err" }
-  func runPosted(shown: Bool = false) {
+  var applyingRevision = false
+  var joinsLayout = false
+  func joining(_ enabled: Bool, _ body: () -> Void) {
+    joinsLayout = enabled
+    defer { joinsLayout = false }
+    body()
+  }
+  var immediate = false
+  var animated = false
+  func runPosted(shown: Bool = false, activation: Bool = false, immediately: Bool = false) {
+    immediate = immediately
+    animated = joinsLayout && UIView.inheritedAnimationDuration > 0
     guard shown, let (target, value, kind) = pending, let snapshot,
       target.revision == snapshot.header.revision,
       snapshot.acceptsTarget(target.node, generation: target.generation)
@@ -381,6 +411,7 @@ struct TextAreaProbeMain {
     window.makeKeyAndVisible()
     window.layoutIfNeeded()
     checkLeavingField(host, window)
+    checkInputMode(window)
     let s = host.snapshot!
 
     // Stand in for a trait owned by UIKit. An empty scene update must leave it in place.
@@ -686,14 +717,32 @@ struct TextAreaProbeMain {
       s.texts[2] = "A"
       host.fieldFace(2)
       area.selectedRange = NSRange(location: 1, length: 0)
+      area.setNeedsLayout()
+      area.layoutIfNeeded()
       let original = area.frame
-      for lines in [2, 3, 4, 5, 6, 5, 4, 3, 2, 1] {
+      area.insertText("b")
+      check(!host.immediate, "a same-line edit ran inline")
+      area.deleteBackward()
+      func height() -> CGFloat {
+        area.sizeThatFits(CGSize(width: area.bounds.width, height: .greatestFiniteMagnitude)).height
+      }
+      for lines in [2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1] {
+        let before = height()
         let count = host.posts.count
         if lines > area.text.count { area.insertText("\n") } else { area.deleteBackward() }
         let expected = "A" + String(repeating: "\n", count: lines - 1)
         check(
           host.posts.count == count + 1 && host.posts.last?.1 == expected,
           "each insert or delete must deliver the complete value once")
+        let overflow =
+          min(before, height()) > area.bounds.height + 1 / area.traitCollection.displayScale
+        check(
+          host.immediate != overflow,
+          overflow ? "overflow ran inline" : "line change waited for a queued turn")
+        check(
+          host.animated == (!overflow && !UIAccessibility.isReduceMotionEnabled),
+          "line change lost its motion policy")
+        check(!host.joinsLayout, "an edit left the next turn animating")
         s.header.revision += 1
         s.texts[2] = host.posts.last?.1
         host.fieldFace(2)
@@ -714,6 +763,19 @@ struct TextAreaProbeMain {
         }
       }
     }
+    host.applyingRevision = true
+    area.insertText("\n")
+    check(!host.immediate, "a line change reentered revision application")
+    host.applyingRevision = false
+    area.deleteBackward()
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    area.textInputResetRecycled()
+    area.text = "A\nB"
+    let posts = host.posts.count
+    host.textViewDidChange(area)
+    check(host.posts.count == posts + 1, "reused editor did not post its edit")
+    check(!host.immediate, "recycled editor kept its measured height")
     s.hints[2]!.content_sizing = 0
 
     s.nodes[2] = ExactSceneNode(
@@ -1292,7 +1354,7 @@ struct TextAreaProbeMain {
     let id = UInt32(input.tag)
     let ordinary = s.hints[id]!
     check(input.becomeFirstResponder(), "editor \(id) did not focus for smart typing")
-    for off in [1, 2, 0, 8, 0] as [UInt32] {
+    for off in [1, 2, 0, 8, 0, 16, 0] as [UInt32] {
       s.hints[id]!.substitutions_off = off
       check(
         host.applyTextInputHints(id, input) && !host.applyTextInputHints(id, input),
@@ -1301,6 +1363,7 @@ struct TextAreaProbeMain {
         input.smartQuotesType == (off == 1 ? .no : .default)
           && input.smartDashesType == (off == 2 ? .no : .default),
         "editor \(id) typed with the wrong smart quotes or dashes for \(off)")
+      if off & 15 == 0 { checkSmartCut(input, off == 0) }
       if #available(iOS 18.0, *) {
         check(
           input.inlinePredictionType == (off == 8 ? .no : .default)
@@ -1310,6 +1373,61 @@ struct TextAreaProbeMain {
       }
     }
     s.hints[id] = ordinary
+  }
+
+  private static func checkSmartCut(_ input: TextInputView, _ joined: Bool) {
+    let text = input.textInputText
+    input.textInputText = "a word b"
+    input.selectedTextRange = input.textInputRange(NSRange(location: 2, length: 4))
+    input.cut(nil)
+    check(
+      input.textInputText == (joined ? "a b" : "a  b"),
+      "editor \(input.tag) cut a word and left \"\(input.textInputText)\"")
+    input.textInputText = text
+  }
+
+  private static func checkInputMode(_ window: UIWindow) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    defer { host.removeFromSuperview() }
+    let s = host.snapshot!
+    let frame = CGRect(x: 16, y: 20, width: 300, height: 44)
+    let line = ReplyField(frame: frame)
+    line.forwardEdits = true
+    let area = ReplyArea(frame: frame)
+    host.installField(line)
+    host.installTextArea(area)
+    for input: ReloadCounting in [line, area] {
+      let name = input === line ? "input" : "textarea"
+      let id: UInt32 = input === line ? 1 : 2
+      input.tag = Int(id)
+      host.views[id] = input
+      host.addSubview(input)
+      let flags =
+        SceneFlag.editable | SceneFlag.fieldInput
+        | (input === line ? SceneFlag.fieldSubmit : SceneFlag.fieldMultiline)
+      s.nodes[id] = ExactSceneNode(node: id, generation: 1, flags: flags)
+      s.texts[id] = "ab"
+      host.fieldFace(id)
+      check(input.becomeFirstResponder(), "\(name) did not focus for inputmode")
+      let caret = NSRange(location: 1, length: 0)
+      input.selectedTextRange = input.textInputRange(caret)
+      for keyboard: UInt32 in [1, 0] {
+        let before = input.reloads
+        s.hints[id]!.keyboard = keyboard
+        host.fieldFace(id)
+        let view = input.inputView
+        check((view != nil) == (keyboard == 1), "\(name) installed the wrong input view")
+        check(input.reloads == before + 1, "\(name) missed the switch to keyboard \(keyboard)")
+        host.fieldFace(id)
+        check(
+          input.reloads == before + 1 && input.inputView === view,
+          "\(name) refreshed an unchanged keyboard")
+        check(input.isFirstResponder && input.textInputSelection == caret, "\(name) lost its caret")
+        check(input.textInputText == "ab" && host.posts.isEmpty, "\(name) edited or submitted")
+      }
+      input.removeFromSuperview()
+    }
   }
 
   private static func checkControlledReply(

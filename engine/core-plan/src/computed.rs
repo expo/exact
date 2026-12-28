@@ -28,6 +28,9 @@ pub enum Declaration {
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    /// The text of a box's `transform` list.
+    #[cfg(not(exact_core_product))]
+    TransformList(alloc::sync::Arc<str>),
     Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
@@ -350,6 +353,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::FONT_VARIANT_CAPS
                 | P::SYMBOL_VARIANT
                 | P::ALLOWS_TIGHTENING
+                | P::MAX_TEXT_SIZE
                 | P::WEIGHT
                 | P::TEXT_ALIGN
                 | P::DIRECTION
@@ -573,6 +577,26 @@ pub fn math_px(value: &Value, prefix: &str, suffix: &str) -> Option<[u8; 8]> {
     let word = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
     let px = parse_css_number_open(word)?;
     // Both spellings of zero must compare equal in the retained style.
+    Some((px + 0.).to_le_bytes())
+}
+
+/// Read two live numbers of one sum as one amount. `terms` has the sum in source order: a written
+/// value (`false`) or the sign of the next live number (`true`).
+pub fn math_px_sum(
+    value: &Value,
+    prefix: &str,
+    between: &str,
+    suffix: &str,
+    terms: &[(f64, bool)],
+) -> Option<[u8; 8]> {
+    let words = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let (first, second) = words.split_once(between)?;
+    let mut numbers = [first, second].into_iter().map(parse_css_number_open);
+    let mut px = 0.;
+    for &(term, live) in terms {
+        px += if live { term * numbers.next()?? } else { term };
+    }
+    // An infinite sum stays so: the calculation around it can still bring it into range.
     Some((px + 0.).to_le_bytes())
 }
 
@@ -1124,6 +1148,26 @@ impl BoundStyle for Alternatives {
 }
 
 impl Declaration {
+    pub fn invalid_value(property: &str, value: &Value) -> Self {
+        let mut shown = String::new();
+        exact_plan::value::untyped_json(value, &mut shown);
+        Self::Invalid(format!("invalid {property} value {shown}; unset"))
+    }
+
+    /// A product links this fallback only for properties that require a nonnegative length.
+    /// A missing reader for another unit or calculation must still refuse the turn.
+    pub fn negative_length(property: &str, value: &Value) -> Option<Self> {
+        let n = match value {
+            Value::Number(n) => *n,
+            _ => {
+                let raw = legacy::trim(value.as_str()?);
+                let number = strip_unit(raw, "rem").or_else(|| strip_unit(raw, "px"))?;
+                parse_css_number_open(number)?
+            }
+        };
+        (n.is_finite() && n < 0.).then(|| Self::invalid_value(property, value))
+    }
+
     /// The declaration as each mode has it. What a host can draw or must link depends on all
     /// of them, so a check reads a declaration through this.
     #[inline]
@@ -1265,16 +1309,19 @@ pub fn solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     (flex || crate::lists::uses_window(p), grid)
 }
 
+pub(super) fn has_table(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| crate::sites::table_part(p, &n).is_some())
+}
+
 pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     let (mut flex, mut grid) = (false, false);
     let known = each_display::<SELECT>(p, |word| match word {
         "grid" => grid = true,
         _ => flex |= flexes(word),
     });
-    grid |= p
-        .nodes
-        .iter()
-        .any(|n| crate::sites::table_part(p, &n).is_some());
+    grid |= has_table(p);
     if known.is_some() {
         (flex, grid)
     } else {

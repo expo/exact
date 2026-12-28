@@ -39,6 +39,12 @@ pub(crate) fn check(
         note.doc = "web/ELEMENTS-AND-STYLES.md".into();
         note
     };
+    // Elements that share a style share its declaration, which warns once.
+    let mut report = |note: exact_diag::Diagnostic| {
+        if note.range.is_none() || !warnings.iter().any(|w| w.range == note.range) {
+            warnings.push(note);
+        }
+    };
     // Check choices on a separate plan so probing them selects no page helpers.
     let plan = &Plan::new(raw);
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
@@ -91,7 +97,7 @@ pub(crate) fn check(
                         "The web moves a dialog or a popover immediately. Put {layout} on a box inside it."
                     ));
                     note.range = crate::provenance::binding(map, site, &b, app).map(|(_, r)| r);
-                    warnings.push(note);
+                    report(note);
                 } else {
                     let layouts = &mut census.motion.layouts;
                     let moves = moves
@@ -124,9 +130,7 @@ pub(crate) fn check(
                             "The web removes this element immediately. {exit} {why}"
                         ));
                         note.range = crate::provenance::binding(map, site, &b, app).map(|(_, r)| r);
-                        if note.range.is_none() || !warnings.iter().any(|w| w.range == note.range) {
-                            warnings.push(note);
-                        }
+                        report(note);
                     }
                 }
             }
@@ -183,6 +187,7 @@ pub(crate) struct Motion {
     surface: bool,
     reorder: bool,
     tap_position: bool,
+    pinch: bool,
     photo_geometry: bool,
     photo_release: bool,
     percent_knee: bool,
@@ -387,7 +392,12 @@ impl Motion {
         !self.exits.is_empty()
     }
 
-    pub(crate) fn wire_exits(&self, plan: &Plan, dom: &mut String) -> Result<(), String> {
+    pub(crate) fn wire_exits(
+        &self,
+        plan: &Plan,
+        lazy_lists: bool,
+        dom: &mut String,
+    ) -> Result<(), String> {
         use crate::events::Template;
         // A transactional session can load a sibling's template after opening.
         let sibling = plan.facts.tx_split && self.leaves_copies();
@@ -398,6 +408,7 @@ impl Motion {
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
+            ("lazy", lazy_lists),
             ("ends", crate::commands::selected(plan).motion_end),
             ("fields", self.exit_fields),
             ("windows", crate::list_window::enabled(plan)),
@@ -453,6 +464,7 @@ impl Motion {
                         motion.tap_position = plan.takes_tap_position(&handler);
                     }
                     E::Pan | E::Panrelease => motion.pan = true,
+                    E::Pinch | E::Pinchrelease => motion.pinch = true,
                     E::Reorderdrop => motion.reorder = true,
                     E::Transformrelease => motion.photo_release = true,
                     E::Transformgeometry => {
@@ -521,6 +533,7 @@ impl Motion {
                     motion.reorder && crate::list_window::widgets(plan),
                 ),
                 ("tap", motion.tap_position),
+                ("pinch", motion.pinch),
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
@@ -530,6 +543,7 @@ impl Motion {
             ] {
                 module = crate::routes::select_template(&module, choice, selected).into();
             }
+            let module = crate::control::Inert::for_plan(plan).guard(&module);
             let digest = |bytes: &[u8]| crate::modules::digest([("", bytes)]);
             let engine = format!("motion.{}.wasm", digest(&wasm));
             let mut module = module.replace("URL('motion.wasm'", &format!("URL('{engine}'"));
@@ -544,6 +558,15 @@ impl Motion {
         }
         census.motion = motion;
         Ok(())
+    }
+
+    /// The feature of the program engine that this app needs beyond the default module.
+    fn module_part(&self) -> Option<&'static str> {
+        if self.pinch {
+            Some("pinch")
+        } else {
+            self.tap_position.then_some("tap-position")
+        }
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -677,11 +700,20 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         .validate_all(&bytes)
         .map_err(|error| format!("Invalid motion.wasm at {}: {error}", path.display()))?;
     let exports = BTreeMap::from_iter(types.as_ref().core_exports().into_iter().flatten());
-    if !motion.tap_position && exports.contains_key("m_gp_tap_positions") {
-        return Err(format!(
-            "{} includes tap positions. Use the default motion module for this app.",
-            path.display()
-        ));
+    for (export, used, part) in [
+        ("m_gp_pinch", motion.pinch, "pinches"),
+        (
+            "m_gp_tap_positions",
+            motion.pinch || motion.tap_position,
+            "tap positions",
+        ),
+    ] {
+        if !used && exports.contains_key(export) {
+            let (path, module) = (path.display(), motion.module_part().unwrap_or("default"));
+            return Err(format!(
+                "{path} includes {part}. Use the {module} motion module for this app."
+            ));
+        }
     }
     for (name, needed) in [
         ("memory", true),
@@ -694,6 +726,7 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_gp_register_dsl", true),
         ("m_gp_pointer", true),
         ("m_gp_tap_positions", motion.tap_position),
+        ("m_gp_pinch", motion.pinch),
         ("m_order_reset", motion.reorder),
         ("m_order_list", motion.reorder),
         ("m_order_row", motion.reorder),
@@ -764,10 +797,10 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         let core = manifest(root).map_err(|error| error.to_string())?;
         let parts = install_core_parts(root, &core, Use::WebMotion, _app)
             .map_err(|error| error.to_string())?;
-        let module = if motion.tap_position {
-            "motion-tap.wasm"
-        } else {
-            component_entry(Component::WebMotion, "any")
+        let module = match motion.module_part() {
+            Some("pinch") => "motion-pinch.wasm",
+            Some(_) => "motion-tap.wasm",
+            None => component_entry(Component::WebMotion, "any"),
         };
         let file = parts["web-motion"].directory.join(module);
         return read_module(&file, motion);
@@ -782,13 +815,13 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
     if !root.join("web/motion/Cargo.toml").is_file() {
         return read_module(&target.join(wasm), motion);
     }
-    if motion.tap_position {
-        target.push("tap-position");
+    if let Some(part) = motion.module_part() {
+        target.push(part);
     }
     let (target, mut cargo) =
         motion_build(root, &target).map_err(|e| format!("Cannot read motion sources: {e}"))?;
-    if motion.tap_position {
-        cargo.args(["--features", "tap-position"]);
+    if let Some(part) = motion.module_part() {
+        cargo.args(["--features", part]);
     }
     let module = target.join(wasm);
     if let Ok(bytes) = read_module(&module, motion) {
@@ -809,6 +842,12 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 /// Runtime helper guarding dynamic motion CSS values against declaration/URL/escape injection
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
 pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
+
+/// The address of the module that a page with a gesture program imports as it starts.
+pub(crate) fn address(plan: &Plan) -> Option<String> {
+    let motion = &plan.facts.motion;
+    motion.wasm.then(|| format!("/{}", motion.module))
+}
 
 /// Load the program engine only for documents that run a gesture program.
 pub(crate) fn runtime(plan: &Plan) -> String {

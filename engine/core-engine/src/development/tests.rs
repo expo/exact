@@ -378,6 +378,66 @@ const SWITCH: &str = r#"component App:
       input type="checkbox" switch aria-label="Share" checked=shared change=toggle testId="toggle"
 "#;
 
+// A session without a host has no picture to copy, so AppKit's rules admit this plan.
+#[cfg(exact_host_appkit)]
+#[test]
+fn copied_elements_keep_the_action_order_and_name_one_mounted_node() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.clip","name":"Clip"},"grants":["clipboard.write"]}"#,
+    )
+    .unwrap();
+    let app = compile(
+        &dir,
+        r##"component App:
+  state rows = ["one"]
+  action copy:
+    copyText("before")
+    copyImage("#chart")
+    copyText("after")
+  action add:
+    rows = ["one", "two"]
+  action clear:
+    rows = []
+  view:
+    column:
+      button "Copy" press=copy testId="copy"
+      button "Add" press=add testId="add"
+      button "Clear" press=clear testId="clear"
+      for row in rows key=row:
+        column id="chart" testId=`chart-${row}` width=10 height=10
+"##,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let press = |engine: &mut CoreEngine, id: &str| {
+        let node = find(engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let copied = |engine: &mut CoreEngine| {
+        press(engine, "copy");
+        let mut items = Vec::new();
+        engine.take_clipboard_items(|text, node, generation| {
+            items.push((text.map(str::to_owned), node, generation));
+        });
+        engine.take_clipboard_items(|_, _, _| panic!("delivered twice"));
+        items
+    };
+    let text = |value: &str| (Some(value.to_owned()), 0, 0);
+    let chart = find(&mut engine, "chart-one");
+    let reader = engine.session.as_ref().unwrap().reader();
+    let slot = engine.view.numbers.resolve(&reader, chart).unwrap();
+    let image = (None, chart, engine.slot_generation(slot).unwrap());
+    assert_eq!(copied(&mut engine), [text("before"), image, text("after")]);
+    // The ID must name one mounted element.
+    for change in ["add", "clear"] {
+        press(&mut engine, change);
+        assert_eq!(copied(&mut engine), [text("before"), text("after")]);
+    }
+}
+
 #[test]
 fn repeated_control_edits_record_only_the_handlers_that_ran() {
     let dir = tempfile::tempdir().unwrap();
@@ -562,13 +622,13 @@ fn change_only_switch_press_does_not_toggle_back_under_exact_native() {
         ),
         Verdict::Queued
     );
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(turn).unwrap().handler, None);
 
     let direct_turn = engine.next_turn_index();
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(direct_turn).unwrap().handler, None);
 }
@@ -844,5 +904,69 @@ component Boats(catches: Catch[]):
     assert!(
         logged[0].contains("twins") && logged[0].contains("65,536 list steps"),
         "{logged:?}"
+    );
+}
+
+#[test]
+fn a_live_session_finds_the_element_of_the_open_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"routes nav:
+  tab first "/" First
+  tab second "/second" Second
+  notfound render=build
+
+component App:
+  action openSecond:
+    nav = select(nav, "second")
+  view:
+    column:
+      outlet
+      button "Second" press=openSecond testId="open"
+
+component First:
+  view:
+    column:
+      text "First" testId="page"
+      text "Only here" testId="only"
+
+component Second:
+  view:
+    text "Second" testId="page"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::from_app(&entry, 1).unwrap();
+    engine.open("/").unwrap();
+    let first = find(&mut engine, "page");
+    let only = find(&mut engine, "only");
+    let node = find(&mut engine, "open");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let second = find(&mut engine, "page");
+    assert_ne!(second, first);
+    assert_eq!(engine.texts(second).unwrap(), ["Second"]);
+    assert_eq!(
+        find(&mut engine, "only"),
+        only,
+        "a hidden element is still found"
+    );
+}
+
+#[test]
+fn a_fault_of_the_engine_says_that_it_is_not_the_apps() {
+    use exact_core_plan::{ActionError, ReadSite, Trap};
+    let dir = tempfile::tempdir().unwrap();
+    let compiled = compile(
+        &dir,
+        "source one() -> string:\n  url \"https://notes.example/one\"\ncomponent App:\n  resource note = one()\n  view:\n    text note\n",
+    );
+    let trap = Trap::Malformed { pc: 0 }.at(ReadSite::Resource(0));
+    let refusal = crate::refusal::ActionRefusal::new(None, ActionError::Trap(trap), false);
+    assert_eq!(
+        refusal.message(compiled.plan()),
+        "resource `note` refused because Malformed { pc: 0 }. This is a fault in Exact, not in the app: report it"
     );
 }

@@ -1,6 +1,124 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testPointerPad() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let pad = app.descendants(matching: .any)["pad"]
+    XCTAssertTrue(pad.waitForExistence(timeout: 10))
+    let inner = pad.frame.insetBy(dx: 6, dy: 6)
+    var previous = 0
+    for n in 1...2 {
+      let start = CGPoint(x: inner.minX + CGFloat(n * 70), y: inner.minY + 60)
+      let corner = CGPoint(x: start.x, y: start.y + 120)
+      let end = CGPoint(x: start.x + 80, y: corner.y)
+      try touches([[(start, 0), (corner, 0.08), (end, 0.16)]])
+      XCTAssertTrue(app.staticTexts["\(n) saved, 0 pending"].waitForExistence(timeout: 5))
+      let contact = try XCTUnwrap(Int(app.staticTexts["last-contact"].label))
+      XCTAssertGreaterThan(contact, previous)
+      previous = contact
+      let points = app.staticTexts["points"].label.split(separator: "/").map {
+        $0.split(separator: ",").compactMap { Double($0) }
+      }
+      XCTAssertGreaterThan(points.count, 2)
+      guard let first = points.first, let last = points.last, points.allSatisfy({ $0.count == 3 })
+      else { return XCTFail("Missing point or timestamp") }
+      XCTAssertEqual(first[0], Double(n * 70), accuracy: 2)
+      XCTAssertEqual(first[1], 60, accuracy: 2)
+      XCTAssertTrue(points.contains { abs($0[0] - first[0]) < 10 && abs($0[1] - 180) < 10 })
+      XCTAssertEqual(last[0], Double(n * 70 + 80), accuracy: 2)
+      XCTAssertEqual(last[1], 180, accuracy: 2)
+      XCTAssertLessThan(first[2], last[2])
+      for (a, b) in zip(points, points.dropFirst()) {
+        XCTAssertLessThanOrEqual(a[2], b[2])
+        XCTAssertTrue(a[0] != b[0] || a[1] != b[1], "Repeated position at \(a)")
+      }
+    }
+  }
+
+  @MainActor func testEventFacts() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func expect(_ text: String) {
+      XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 5), app.debugDescription)
+    }
+    expect("Ready")
+    app.buttons["Save"].tap()
+    expect("icon[touch] false false false")
+    app.textFields["Search"].tap()
+    app.typeKey("a", modifierFlags: [])
+    expect("a query true false false")
+    app.typeKey("b", modifierFlags: [])
+    expect("b query false false false")
+    app.typeKey("s", modifierFlags: [.command, .shift])
+    expect("save[] false false false")
+  }
+
+  func testPointer() throws {
+    let subject = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    subject.launch()
+    defer { subject.terminate() }
+    func expect(_ label: String) {
+      XCTAssertTrue(
+        subject.staticTexts[label].waitForExistence(timeout: 4), subject.debugDescription)
+    }
+    let talk = subject.buttons["Talk"]
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    talk.press(forDuration: 0.4)
+    expect("Events DUP")
+    let draw = subject.buttons["Draw"]
+    let origin = draw.frame
+    let middle = CGVector(dx: 0.5, dy: 0.5)
+    let start = draw.coordinate(withNormalizedOffset: middle)
+    start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -65)))
+    expect("Moved")
+    expect("Events DUPDU")
+    XCTAssertEqual(draw.frame, origin)
+    subject.buttons["Interrupt"].press(forDuration: 1)
+    expect("Sheet DUPDUS")
+    subject.buttons["Dismiss"].tap()
+    expect("Events DUPDUS")
+    let box = subject.staticTexts["Fallback"]
+    XCTAssertTrue(box.waitForExistence(timeout: 5))
+    let drag = box.coordinate(withNormalizedOffset: middle)
+    drag.press(forDuration: 0.1, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -120)))
+    expect("Events DUPDUSDU")
+    XCTAssertLessThan(draw.frame.minY, origin.minY)
+    subject.launch()
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    subject.staticTexts["First"].tap()
+    expect("Second")
+    subject.staticTexts["Second"].tap()
+    expect("Third")
+    subject.buttons["Route"].press(forDuration: 1)
+    expect("Route S")
+    subject.launch()
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    let row = subject.buttons["Alpha"]
+    row.tap()
+    expect("Events DUP")
+    let point = row.coordinate(withNormalizedOffset: middle)
+    point.press(forDuration: 0.2, thenDragTo: point.withOffset(CGVector(dx: 70, dy: 0)))
+    expect("Moved")
+    point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -130)))
+    expect("Events DUPDUDC")
+    subject.launch()
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    let center = CGPoint(x: talk.frame.midX, y: talk.frame.midY)
+    let second = CGPoint(x: center.x + 50, y: center.y)
+    try touches([
+      [(center, 0), (center, 0.3)],
+      [(second, 0.1), (CGPoint(x: second.x + 10, y: second.y), 0.4), (second, 0.5)],
+    ])
+    expect("Events DU")
+    let down = talk.coordinate(withNormalizedOffset: middle)
+    down.press(forDuration: 0.1, thenDragTo: down.withOffset(CGVector(dx: 0, dy: -135)))
+    expect("Events DUDC")
+    XCTAssertLessThan(draw.frame.minY, origin.minY)
+  }
+
   func testChoiceActivates() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -21,6 +139,28 @@ final class Observe: XCTestCase {
     // Only the input event of a drag runs this action.
     app.sliders["Drag"].adjust(toNormalizedSliderPosition: 0.8)
     hears("refused")
+  }
+
+  func testReviewCues() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = ["--review-suite"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Done"].waitForExistence(timeout: 5))
+    app.terminate()
+    app.launchArguments = []
+    app.launch()
+    defer { app.terminate() }
+    let card = app.descendants(matching: .any).matching(identifier: "review-card").firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    func grade(_ distance: CGFloat, _ result: String) {
+      let center = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: distance, dy: 0)))
+      XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 5))
+    }
+    grade(130, "Done")
+    app.buttons["Haptics: on"].tap()
+    XCTAssertTrue(app.buttons["Haptics: off"].waitForExistence(timeout: 5))
+    grade(-130, "Retry")
   }
 
   func testSwipeBack() {
@@ -760,9 +900,11 @@ final class Observe: XCTestCase {
     let editor = app.textViews.firstMatch
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    let done = app.toolbars.buttons["Done"]
     for (lines, marker) in [(0, "7"), (48, "8")] {
       editor.tap()
       XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      XCTAssertTrue(done.waitForExistence(timeout: 5))
       app.typeText(String(repeating: "1\n", count: lines) + marker)
       let value = try XCTUnwrap(editor.value as? String)
       XCTAssertEqual(value.filter { $0 == "\n" }.count, lines)
@@ -773,6 +915,7 @@ final class Observe: XCTestCase {
       let partial = CGPoint(x: start.x, y: frame.minY + frame.height * 0.42)
       try touches([[(start, 0), (partial, 0.45), (start, 0.9)]])
       XCTAssertTrue(keyboard.exists)
+      XCTAssertTrue(done.isHittable)
       app.typeText("2")
       XCTAssertEqual(
         editor.value as? String, value.replacingOccurrences(of: marker, with: marker + "2"))
@@ -780,8 +923,20 @@ final class Observe: XCTestCase {
       let end = CGPoint(x: start.x, y: frame.maxY - 14)
       try touches([[(start, 0), (end, 0.45)]])
       XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+      XCTAssertFalse(done.exists)
       print("UIKIT FIELD dismissal lines=\(lines + 1)")
     }
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    app.textFields.firstMatch.tap()
+    XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(keyboard.exists)
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    let value = editor.value as? String
+    done.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, value)
   }
 
   func testOneKey() {

@@ -119,6 +119,7 @@ fn a_surface_that_hides_hears_the_end_of_everything() {
         "wheel Some(Cancel) 0",
         "pinch Cancel 1",
         "Leave 0 at 4",
+        "Visibility(false)",
     ];
     assert_eq!(heard, expected);
 }
@@ -182,4 +183,21 @@ fn the_reader_gets_the_newest_text() {
         assert_eq!(stage.description().as_deref(), Some(read));
         assert_eq!(stage.description(), None);
     }
+}
+
+#[test]
+fn a_busy_frame_keeps_contacts_in_order_and_has_room_for_their_ends() {
+    use Phase::*;
+    let sample = |phase, id, x| pointer(phase, id, x).unwrap();
+    let mut steps = vec![sample(Down, 0, 1.), sample(Down, 1, 2.)];
+    steps.extend((0..500).map(|i| sample(Move, 0, i as f32)));
+    steps.extend([
+        sample(Cancel, 0, 5.),
+        sample(Cancel, 1, 6.),
+        pinch(Down, 1.),
+    ]);
+    let got = waits(&steps);
+    assert_eq!(got[..4], steps[..4]);
+    assert!(got.len() <= 257);
+    assert_eq!(got[got.len() - 3..], steps[steps.len() - 3..]);
 }

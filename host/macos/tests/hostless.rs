@@ -338,6 +338,23 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         sel_rel.no_std,
         "release hello must select exact_core_no_std"
     );
+    assert!(sel_rel.archive_plan.text_root);
+    assert!(args_rel.iter().any(|arg| arg.contains("exact_text_root")));
+    let mut updates = cfg.clone();
+    updates.any_expression = true;
+    for (plan, config, release) in [
+        (&hello, &cfg, false),
+        (&hello, &updates, true),
+        (
+            &contract::compile("component App:\n  state n = 0\n  view:\n    text n.toString()\n")
+                .unwrap(),
+            &cfg,
+            true,
+        ),
+    ] {
+        let (_, args) = preview_recipe_args(plan, config, release).unwrap();
+        assert!(!args.iter().any(|arg| arg.contains("exact_text_root")));
+    }
     assert!(!sel_rel.styled_measure);
     assert!(!sel_rel.heading);
     assert!(
@@ -1217,7 +1234,8 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(field.contains("colour ?? (dark ? macAreaDark : macAreaLight)"));
     assert!(input.contains("if modalOpen && (event.keyCode == 53"));
     assert!(input.contains("requestCloseTopmostAppDialog(self)"));
-    assert!(input.contains("var current = activeFocusedMacNodeId()"));
+    assert!(input.contains("var current = macKeyNode"));
+    assert!(input.contains("?? activeFocusedMacNodeId()"));
     assert!(session.contains("if let fid = macFieldNodeId(v)"));
     assert!(input.contains("node.width > 0 || node.height > 0 || isAppToolbarChromeNode("));
     assert!(dialogs.contains("func requestCloseTopmost()"));

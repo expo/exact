@@ -5,10 +5,10 @@ use std::time::Duration;
 
 const SOURCE: &str = include_str!("../../tests/desktop/disclosure.contract");
 
-fn plan() -> exact_plan::Plan {
+fn plan(source: &str) -> exact_plan::Plan {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("app.contract");
-    std::fs::write(&path, SOURCE).unwrap();
+    std::fs::write(&path, source).unwrap();
     match contract::compile_path_ported_for_target(&path, "linux") {
         Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
         Ok(_) => panic!("expected an ordinary plan"),
@@ -215,5 +215,233 @@ async fn use_disclosures() {
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_disclosure_opens_and_returns_the_focus_in_a_real_window() {
     let name = "disclosure::tests::a_disclosure_opens_and_returns_the_focus_in_a_real_window";
-    in_window(name, plan(), use_disclosures());
+    in_window(name, plan(SOURCE), use_disclosures());
+}
+
+const REGROUPED: &str = r#"component App:
+  state grouped = false
+  state open = true
+  state presses = 0
+  state draft = "Oats"
+  state agree = false
+  action turn:
+    grouped = !grouped
+  action unfold(e: ToggleEvent):
+    open = e.newState == "open"
+  action count:
+    presses = presses + 1
+  view:
+    column width=360 height=300:
+      column role=(grouped ? "group" : "none") aria-label="Shopping" width="100%":
+        button press=count:
+          column:
+            text "Add"
+            text "milk"
+        column role=(grouped ? "list" : "group") aria-label="Fields":
+          input bind=draft aria-label="Draft"
+        details open=open toggle=unfold width="100%":
+          summary:
+            text "Notes"
+            input type="checkbox" bind=agree aria-label="Agree"
+          text "Content"
+      button "Turn" press=turn
+      text (agree ? "Agreed" : "Not agreed")
+      text `${presses} presses, ${grouped ? "grouped" : "loose"}`
+"#;
+
+/// The labels in `widget` that a person sees.
+fn captions(widget: &Widget) -> Vec<String> {
+    if !widget.is_mapped() {
+        return Vec::new();
+    }
+    if let Some(label) = widget.downcast_ref::<Label>() {
+        return vec![label.text().into()];
+    }
+    std::iter::successors(widget.first_child(), |w| w.next_sibling())
+        .flat_map(|w| captions(&w))
+        .collect()
+}
+
+/// Whether assistive technology reads `name` for the widget.
+fn named(widget: &Widget, name: &std::ffi::CStr) -> bool {
+    use gtk4::ffi;
+    // SAFETY: GTK takes one string for this property and returns null when it matches.
+    let wrong: Option<glib::GString> = unsafe {
+        glib::translate::from_glib_full(ffi::gtk_test_accessible_check_property(
+            widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
+            ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+            name.as_ptr(),
+        ))
+    };
+    if let Some(wrong) = &wrong {
+        eprintln!("the name is {wrong}");
+    }
+    wrong.is_none()
+}
+
+async fn regroup() {
+    let hand = Hand::opened("0 presses, loose").await;
+    let root = hand.0.clone().upcast::<Widget>();
+    let turn = labelled(&root, "Turn").unwrap();
+    let turn = turn.ancestor(Button::static_type()).unwrap();
+    let field = first::<Entry>(&root).unwrap();
+    field.grab_focus();
+    field.select_region(1, 3);
+    for (turns, state) in ["loose", "grouped", "loose"].into_iter().enumerate() {
+        if turns > 0 {
+            turn.downcast_ref::<Button>().unwrap().emit_clicked();
+        }
+        hand.shows(&format!("{turns} presses, {state}")).await;
+        let label =
+            labelled(&root, "milk").unwrap_or_else(|| panic!("{state}: {:?}", captions(&root)));
+        let add = label.ancestor(Button::static_type()).unwrap();
+        assert_eq!(captions(&add), ["Add", "milk"], "{state}");
+        assert!(named(&add, c"Add milk"), "{state}");
+        let shown = captions(&root);
+        for text in ["Notes", "Content"] {
+            assert_eq!(
+                shown.iter().filter(|t| *t == text).count(),
+                1,
+                "{text}, {state}: {shown:?}"
+            );
+        }
+        // The field keeps the focus and what is selected.
+        let now = first::<Entry>(&root).unwrap();
+        assert_eq!(now.selection_bounds(), Some((1, 3)), "{state}");
+        assert!(now.delegate().unwrap().has_focus(), "{state}");
+        hand.click_in("1", &label, 0.5).await;
+        hand.shows(&format!("{} presses, {state}", turns + 1)).await;
+        now.grab_focus();
+        now.select_region(1, 3);
+    }
+    // A checkbox in the summary takes its own click.
+    let agree = first::<gtk4::CheckButton>(&root).unwrap();
+    hand.click_in("1", agree.upcast_ref(), 0.5).await;
+    hand.shows("Agreed").await;
+    hand.shows("Content").await;
+    let add = || {
+        let label = labelled(&root, "milk").unwrap();
+        label.ancestor(Button::static_type()).unwrap()
+    };
+    add().grab_focus();
+    turn.downcast_ref::<Button>().unwrap().emit_clicked();
+    hand.shows("3 presses, grouped").await;
+    assert_eq!(GtkWindowExt::focus(&hand.0), Some(add()));
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_keeps_its_caption_when_the_box_around_it_gains_a_role() {
+    let name = "disclosure::tests::a_button_keeps_its_caption_when_the_box_around_it_gains_a_role";
+    in_window(name, plan(REGROUPED), regroup());
+}
+
+const MOVED: &str = r#"component App:
+  state grouped = false
+  state open = true
+  state turns = 0
+  state log = ""
+  state draft = "Oats"
+  state place = "Shelf"
+  state notes = "Two bags"
+  state agree = false
+  action turn:
+    grouped = !grouped
+    turns = turns + 1
+  action leave:
+    grouped = !grouped
+    turns = turns + 1
+    blur()
+  action unfold(e: ToggleEvent):
+    open = e.newState == "open"
+  action enter:
+    log = log + "F"
+  action exit:
+    log = log + "B"
+  view:
+    column width=360 height=400:
+      button "Turn" press=turn
+      button "Leave" press=leave
+      text `${turns} turns, ${log}`
+      text (agree ? "Agreed" : "Not agreed")
+      column role=(grouped ? "list" : "group") aria-label="Fields" width="100%":
+        input bind=draft focus=enter blur=exit aria-label="Draft"
+        column role="group" aria-label="Inner":
+          input bind=place aria-label="Place"
+          textarea bind=notes aria-label="Notes" height=60
+      column role=(grouped ? "group" : "none") aria-label="More" width="100%":
+        details open=open toggle=unfold width="100%":
+          summary:
+            row role="group" aria-label="Terms":
+              text "Terms"
+              input type="checkbox" bind=agree aria-label="Agree"
+          text "Content"
+"#;
+
+async fn move_what_is_inside() {
+    let hand = Hand::opened("Terms").await;
+    let root = hand.0.clone().upcast::<Widget>();
+    let press = |text: &str| {
+        let button = labelled(&root, text).unwrap();
+        let button = button.ancestor(Button::static_type()).unwrap();
+        button.downcast::<Button>().unwrap().emit_clicked();
+    };
+    let line = |text: &str| labelled(&root, text).and_downcast::<gtk4::Text>().unwrap();
+
+    // The focus stays in the field, so the app hears of no other focus.
+    line("Oats").grab_focus();
+    for turns in 1..4 {
+        press("Turn");
+        hand.shows(&format!("{turns} turns, F")).await;
+        assert!(line("Oats").has_focus());
+    }
+    // The app takes the focus away while the field moves. The next turn shows what it heard.
+    press("Leave");
+    hand.shows("4 turns, FB").await;
+    press("Turn");
+    hand.shows("5 turns, FB").await;
+    assert!(!line("Oats").has_focus());
+
+    // A box that moves takes the selections in it along.
+    let place = line("Shelf");
+    place.grab_focus();
+    place.select_region(3, 1);
+    press("Turn");
+    hand.shows("6 turns, FB").await;
+    assert_eq!(line("Shelf"), place);
+    assert_eq!(place.selection_bounds(), Some((1, 3)));
+    assert_eq!(place.selection_bound(), 3);
+    assert!(place.has_focus());
+    let notes = first::<TextView>(&root).unwrap();
+    notes.grab_focus();
+    let buffer = notes.buffer();
+    buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(5));
+    press("Turn");
+    hand.shows("7 turns, FB").await;
+    let selected = buffer.selection_bounds();
+    let selected = selected.map(|(a, z)| (a.offset(), z.offset()));
+    assert_eq!(selected, Some((2, 5)));
+    assert!(notes.has_focus());
+
+    // A checkbox deep in a summary takes its own click in the summary's new widget too.
+    let agree = first::<gtk4::CheckButton>(&root).unwrap();
+    for _ in 0..250 {
+        // Before its layout, the new summary is at the top of the window.
+        if agree.compute_bounds(&root).unwrap().y() > 0. {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    hand.click_in("1", agree.upcast_ref(), 0.5).await;
+    hand.shows("Agreed").await;
+    assert!(labelled(&root, "Content").is_some());
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_box_that_changes_its_role_keeps_the_edits_and_clicks_inside() {
+    let name = "disclosure::tests::a_box_that_changes_its_role_keeps_the_edits_and_clicks_inside";
+    in_window(name, plan(MOVED), move_what_is_inside());
 }

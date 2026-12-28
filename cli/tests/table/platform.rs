@@ -1,9 +1,12 @@
 //! An `if` on `exactPage().platform` in a build for one host (LLP 1258.003 D4).
 
 use super::android::run_app;
-use super::{finding, finding_sites, run};
+use super::{finding, finding_sites, run, Files};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+
+#[path = "listed_assets.rs"]
+mod listed_assets;
 
 const HOSTS: [&str; 4] = ["android", "ios", "macos", "web"];
 
@@ -74,6 +77,62 @@ fn a_host_admits_its_own_arms_and_no_others() {
 }
 
 #[test]
+fn a_refusal_and_why_name_the_input_that_keeps_an_arm() {
+    let source = app(
+        "  state busy = false\n",
+        r##"if page.platform == "ios":
+  input type="color" value="#336699" aria-label="Known"
+if page.platform == "ios" || busy:
+  input type="color" value="#336699" aria-label="Open"
+Tint(native=page.platform == "ios")"##,
+    ) + r##"
+component Tint:
+  props:
+    native: bool
+  view:
+    if native:
+      input type="color" value="#336699" aria-label="Passed"
+"##;
+    let reasons = [(10, "`busy` is known"), (18, "`native` is a prop")];
+    let out = run_app("exact check android", &source);
+    let refused = finding(&out, "host.android.unpresented-control.color").unwrap();
+    let refused_at = refused.range.as_ref().map(|r| r.line);
+    assert_eq!(refused_at, Some(11), "the arm for iOS alone is left out");
+    let notes = refused
+        .related
+        .iter()
+        .filter(|r| r.note.contains("because"));
+    let notes: Vec<_> = notes.map(|r| (r.range.line, r.note.as_str())).collect();
+    assert_eq!(notes.len(), 2, "{refused:?}");
+    for ((line, note), (at, reason)) in notes.iter().zip(reasons) {
+        assert!(*line == at && note.contains(reason), "{notes:?}");
+    }
+
+    let out = run_app("exact why android/platform", &source);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let undecided = out.result["why"]["platform"]["undecided"]
+        .as_array()
+        .unwrap();
+    assert_eq!(undecided.len(), 2, "{undecided:?}");
+    for (condition, (line, reason)) in undecided.iter().zip(reasons) {
+        assert_eq!(condition["input"]["line"], line, "{condition}");
+        assert!(condition["reason"].as_str().unwrap().starts_with(reason));
+    }
+    // iOS shows the second arm whatever `busy` is.
+    let out = run_app("exact why ios/platform", &source);
+    let undecided = &out.result["why"]["platform"]["undecided"];
+    assert_eq!(undecided.as_array().unwrap().len(), 1, "{undecided}");
+
+    // `exact check` has no tvOS.
+    for (host, check) in [("ios", "exact check ios"), ("tvos", "exact check")] {
+        let out = run_app(&format!("exact why {host}/platform"), "component");
+        let action = &serde_json::to_value(&out.findings[0].fixes[0]).unwrap()["action"];
+        let words: Vec<_> = check.split(' ').collect();
+        assert_eq!(action["argv"], serde_json::json!(words), "{host}");
+    }
+}
+
+#[test]
 fn a_fault_in_the_arm_of_another_host_is_refused_as_without_a_host() {
     let scroll = "scroll:\n    text \"Body\"";
     for (fault, id) in [
@@ -129,9 +188,14 @@ column opacity=(shown ? 1 : 0.5) transition=(page.platform == "ios" ? "opacity 4
         let out = run_app(&format!("exact check {host}"), &moving);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    // A transition that Android would have to take is refused, and so is a value no host reads.
-    let both = moving.replace("== \"ios\"", "== \"ios\" || shown");
-    let out = run_app("exact check android", &both);
+    // A transition that Android would have to compute is refused, and so is a value no host reads.
+    let computed = moving
+        .replace(
+            "state shown = false\n",
+            "state shown = false\n  state time = 400\n",
+        )
+        .replace(": \"none\"):", ": `opacity ${time}ms`):");
+    let out = run_app("exact check android", &computed);
     assert!(finding(&out, motion).is_some(), "{:?}", out.findings);
     let faulty = moving.replace("400ms", "400mm");
     let places = HOSTS.map(|host| {
@@ -252,6 +316,16 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &keyed);
             assert!(
                 finding(&out, id).is_none(),
+                "{host} {role}: {:?}",
+                out.findings
+            );
+            // The keys of a text field in the group are its own.
+            let typed = body.replace("text heard", "").replace("ROLE", &written);
+            let typed = typed.trim_end().to_owned() + "\n  input aria-label=\"Find\" keydown=hear";
+            let out = run_app(&format!("exact check {host}"), &app(names, &typed));
+            assert_eq!(
+                finding(&out, id).is_some(),
+                !matches!(host, "web" | "macos" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -451,6 +525,42 @@ component App:
     }
 }
 
+/// Android cannot leave out the iOS arm, whose scroller the route names. Its other refusal would be
+/// of a line that it never runs.
+#[test]
+fn a_host_that_needs_an_arm_of_another_names_the_reason_first() {
+    let source = "routes nav:
+  home \"/\"
+
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action follow(url: string):
+    nav = go(nav, url)
+  action all:
+    if page.platform != \"android\":
+      setRangeText(\"field\", \"Hello\")
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      for screen in stack(nav) key=screen.id:
+        column navigationKey=screen.id.toString() navigationScroll=\"body\" height=\"100%\":
+          input id=\"field\" aria-label=\"Name\" placeholder=\"Name\"
+          button \"All\" press=all
+          if page.platform == \"ios\":
+            scroll id=\"body\" flex=1 min-height=0:
+              text \"Rows\"
+          else:
+            text \"Rows\"
+";
+    let out = run_app("exact check android", source);
+    let [finding] = &out.findings[..] else {
+        panic!("{:?}", out.findings);
+    };
+    assert!(finding.message.contains("body"), "{finding:?}");
+    assert_eq!(finding.range.as_ref().unwrap().line, 16, "{finding:?}");
+}
+
 #[test]
 fn the_declared_platforms_include_the_target_even_if_no_read_is_left() {
     let source = app("", "if page.platform == \"web\":\n  text \"Web\"")
@@ -458,6 +568,32 @@ fn the_declared_platforms_include_the_target_even_if_no_read_is_left() {
     for (host, code) in [("web", 0), ("ios", 0), ("android", 1)] {
         let out = run_app(&format!("exact check {host}"), &source);
         assert_eq!(out.exit_code, code, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_native_host_tells_how_to_repair_a_timer_with_a_tolerance() {
+    let source = "component App:
+  state n = 0
+  action tick:
+    n = n + 1
+  task clock mount:
+    every(1000ms, tick, tolerance=400)
+  view:
+    text `${n}`
+";
+    for host in ["ios", "macos", "android"] {
+        let out = run_app(&format!("exact check {host}"), source);
+        let [finding] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings);
+        };
+        assert!(
+            finding.message.contains("Remove `tolerance=`"),
+            "{finding:?}"
+        );
+        let source = source.replace(", tolerance=400", "");
+        let out = run_app(&format!("exact check {host}"), &source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 
@@ -621,36 +757,6 @@ Frame():
 }
 
 #[test]
-fn android_and_linux_say_what_a_drag_does_to_a_press_when_they_refuse_cancel_press() {
-    let source = r#"component App:
-  state result = ""
-  action show:
-    result = "Answer"
-  action grade:
-    result = "Good"
-  view:
-    column gesture="swipe(right, cancel-press=knee)" swiperight=grade:
-      button "Show" press=show
-      text result
-"#;
-    let files = [("app.contract", source.as_bytes())];
-    let key = "prop.gesture.cancel-press";
-    for host in ["ios", "macos"] {
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        assert!(finding(&out, key).is_none(), "{host}");
-    }
-    for host in ["android", "linux"] {
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(
-            hint.starts_with("Omit `cancel-press`.") && hint.contains("after a few pixels"),
-            "{host}: {hint}"
-        );
-    }
-}
-
-#[test]
 fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
     let source = |choice: &str| {
         format!(
@@ -665,46 +771,57 @@ fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
         )
     };
     let key = "prop.gesture.haptic";
-    for (host, does, takes_none) in [
-        (
-            "ios",
-            "On iOS a swipe plays one cue as it passes its knee.",
-            false,
-        ),
-        (
-            "macos",
-            "write `haptic=none`. A swipe on this host plays no cue.",
-            true,
-        ),
-        (
-            "linux",
-            "write `haptic=none`. A swipe on this host plays no cue.",
-            true,
-        ),
-    ] {
-        let check = |choice| {
-            let source = source(choice);
-            run(
-                &format!("exact check {host}"),
-                &[("app.contract", source.as_bytes())],
-            )
-            .0
-        };
-        let out = check("both");
-        assert_eq!(finding_sites(&out, key), [("app.contract", 6)], "{host}");
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(
-            hint.starts_with("Omit `haptic`") && hint.contains(does),
-            "{host}: {hint}"
-        );
-        assert_eq!(finding(&check("none"), key).is_none(), takes_none, "{host}");
-    }
-    let source = source("both");
-    let (out, _) = run(
-        "exact check android",
-        &[("app.contract", source.as_bytes())],
+    let check = |host: &str, source: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+    };
+    let out = check("linux", &source("both"));
+    assert_eq!(finding_sites(&out, key), [("app.contract", 6)]);
+    let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+    assert!(
+        hint.contains("write `haptic=none`. A swipe on this host plays no cue."),
+        "{hint}"
     );
-    assert!(finding(&out, key).is_none());
+    assert!(finding(&check("linux", &source("none")), key).is_none());
+    let card = include_str!("../../../apps/apple-gestures/review/app.contract");
+    for host in ["ios", "macos", "android"] {
+        let out = check(host, card);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
+    let app = |other: &str| {
+        format!("component App:\n  state open = false\n  view:\n    list:\n      section:\n        row:\n          view height=20 overflow=(open ? \"{other}\" : \"hidden\"):\n            text \"Milk\"\n")
+    };
+    for command in [
+        "exact check ios",
+        "exact check macos",
+        "exact check android",
+    ] {
+        let out = run_app(command, &app("visible"));
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        for scrolls in ["auto", "scroll"] {
+            let out = run_app(command, &app(scrolls));
+            let refused = finding(&out, "style-binding.computed").unwrap();
+            let fix = format!(
+                "Take `{scrolls}` out of the choice and put content that scrolls in a `scroll`."
+            );
+            assert!(refused.message.contains(&fix), "{command}: {refused:?}");
+        }
+        // What scrolls already needs no other scroll around it.
+        let scroll =
+            app("auto").replace("view height=20 overflow=", "scroll height=20 overflow-x=");
+        let refused = finding(&run_app(command, &scroll), "style-binding.computed")
+            .unwrap()
+            .message
+            .clone();
+        assert!(!refused.contains("in a `scroll`"), "{command}: {refused}");
+    }
 }
 
 #[test]
@@ -750,5 +867,276 @@ fn a_native_host_names_a_grid_template_that_changes_and_what_to_write() {
             let out = run_app(command, &source);
             assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
         }
+    }
+}
+
+#[test]
+fn a_mac_offers_only_a_video_for_a_player_event() {
+    let source = |tag: &str| {
+        format!(
+            r#"component App:
+  state over = false
+  action finish:
+    over = true
+  view:
+    column{}:
+      {tag} "app:/assets/clip" aria-label="Clip"{}
+      text (over ? "Over" : "Playing")
+"#,
+            if tag == "text" { " ended=finish" } else { "" },
+            if tag == "text" { "" } else { " ended=finish" },
+        )
+    };
+    let app = br#"{"app":{"id":"org.example.player","name":"Player"}}"#;
+    let check = |host: &str, tag: &str| {
+        let source = source(tag);
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        run(&format!("exact check {host}"), files).0
+    };
+    for (host, repair) in [
+        ("macos", "Put this handler on a `video`."),
+        ("ios", "Put this handler on a `video` or an `audio`."),
+    ] {
+        let out = check(host, "text");
+        let refused = finding(&out, "handlers.player-target").unwrap();
+        assert!(refused.message.ends_with(repair), "{host}: {refused:?}");
+        for player in ["video", "audio"] {
+            assert_eq!(
+                check(host, player).exit_code == 0,
+                repair.contains(&format!("`{player}`")),
+                "{host} {player}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_apple_host_names_the_property_it_cannot_transition() {
+    let app = |transition: &str, style: &str| {
+        format!(
+            r#"component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column width=50 height=50 {style} transition="{transition}":
+      button "Flip" press=flip
+"#
+        )
+    };
+    let moved = r#"translate=(open ? "20px 0px" : "0px 0px")"#;
+    for host in ["ios", "macos"] {
+        let check = |transition, style| {
+            let source = app(transition, style);
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        for (transition, named, instead) in [
+            ("transform 200ms linear", "transition `transform`. ", true),
+            (
+                "opacity 1s, color 1s, box-shadow 1s",
+                "transition `box-shadow`, `color`. ",
+                false,
+            ),
+            ("opacity 200ms steps(3)", "Use a literal transition", false),
+        ] {
+            let out = check(transition, "");
+            let message = &finding(&out, "value.style.transition").unwrap().message;
+            assert!(message.contains(named), "{host}: {message}");
+            let alternative = message.contains("transition `translate`, `scale` or `rotate`.");
+            assert_eq!(alternative, instead, "{host}: {message}");
+        }
+        for (transition, style) in [
+            ("translate 200ms linear", moved),
+            ("scale 200ms linear", "scale=(open ? 1.2 : 1)"),
+            ("rotate 200ms linear", r#"rotate=(open ? "20deg" : "0deg")"#),
+        ] {
+            let out = check(transition, style);
+            assert_eq!(out.exit_code, 0, "{host} {transition}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn an_ios_menu_points_at_the_image_name_it_does_not_read() {
+    let check = |image: &str, row: &str| {
+        let source = format!(
+            r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button "Open" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button popovertarget="more" popovertargetaction="hide" press=add {row}:
+          image "symbol:add" {image}
+          text "Add"
+      button press=add:
+        image "symbol:add" alt="Outside the menu"
+      text `${{n}}`
+"#
+        );
+        let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+        assert_eq!(out.exit_code, 0, "{image}: {:?}", out.findings);
+        let named = out
+            .findings
+            .iter()
+            .filter(|f| {
+                f.message
+                    .contains("does not read the `alt` or `aria-label`")
+            })
+            .map(|f| {
+                let range = f.range.as_ref().unwrap();
+                source[range.start..range.end].to_owned()
+            });
+        named.collect::<Vec<_>>()
+    };
+    for decorative in [
+        "",
+        r#"alt="""#,
+        "aria-hidden=true",
+        r#"alt="Plus" aria-hidden=true"#,
+    ] {
+        assert_eq!(check(decorative, ""), [""; 0], "{decorative}");
+    }
+    for attribute in ["alt", "aria-label"] {
+        let name = format!("{attribute}=\"Plus\"");
+        assert_eq!(check(&name, ""), [attribute]);
+        assert_eq!(
+            check(&name, r#"aria-label="Add a plus""#),
+            [""; 0],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn only_android_saves_a_picture_of_a_canvas() {
+    let source = r#"component App:
+  state shot = ""
+  action save:
+    captureScreenshot("ink", "app:/tmp/picture.png")
+  action saved(e: FrameCapture):
+    shot = e.path
+  view:
+    column:
+      canvas id="ink" capture=saved width=200 height=100
+      button "Save" press=save
+      text shot
+"#;
+    let check = |host: &str, grants: &str| {
+        let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"grants":[GRANTS]}"#;
+        let app = app.replace("GRANTS", grants);
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    let granted = r#""fs.write app:/tmp""#;
+    let out = check("android", granted);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = check("android", "");
+    let key = "command.captureScreenshot";
+    assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
+    for (host, says) in [
+        (
+            "web",
+            "the web does not run captureScreenshot. Call `toBlob`",
+        ),
+        (
+            "ios",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "macos",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "linux",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "windows",
+            "Windows does not run the command `captureScreenshot`",
+        ),
+    ] {
+        let out = check(host, granted);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let said = out.findings.iter().any(|f| f.message.contains(says));
+        assert!(said, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_refused_command_shows_how_to_leave_it_out_for_the_host() {
+    let app = |edit: &str| {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
+
+component App:
+  resource page = exactPage() as shape Page
+  action add:
+{edit}
+  view:
+    column:
+      input id="note" aria-label="Note"
+      button "Add" press=add
+"#
+        );
+        run_app("exact check android", &source)
+    };
+    let out = app(r#"    setRangeText("note", "Hello")"#);
+    let hint = finding(&out, "command.setRangeText").unwrap();
+    let hint = hint.expected.as_deref().unwrap();
+    let condition = r#"if page.platform != "android":"#;
+    for part in [
+        condition,
+        "resource page = exactPage() as shape Page",
+        "type Page = { platform: string }",
+    ] {
+        assert!(hint.contains(&format!("`{part}`")), "{hint}");
+    }
+    let edit = format!("    {condition}\n      setRangeText(\"note\", \"Hello\")");
+    let out = app(&edit);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = app(r#"    selectText("note")"#);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl="/")
+  view:
+    button "Remind" press=remind
+"#;
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+        "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
+    })
+    .to_string();
+    for host in HOSTS {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source), ("app.json", manifest.as_bytes())],
+        );
+        if matches!(host, "android" | "ios" | "macos") {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            "{host} {:?}",
+            out.findings
+        );
     }
 }

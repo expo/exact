@@ -919,6 +919,7 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "exact-plan",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -1496,6 +1497,7 @@ dependencies = [
  "base64",
  "contract",
  "contract-types",
+ "exact-collection-door",
  "exact-core",
  "exact-core-engine",
  "exact-core-eval",
@@ -1504,13 +1506,18 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-engine-origin",
+ "exact-grants",
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-layout",
  "exact-loader",
+ "exact-markdown",
  "exact-motion",
+ "exact-origin-start",
  "exact-origin-state",
+ "exact-partition-writer",
  "exact-pkg-clipboard",
  "exact-plan",
  "exact-plan-observe",
@@ -1518,9 +1525,13 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-stdlib",
+ "exact-store-api",
+ "exact-store-file-host",
  "exact-svg-parse",
  "exact-text-android",
  "exact-vector",
+ "getrandom 0.4.4",
+ "libc",
  "serde_json",
  "tempfile",
 ]
@@ -1604,9 +1615,12 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "dunce",
+ "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-engine-carrier",
+ "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-loader",
@@ -1623,8 +1637,10 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-pkg-passkeys",
+ "exact-pkg-photos",
  "exact-plan",
  "exact-schema",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-vector",
  "flate2",
@@ -1640,11 +1656,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-widget"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-android",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-plan",
+ "exact-plan-observe",
+ "exact-scene",
+ "exact-schema",
+ "exact-svg-parse",
+ "jni",
+]
+
+[[package]]
 name = "exact-apple-account-origin"
 version = "0.1.0"
 dependencies = [
  "base64",
  "contract",
+ "core-foundation",
+ "core-foundation-sys",
  "exact-apple-auth",
  "exact-apple-session",
  "exact-auth-door",
@@ -1804,6 +1840,7 @@ dependencies = [
  "core-foundation",
  "core-foundation-sys",
  "exact-apple-keychain",
+ "exact-canonical-text",
  "exact-canvas",
  "exact-core",
  "exact-core-engine",
@@ -1864,6 +1901,8 @@ dependencies = [
  "crc32fast",
  "exact-core-link",
  "exact-core-plan",
+ "exact-grants",
+ "exact-js-admit",
  "exact-module-schema",
  "exact-op",
  "exact-plan",
@@ -1937,6 +1976,7 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-pkg-passkeys",
+ "exact-pkg-photos",
  "exact-pkg-webview",
  "exact-plan",
  "exact-scene",
@@ -1946,6 +1986,7 @@ dependencies = [
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-trust",
  "exact-vector",
@@ -2060,9 +2101,24 @@ dependencies = [
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "exact-canonical-text",
  "exact-gpu-device",
+ "exact-layout",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
+]
+
+[[package]]
+name = "exact-canonical-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-text",
+ "exact-text-tables",
+ "harfrust",
+ "skrifa",
 ]
 
 [[package]]
@@ -2128,6 +2184,7 @@ dependencies = [
  "exact-native-cache",
  "exact-op",
  "exact-pkg-clipboard",
+ "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-schema",
@@ -2158,6 +2215,7 @@ dependencies = [
  "tempfile",
  "toml",
  "url",
+ "wat",
  "zlib-rs",
 ]
 
@@ -2240,8 +2298,10 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-kernel-style",
+ "exact-macos",
  "exact-plan",
  "exact-scene",
+ "libc",
  "serde_json",
 ]
 
@@ -2475,6 +2535,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-route",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -2570,16 +2631,19 @@ name = "exact-engine-carrier"
 version = "0.1.0"
 dependencies = [
  "exact-canvas-fixture",
+ "exact-core-plan",
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-logic-abi",
  "exact-module-schema",
+ "exact-plan",
  "getrandom 0.4.4",
  "miow",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]
@@ -2771,6 +2835,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "libc",
  "serde",
  "serde_json",
@@ -2896,6 +2961,7 @@ dependencies = [
  "exact-engine-api",
  "exact-fs",
  "exact-grants",
+ "exact-js-admit",
  "exact-js-api",
  "exact-js-ibex-compile",
  "exact-js-intl-catalogue",
@@ -3034,6 +3100,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -3057,6 +3124,7 @@ name = "exact-layout"
 version = "0.1.0"
 dependencies = [
  "exact-layout-unit",
+ "exact-sort",
  "hashbrown 0.17.2",
  "libm",
  "serde_json",
@@ -3084,6 +3152,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-layout-block",
+ "exact-layout-flex",
 ]
 
 [[package]]
@@ -3109,6 +3178,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-grid",
  "exact-layout-unit",
+ "exact-sort",
  "libm",
 ]
 
@@ -3117,6 +3187,7 @@ name = "exact-layout-grid"
 version = "0.1.0"
 dependencies = [
  "exact-layout",
+ "exact-sort",
 ]
 
 [[package]]
@@ -3210,6 +3281,7 @@ dependencies = [
  "exact-painted",
  "exact-partition-writer",
  "exact-pkg-clipboard",
+ "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-plan-observe",
@@ -3219,6 +3291,7 @@ dependencies = [
  "exact-sdui-server",
  "exact-sdui-wire",
  "exact-secrets",
+ "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",
@@ -3240,6 +3313,8 @@ dependencies = [
  "qrcodegen",
  "ring",
  "rustix",
+ "rustls",
+ "rustls-platform-verifier",
  "scraper",
  "serde_json",
  "sha2 0.10.9",
@@ -3261,6 +3336,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-grants",
  "exact-js-ibex",
  "exact-kernel-style",
  "exact-linux-api",
@@ -3306,6 +3382,7 @@ dependencies = [
  "exact-plan",
  "exact-route",
  "exact-schema",
+ "exact-sort",
  "toml",
 ]
 
@@ -3313,6 +3390,7 @@ dependencies = [
 name = "exact-location"
 version = "0.1.0"
 dependencies = [
+ "exact-sort",
  "serde",
 ]
 
@@ -3360,6 +3438,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-module-schema",
  "exact-native-cache",
  "exact-origin-start",
  "exact-pkg-webview",
@@ -3843,6 +3922,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
+ "exact-sort",
  "form_urlencoded",
  "serde",
  "serde_json",
@@ -3898,6 +3978,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -3915,6 +3996,7 @@ dependencies = [
  "exact-plan",
  "exact-scene-images",
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -3924,6 +4006,7 @@ name = "exact-scene-images"
 version = "0.1.0"
 dependencies = [
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -4050,6 +4133,7 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "getrandom 0.4.4",
+ "imagesize",
  "libc",
  "png",
  "rustix",
@@ -4155,6 +4239,7 @@ dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
+ "exact-pkg-clipboard",
  "exact-plan",
  "exact-plan-observe",
  "exact-route",
@@ -4195,6 +4280,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "exact-sort"
+version = "0.1.0"
 
 [[package]]
 name = "exact-static-web"
@@ -4443,6 +4532,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-surface-build"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-plan",
+ "exact-plan",
+ "exact-schema",
+ "toml",
+]
+
+[[package]]
 name = "exact-svg-file"
 version = "0.1.0"
 dependencies = [
@@ -4630,6 +4730,7 @@ dependencies = [
  "exact-kernel-style",
  "exact-motion",
  "exact-plan",
+ "exact-scene",
  "exact-svg-parse",
  "serde",
  "serde_json",
@@ -4741,6 +4842,8 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-core-route",
+ "exact-grants",
+ "exact-js-ibex",
  "exact-kernel-style",
  "exact-linux-api",
  "exact-plan",
@@ -4756,6 +4859,7 @@ dependencies = [
 name = "exact-windows-app"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "exact-core-plan",
  "exact-grants",
@@ -4772,6 +4876,7 @@ dependencies = [
  "exact-windows-editor",
  "image",
  "png",
+ "ring",
  "rustls",
  "serde_json",
  "sha2 0.10.9",
@@ -5016,6 +5121,15 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "font-types"
+version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -5590,6 +5704,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c7ed2f2edad8a14c8186b847909a41fbb9c3eafa44f88bd891114ed5019da09"
 dependencies = [
  "hashbrown 0.16.1",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts",
+ "smallvec",
 ]
 
 [[package]]
@@ -7978,6 +8104,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "read-fonts"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8555,6 +8692,16 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "skrifa"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+dependencies = [
+ "bytemuck",
+ "read-fonts",
+]
 
 [[package]]
 name = "slab"
