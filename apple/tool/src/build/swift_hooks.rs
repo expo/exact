@@ -614,6 +614,8 @@ pub(super) struct SwiftHooks {
     pub auth: Option<String>,
     /// Declared `BGTaskScheduler` tasks registered before any scene opens (`background.rs`).
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
+    /// Each activity with buttons, and the app source that a press runs.
+    pub activity_presses: Vec<(String, String)>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
