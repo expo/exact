@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Candidate
+import com.google.mlkit.genai.prompt.Feature
 import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.SystemInstruction
 import com.google.mlkit.genai.prompt.TextPart
@@ -15,6 +16,7 @@ import java.util.concurrent.Executor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
@@ -41,12 +43,12 @@ internal suspend fun promptStreaming(
                 withModel(context) { client ->
                     if (client.checkStatus() != FeatureStatus.AVAILABLE) return@withModel answer("unavailable")
                     ready = true
-                    val separate = instructions.isNotEmpty() && client.isSystemPromptAvailable()
+                    val separate = instructions.isNotEmpty() && Feature.SYSTEM_PROMPT in client.getAvailableFeatures()
                     val input = if (separate || instructions.isEmpty()) prompt else "$instructions\n\n$prompt"
                     val request = GenerateContentRequest.Builder(TextPart(input))
                     if (separate) request.systemInstruction = SystemInstruction(instructions)
                     client.generateContentStream(request.build()).collect { part ->
-                        ensureActive()
+                        currentCoroutineContext().ensureActive()
                         val candidate = part.candidates.firstOrNull() ?: return@collect
                         val delta = candidate.text
                         if (!delta.isNullOrEmpty()) {

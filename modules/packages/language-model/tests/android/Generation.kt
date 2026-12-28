@@ -13,7 +13,7 @@ object Generation {
 
 class GenerativeModel {
     suspend fun checkStatus() = Generation.status
-    suspend fun isSystemPromptAvailable() = Generation.separate
+    suspend fun getAvailableFeatures() = if (Generation.separate) listOf(Feature.SYSTEM_PROMPT) else emptyList()
     fun close() { Generation.open-- }
 
     fun generateContentStream(request: GenerateContentRequest) = flow {
