@@ -668,6 +668,36 @@ component App:
 
 This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
+### Keep an iOS menu open for several choices
+
+On iOS, a menu of filters can stay open while a person turns several on or off. Give the item `role="menuitemcheckbox"` or `role="menuitemradio"`, `aria-checked` and `press`, and leave out both `popovertarget` and `popovertargetaction`:
+
+```contract
+component App:
+  state unseen = false
+  state learning = false
+  action toggleUnseen:
+    unseen = !unseen
+  action toggleLearning:
+    learning = !learning
+  action clear:
+    unseen = false
+    learning = false
+  view:
+    column:
+      button "Filters" popovertarget="filters"
+      column id="filters" popover="auto" role="menu":
+        button "Unseen" role="menuitemcheckbox" aria-checked=unseen press=toggleUnseen
+        button "Learning" role="menuitemcheckbox" aria-checked=learning press=toggleLearning
+        button "Reset" press=clear popovertarget="filters" popovertargetaction="hide"
+```
+
+On iOS, the checkmark follows the state after each tap. Reset closes the menu, and so does a tap outside it.
+
+- On iOS this works at the top level of a menu, including its sections, when a page button opens the menu with `popovertarget`. In a submenu, a navigation bar's menu, a tab's menu or a menu named by `contextPopover`, give each item `popovertargetaction="hide"` with the menu's ID in `popovertarget`.
+- On macOS this example passes `exact check macos`, but its menu closes after each choice. A context menu, the menu of a status item and their submenus close too, and there `exact check macos` refuses a checkable item without `popovertarget`. Give it the same two attributes.
+- To keep the choices open on macOS, use an ordinary `popover="auto"` without `role="menu"`, opened by a page button. Fill it with checkbox buttons, such as `button "Unseen" role="checkbox" aria-checked=unseen press=toggleUnseen`.
+
 ### Title and group an iOS menu
 
 On iOS, the `aria-label` of a menu is the title above its rows. A `column role="group"` inside the menu is a section with its own title:
@@ -693,6 +723,34 @@ component Library:
 - Set `menuOrder` on the button or link that opens the menu. `"fixed"` keeps the rows as written and `"priority"` puts the first row nearest the finger. `"automatic"`, the default, lets iOS choose.
 
 The web, macOS and Android ignore `menuOrder` and keep the written order. Linux refuses `menuOrder` and `aria-labelledby`. For that host, leave out `menuOrder` and name the group with `aria-label` instead of `aria-labelledby` and the `text`, which shows no title there. Windows refuses this menu because it opens only status menus.
+
+### Show menu choices as a row of symbols
+
+On iOS 17 and later, a `row role="group"` of two or more `menuitemradio` buttons becomes a row of symbols in a native menu. Give each button a `symbol:` image and a text:
+
+```contract
+component App:
+  state align = "left"
+  action pick(value: string):
+    align = value
+  view:
+    column:
+      button "Format" popovertarget="format"
+      column id="format" popover="auto" role="menu":
+        row role="group" aria-label="Alignment":
+          button role="menuitemradio" aria-checked=(align == "left") press=pick("left") popovertarget="format" popovertargetaction="hide":
+            image "symbol:sf/text.alignleft" alt=""
+            text "Left"
+          button role="menuitemradio" aria-checked=(align == "center") press=pick("center") popovertarget="format" popovertargetaction="hide":
+            image "symbol:sf/text.aligncenter" alt=""
+            text "Center"
+        button "Reset" press=pick("left") popovertarget="format" popovertargetaction="hide"
+```
+
+- Keep other actions, such as Reset, outside the group. With another kind of item in the group, its choices are ordinary rows.
+- The choices are also ordinary rows with their texts if a symbol is missing, on an earlier iOS version, or in a `column role="group"`.
+- On macOS 14 and later, the same group is a row of symbols in a context menu, named by `contextPopover`, and in the menu of a status item, a button with `-exact-menu="status"`. The menu that a page button opens on macOS, as in this example, is a popover with the page's own content, not a native menu.
+- `exact check` refuses these two `symbol:sf/` names on the web, Linux and Windows, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols).
 
 ### A menu on selectable text
 
@@ -1373,6 +1431,29 @@ component Notes:
 ```
 
 The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
+
+On macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list, and let the button call an action that takes a `ListActionEvent`:
+
+```contract
+component App:
+  state selected: string[] = []
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.slice(0, 100).join(",")
+  view:
+    column:
+      list id="words" virtualized=true bind=selected contextPopover="actions" height=120:
+        for key in ["A", "B"] key=key:
+          row height=40:
+            text key
+      column role="menu" id="actions" popover="auto":
+        button "Archive" press=archive -exact-menu="edit"
+```
+
+- After a context click on a selected row, `e.keys` has all the selected keys in list order. After a click on another row, it has only that key, and the selection stays as it is.
+- With `-exact-menu="edit"`, Archive is also in the Edit menu, where it acts on the selection of the focused list. It is disabled there while this list has no focus or no selected row.
+- Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows, and write `contextPopover` on the list alone.
+- `exact check ios` refuses this menu. To act on one row there, put the button in the keyed row, or pass the row's key to an action that takes a string.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 

@@ -79,11 +79,12 @@ What to know:
   keep the values with their window. On the web they survive a reload and
   Back in the same tab. On Android they return when the system recreates the
   activity. On Linux they last until the window closes. Windows refuses
-  `restore`. On macOS, iOS and iPadOS they join the window's restoration
-  record. The values, their
-  names and the record header share 16 KiB. A fresh window starts with the
-  declared values. In an app with `exactAccount`, the account that saved the
-  record must match. If the account key is unavailable, the engine saves
+  `restore`. On macOS, iOS and iPadOS the engine can add them to the window's
+  restoration record. In that record and in Android's saved activity state, the
+  values, their names and the record header share 16 KiB. On the web, each
+  value has its own limit of 16 KiB of JSON, counted in UTF-8 bytes. A fresh
+  window starts with the declared values. In an app with `exactAccount`, the
+  account that saved the record must match. If the account key is unavailable, the engine saves
   only navigation and the values start fresh. The Mac, iPhone and iPad
   hosts do not yet recover these values automatically after relaunch.
 - **Closing.** Closing a window ends its session. `main` holds the app: under
