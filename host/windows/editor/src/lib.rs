@@ -403,7 +403,7 @@ impl Document {
         Ok((text, units))
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "markdown"))]
     fn fits(&self, removed: usize, inserted: usize) -> bool {
         inserted <= self.available(removed)
     }
