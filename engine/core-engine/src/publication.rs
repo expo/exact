@@ -75,7 +75,7 @@ pub(super) struct Sites<const SELECT: u32> {
     unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
     pub drawn_bars: bool,
-    uikit: bool,
+    pub(super) uikit: bool,
     #[cfg(exact_dynamic_slider_text)]
     slider_text: bool,
     #[cfg(any(
@@ -1069,6 +1069,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(
                 &self.plan,
+                self.uikit,
                 sides,
                 node,
                 kind,

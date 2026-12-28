@@ -334,7 +334,7 @@ fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
         ),
     ];
     let parts = parts.into_iter().filter(|(_, used)| *used);
-    let colours = exact_vector::uikit_system_colors(plan).into_iter();
+    let colours = crate::build::system_colours::vectors(plan).into_iter();
     let colours = colours.filter_map(|role| Some(format!("color:{}", role_of(role - 1)?.name)));
     let names = parts.map(|(name, _)| name.to_owned()).chain(colours);
     names.map(|name| format!("{}-{name}", exact_delivery::IOS_VECTORS))
