@@ -1,5 +1,5 @@
 //! The session's wake result, and the holders of every request that lasts while an element is
-//! displayed (LLP 1172.008.001 D1, D2, D4).
+//! displayed (LLP 1172.008.001 D1, D2, D4, D5).
 //!
 //! A holder is a mounted node whose column makes the request, as `wakelock="screen"` does,
 //! keyed by its slot and mount generation; the session is the engine's own. It contributes
@@ -86,6 +86,15 @@ impl<const COLUMN: u16> Requests<COLUMN> {
 
     pub fn state(&self) -> Wakelock {
         self.state
+    }
+
+    /// The displayed elements that make the request.
+    #[cfg(any(exact_window_requests, feature = "development"))]
+    pub fn displayed(&self) -> impl Iterator<Item = SlotId> + '_ {
+        self.holders
+            .iter()
+            .filter(|(_, holder)| holder.eligible)
+            .map(|(id, _)| *id)
     }
 
     /// Whether an element that makes the request is mounted, displayed or not.

@@ -12,7 +12,7 @@ pub fn products() -> [(&'static str, exact_plan::Plan); 3] {
         (
             "window-requests",
             String::new(),
-            r#"column screencapture="none""#.to_owned(),
+            r#"column screencapture="none" screenbrightness=1"#.to_owned(),
         ),
     ]
     .map(|(name, state, body)| {

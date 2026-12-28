@@ -192,6 +192,13 @@ fn publish(
         {
             Some(Operand::Other)
         }
+        Some(Operand::Number(level))
+            if support::WINDOW_REQUESTS
+                && column == crate::vocab::PropId::Screenbrightness as u16
+                && !(0.0..=1.0).contains(&level) =>
+        {
+            Some(Operand::Other)
+        }
         operand => operand,
     };
     let ok = turn.set_column(store, id, column, kind, operand)?;

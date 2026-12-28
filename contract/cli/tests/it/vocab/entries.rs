@@ -64,6 +64,14 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
             ][..],
         ),
         (
+            "screenbrightness",
+            &[
+                "The brightest displayed request wins",
+                "The person's own setting stays as it is",
+                "Only Android has it so far",
+            ][..],
+        ),
+        (
             "orientationlock",
             &[
                 "manifest's `orientation`",
@@ -77,7 +85,12 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
         let note = doc["attribute"]["note"].as_str().unwrap_or_default();
         assert!(samples.iter().all(|s| note.contains(s)), "{doc}");
         assert!(text.contains(note), "{text}");
-        assert!(text.contains("\"none\""), "{text}");
+        // A brightness is a number alone.
+        assert_eq!(
+            text.contains("\"none\""),
+            name != "screenbrightness",
+            "{text}"
+        );
     }
 }
 

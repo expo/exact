@@ -794,6 +794,7 @@ component App:
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
             assert!(expected.insert("prop.screencapture".into()));
+            assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.atomFaces".into()));
@@ -1179,17 +1180,19 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
 }
 
 #[test]
-fn only_android_keeps_a_window_out_of_captures() {
-    let plan = contract::compile(
-        "component App\n  view\n    column screencapture=\"none\"\n      text \"a\"\n",
-    )
-    .unwrap();
-    assert!(window_requests_required(&plan));
-    for (name, host) in SCREEN_HOSTS {
-        let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
-        let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
-        let refused = missing.contains_key("prop.screencapture");
-        assert_eq!(refused, !admitted, "{name}");
+fn only_android_answers_what_an_element_asks_of_the_window() {
+    for (request, key) in [
+        ("screencapture=\"none\"", "prop.screencapture"),
+        ("screenbrightness=1", "prop.screenbrightness"),
+    ] {
+        let source = format!("component App\n  view\n    column {request}\n      text \"a\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert!(window_requests_required(&plan));
+        for (name, host) in SCREEN_HOSTS {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
+            assert_eq!(!missing.contains_key(key), admitted, "{name} {key}");
+        }
     }
     check_screen_column(
         crate::vocab::PropId::Screencapture,

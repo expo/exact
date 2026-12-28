@@ -139,6 +139,9 @@ pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option
 
 /// Host-specific columns have a storage kind even when another host refuses the key.
 pub(crate) fn held_kind(prop: u16) -> Option<K> {
+    if WINDOW_REQUESTS && prop == crate::vocab::PropId::Screenbrightness as u16 {
+        return Some(K::Float);
+    }
     carried(prop).or_else(|| {
         ((FIELD_PAINT && prop == crate::vocab::PropId::Decorations as u16)
             || (INLINE_ATOMS && prop == crate::vocab::PropId::AtomFaces as u16)
@@ -214,6 +217,10 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "prop.screencapture" if WINDOW_REQUESTS && canvas => {
             Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
         }
+        "prop.screenbrightness" if WINDOW_REQUESTS && canvas => Some(Column(
+            crate::vocab::PropId::Screenbrightness as u16,
+            K::Float,
+        )),
         "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {

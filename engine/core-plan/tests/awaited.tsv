@@ -107,6 +107,7 @@ navigation.tab-panel-role	A navigation tab's panel whose contents are not the on
 prop.navigationInitialDetent	The core does not carry `navigationInitialDetent` or `navigationHistory` on route entries.	Carry the presentation in the router's entries.
 prop.textAxis	Only the Android canvas wraps an `input` (`-exact-text-axis`). UIKit and AppKit do not submit from an editor with several lines yet.	Carry the word to the UIKit and AppKit editors that grow (LLP 1245.001 D4).
 prop.screencapture	Only the Android canvas keeps its window out of captures. UIKit has no public API that does it for a view.	Read the word in the AppKit host, whose windows have `sharingType` (LLP 1172.008.001 D4).
+prop.screenbrightness	Only the Android canvas sets the brightness of its window.	Set `UIScreen.brightness` in the UIKit host and restore it (LLP 1172.008.001 D5).
 prop.navigationDetent	Only UIKit, AppKit and Android dialog sheets admit `navigationDetent`.	Use a dialog sheet or declare detents on the modal route.
 prop.navigationGrabber	A grabber requires a keyed sheet route or a supported dialog sheet.	Set it on a sheet route root or a UIKit, AppKit or Android dialog sheet.
 value.prop.navigationDetent	Every branch needs an ascending list of sheet heights.	Use space-separated point heights or percentages, medium or large, or fit-content optionally followed by large.

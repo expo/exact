@@ -15,28 +15,44 @@ fn a_signed_update_host_needs_the_release_bridge_even_when_the_apk_never_reads_s
 
 #[test]
 fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
-    for (request, class, method) in [
-        ("wakelock=\"screen\"", "power.WakeNative", "takeDelta"),
-        ("screencapture=\"none\"", "power.WindowNative", "capture"),
+    let window: &[_] = &["capture", "brightness"];
+    for (request, class, methods) in [
+        (
+            "wakelock=\"screen\"",
+            "power.WakeNative",
+            &["takeDelta"][..],
+        ),
+        ("screencapture=\"none\"", "power.WindowNative", window),
+        ("screenbrightness=1", "power.WindowNative", window),
         (
             "orientationlock=\"current\"",
             "orientation.OrientationNative",
-            "observe",
+            &["observe"],
         ),
     ] {
         let name = format!("exact.android.{class}");
-        let export = format!("Java_{}_{method}", name.replace('.', "_"));
+        let exports = format!("Java_{}", name.replace('.', "_"));
+        let every = (1 << methods.len()) - 1;
         for (prop, held) in [("", false), (request, true)] {
             let source = format!("component App:\n  view:\n    column {prop}\n");
             let plan = contract::compile(&source).unwrap();
             for linked in [false, true] {
                 let classes = linked.then(|| name.clone()).into_iter().collect();
-                for kind in ["T", "U"] {
-                    let symbol = format!("00000100 {kind} {export}");
+                for defined in 0..=every {
+                    let symbols: String = (methods.iter().enumerate())
+                        .map(|(index, method)| {
+                            let kind = if defined & (1 << index) != 0 {
+                                "T"
+                            } else {
+                                "U"
+                            };
+                            format!("00000100 {kind} {exports}_{method}\n")
+                        })
+                        .collect();
                     assert_eq!(
-                        verify(&plan, false, &classes, &symbol).is_ok(),
-                        held == linked && held == (kind == "T"),
-                        "{prop} class={linked} symbol={kind}"
+                        verify(&plan, false, &classes, &symbols).is_ok(),
+                        held == linked && defined == if held { every } else { 0 },
+                        "{prop} class={linked} defined={defined:b}"
                     );
                 }
             }

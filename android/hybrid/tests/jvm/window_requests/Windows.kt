@@ -61,7 +61,10 @@ class WindowManager {
     }
 
     class LayoutParams(@JvmField var token: Any? = null, @JvmField var flags: Int = 0) {
+        @JvmField var screenBrightness = BRIGHTNESS_OVERRIDE_NONE
+
         companion object {
+            const val BRIGHTNESS_OVERRIDE_NONE = -1f
             const val FLAG_SECURE = 0x2000
         }
     }
@@ -69,7 +72,15 @@ class WindowManager {
 
 /** The decor view joins the window manager with the first resume, and shares its attributes. */
 class Window {
-    val attributes = WindowManager.LayoutParams()
+    /** Each brightness that was written. */
+    val levels = mutableListOf<Float>()
+    private val params = WindowManager.LayoutParams()
+    var attributes
+        get() = params
+        set(value) {
+            check(value === params)
+            levels += value.screenBrightness
+        }
     val decorView = View(attributes, windowToken = Any())
 
     fun setFlags(flags: Int, mask: Int) {

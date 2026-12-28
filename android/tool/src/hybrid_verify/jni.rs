@@ -179,7 +179,7 @@ pub(super) fn bridges(
         (
             "power.WindowNative",
             window_requests_required(plan),
-            &["capture"],
+            &["capture", "brightness"],
         ),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),

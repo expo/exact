@@ -771,7 +771,7 @@ mod tests {
         // schema. The literal makes an accidental removal of that coupling a
         // test failure whenever the byte snapshot above is intentionally moved.
         // Recomputed when the schema changes; the digest test prints the value.
-        assert_eq!(SCHEMA_DIGEST, 0x509079e9f74bbfb7);
+        assert_eq!(SCHEMA_DIGEST, 0x2c7a5d5888f25bfa);
     }
 
     #[test]

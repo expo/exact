@@ -816,9 +816,10 @@ pub fn max_zoom(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::MaxZoom)
 }
 
-/// Whether an element asks the window to stay out of captures (LLP 1172.008.001 D4).
+/// Whether an element asks something of the window itself (LLP 1172.008.001 D4, D5).
 pub fn window_requests_required(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::Screencapture)
+    use crate::vocab::PropId::{Screenbrightness, Screencapture};
+    binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {

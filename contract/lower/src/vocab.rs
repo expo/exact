@@ -17,6 +17,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
     match prop {
         PropId::DeferredGestureEdges => Some(r#""none" or a space-separated list of distinct physical edges (top, left, bottom, right)"#),
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
+        PropId::Screenbrightness => Some("a number from 0 (the dimmest) to 1 (the brightest)"),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
         PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on iOS, macOS and the web"),
@@ -115,6 +116,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "screencapture" => Some(
             r#""none" keeps the window out of screenshots, recordings, casts and the list of recent apps while the element is mounted and displayed on a visible route. `display: none` on the element or an ancestor, a closed `dialog` and a page above it withdraw the request; a sheet over its route does not. To ask only in some state, put the element in an `if`; an empty `column` is enough. Only Android has it so far. The web, iOS, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
+        ),
+        "screenbrightness" => Some(
+            r#"The brightness of the screen while the element is mounted and displayed on a visible route, for a barcode, a ticket or a reading lamp. 0 is the dimmest and 1 the brightest. The brightest displayed request wins. The person's own setting stays as it is, and the screen returns to it when the last such element leaves or the person leaves the app. To ask only in some state, put the element in an `if`; an empty `column` is enough. Only Android has it so far. The web, iOS, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
         ),
         "orientationlock" => Some(
             r#"A request can narrow the manifest's `orientation`. Contract accepts "portrait", "landscape", their "-primary" and "-secondary" forms, "natural", "any", "current" and "none". A literal outside the manifest's allowed orientations or a lock written inside a dialog or popover fails the bake. Standalone UIKit apps and Android turn the window while a displayed element on a visible route holds a request. A web page asks the browser while it is in full screen, and the browser can decline. AppKit, Linux and Windows refuse this property at target admission (LLP 1172.008.001)."#,

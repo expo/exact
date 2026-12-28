@@ -150,7 +150,19 @@ object WindowRequestsTest {
         ContextWrapper(android.content.Context()).secureNewWindow()
     }
 
+    private fun aRequestSetsTheWindowsOwnBrightness() {
+        for (own in listOf(LayoutParams.BRIGHTNESS_OVERRIDE_NONE, 0.4f)) with(Host()) {
+            activity.window.attributes.screenBrightness = own
+            for (level in listOf(-1f, 0f, 0f, 1f, -1f, -1f, 0.5f)) {
+                activity.takeBrightness(level, posts::add)
+                ui()
+            }
+            check(activity.window.levels == listOf(0f, 1f, own, 0.5f)) { "${activity.window.levels}" }
+        }
+    }
+
     @JvmStatic fun main(args: Array<String>) {
+        aRequestSetsTheWindowsOwnBrightness()
         aRequestComesBeforeItsSceneAndEndsAfterAFrame()
         aChangeWithoutASceneCountsOnceNoSceneIsOnItsWay()
         aPageThatStillMovesStaysPrivate()

@@ -1,4 +1,4 @@
-//! LLP 1172.008.001 D4: what a host reads after each revision.
+//! LLP 1172.008.001 D4, D5: what a host reads after each revision.
 use super::Capture;
 use crate::screen_tests::App;
 use exact_engine_api::{Engine, Verdict};
@@ -125,4 +125,45 @@ fn a_refused_revision_and_the_end_of_a_session_keep_the_answer_right() {
     assert_eq!(app.engine.capture(), SHOWN);
     while !app.engine.retire_step() {}
     assert_eq!(app.engine.capture(), NOWHERE);
+}
+
+#[test]
+fn the_brightest_displayed_element_sets_the_level() {
+    let mut app = App::new(
+        r#"component App
+  state level = 0.25
+  state ticket = false
+  state open = true
+  action brighter
+    level = level + 0.5
+  action flip
+    ticket = !ticket
+  action fold
+    open = !open
+  view
+    column
+      button "Brighter" press=brighter testId="brighter"
+      button "Flip" press=flip testId="flip"
+      button "Fold" press=fold testId="fold"
+      column screenbrightness=level
+        text "lamp"
+      column display=(open ? "flex" : "none")
+        if ticket
+          column screenbrightness=0.5
+"#,
+    );
+    assert_eq!(app.engine.screen_brightness(), Some(0.25));
+    for (press, now) in [
+        ("flip", Some(0.5)),
+        ("fold", Some(0.25)),
+        ("fold", Some(0.5)),
+        ("brighter", Some(0.75)),
+        ("brighter", Some(0.5)),
+        ("flip", None),
+    ] {
+        app.press(press);
+        assert_eq!(app.engine.screen_brightness(), now, "after {press}");
+    }
+    while !app.engine.retire_step() {}
+    assert_eq!(app.engine.screen_brightness(), None);
 }

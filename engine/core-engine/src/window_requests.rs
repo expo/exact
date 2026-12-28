@@ -1,17 +1,23 @@
-//! What displayed elements ask of the window itself (LLP 1172.008.001 D4). The wake result's
+//! What displayed elements ask of the window itself (LLP 1172.008.001 D4, D5). The wake result's
 //! holders decide it, so the same rules say when an element is displayed.
 use crate::wake::{Requests, WakeChange};
 use alloc::boxed::Box;
 use exact_core_plan::vocab::PropId;
 
+const BRIGHTNESS: u16 = PropId::Screenbrightness as u16;
+
 #[derive(Default)]
 pub(crate) struct Window {
     capture: Requests<{ PropId::Screencapture as u16 }>,
+    brightness: Requests<BRIGHTNESS>,
+    /// The brightest level that a displayed element asks for.
+    level: Option<f64>,
 }
 
 /// The changes of one revision, read before the revision takes them.
 pub(crate) struct WindowChange {
     capture: WakeChange,
+    brightness: WakeChange,
 }
 
 impl Window {
@@ -20,16 +26,22 @@ impl Window {
         exact_core_plan::window_requests_required(plan).then(|| {
             Box::new(Self {
                 capture: Requests::of(plan),
+                brightness: Requests::of(plan),
+                level: None,
             })
         })
     }
 
     pub fn open(&mut self) {
         self.capture.open();
+        self.brightness.open();
+        self.level = None;
     }
 
     pub fn close(&mut self) {
         self.capture.close();
+        self.brightness.close();
+        self.level = None;
     }
 }
 
@@ -53,10 +65,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// The brightness from 0 to 1 that the last revision asks of the window.
+    pub fn screen_brightness(&self) -> Option<f64> {
+        self.window_requests.as_ref()?.level
+    }
+
     pub(crate) fn window_change(&self) -> Option<WindowChange> {
         let window = self.window_requests.as_ref()?;
         Some(WindowChange {
             capture: self.request_change(&window.capture),
+            brightness: self.request_change(&window.brightness),
         })
     }
 
@@ -66,7 +84,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         self.revise_requests(&mut window.capture, change.capture);
         window.capture.commit();
+        self.revise_requests(&mut window.brightness, change.brightness);
+        window.level = self.brightest(&window.brightness);
         self.window_requests = Some(window);
+    }
+
+    /// The highest level wins, so the order in which elements mount decides nothing.
+    fn brightest(&self, held: &Requests<BRIGHTNESS>) -> Option<f64> {
+        use exact_core::scene_delta::columns::Value;
+        let reader = self.session.as_ref()?.reader();
+        let level = |id| match reader.get(id)?.properties.carried()?.get(BRIGHTNESS)? {
+            Value::Float(bits) => Some(f64::from_bits(*bits)),
+            _ => None,
+        };
+        held.displayed().filter_map(level).reduce(f64::max)
     }
 }
 

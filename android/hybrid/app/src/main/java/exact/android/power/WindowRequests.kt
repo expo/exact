@@ -15,17 +15,24 @@ private const val SHOWN = 1
 
 internal object WindowNative {
     @JvmStatic external fun capture(handle: Long): Int
+
+    /** From 0 to 1, or `BRIGHTNESS_OVERRIDE_NONE`. */
+    @JvmStatic external fun brightness(handle: Long): Float
 }
 
-/** What the displayed elements ask of this activity's windows (LLP 1172.008.001 D4). */
+/** What the displayed elements ask of this activity's windows (LLP 1172.008.001 D4, D5). */
 open class WindowRequestActivity : Activity() {
     // The engine owner writes it: what the last action it posted, or the scene in flight, asks.
     private var asked = 0
+    private var askedLevel = LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
     // The rest belongs to the UI thread.
     private var capture = 0
     private var waiting = false
     private lateinit var moving: () -> Boolean
+
+    /** What the window had before the first request, while one holds. */
+    private var ownLevel: Float? = null
 
     /** The windows whose flag this class set. A flag that something else set stays. */
     private val secured = mutableSetOf<View>()
@@ -46,6 +53,19 @@ open class WindowRequestActivity : Activity() {
         if (now != asked) post(Runnable { applyCapture(now) })
         asked = if (delta) next else now
         return next
+    }
+
+    /** The window's brightness. The system's own setting stays, and applies again without a request. */
+    internal fun takeBrightness(next: Float, post: (Runnable) -> Unit) {
+        if (next == askedLevel) return
+        askedLevel = next
+        post(Runnable {
+            val params = window.attributes
+            val own = ownLevel ?: params.screenBrightness
+            ownLevel = own.takeIf { next >= 0f }
+            params.screenBrightness = if (next >= 0f) next else own
+            window.attributes = params
+        })
     }
 
     internal fun applyCapture(next: Int) {
@@ -128,8 +148,10 @@ open class WindowRequestActivity : Activity() {
 }
 
 /** On the engine owner, after each scene read. */
-internal fun WindowRequestActivity.takeWindowRequests(handle: Long, delta: Boolean, post: (Runnable) -> Unit): Int =
-    takeCapture(WindowNative.capture(handle), delta, Native.inFlightSeq(handle) != 0L, post)
+internal fun WindowRequestActivity.takeWindowRequests(handle: Long, delta: Boolean, post: (Runnable) -> Unit): Int {
+    takeBrightness(WindowNative.brightness(handle), post)
+    return takeCapture(WindowNative.capture(handle), delta, Native.inFlightSeq(handle) != 0L, post)
+}
 
 /** Call it after a dialog or a menu with this context has opened. */
 internal fun Context.secureNewWindow() {
