@@ -399,7 +399,7 @@ fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
 }
 
 pub fn uikit_popover_anchor(plan: &Plan) -> bool {
-    popover_anchor(plan)
+    uikit_panel_has(plan, |b| b.is_prop(PropId::PositionAnchor))
 }
 
 /// The presenter of a named anchor is built on the one of a side.

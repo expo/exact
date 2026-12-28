@@ -7,12 +7,16 @@ func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMe
   guard let scene = host.snapshot, let target = menuTarget(scene, id) else { return nil }
   orderBarMenu(scene, id, item)
   let deferred = UIDeferredMenuElement.uncached { [weak host, weak item] complete in
+    let revision = host?.snapshot?.header.revision
     let items = barMenuElements(host, id, item)
     complete(items)
     if let host, let window = host.window,
       let (owner, _) = host.sharingBarItem(id, in: window),
-      let bar = owner.navigationController?.navigationBar
+      let navigation = owner.navigationController
     {
+      let bar: UIView =
+        owner.toolbarItems?.contains(where: { $0 === item }) == true
+        ? navigation.toolbar : navigation.navigationBar
       let open = OpenMenu(host, nil, items) { [weak item] host in
         guard let host, let scene = host.snapshot, let target = menuTarget(scene, id) else {
           return (nil, [])
@@ -23,6 +27,9 @@ func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMe
       DispatchQueue.main.async { [weak open, weak bar, weak host] in
         guard let open, let host, OpenMenu.of(host) === open, let bar else { return }
         open.interaction = presentingMenu(bar)
+        if revision != host.snapshot?.header.revision {
+          open.interaction?.updateVisibleMenu { open.refresh(host, $0) }
+        }
       }
     }
   }

@@ -928,9 +928,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
   private func restoreBarFocus(_ opener: SheetOpener?, _ seq: UInt64) {
-    guard seq == nextSeq, pendingShows.isEmpty, let host, let item = opener?.barItem(in: host)
-    else { return }
-    returnFocus(item)
+    guard let opener, let host, opener.barItem(in: host) != nil else { return }
+    // Give a dialog requested by the same action the first chance to take focus.
+    DispatchQueue.main.async { [weak self, weak host] in
+      guard let self, let host, self.host === host, seq == self.nextSeq,
+        self.pendingShows.isEmpty, let item = opener.barItem(in: host)
+      else { return }
+      self.returnFocus(item)
+    }
   }
   func returnFocus(_ element: NSObject?) { focusSheet("close", element) }
   private func focusSheet(_ phase: String, _ target: NSObject?) {
@@ -1250,7 +1255,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let vc = presentation.presentedViewController
     guard presentation is UIPopoverPresentationController, !hasActiveDismiss(vc),
       vc.transitionCoordinator?.isInteractive != true,
-      let id = controllerIDs[ObjectIdentifier(vc)], pending?.1 != id, let target = detach(id)
+      let id = controllerIDs[ObjectIdentifier(vc)], actionSheetOpeners[id] == nil,
+      pending?.1 != id, let target = detach(id)
     else { return }
     reportStack()
     retire(target)

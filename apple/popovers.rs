@@ -1423,6 +1423,18 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
     }
 }
 
+/// Only a page button can use a named menu anchor.
+pub fn page_menu_anchor(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> bool {
+    if !uses_any_prop(plan, &[PropId::PositionAnchor]) {
+        return false;
+    }
+    let mut built = Default::default();
+    let mounts = Mounts::new(plan, &mut built);
+    let mut anchors = BTreeSet::new();
+    menu_nodes(&mounts, inactive_site, &mut anchors);
+    !anchors.is_empty()
+}
+
 /// UIKit places menus on its own and reads labels from the actions, not their images.
 pub fn unread_menu_bindings(
     plan: &Plan,

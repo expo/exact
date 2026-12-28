@@ -305,7 +305,6 @@ final class ShareOwner: UIViewController {
 }
 
 final class SessionView: UIView {
-  var returned: [String]?
   var button: (UIViewController, UIBarButtonItem)?
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? { id == 77 ? button : nil }
   var session: UnsafeMutableRawPointer? = nil
@@ -335,9 +334,7 @@ extension DialogHost {
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
-  func auditDialogFocus(_ phase: String, _ labels: [String]) {
-    if phase == "close" { host?.returned = labels }
-  }
+  func auditDialogFocus(_ phase: String, _ labels: [String]) {}
 }
 
 @main
@@ -741,9 +738,6 @@ struct DialogPopoverAnchorMain {
       return
     }
     check(barPopover.sourceItem === item, "a menu choice must open its action sheet from the bar item")
-    barDialogs.presentationControllerWillDismiss(barPopover)
-    check(barHost.returned == ["Options"], "the action sheet lost focus on the bar item")
-
     // 8. Showing alert (kind == 0) with invoker 99 still leaves popover sourceView nil.
     let alertHost = SessionView(frame: window.bounds)
     let alertRoot = UIViewController()
@@ -811,6 +805,12 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   // The boxes that only lay out their children.
   var boxes: [UInt32: CGRect] = [:]
+  var returned: [String]?
+  let item = UIBarButtonItem()
+  func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? {
+    guard id == 77, let root = window.rootViewController else { return nil }
+    return (root, item)
+  }
   func placement(_ id: UInt32) -> (UIView, CGRect)? { boxes[id].map { (self, $0) } }
   var departingLayers = Set<CALayer>()
   lazy var dialogues = DialogHost(self)
@@ -835,7 +835,9 @@ extension DialogHost {
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
-  func auditDialogFocus(_ phase: String, _ labels: [String]) {}
+  func auditDialogFocus(_ phase: String, _ labels: [String]) {
+    if phase == "close" { host?.returned = labels }
+  }
 }
 
 @main final class LifecycleAppDelegate: UIResponder, UIApplicationDelegate {
@@ -927,6 +929,32 @@ extension DialogHost {
           "expected compact horizontal size class for popover adaptation check"
         )
         check(!UIAccessibility.isReduceMotionEnabled, "reduce motion must be off for animation check")
+
+        host.item.accessibilityLabel = "Options"
+        host.snapshot?.all.append(4)
+        host.snapshot?.dialogs[4] = ExactSceneDialog(node: 4, kind: 2)
+        d.refresh(replaced: [], animated: false)
+        for replace in [false, true] {
+          host.returned = nil
+          d.show(4, invoker: 77, animated: false)
+          guard await require("action sheet", { root.presentedViewController != nil && !d.moving }),
+            let popover = d.controllers[4]?.popoverPresentationController else { return }
+          if replace {
+            d.close(4)
+            d.show(1, animated: false)
+            guard await require("replacement", { root.presentedViewController === d.controllers[1] && !d.moving })
+            else { return }
+            check(host.returned == nil, "the sheet took focus from the next dialog")
+            d.close(1)
+            guard await require("replacement dismissal", { root.presentedViewController == nil && !d.moving })
+            else { return }
+          } else {
+            d.presentationControllerWillDismiss(popover)
+            check(host.returned == nil && d.presented[4] != nil, "the sheet released focus before dismissal")
+            root.dismiss(animated: false) { d.presentationControllerDidDismiss(popover) }
+            guard await require("bar focus", { host.returned == ["Options"] }) else { return }
+          }
+        }
 
         // 1. Alert animates when requested and respects performWithoutAnimation suppression.
         UIView.performWithoutAnimation { d.show(1, animated: true) }
@@ -1170,6 +1198,11 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     let frozen_rect_seed = dialogs_src.replacen("    if whole {", "    if false {", 1);
     let stale_rect_seed = dialogs_src.replacen("      popover.sourceRect = .null\n", "", 1);
     let seeds = vec![
+        (
+            "early-focus",
+            dialogs_src.replace("actionSheetOpeners[id] == nil,", "true,"),
+            "the sheet released focus before dismissal",
+        ),
         (
             "anim-off",
             anim_off_seed,

@@ -68,6 +68,7 @@ final class Snapshot {
   var symbol = "star"
   /// The row that opens the submenu has a symbol and `detail` too.
   var decorated = false
+  var named = false
   var title: String?
   var order: UInt32 = 0
   var horizontal = true
@@ -152,6 +153,7 @@ final class Snapshot {
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
     case .href: return id == 18 ? nil : ExactSceneHref() as? T
     case .dialogpart:
+      if id == 4 && named { return ExactSceneDialogPart(owner: 29, part: 5) as? T }
       return id == 4 ? nil : ExactSceneDialogPart(
         owner: id == 3 || (preview && id == 9) ? 2 : 4,
         part: preview && id == 9 ? previewPart : (persistent && id == 5 ? 6 : 4),
@@ -221,10 +223,18 @@ extension SessionView {
   }
 }
 
-@MainActor func placeMenuAnchors(
-  _ host: SessionView, _ place: (UIControl, UInt32, CGRect?) -> Void
-) {
-  if let button = host.views[10] as? UIControl {
-    place(button, 10, host.views[29]?.frame)
+struct ExactSceneDialog {}
+class AnchoredPanel: UIViewController {
+  func follow(_: UIPopoverPresentationController, _: UIView, _: UIView) {}
+}
+class SceneContent: UIView { weak var host: SessionView? }
+@MainActor class SheetOpener { func view(in _: SessionView) -> UIView? { nil } }
+extension SessionView {
+  func placement(_: UInt32) -> (UIView, CGRect)? { nil }
+}
+@MainActor final class DialogHost {
+  static func visibleRect(_ frame: CGRect, of view: UIView, in container: UIView) -> (CGRect, Bool)? {
+    (view.convert(frame, to: container), true)
   }
+  static func centerPopover(_: UIPopoverPresentationController, in _: UIView) {}
 }

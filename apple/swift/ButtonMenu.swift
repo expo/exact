@@ -68,6 +68,22 @@ private func buttonMenuTitle(_ host: SessionView?, _ control: UIControl?) -> Str
 }
 
 extension SceneButton {
+  override func accessibilityActivate() -> Bool {
+    guard #available(iOS 17.4, *), let cover = ControlMenuButton.of(self),
+      cover.showsMenuAsPrimaryAction, isEnabled
+    else { return super.accessibilityActivate() }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self, weak cover] in
+      guard let self, let cover, ControlMenuButton.of(self) === cover, self.isEnabled else {
+        return
+      }
+      cover.performPrimaryAction()
+    }
+    cover.place()
+    CATransaction.commit()
+    return true
+  }
+
   override func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
@@ -122,7 +138,19 @@ final class ControlMenuButton: UIButton {
   }
 
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    control.map { $0.point(inside: convert(point, to: $0), with: event) } ?? false
+    guard let control, control.point(inside: convert(point, to: control), with: event)
+    else { return false }
+    place()
+    return true
+  }
+
+  // A scroll can move the box without a scene revision. Resolve it at the touch.
+  fileprivate func place() {
+    guard showsMenuAsPrimaryAction, let host, let control, let mount = superview,
+      let id = UInt32(exactly: control.tag), let target = menuTarget(host.snapshot, id)
+    else { return }
+    let frame = menuBox(host, target).map { mount.convert($0, from: host) } ?? mount.bounds
+    if self.frame != frame { self.frame = frame }
   }
 
   fileprivate func remove() {
@@ -137,6 +165,7 @@ final class ControlMenuButton: UIButton {
 @MainActor
 func menuHit(_ view: UIView, _ hit: UIView?) -> UIView? {
   guard let hit, view is UIControl else { return hit }
+  ControlMenuButton.of(view)?.place()
   return ControlMenuButton.of(view) ?? hit
 }
 
@@ -200,43 +229,38 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
     ControlMenuButton.of(control)?.remove()
     return
   }
-  if holdMenu(scene, node.node) == nil { trackMenuAnchor(host, control) }
-  let button =
-    ControlMenuButton.of(control) ?? (control as? SceneButton)
-    ?? ControlMenuButton(control, host)
-  if button !== control {
-    let mount = boxEdgeContent(materialMountTargetHook(host, control))
-    if button.superview !== mount {
-      button.frame = mount.bounds
-      mount.addSubview(button)
+  let primary = holdMenu(scene, node.node) == nil
+  if let button = control as? SceneButton {
+    configure(button)
+    guard primary, let part: ExactSceneDialogPart = scene.row(target, .dialogpart), part.part == 5
+    else {
+      ControlMenuButton.of(control)?.remove()
+      return
     }
   }
-  button.preferredMenuElementOrder = menuElementOrder(scene, node.node)
-  button.showsMenuAsPrimaryAction = holdMenu(scene, node.node) == nil
-  if button.menu != nil { return }
-  let deferred = UIDeferredMenuElement.uncached {
-    [weak host, weak control, weak button] complete in
-    complete(OpenMenu(host, control, button).items)
+  let button = ControlMenuButton.of(control) ?? ControlMenuButton(control, host)
+  let mount = boxEdgeContent(materialMountTargetHook(host, control))
+  if button.superview !== mount {
+    button.frame = mount.bounds
+    mount.addSubview(button)
   }
-  button.menu = UIMenu(title: menuTitle(scene, target), children: [deferred])
+  configure(button)
+
+  func configure(_ button: UIButton) {
+    button.preferredMenuElementOrder = menuElementOrder(scene, node.node)
+    button.showsMenuAsPrimaryAction = primary
+    if button.menu != nil { return }
+    let deferred = UIDeferredMenuElement.uncached {
+      [weak host, weak control, weak button] complete in
+      complete(OpenMenu(host, control, button).items)
+    }
+    button.menu = UIMenu(title: menuTitle(scene, target), children: [deferred])
+  }
 }
 
 // UIKit calls back only while the menu is open.
 @MainActor
 func refreshButtonMenus(_ host: SessionView) {
-  // UIKit chooses the source frame before it asks for the menu. Keep the touch
-  // area on the control and give its clear menu button the visible box.
-  placeMenuAnchors(host) { control, id, box in
-    if box != nil, let button = control as? SceneButton, button.menu != nil {
-      button.showsMenuAsPrimaryAction = false
-      button.menu = nil
-      _ = ControlMenuButton(button, host)
-      bindButtonMenu(host, control, host.snapshot?.node(id))
-    }
-    guard let cover = ControlMenuButton.of(control), let mount = cover.superview else { return }
-    let frame = box.map { mount.convert($0, from: host) } ?? mount.bounds
-    if cover.frame != frame { cover.frame = frame }
-  }
   refreshLinkContent(host)
   guard let open = OpenMenu.of(host) else { return }
   open.interaction?.updateVisibleMenu { [weak host] in open.refresh(host, $0) }
@@ -473,5 +497,4 @@ func menuElements(
 
 @MainActor private func refreshLinkContent(_: some UIView) {}
 
-@MainActor private func trackMenuAnchor(_: some UIView, _: UIControl) {}
-@MainActor private func placeMenuAnchors(_: some UIView, _: (UIControl, UInt32, CGRect?) -> Void) {}
+@MainActor private func menuBox(_: some UIView, _: UInt32) -> CGRect? { nil }

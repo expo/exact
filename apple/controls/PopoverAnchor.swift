@@ -85,32 +85,6 @@ private func namedBox(_ host: SessionView, _ id: UInt32, _ container: UIView)
   return (holder, shown)
 }
 
-// A button can stay mounted while its named box moves or disappears.
-@MainActor
-private final class MenuAnchors {
-  static let key = unsafeBitCast(MenuAnchors.self, to: UnsafeRawPointer.self)
-  let controls = NSHashTable<UIControl>.weakObjects()
-}
-
-@MainActor func trackMenuAnchor(_ host: SessionView, _ control: UIControl) {
-  let key = MenuAnchors.key
-  let anchors = objc_getAssociatedObject(host, key) as? MenuAnchors ?? MenuAnchors()
-  anchors.controls.add(control)
-  objc_setAssociatedObject(host, key, anchors, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-}
-
-@MainActor func placeMenuAnchors(
-  _ host: SessionView, _ place: (UIControl, UInt32, CGRect?) -> Void
-) {
-  guard let anchors = objc_getAssociatedObject(host, MenuAnchors.key) as? MenuAnchors
-  else { return }
-  for control in anchors.controls.allObjects {
-    guard let id = UInt32(exactly: control.tag), host.views[id] === control,
-      let binding: ExactSceneInvocation = host.snapshot?.row(id, .invocation), binding.command == 6
-    else {
-      anchors.controls.remove(control)
-      continue
-    }
-    place(control, id, namedBox(host, binding.target, host)?.shown)
-  }
+@MainActor func menuBox(_ host: SessionView, _ id: UInt32) -> CGRect? {
+  namedBox(host, id, host)?.shown
 }

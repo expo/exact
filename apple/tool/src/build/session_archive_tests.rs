@@ -716,6 +716,8 @@ fn a_named_menu_links_its_anchor_but_a_side_alone_needs_no_code() {
     assert!(crate::admit::menu_warnings(&row)
         .iter()
         .any(|(_, text)| text.contains("position-anchor")));
+    assert!(!crate::selection::popover_anchor(&row));
+    assert!(!crate::selection::popover_side(&row));
     assert!(crate::selection::popover_anchor(&named));
     assert!(crate::selection::popover_side(&named));
     let menu = contract::compile(&source.replace(r#"position-anchor="--actions""#, "")).unwrap();
@@ -871,4 +873,33 @@ fn focus_listener_selects_a_session_archive() {
             );
         }
     }
+}
+
+#[test]
+fn inactive_row_skips_context_menu_actions() {
+    let plan = contract::compile(
+        r#"component App:
+  state shown = false
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        row contextmenu=toggle contextPopover="actions"
+      button "Show" press=toggle
+"#,
+    )
+    .unwrap();
+    assert!(crate::selection::context_menu_actions(&plan));
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let ty = builder.primitive(exact_plan::TypeKind::Bool);
+    let body = builder.constant(&exact_plan::Value::Bool(false));
+    let guard = builder.derive("#app-data-guard-false", ty, body);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.load_derive(guard);
+    let code = builder.code(asm);
+    let mut fixed = builder.finish().unwrap();
+    fixed.regions[0].subject = code;
+    fixed.validate().unwrap();
+    assert!(!crate::selection::context_menu_actions(&fixed));
 }

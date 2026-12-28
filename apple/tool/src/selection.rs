@@ -549,9 +549,15 @@ fn paint_style(style: StyleId) -> bool {
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
 pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
-pub(crate) use exact_core_plan::native_tables::{
-    uikit_popover_anchor as popover_anchor, uikit_popover_side as popover_side,
-};
+pub(crate) fn popover_anchor(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_anchor(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
+
+pub(crate) fn popover_side(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_side(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
 
 pub fn mac_popover_side(plan: &Plan) -> bool {
     mac_popover_anchor(plan) || selects_style(plan, |style| style == StyleId::PositionArea)

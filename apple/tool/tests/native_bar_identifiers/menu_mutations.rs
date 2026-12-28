@@ -3,6 +3,36 @@ use super::Mutation;
 pub(super) const MUTATIONS: &[Mutation] = &[
     Mutation {
         file: "ButtonMenu.swift",
+        anchor: "guard primary, let part:",
+        replacement: "if $active && ControlMenuButton.of(control) == nil && scene.named { button.menu = nil }; guard primary, let part:",
+        failure: "the named button lost its own menu",
+    },
+    Mutation {
+        file: "PopoverAnchor.swift",
+        anchor: "namedBox(host, id, host)?.shown",
+        replacement: "namedBox(host, id, host).map { $active ? CGRect(origin: CGPoint(x: $0.shown.minX, y: 240), size: $0.shown.size) : $0.shown }",
+        failure: "the menu stayed at the old field position",
+    },
+    Mutation {
+        file: "BarMenu.swift",
+        anchor: "if revision != host.snapshot?.header.revision",
+        replacement: "if !$active && revision != host.snapshot?.header.revision",
+        failure: "the bar missed a revision during opening",
+    },
+    Mutation {
+        file: "BarMenu.swift",
+        anchor: "open.interaction = presentingMenu(bar)",
+        replacement: "defer { if $active { open.interaction = nil } }; open.interaction = presentingMenu(bar)",
+        failure: "the open bar menu kept its title",
+    },
+    Mutation {
+        file: "LinkMenu.swift",
+        anchor: "return (link.title(host), menuElements",
+        replacement: "return ($active ? nil : link.title(host), menuElements",
+        failure: "the open link menu kept its title",
+    },
+    Mutation {
+        file: "ButtonMenu.swift",
         anchor: "menuHidden(snapshot, $0) || snapshot.role",
         replacement: "(!$active && menuHidden(snapshot, $0)) || snapshot.role",
         failure: "a hidden row changed the palette",
