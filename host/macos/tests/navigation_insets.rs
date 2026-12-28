@@ -165,7 +165,28 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_appkit_idle_layer_memory_and_pixel_parity() {
-    run_appkit(&[
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column background-color="-exact-secondary-grouped-background":
+      svg width=80 height=80:
+        rect width=80 height=80 fill="-exact-secondary-label"
+"#,
+    )
+    .unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Colours"), true);
+    assert!(selected.system_backgrounds && selected.vector_colours);
+    let (_, links) = emit_links(&selected);
+    let colours = links
+        .split_once("func systemColour(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let bytes = exact_vector::bake_appkit(&plan).unwrap();
+    let source = [
+        &format!("func systemColour({colours}\n}}\nlet systemDrawing = Data({bytes:?})"),
         include_str!("../swift/TextBox.swift"),
         include_str!("../swift/ActualSize.swift"),
         include_str!("../swift/NoAccessSets.swift"),
@@ -193,7 +214,9 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/GrowingEditor.swift"),
         include_str!("MixedLines.swift"),
         include_str!("IdleLayerParity.swift"),
-    ]);
+    ]
+    .join("\n");
+    run_swift_flags(&source, None, &exact_macos::build::swift_defines(&selected));
 }
 
 #[cfg(target_os = "macos")]
@@ -354,12 +377,20 @@ fn run_appkit(parts: &[&str]) {
 
 #[cfg(target_os = "macos")]
 fn run_swift(source: &str, header: Option<&str>) {
+    run_swift_flags(source, header, &[]);
+}
+
+#[cfg(target_os = "macos")]
+fn run_swift_flags(source: &str, header: Option<&str>, flags: &[String]) {
     use std::{fs, process::Command};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     fs::write(dir.join("main.swift"), source).unwrap();
     let mut compile = Command::new("xcrun");
-    compile.current_dir(dir).args(["swiftc", "main.swift"]);
+    compile
+        .current_dir(dir)
+        .args(["swiftc", "main.swift"])
+        .args(flags);
     if let Some(text) = header {
         fs::write(dir.join("Scene.h"), text).unwrap();
         compile.args(["-import-objc-header", "Scene.h"]);

@@ -818,6 +818,40 @@ private func checkIdleLayerParity() {
     checkExtendedMoves(host)
   }
 
+  let swatch = SceneBoxView(nodeId: 10, frame: rect)
+  let drawing = SceneVectorView(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
+  host.addSubview(swatch)
+  host.addSubview(drawing)
+  let colourStore = MacVectorStore(data: systemDrawing)
+  drawing.configure(
+    site: systemDrawing.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) },
+    store: colourStore, currentLight: 0, currentDark: 0, hasCurrent: true, label: ""
+  ) { _, _, _ in nil }
+  func shape(_ layer: CALayer) -> CAShapeLayer? {
+    if let ink = layer as? CAShapeLayer { return ink }
+    return layer.sublayers?.compactMap(shape).first
+  }
+  for name: NSAppearance.Name in [
+    .aqua, .accessibilityHighContrastAqua, .darkAqua, .accessibilityHighContrastDarkAqua,
+  ] {
+    let appearance = NSAppearance(named: name)!
+    host.appearance = appearance
+    swatch.paint = ExactScenePaint(background_light: 25 << 8)
+    swatch.updateLayer()
+    drawing.drawLayers()
+    appearance.performAsCurrentDrawingAppearance {
+      precondition(swatch.layer?.backgroundColor == NSColor.underPageBackgroundColor.cgColor)
+      precondition(shape(drawing.layer!)?.fillColor == NSColor.secondaryLabelColor.cgColor)
+    }
+    swatch.paint = ExactScenePaint(background_light: 0xffff_ffff, background_dark: 0x1c1c_1eff)
+    swatch.updateLayer()
+    let literal: UInt32 = macAppearanceIsDark(appearance) ? 0x1c1c_1eff : 0xffff_ffff
+    precondition(swatch.layer?.backgroundColor == packedCGColor(literal))
+  }
+  host.appearance = nil
+  drawing.removeFromSuperview()
+  swatch.removeFromSuperview()
+
   let panel = SceneBoxView(nodeId: 1, frame: rect)
   panel.isFocusableNode = true
   host.addSubview(panel)

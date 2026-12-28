@@ -9,6 +9,9 @@ private struct VectorDrawing: Hashable {
   let tint: UInt32?
   let system: CGColor?
   let rows: [UInt32?]
+  #if VECTOR_SYSTEM_COLOURS
+    var appearance: NSAppearance.Name?
+  #endif
 }
 
 final class MacVectorStore {
@@ -327,9 +330,12 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     let (dark, scale) = (macAppearanceIsDark(appearance), rasterScale)
     let tint = current.map { dark ? $0.1 : $0.0 }
     let rows = rowColors.isEmpty ? [] : rowColors.map { pair in pair.map { dark ? $0.1 : $0.0 } }
-    let key = VectorDrawing(
+    var key = VectorDrawing(
       site: site, size: bounds.size, scale: scale, dark: dark, tint: tint,
       system: tint == nil || rows.contains(nil) ? macLabelInk(appearance) : nil, rows: rows)
+    #if VECTOR_SYSTEM_COLOURS
+      key.appearance = appearance.name
+    #endif
     guard key != drawing else { return }
     drawing = key
     CATransaction.begin()
@@ -351,6 +357,13 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     func resolve(_ paint: VectorPaint, opacity: CGFloat) -> CGColor? {
       let rgba: UInt32?
       switch paint {
+      #if VECTOR_SYSTEM_COLOURS
+        case .system(let colour):
+          var ink: CGColor?
+          appearance.performAsCurrentDrawingAppearance { ink = colour.cgColor }
+          guard let ink else { return nil }
+          return opacity < 1 ? ink.copy(alpha: ink.alpha * opacity) : ink
+      #endif
       case .none: return nil
       case .current: rgba = key.tint
       case .color(let l, let d): rgba = dark ? d : l

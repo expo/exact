@@ -1420,3 +1420,26 @@ fn a_status_button_leaves_the_windows_of_a_mac_app_alone() {
         );
     }
 }
+
+#[test]
+fn appkit_keeps_the_background_role_beside_an_identical_pair() {
+    let plan = contract::compile(
+        r#"theme:
+  card="-exact-secondary-grouped-background"
+component App:
+  view:
+    column background-color="card" accent-color="red":
+      view background-color="light-dark(#ffffff, #1c1c1e)"
+"#,
+    )
+    .unwrap();
+    let links = emit_appkit(&plan, false, false, true, false).unwrap();
+    assert!(
+        links.contains("PaintOp::role(exact_core_plan::paint::PaintField::Background, 25)"),
+        "{links}"
+    );
+    assert!(links.contains(&format!(
+        "PaintOp::background({:?})",
+        [0xffffffffu32, 0x1c1c1eff]
+    )));
+}

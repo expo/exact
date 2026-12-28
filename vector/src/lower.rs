@@ -1043,7 +1043,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
         };
         let accent = StyleId::AccentColor as u16;
         let scoped = || plan.bindings.iter().any(|b| b.kind == BindingKind::Style && b.id == accent);
-        let system = role.filter(|&r| self.catalogue == Catalogue::Uikit && svg::UIKIT_COLORS[r]);
+        let system = role.filter(|&r| match self.catalogue {
+            Catalogue::Uikit => svg::UIKIT_COLORS[r],
+            Catalogue::Appkit => !svg::ACCENT_ROLES[r][1] || svg::COLOR_ROLES[r] == "AccentColorText",
+            _ => false,
+        });
         if role.is_some_and(|role| follows(role) && (system.is_none() || scoped())) {
             return Some(self.row(site, what));
         }

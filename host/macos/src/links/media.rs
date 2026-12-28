@@ -5,6 +5,21 @@ pub(super) fn emit_media_and_vector_links(
     header: &mut String,
     swift: &mut String,
 ) {
+    if selected.system_backgrounds || selected.vector_colours {
+        use std::fmt::Write;
+        swift.push_str("func systemColour(_ role: UInt32) -> NSColor? {\n  switch role {\n");
+        for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
+            let property = match role.macos {
+                "@tint" => "controlAccentColor",
+                name if name.starts_with("system") || name.ends_with("SystemFillColor") => {
+                    name.strip_suffix("Color").unwrap()
+                }
+                name => name,
+            };
+            writeln!(swift, "  case {}: return .{property}", index + 1).unwrap();
+        }
+        swift.push_str("  default: return nil\n  }\n}\n");
+    }
     exact_apple_tool::build::emit_edges(
         selected.archive_plan.box_edges,
         selected.image_edges,

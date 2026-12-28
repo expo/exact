@@ -311,15 +311,13 @@ extension MacBorderSurface {
     guard let layer else { return }
     let border = paint.map { MacBoxBorder(p: $0, dark: dark) }
     let uniform = border?.uniform ?? true
-    let bg = paint.map { dark ? $0.background_dark : $0.background_light } ?? 0
     var radius = border.map { $0.sameRadius ? $0.maxRadius : 0 } ?? 0
     if clampRadius { radius = min(radius, min(bounds.width, bounds.height) * 0.5) }
     let width = uniform ? (border?.top ?? 0) : 0
     let edge = width > 0 ? (border?.colors[0] ?? 0) : 0
     MacBoxBorder.paintUniform(
       layer,
-      bg: macCGColorMatchesRGBA(layer.backgroundColor, bg)
-        ? layer.backgroundColor : (bg & 255 != 0 ? packedCGColor(bg) : nil),
+      bg: paint.flatMap { macBackground(self, $0, dark: dark, existing: layer.backgroundColor) },
       radius: radius, width: width,
       border: macCGColorMatchesRGBA(layer.borderColor, edge)
         ? layer.borderColor : (edge & 255 != 0 ? packedCGColor(edge) : nil),
@@ -332,4 +330,21 @@ extension MacBorderSurface {
       edgeLayers = nil
     }
   }
+}
+
+@MainActor func macBackground(
+  _ view: NSView, _ paint: ExactScenePaint, dark: Bool, existing: CGColor? = nil
+) -> CGColor? {
+  let light = paint.background_light
+  let other = paint.background_dark
+  #if MAC_SYSTEM_BACKGROUNDS
+    if other == 0, light != 0, light & 255 == 0, let colour = systemColour(light >> 8) {
+      var ink: CGColor?
+      macViewAppearance(view).performAsCurrentDrawingAppearance { ink = colour.cgColor }
+      return ink
+    }
+  #endif
+  let rgba = dark ? other : light
+  guard rgba & 255 != 0 else { return nil }
+  return macCGColorMatchesRGBA(existing, rgba) ? existing : packedCGColor(rgba)
 }

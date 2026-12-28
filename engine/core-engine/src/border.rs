@@ -206,10 +206,22 @@ pub(super) fn paint<const BORDERS: bool>(
     if styles != 0 {
         super::publication::side(sides, exact_scene::BorderPattern::new(node, styles));
     }
+    #[cfg(exact_host_appkit)]
+    let [light, dark] = appkit_background(roles[0], [light, dark]);
     Ok(Some(exact_scene::Paint::new(
         node, light, dark, t, tl, td, r, rl, rd, b, bl, bd, l, ll, ld, tlx, tly, trx, try_, brx,
         bry, blx, bly,
     )))
+}
+
+// Both alphas zero leave the RGB bits free for the one-based role (LLP 1172.023.000).
+#[cfg(any(exact_host_appkit, test))]
+fn appkit_background(role: u8, pair: [u32; 2]) -> [u32; 2] {
+    if role != 0 || (pair[0] | pair[1]) & 255 == 0 {
+        [u32::from(role) << 8, 0]
+    } else {
+        pair
+    }
 }
 
 #[cfg(not(exact_core_no_std))]

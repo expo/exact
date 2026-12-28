@@ -478,6 +478,8 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
+        system_backgrounds: true from has_style(plan, StyleId::BackgroundColor) && exact_core_link::plan_uses_colour_roles(plan),
+        vector_colours: true derived(base.vectors && !exact_vector::appkit_system_colors(plan).is_empty()),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
         vector_loops: true derived(base.vectors && exact_vector::has_loops(plan, exact_vector::Catalogue::Appkit)),
         transport: true from !plan.fetches.is_empty(),
@@ -770,6 +772,8 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
+        (selected.vector_colours, "VECTOR_SYSTEM_COLOURS"),
         (selected.vector_dashes, "VECTOR_DASHES"),
         (selected.vector_loops, "VECTOR_LOOPS"),
     ]
