@@ -227,9 +227,42 @@ fn destructive_style_costs_no_choice_for_a_literal_and_requires_a_button() {
         let folded = contract::compile(&format!("{style}{state}{view}{role}\n")).unwrap();
         let direct = contract::compile(&format!("{style}{view}{role}{ink}\n")).unwrap();
         assert_eq!(folded.encode(), direct.encode(), "{role}");
+        let (mapped, map) = contract::compile_path_source_mapped(
+            std::path::Path::new("app.contract"),
+            &format!("{style}{state}{view}{role}\n"),
+        )
+        .unwrap();
+        assert_eq!(mapped.encode(), direct.encode());
+        assert_eq!(map.selection_keys().count(), 0, "{role}");
     }
     let invalid = format!("style Tool:\n{state}{}", view.replace("button", "text"));
     let error = contract::compile(&invalid).unwrap_err();
     assert_eq!(error.id, "lower-state-target");
     assert!(error.message.contains("button"));
+}
+
+#[test]
+fn literal_destructive_style_normalizes_an_unset_arm() {
+    let source = r#"component App:
+  state off = false
+  view:
+    button "Delete" destructive=true appearance="none":
+      :destructive:
+        color=(off ? none : "red")
+"#;
+    let button = source.split_once(":\n      :destructive:").unwrap().0;
+    let direct = format!("{button} color=(!off ? \"red\" : none)\n");
+    let expected = contract::compile(&direct).unwrap().encode();
+    assert_eq!(contract::compile(source).unwrap().encode(), expected);
+    let path = std::path::Path::new("app.contract");
+    let (mapped, _) = contract::compile_path_source_mapped(path, source).unwrap();
+    assert_eq!(mapped.encode(), expected);
+    let partial = source.replace(
+        "off ? none : \"red\"",
+        "match some(off) { case some(x) => \"red\", case none => none }",
+    );
+    assert_eq!(
+        contract::compile(&partial).unwrap_err().id,
+        "lower-state-row"
+    );
 }
