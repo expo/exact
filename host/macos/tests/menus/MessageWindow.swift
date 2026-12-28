@@ -36,13 +36,20 @@ extension ExactMacAppDelegate {
         }
         items.removeFirst()
       }
-      return items.map { $0.isSeparatorItem ? "-" : $0.title } == names + ["-", "Trash"]
+      return items.map { $0.isSeparatorItem ? "-" : $0.title } == names + ["-", "Trash", "Keep"]
     }
     guard rows(["Inbox", "Archive"]), let inbox = folders.item(withTitle: "Inbox"),
       let trash = folders.item(withTitle: "Trash"), trash.keyEquivalent == "k",
       trash.keyEquivalentModifierMask == .command, command("k", 40), result() == "trash"
     else { fatalError("wrong folder rows or shortcut \(folders.items)") }
 
+    keys.send("i", [])
+    keys.check(result() == "keep", "printable i gave \(String(describing: result()))")
+    precondition(command("r", 15) && result() == "reply")
+    keys.send("u", [])
+    keys.check(result() == "keep", "secondary printable shortcut ignored")
+    keys.send("j", .command)
+    keys.check(result() == "trash", "enabled secondary shortcut")
     folders.performActionForItem(at: folders.index(of: inbox))
     guard result() == "in", inbox.state == .on, !trash.isEnabled else {
       fatalError("stale folder state \(folders.items)")
@@ -55,19 +62,42 @@ extension ExactMacAppDelegate {
     folders.performActionForItem(at: folders.indexOfItem(withTitle: "Archive"))
     precondition(result() == "ar" && inbox.state == .off && trash.isEnabled)
 
+    keys.press("trim")
+    keys.check(
+      rows(["Archive"]) && folders.item(withTitle: "Trash") === trash,
+      "removing Inbox displaced Trash")
+    NotificationCenter.default.post(name: NSApplication.willHideNotification, object: NSApp)
+    window.resignKey()
     keys.press("replace")
+    keys.check(
+      commands[0].title == "Reply" && rows(["Archive"]),
+      "inactive window changed \(commands[0].title) or \(folders.items.map(\.title))")
+    window.becomeKey()
+    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+    keys.check(commands[0].title == "Respond", "stale command on return")
+    keys.check(folders.item(withTitle: "Trash") === trash, "replaced unchanged trailing item")
     guard move.submenu === folders, rows(["Saved", "Work"]),
       let work = folders.item(withTitle: "Work")
     else { fatalError("mounted menu did not follow folders \(folders.items)") }
     send(work)
     send(inbox)
     precondition(result() == "new")
+    let hide = bar.items[0].submenu!.items.first { $0.action == #selector(NSApplication.hide(_:)) }!
+    keys.check(hide.keyEquivalent.isEmpty, "Keep did not claim Hide's key")
     keys.press("lock")
+    keys.check(hide.keyEquivalent == "h", "disabled submenu kept Hide's key")
     let liveTrash = folders.item(withTitle: "Trash")!
     send(liveTrash)
-    keys.send("k", .command)
-    precondition(!move.isEnabled && result() == "new")
+    keys.check(!move.isEnabled && result() == "new", "disabled parent accepted click")
+    keys.send("j", .command)
+    keys.check(result() == "new", "disabled parent accepted secondary shortcut")
+    keys.check(
+      liveTrash.keyEquivalent.isEmpty && command("k", 40) && result() == "other",
+      "disabled parent kept shared key")
     keys.press("lock")
+    keys.check(hide.keyEquivalent.isEmpty, "Keep did not reclaim Hide's key")
+    keys.check(command("k", 40) && result() == "trash", "reenabled parent lost key")
+    send(work)
     // Seed the original fault on the real menu and try its detached shortcut target.
     move.submenu = nil
     send(liveTrash)
@@ -75,6 +105,28 @@ extension ExactMacAppDelegate {
     move.submenu = folders
     folders.update()
     precondition(rows(["Saved", "Work"]) && command("k", 40) && result() == "trash")
+    let menus = host.menuHostStorage as! MacMenuHost
+    precondition(host.triggerContextMenu(for: keys.node("message"), at: .zero))
+    if #available(macOS 14, *) {
+      let first = menus.activeContextMenu?.items.first
+      keys.check(first?.isSectionHeader == true && first?.title == "Actions", "context header")
+      keys.press("rename")
+      keys.check(message.items.first?.title == "Mail", "stale bar label")
+      keys.check(folders.items.first?.title == "Destinations", "stale submenu label")
+      keys.check(folders.item(withTitle: "Trash") === liveTrash, "header replaced Trash")
+      keys.press("name")
+      keys.check(message.items.first?.title == "Respond", "empty label left header")
+      keys.press("name")
+      keys.check(message.items.first?.title == "Mail", "missing restored header")
+    }
+    keys.press("menu")
+    keys.check(move.submenu == nil, "detached menu still attached")
+    keys.press("menu")
+    keys.check(move.submenu != nil, "menu failed to reattach")
     precondition(keys.dialogs.openDialogIds.isEmpty)
+    keys.press("add")
+    let extra = bar.items.compactMap(\.submenu).compactMap { $0.item(withTitle: "Extra") }.first
+    keys.check(extra?.submenu?.item(withTitle: "Saved") != nil, "new command missing submenu")
+    keys.finish()
   }
 }

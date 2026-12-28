@@ -7,28 +7,30 @@ private final class MacBarSubmenu: NSMenu {
 
 private struct MacBarRow: Equatable {
   let generation: UInt32
-  let chord: MacKeyChord?
+  let chords: [MacKeyChord]
+  var chord: MacKeyChord? { macMenuChord(chords) }
 }
 
 extension MacMenuHost {
   @MainActor func syncSubmenus(
-    _ snapshot: Snapshot, changed: Set<UInt32>? = nil, removed: [UInt32] = [],
-    installing: Bool = true
-  ) {
+    _ snapshot: Snapshot, changed: Set<UInt32>?, removed: [UInt32]
+  ) -> Bool {
     var keysChanged = false
     for (id, item) in mounted {
-      let menu = item.submenu as? MacBarSubmenu
-      if let changed, !changed.contains(id),
-        menu?.observed.isDisjoint(with: changed) != false,
-        menu?.observed.isDisjoint(with: removed) != false
-      {
-        continue
+      if let changed, !changed.contains(id) {
+        if let menu = item.submenu as? MacBarSubmenu {
+          if menu.observed.isDisjoint(with: changed) && menu.observed.isDisjoint(with: removed) {
+            continue
+          }
+        } else if macSubmenu(snapshot, id) == nil {
+          continue
+        }
       }
       var observed = Set<UInt32>()
       if syncSubmenu(item, snapshot, [], &observed) { keysChanged = true }
       (item.submenu as? MacBarSubmenu)?.observed = observed
     }
-    if keysChanged, !installing { refreshMenuKeys() }
+    return keysChanged
   }
 
   // Keep the menu and its unchanged rows mounted while AppKit tracks a selection.
@@ -65,40 +67,63 @@ extension MacMenuHost {
     func current() -> NSMenuItem? {
       index < menu.numberOfItems ? menu.item(at: index) : nil
     }
+    // A deletion must not displace all the rows after it.
+    var existing: [Int: NSMenuItem] = [:]
+    if menu.numberOfItems > 0 {
+      let ids = Set(rows.map { Int($0.nodeId) })
+      for old in menu.items where old.representedObject is MacBarRow {
+        if ids.contains(old.tag) {
+          existing[old.tag] = old
+        } else {
+          menu.removeItem(old)
+          changed = true
+        }
+      }
+    }
     for row in rows {
       if row.nodeId == 0 {
         if current()?.isSeparatorItem != true { menu.insertItem(.separator(), at: index) }
         index += 1
         continue
       }
-      if let header = macMenuHeader(snapshot, row.nodeId, &group) {
-        if current()?.tag != header.tag || current()?.title != header.title {
-          menu.insertItem(header, at: index)
-        }
+      while current()?.isSeparatorItem == true { menu.removeItem(at: index) }
+      let oldHeader = current()?.representedObject == nil ? current() : nil
+      if let header = macMenuHeader(snapshot, row.nodeId, &group, oldHeader) {
+        if oldHeader == nil { menu.insertItem(header, at: index) }
         index += 1
+      } else if oldHeader != nil {
+        menu.removeItem(at: index)
       }
       guard let node = snapshot.node(row.nodeId) else { continue }
       let keys = snapshot.sideText(row.nodeId, .shortcut)
-      let chord = macMenuChord(
-        keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) })
-      let link = MacBarRow(generation: node.generation, chord: chord)
+      let chords = keys.split(whereSeparator: \.isWhitespace).compactMap {
+        MacKeyChord.parse(String($0))
+      }
+      let link = MacBarRow(generation: node.generation, chords: chords)
       let item: NSMenuItem
-      if let old = current(), old.tag == Int(row.nodeId),
-        old.representedObject as? MacBarRow == link
-      {
+      let old = existing[Int(row.nodeId)]
+      if let old, old.representedObject as? MacBarRow == link {
         item = old
+        if old !== current() {
+          menu.removeItem(old)
+          menu.insertItem(old, at: index)
+        }
       } else {
+        if let old { menu.removeItem(old) }
         item = NSMenuItem(
           title: row.title, action: #selector(handleProjectedMenuItem(_:)), keyEquivalent: "")
         item.target = self
         item.tag = Int(row.nodeId)
-        item.keyEquivalentModifierMask = chord?.modifiers ?? []
+        item.keyEquivalentModifierMask = link.chord?.modifiers ?? []
         item.representedObject = link
         menu.insertItem(item, at: index)
         changed = true
       }
       if item.title != row.title { item.title = row.title }
-      if item.isEnabled != row.enabled { item.isEnabled = row.enabled }
+      if item.isEnabled != row.enabled {
+        item.isEnabled = row.enabled
+        changed = true
+      }
       let state: NSControl.StateValue = row.checked ? .on : .off
       if item.state != state { item.state = state }
       if syncSubmenu(item, snapshot, path, &observed) { changed = true }
@@ -115,9 +140,15 @@ extension MacMenuHost {
 @MainActor func macSubmenuKeys(_ item: NSMenuItem, _ register: (MacKeyChord, NSMenuItem) -> Void) {
   guard let menu = item.submenu as? MacBarSubmenu else { return }
   for child in menu.items {
-    if let chord = (child.representedObject as? MacBarRow)?.chord { register(chord, child) }
+    guard let row = child.representedObject as? MacBarRow else { continue }
+    for chord in row.chords { register(chord, child) }
     macSubmenuKeys(child, register)
   }
+}
+
+func macSubmenuDisplays(_ item: NSMenuItem, _ chord: MacKeyChord) -> Bool {
+  guard let row = item.representedObject as? MacBarRow else { return true }
+  return row.chord == chord
 }
 
 func macSubmenuAttached(_ item: NSMenuItem, _ snapshot: Snapshot, _ main: NSMenu) -> Bool {

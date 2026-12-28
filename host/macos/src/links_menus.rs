@@ -67,13 +67,14 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
     if menus {
         swift_sources!(swift; selected.menu_submenus => [include_str!("../swift/Submenus.swift")]
             else r#"extension MacMenuHost {
-  @inline(__always) func syncSubmenus(_: Snapshot) {}
+  @inline(__always) func syncSubmenus(_: Snapshot, changed: Set<UInt32>?, removed: [UInt32]) -> Bool { false }
 }
 @inline(__always) func macSubmenuKeys(_: NSMenuItem, _: (MacKeyChord, NSMenuItem) -> Void) {}
+@inline(__always) func macSubmenuDisplays(_: NSMenuItem, _: MacKeyChord) -> Bool { true }
 @inline(__always) func macSubmenuAttached(_: NSMenuItem, _: Snapshot, _: NSMenu) -> Bool { false }
 "#);
         hooks! { swift, selected.menu_groups;
-            "macMenuHeader(_ snapshot: Snapshot?, _ id: UInt32, _ previous: inout UInt32?) -> NSMenuItem?" => [r#"{
+            "macMenuHeader(_ snapshot: Snapshot?, _ id: UInt32, _ previous: inout UInt32?, _ existing: NSMenuItem?) -> NSMenuItem?" => [r#"{
   guard #available(macOS 14, *), let snapshot else { return nil }
   var at = UInt32(exactly: snapshot.parent(id))
   var group: UInt32?
@@ -84,7 +85,9 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   }
   defer { previous = group }
   guard at != nil, let group, previous != group else { return nil }
-  let item = NSMenuItem.sectionHeader(title: snapshot.name(group))
+  let title = snapshot.name(group)
+  let item = existing ?? NSMenuItem.sectionHeader(title: title)
+  if item.title != title { item.title = title }
   item.tag = Int(group)
   return item
 }"#], "nil";
@@ -172,7 +175,14 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   }
   if updated { menuHost.publishCommands() }
 "#,
-        optional(selected.menu_submenus, "  menuHost.syncSubmenus(snapshot, changed: whole || refresh || reordered || !revision.invocations.isEmpty ? nil : changed, removed: removed, installing: false)\n"),
+        optional(selected.menu_submenus || selected.menu_groups, r#"  let all = whole || refresh || reordered || !revision.invocations.isEmpty
+  let headers = macMenuGroups && (all || !revision.labels.isEmpty || !revision.roles.isEmpty
+    || !revision.removals.isEmpty || !removed.isEmpty || updated)
+  if macMenuSubmenus || updated || headers {
+    menuHost.syncMountedProjection(changed: all ? nil : changed, removed: removed,
+      commandsChanged: updated, headersChanged: headers)
+  }
+"#),
         optional(selected.search_menu, "  if updated { syncMacSearchMenu(host, snapshot, host.window?.toolbar?.items.last) }\n"),
         optional(selected.search_menu && route_toolbars(selected), "  if updated { for sheet in host.routeSheets.windows { syncMacSearchMenu(host, snapshot, sheet.toolbar?.items.last) } }\n"),
         optional(selected.status_items, "  syncMacStatusItems(menuHost, host, snapshot, updated || whole || reordered || refresh, changed, removed)\n"),
