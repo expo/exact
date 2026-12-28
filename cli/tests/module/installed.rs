@@ -303,7 +303,7 @@ fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
     .unwrap();
     for host in ["web", "ios", "macos", "android", "linux", "windows"] {
         let out = exact_cli::run(&["check".into(), host.into()], app);
-        if matches!(host, "web" | "ios") {
+        if matches!(host, "web" | "ios" | "macos") {
             assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
             continue;
         }

@@ -165,7 +165,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
-| [`reading-text`](#put-readings-above-a-sentence) | iOS, web | None | None |
+| [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
@@ -1067,10 +1067,10 @@ the new files. Take `local/speech-synthesis` out of `packages`, move
 ## Put readings above a sentence
 
 Run `exact module install reading-text` for a sentence with furigana or
-pinyin in a standalone iOS app or on the scripted web. Each reading stays
-above its run as the sentence wraps. The view uses [Core Text ruby
-annotations](https://developer.apple.com/documentation/coretext/ctrubyannotation)
-on iOS and [`ruby`](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-ruby-element)
+pinyin in a standalone iOS or macOS app or on the scripted web. Each
+reading stays above its run as the sentence wraps. The view uses
+[Core Text ruby annotations](https://developer.apple.com/documentation/coretext/ctrubyannotation)
+on Apple platforms and [`ruby`](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-ruby-element)
 in a browser. Select and copy across runs to get just the base text.
 
 ```contract

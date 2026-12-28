@@ -69,6 +69,9 @@ final class Sentence: LocalReadingText_ReadingText {
   private var marks: [Part] = []
   private var color: Ink?
   override var view: ExactNativeView { page }
+  #if os(macOS)
+    override var keyView: NSView? { page.text }
+  #endif
 
   override init(events: ExactNativeEvents) {
     super.init(events: events)
