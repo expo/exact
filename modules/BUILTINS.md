@@ -127,6 +127,7 @@ account. Changes to those settings take effect on the next mount.
 | [`keyboardHeight`](../docs/site/pages/styles.md#safe-areas-and-layout-regions) | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
+| `prefersReducedResourceUsage` | `bool` | iOS 27 or later with the iOS 27 SDK or later | `false` on earlier iOS versions or SDKs. Other hosts refuse it |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
 | `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
@@ -151,6 +152,19 @@ account. Changes to those settings take effect on the next mount.
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+On iOS, `prefersReducedResourceUsage` changes while the view is open. Use it
+to skip optional work such as loading the next illustration. Keep the current
+page visible. Reduce Motion has its own setting.
+
+```contract
+type Media = { prefersReducedResourceUsage: bool }
+
+component App:
+  resource media = exactViewport() as shape Media
+  view:
+    text (media.prefersReducedResourceUsage ? "Current page only" : "Prefetch next page")
+```
 
 On iOS, build with the iOS 27.1 SDK or later to read fold posture and
 viewport segments. With an older SDK, even on a newer device, the app
@@ -635,18 +649,16 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On the web, a mutation can take the outcome of a share. Declare
-`mutation outcome as shape string`, then write
-`send outcome = share(url=link)` in the action.
-[Read how a share ended](../web/DATA.md#read-how-a-share-ended) lists the
-answers.
+On iOS, macOS and the web, declare `mutation outcome as shape string` and
+write `send outcome = share(url=link)` in the action. Leave out `preview=`.
+On iOS and macOS the activity or service reports `"completed"` or
+`"cancelled"`. On the [web](../web/DATA.md#read-how-a-share-ended) the
+browser reports `"handoff"` or `"cancelled"`. A refusal or error sets
+`failed(outcome)`.
 
-`exact check` refuses this `send` for iOS, macOS, Android, Linux and Windows,
-even inside `if page.platform == "web"`. In an app that also runs there, put
-the `send` in a `.web.contract` file and choose it with
-[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
-On iOS, macOS and Android, call `share` without `send`. On Linux and Windows,
-use `copyText`.
+`exact check` refuses this `send` for Android, Linux and Windows, even in
+a platform guard. Choose a file [by platform](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+On Android call `share` without `send`. On Linux and Windows use `copyText`.
 
 This example runs on the web, iOS, Android and macOS.
 

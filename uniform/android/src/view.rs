@@ -9,7 +9,8 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
 use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Encoded, Face, Letter, LetterKey, Picture, Pictures, Scheme, Vectors, Workers, lower_rest,
+    Encoded, Face, Letter, LetterKey, Picture, Pictures, QuickMap, QuickSet, Scheme, Vectors,
+    Workers, lower_rest,
 };
 use exact_vector::shapes;
 use std::{
@@ -95,29 +96,31 @@ pub struct View {
     vectors: Vectors,
     pictures: Pictures,
     workers: Workers<Kept>,
+    /// The sources of the pictures that the host can give again, by their numbers.
+    given: QuickMap<u32, String>,
     /// The engine's faces of Android's fonts, by their index, and those that were opened.
     faces: Vec<String>,
-    fonts: HashMap<u32, Option<Font>>,
+    fonts: QuickMap<u32, Option<Font>>,
     /// The app's own fonts by the names of their faces, and those that it does not have.
     own: HashMap<String, Option<Font>>,
     /// The letters that the host is to draw, and the one that it draws.
     wanted: Vec<LetterKey>,
     drawing: Option<LetterKey>,
     /// How far each scroller has scrolled, in CSS pixels.
-    scrolled: HashMap<u32, [f32; 2]>,
+    scrolled: QuickMap<u32, [f32; 2]>,
     gpu: Gpu,
     /// The page, by [`PAGE`], and each dialog, sheet or box that moves, by its node.
-    surfaces: HashMap<u32, Surface>,
+    surfaces: QuickMap<u32, Surface>,
     /// The surfaces of what ended, the latest last, each with the node it was for.
     ended: Vec<(u32, Surface)>,
     /// The page and each dialog or sheet, with the boxes that the host moves in it.
-    roots: HashMap<u32, Vec<Moved>>,
+    roots: QuickMap<u32, Vec<Moved>>,
     /// The translucent boxes around those that move. What fades together is one picture, so what
     /// moves in it needs one of its own too.
-    faded: HashSet<u32>,
+    faded: QuickSet<u32>,
     /// The videos, web pages and native views, which are beneath the canvas. The host cuts a hole for
     /// each in its place among what is drawn, as it moves a box in its place.
-    beneath: HashSet<u32>,
+    beneath: QuickSet<u32>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
 }
@@ -129,18 +132,19 @@ impl View {
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             workers: Workers::start(|| ()),
+            given: QuickMap::default(),
             faces: vec![],
-            fonts: HashMap::new(),
+            fonts: QuickMap::default(),
             own: HashMap::new(),
             wanted: vec![],
             drawing: None,
-            scrolled: HashMap::new(),
+            scrolled: QuickMap::default(),
             gpu: Gpu::open()?,
-            surfaces: HashMap::new(),
+            surfaces: QuickMap::default(),
             ended: vec![],
-            roots: HashMap::new(),
-            faded: HashSet::new(),
-            beneath: HashSet::new(),
+            roots: QuickMap::default(),
+            faded: QuickSet::default(),
+            beneath: QuickSet::default(),
             said: HashSet::new(),
         })
     }
@@ -282,23 +286,59 @@ impl View {
         self.again();
     }
 
-    /// Gives the picture that the scene names by `source`, or a new one of it.
+    /// Gives the picture that the scene names by `source`, a new one of it, or the same one again after
+    /// [`Self::missing`] named it.
     pub fn picture(&mut self, source: &str, bitmap: Bitmap) {
-        self.forget(source);
-        let number = self.pictures.insert(source, bitmap.size);
+        let mut given = self.given.iter();
+        let before = given.find_map(|(number, of)| (of == source).then_some(*number));
+        let same = before.filter(|number| {
+            self.workers.waits(*number) && self.pictures.size(source) == Some(bitmap.size)
+        });
+        let number = same.unwrap_or_else(|| {
+            self.forget(source);
+            self.again();
+            self.pictures.insert(source, bitmap.size)
+        });
+        self.given.insert(number, source.into());
         self.workers.insert(number, Kept::Bitmap(bitmap));
-        self.again();
+    }
+
+    /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+    pub fn rest(&mut self) {
+        let surfaces = self.surfaces.values_mut();
+        let ended = self.ended.iter_mut().map(|(_, surface)| surface);
+        surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
+    }
+
+    /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
+    /// can too.
+    pub fn let_go(&mut self) -> Option<&String> {
+        let given = &self.given;
+        let number = self.workers.let_go(|number| given.contains_key(number))?;
+        self.given.get(&number)
+    }
+
+    /// Gives the source of a picture that is wanted again.
+    pub fn missing(&mut self) -> Option<&String> {
+        let number = self.workers.missing()?;
+        self.given.get(&number)
     }
 
     /// Forgets a picture that the scene names no more.
     pub fn forget(&mut self, source: &str) {
         if let Some(number) = self.pictures.remove(source) {
             self.workers.remove(number);
+            self.given.remove(&number);
         }
     }
 
     pub fn scroll(&mut self, node: u32, to: [f32; 2]) {
         self.scrolled.insert(node, to);
+    }
+
+    /// Whether [`Self::missing`] gives a picture now, and whether [`Self::gone`] gives textures.
+    pub fn asks(&self) -> [bool; 2] {
+        [self.workers.misses(), self.gpu.has_gone()]
     }
 
     /// Shows the page for 0, or the dialog or sheet `top`, over `ground` or over what is behind it.
@@ -382,7 +422,7 @@ impl View {
         let moved = self.scene.rows::<Transform>().values();
         let animated = self.scene.rows::<KeyframeAnim>().values();
         let hosts = self.roots.values().flatten().map(|moved| moved.node);
-        let mut parts: HashSet<u32> = moved
+        let mut parts: QuickSet<u32> = moved
             .map(|(row, _)| row.node)
             .chain(animated.map(|(row, _)| row.node))
             .chain(hosts)
@@ -397,7 +437,7 @@ impl View {
             parts = parts.into_iter().take(MOST).collect();
         }
         let shown = |node: &&u32| !self.roots.contains_key(node);
-        let shown: HashSet<u32> = self.surfaces.keys().filter(shown).copied().collect();
+        let shown: QuickSet<u32> = self.surfaces.keys().filter(shown).copied().collect();
         if shown == parts {
             return false;
         }
@@ -465,7 +505,10 @@ impl View {
                 surface.tiles.look_at(window(surface.extent, at, size));
             }
             let (wanted, more) = surface.draw(&mut self.gpu, size, ground, scrolled);
-            surface.asked.extend(&wanted);
+            // The host gives again what is missing, and has this drawn then.
+            surface
+                .asked
+                .extend(wanted.iter().filter(|key| self.workers.has(key)));
             self.workers.ask(wanted);
             busy = more || !surface.asked.is_empty();
         } else {
@@ -528,20 +571,22 @@ impl View {
     pub fn shown(&self, node: u32) -> Vec<i32> {
         let surface = self.surfaces.get(&node);
         let Some((surface, look)) = surface.and_then(|it| Some((it, it.lowered?))) else {
-            return vec![0; 3];
+            return vec![0; 4];
         };
-        let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
-        surface.shown([(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale])
+        surface.shown(node, |node| {
+            let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
+            [(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale]
+        })
     }
 
-    /// The textures that are gone, as [`Gpu::gone`] writes them.
+    /// The textures that are gone, as [`Gpu::gone`] gives them.
     pub fn gone(&mut self) -> Vec<i32> {
         self.gpu.gone()
     }
 
-    /// Takes the memory of a tile's texture, once.
-    pub fn tile(&mut self, texture: u32) -> Option<LayerMemory> {
-        self.gpu.drawn.remove(&texture)
+    /// The memory of a tile's texture.
+    pub fn tile(&self, texture: u32) -> Option<LayerMemory> {
+        self.gpu.drawn.get(&texture).cloned()
     }
 
     /// Forgets the page or a dialog, whose view is gone.

@@ -1,3 +1,4 @@
+pub use crate::build::sharing::share_html_required;
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -459,6 +460,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
 fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
+        || exact_core_plan::share_results_required(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -475,6 +477,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
             .any(|b| presentation::rotates(&b))
         || press_haptics(plan)
         || exact_core_plan::scroll_drags(plan)
+        || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
@@ -493,6 +496,13 @@ fn authored_native_hints(plan: &Plan) -> bool {
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &Plan) -> bool {
     view_region_styles(plan)
+        // Scroll ports also carry an implied relative position for layout.
+        || plan.bindings.iter().any(|b| {
+            b.written
+                && b.is_style(StyleId::PositionType)
+                && !exact_core_plan::visibility::declaration(&b)
+                && literal_string(plan, b.expr) != Some("static")
+        })
         || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
         || selects_style(plan, |style| {
             let field = style.name();
@@ -667,8 +677,14 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, secure_field_text, suggestions, DatePickers,
+    field_refuses, secure_field_text, suggestions, unsupported_keyboard_contexts, DatePickers,
 };
+
+pub(crate) fn keyboard_context(plan: &Plan) -> bool {
+    property_values(plan, PropId::KeyboardContext)
+        .next()
+        .is_some()
+}
 
 pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {
     fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardAccessory))
@@ -985,6 +1001,7 @@ pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
         || exact_core_plan::uses_scroll_metrics(plan)
+        || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)
         || plan.handlers.iter().any(|handler| {
             matches!(
@@ -1262,8 +1279,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, late_bar, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
-    uikit_navigation_chrome,
+    back_title, clear_bars, large_titles, late_bar, leading_titles, prominent_header_button,
+    tab_menu_actions, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
@@ -1332,7 +1349,7 @@ pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
     keyboard_geometry, show_borders, viewport, viewport_preferences,
 };
-pub(crate) use viewport::{keyboard_drag, reads_layout_region};
+pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage};
 
 pub use exact_core_plan::geometry_hierarchy as native_chain;
 pub use exact_core_plan::reads_resource;

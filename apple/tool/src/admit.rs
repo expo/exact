@@ -86,7 +86,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
         ("value.style.background_image", r#"Use one to four literal linear or radial gradients on a view, with percentage stops, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
-        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on Android on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
+        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.symbol_effect", r#"Use `-exact-symbol-effect="replace"` on a symbol image or omit the effect."#),
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
@@ -647,7 +647,7 @@ pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, Stri
         let value = value.map_or(String::new(), |v| format!("=\"{v}\""));
         let wrap = (name == "overflow_wrap").then_some(WRAP_HINT);
         let fix = wrap.unwrap_or("Remove the style.");
-        let mut text = format!("The iOS development app cannot present `{style}{value}`. {fix}");
+        let mut text = format!("The iOS development app and a build with `--host-pack` cannot present `{style}{value}`. {fix}");
         if !standalone.contains(&(site, name)) {
             text += &format!(" A standalone app presents it. {STANDALONE_BUILD}");
         }
@@ -744,10 +744,23 @@ fn paste_refusals(
     })
 }
 
+pub(crate) fn keyboard_context_refusal(plan: &Plan) -> Option<IosAdmissionRefusal> {
+    let mut nodes = selection::unsupported_keyboard_contexts(plan);
+    nodes.retain(|&id| !inactive_site(plan, id));
+    (!nodes.is_empty()).then(|| IosAdmissionRefusal {
+        key: Some("host.ios.keyboard-context".into()),
+        message: "Use `-exact-keyboard-context` on a text input or textarea outside alert prompts and system search bars.".into(),
+        guidance: Some("Remove `-exact-keyboard-context` here or move the editor into the page.".into()),
+        nodes,
+        ..Default::default()
+    })
+}
+
 const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `macos` / `web`";
 
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
+    refusals.extend(keyboard_context_refusal(plan));
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {
@@ -768,6 +781,15 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let date_picker = selection::date_picker(plan, canvas, false);
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
     let popovers = popovers::inspect(plan, inactive_site);
+    if !popovers.invalid_previews.is_empty() {
+        refusals.push(IosAdmissionRefusal {
+            key: Some("host.ios.context-preview".into()),
+            message: popovers::PREVIEW_MESSAGE.into(),
+            guidance: Some(popovers::PREVIEW_GUIDANCE.into()),
+            nodes: popovers.invalid_previews,
+            ..Default::default()
+        });
+    }
     if popovers.invalid_command || !popovers.refused.is_empty() {
         refusals.push(IosAdmissionRefusal {
             key: Some("host.ios.unpresented-popover".into()),

@@ -428,6 +428,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
             url: "/folders/1/notes/2".into(),
             target_id: Some("exact:entity:note:/folders/1/notes/2".into()),
             reuse: true,
+            placement: Default::default(),
             issued_epoch: 0,
         }]
     );
@@ -449,6 +450,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
             url: "/folders/1/notes/2".into(),
             target_id: None,
             reuse: false,
+            placement: Default::default(),
             issued_epoch: 0,
         }]
     );
@@ -545,6 +547,10 @@ component Home
         text "Reuse"
       link href="/notes/42" window="auto" testId="lnk-auto"
         text "Auto"
+      link href="/notes/42" window="tab" testId="lnk-tab"
+        text "Tab"
+      link href="/notes/42" window="separate" testId="lnk-separate"
+        text "Separate"
       link href="/notes/42" window="new" testId="lnk-new"
         text "New"
       link href="https://example.com/docs" target="_blank" testId="lnk-blank"
@@ -579,6 +585,17 @@ component NotFound
             engine.take_window_intents()
         };
 
+    use exact_engine_api::WindowPlacement;
+    for (id, expected) in [
+        ("lnk-tab", WindowPlacement::Tab),
+        ("lnk-separate", WindowPlacement::Separate),
+        ("lnk-new", WindowPlacement::Automatic),
+    ] {
+        let intents = send_nav(&mut engine, &live, id, "/notes/42");
+        assert!(
+            matches!(intents.as_slice(), [WindowIntent::Open {placement, reuse:false, target_id:None, ..}] if *placement == expected)
+        );
+    }
     let reuse = send_nav(&mut engine, &live, "lnk-reuse", "/notes/42");
     assert_eq!(reuse.len(), 1);
     assert!(matches!(
@@ -1174,16 +1191,13 @@ fn unnamed_windows_restore_independent_values() {
 fn restore_requires_a_root_value_and_one_storage_policy() {
     let plan = contract::compile(LIBRARY).unwrap();
     let path = std::path::Path::new("app.contract");
-    for target in ["macos", "ios"] {
+    for target in ["macos", "ios", "web", "android", "linux"] {
         contract::check_plan_target(&plan, target, None, path).unwrap();
     }
-    for target in ["linux", "windows", "web", "android"] {
-        let errors = contract::check_plan_target(&plan, target, None, path).unwrap_err();
-        assert!(
-            errors[0].message.contains("`restore`")
-                && errors[0].message.contains("ordinary `state`")
-        );
-    }
+    let errors = contract::check_plan_target(&plan, "windows", None, path).unwrap_err();
+    assert!(
+        errors[0].message.contains("`restore`") && errors[0].message.contains("ordinary `state`")
+    );
     let child = LIBRARY.replace(
         "component Home:",
         "component Home:\n  state local = 0 restore",
@@ -1196,6 +1210,7 @@ fn restore_requires_a_root_value_and_one_storage_policy() {
         "false persist restore",
         "false restore persist",
         "[[1]] restore",
+        "false persist window",
     ] {
         let source = format!(
             "component App:\n  state value = {declaration}\n  view:\n    text \"Library\"\n"

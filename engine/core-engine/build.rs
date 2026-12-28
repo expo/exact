@@ -23,6 +23,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
+    println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tab_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
@@ -58,6 +60,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_motion)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
@@ -68,6 +71,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
@@ -80,7 +84,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
     println!("cargo:rustc-check-cfg=cfg(exact_select_wheel)");
     println!("cargo:rustc-check-cfg=cfg(exact_multiple_dates)");
+    println!("cargo:rustc-check-cfg=cfg(exact_search_tokens)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
+    println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
@@ -196,6 +202,7 @@ fn main() {
     if general {
         if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {
             println!("cargo:rustc-cfg=exact_slider_limits");
+            println!("cargo:rustc-cfg=exact_keyboard_context");
             println!("cargo:rustc-cfg=exact_suggestions");
         }
         println!("cargo:rustc-cfg=exact_dynamic_host");
@@ -257,6 +264,7 @@ fn sides_visit() -> String {
             match t["feature"].as_str() {
                 None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
                 Some("native") if name == "SliderLimits" => "#[cfg(all(exact_native, any(exact_slider_limits, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
+                Some("native") if name == "KeyboardContext" => "#[cfg(all(exact_native, any(exact_keyboard_context, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("inset_clip") => "#[cfg(exact_inset_clip)] ".into(),
                 Some("box_edges") => "#[cfg(exact_box_edges)] ".into(),
@@ -293,7 +301,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_box_edges, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_box_edges, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

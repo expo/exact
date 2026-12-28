@@ -162,6 +162,12 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if exact_core_plan::snap_changes(plan) {
+            return Err(Failure::check(sharing::SNAP_CHANGE_REFUSAL));
+        }
+        if let Some(row) = crate::admit::keyboard_context_refusal(plan) {
+            return Err(Failure::check(row.message));
+        }
         if selection::scroll_drag_end(plan) {
             return Err(Failure::check(sharing::SCROLL_DRAG_END_REFUSAL));
         }
@@ -359,10 +365,13 @@ impl Host {
         hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
         hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
+        hooks.vertical_input = exact_core_link::plan_uses_vertical_input(plan);
+        hooks.keyboard_context = selection::keyboard_context(plan);
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
+        let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
@@ -392,12 +401,17 @@ impl Host {
                 ]))
                 .collect(),
             required_cfgs: [
+                (commands.share_results, "exact_share_results"),
+                (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (scroll_clip, "exact_scroll_clip"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (hooks.vertical_input, "exact_vertical_input"),
+                (hooks.keyboard_context, "exact_keyboard_context"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
                     "exact_layout_pan",
@@ -451,6 +465,10 @@ impl Host {
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        if scroll_clip {
+            super::scroll_clip::emit(false, header, swift);
+            files.swift(true, "clip/ScrollPaint");
+        }
         super::text_size_limit::emit(hooks, false, header, swift);
 
         let submit = selection::field_submit(plan);
@@ -477,6 +495,7 @@ impl Host {
             false,
         );
         hooks.select_paste(plan, false, files);
+        hooks.emit_field_strings(false, header, swift);
         hooks.emit(swift);
         let commands = Commands {
             field_drain: hooks.field,
@@ -484,7 +503,10 @@ impl Host {
             player: self.command_drain,
             ..commands
         };
-        let answers = commands.reveal_results || commands.selection_results || commands.text_ranges;
+        let answers = commands.reveal_results
+            || commands.selection_results
+            || commands.text_ranges
+            || commands.share_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

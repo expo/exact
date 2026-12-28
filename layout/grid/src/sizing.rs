@@ -1092,6 +1092,8 @@ impl TrackFit {
         let (start, extra) = match self.align {
             ContentAlign::End => (self.free, 0),
             ContentAlign::Center => (self.free / 2, 0),
+            ContentAlign::SafeEnd if SAFE_ALIGNMENT => (positive, 0),
+            ContentAlign::SafeCenter if SAFE_ALIGNMENT => (positive / 2, 0),
             ContentAlign::Between if count > 1 => (0, positive / (count - 1)),
             ContentAlign::Around if count > 0 => (positive / (2 * count), positive / count),
             ContentAlign::Around => (positive / 2, 0),
@@ -1147,6 +1149,8 @@ pub(crate) fn finalize_simple_tracks(
             t.start = match geometry.align[axis] {
                 ContentAlign::End => free,
                 ContentAlign::Center => free / 2,
+                ContentAlign::SafeEnd if SAFE_ALIGNMENT => positive,
+                ContentAlign::SafeCenter if SAFE_ALIGNMENT => positive / 2,
                 ContentAlign::Around | ContentAlign::Evenly => positive / 2,
                 _ => 0,
             };

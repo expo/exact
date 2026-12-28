@@ -18,8 +18,21 @@ internal const val IMAGE_SIZES = true
 // Bit 6 is a field flag on text inputs. On images it requests the file dimensions.
 internal const val FLAG_IMAGE_SIZE = 1 shl 6
 
-internal class Decoded(val bitmap: Bitmap, val natural: Size) {
+internal class Decoded(
+    val bitmap: Bitmap,
+    val natural: Size,
+    val width: Int = bitmap.width,
+    val height: Int = bitmap.height,
+) {
+    /** Whether the uniform renderer has the pixels, and this has none. */
+    val isGiven get() = bitmap === NONE
+
     fun with(bitmap: Bitmap) = Decoded(bitmap, natural)
+    fun given() = Decoded(NONE, natural, width, height)
+
+    private companion object {
+        val NONE: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    }
 }
 
 internal fun decodeImage(src: ImageDecoder.Source, configure: ImageDecoder.OnHeaderDecodedListener): Decoded {
@@ -150,8 +163,8 @@ internal class ImageSizes(
         val old = thumbnails[key.url] ?: return key
         if (old == key || old.fit != key.fit) return key
         val hit = (if (old.url.startsWith("app:/")) files[old] else cache.get(old)) ?: return key
-        return if (hit.bitmap.width >= minOf(widthPx, hit.natural.width) &&
-            hit.bitmap.height >= minOf(heightPx, hit.natural.height)
+        return if (hit.width >= minOf(widthPx, hit.natural.width) &&
+            hit.height >= minOf(heightPx, hit.natural.height)
         ) old else key
     }
 

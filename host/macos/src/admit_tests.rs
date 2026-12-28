@@ -363,3 +363,77 @@ component App:
         "{refusals:?}"
     );
 }
+
+#[test]
+fn macos_links_the_snap_receiver_only_for_a_listener() {
+    let config = crate::MacosAppConfig::defaults_for("shelf");
+    let source = include_str!("../../../apple/tool/tests/list/shelf.contract");
+    for binding in ["", "scrollsnapchange=settled"] {
+        let plan = contract::compile(&source.replace("scrollsnapchange=settled", binding)).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::build::emit_links(&selected);
+        let hears = !binding.is_empty();
+        assert_eq!(args.join(" ").contains("exact_snap_changes"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrollsnapchange"), hears);
+    }
+}
+
+#[test]
+fn only_native_menus_require_checkable_actions_to_dismiss() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    let source = r#"component App:
+  state unseen = false
+  action toggle:
+    unseen = !unseen
+  view:
+    column:
+      button "Filters" popovertarget="filters"
+      column id="filters" popover="auto" role="menu":
+        button "Unseen" role="menuitemcheckbox" aria-checked=unseen press=toggle
+"#;
+    check(source).unwrap();
+    let status = source.replace("popovertarget=", r#"-exact-menu="status" popovertarget="#);
+    let context = source.replace("popovertarget=", "contextmenu=toggle contextPopover=");
+    let computed = context.replace(r#""filters""#, "`menu-${unseen}`");
+    let nested = context
+        .replace(
+            "      column id=",
+            r#"      column id="outer" popover="auto" role="menu":
+        button "More" popovertarget="filters"
+      column id="#,
+        )
+        .replace(r#"contextPopover="filters""#, r#"contextPopover="outer""#);
+    let mut accepted = vec![];
+    for (name, case) in [
+        ("context", context),
+        ("computed", computed),
+        ("nested", nested),
+    ] {
+        if check(&case).is_ok() {
+            accepted.push(name);
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+    let errors = check(&status).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|error| error.message.contains("menuitemcheckbox")
+            && error.guidance.as_ref().is_some_and(|s| s.contains("hide"))));
+    check(&status.replace(
+        "press=toggle",
+        r#"press=toggle popovertarget="filters" popovertargetaction="hide""#,
+    ))
+    .unwrap();
+}
+
+#[test]
+fn spotlight_needs_a_standalone_mac_app() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apple/tool/tests/fixtures/spotlight");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let errors = check_macos_plan(&plan, &app, None, true, false).unwrap_err();
+    assert!(errors.iter().any(|e| e
+        .message
+        .contains("app.spotlight needs a standalone Mac app")));
+}

@@ -878,6 +878,39 @@ enum Main {
       "reenabling untagged Back must use the platform item")
     detailVC.navigationItem.backAction?.performWithSender(nil, target: nil)
     check(backActionHits == 2, "restoring platform Back must preserve its guard")
+    snap.chromeItems[30] = ExactSceneChromeItem(
+      node: 30, route: 20, header: 0, ordinal: 0, flags: 1 << 20)
+    for title in ["Cancel", "Discard"] {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 30] =
+        "\(title.count):\(title)0:0:"
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      let item = detailVC.navigationItem
+      let titled = item.leftBarButtonItem
+      check(titled?.title == title, "Back must show \(title); got \(titled?.title ?? "nil")")
+      check(titled?.image == nil, "a titled Back must drop its chevron")
+      check(titled?.accessibilityLabel == title, "a titled Back must be named by its title")
+      check(
+        item.leftBarButtonItems?.count == 1 && item.hidesBackButton && item.backAction == nil,
+        "a titled Back must be the only Back control")
+    }
+    detailVC.navigationItem.leftBarButtonItem?.primaryAction?.performWithSender(nil, target: nil)
+    check(backActionHits == 3, "a titled Back must run the guard once")
+    snap.labels[30] = "Discard draft"
+    session.applyNavigationChrome(changed: false, coverage: [], touched: [30])
+    check(
+      detailVC.navigationItem.leftBarButtonItem?.title == "Discard"
+        && detailVC.navigationItem.leftBarButtonItem?.accessibilityLabel == "Discard draft",
+      "a label must name a titled Back and leave its title")
+    snap.labels[30] = nil
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 30] = "0:0:0:"
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    check(detailVC.navigationItem.leftBarButtonItem == nil, "an empty title must keep UIKit Back")
+    snap.chromeItems[30] = nil
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    check(
+      detailVC.navigationItem.leftBarButtonItem == nil
+        && detailVC.navigationItem.backAction != nil,
+      "a Back without a title must return to the platform item")
     let clearedTbc = rootVC.children.compactMap { $0 as? UITabBarController }.first
     check(clearedTbc != nil, "UITabBarController must remain attached after live clear")
     if #available(iOS 18.0, *) {
@@ -1142,6 +1175,35 @@ enum Main {
     session.applyNavigationChrome(changed: false, coverage: [], nodesRemoved: true)
     check(
       !session.chromeOwnsBackTestIdentifier(30), "removed controls must release their Back binding")
+
+    if #available(iOS 27.0, *) {
+      print("UIKit can set a tab apart")
+      snap.tabBarItems[41]?.flags = 1 | 1 << 2
+      snap.tabBarItems[42]?.flags = 1 << 2 | 1 << 5
+      session.syncTabBarHost()
+      let bar = rootVC.children.compactMap { $0 as? UITabBarController }.first!
+      check(
+        bar.tabs.first is UISearchTab && !(bar.tabs.last is UISearchTab), "duplicate search tab")
+      check(bar.prominentTabIdentifier == nil, "tab flags on a second search tab moved the first")
+      snap.tabBarItems[41]?.flags = 1
+      // The two flags mark a search tab, and one that stands apart.
+      for (flags, apart) in [(1 << 2, false), (1 << 2 | 1 << 5, true), (1 << 2, true)]
+        as [(UInt32, Bool)]
+      {
+        // The host reads the placement when it makes the tabs.
+        for next in [0, flags] {
+          snap.tabBarItems[42]?.flags = next
+          session.syncTabBarHost()
+        }
+        let tabs = rootVC.children.compactMap { $0 as? UITabBarController }.first!
+        guard let search = tabs.tabs.last as? UISearchTab else { fail("missing search tab") }
+        check(
+          tabs.prominentTabIdentifier == (apart ? search.identifier : nil),
+          "tab flags \(flags) set \(tabs.prominentTabIdentifier ?? "no tab") apart")
+        check(!search.automaticallyActivatesSearch, "a separate tab must not open its field")
+      }
+      snap.tabBarItems[42]?.flags = 0
+    }
 
     if #available(iOS 18.0, *) {
       session.testIdentifiers.names[45] = (slot: 3, value: "overflow")

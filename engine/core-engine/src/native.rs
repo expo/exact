@@ -646,7 +646,7 @@ impl Dialogs {
                     );
                     continue;
                 }
-                if menus.actions.contains(&node) {
+                if menus.actions.contains_key(&node) {
                     continue;
                 }
             }
@@ -732,7 +732,7 @@ impl Dialogs {
                     );
                 if item.node.kind == Kind::Button as u32
                     || menus.openers.contains_key(&child)
-                    || menus.actions.contains(&child)
+                    || menus.actions.contains_key(&child)
                     || menus.dialogs.contains(&child)
                     // A button with an image or two texts can lower to a pressable. It is
                     // still a row of its AppKit menu.
@@ -760,11 +760,21 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    let preferred = root.kind == 0
-                        && authored.is_some_and(|(props, _)| is_return_default(props));
+                    let preferred = authored.is_some_and(|(props, _)| {
+                        root.kind == 0 && is_return_default(props)
+                            || UIKIT_BAR_MENUS
+                                && menus.actions.contains_key(&child)
+                                && menus::preview(props)
+                    });
                     side(
                         &mut tables.sides,
-                        DialogPart::new(child, node, 4, style, preferred.into()),
+                        DialogPart::new(
+                            child,
+                            node,
+                            menus.actions.get(&child).copied().unwrap_or(4),
+                            style,
+                            preferred.into(),
+                        ),
                     );
                     continue;
                 }

@@ -1,11 +1,14 @@
 //! What a view shows as tiles: the page, a dialog or a box that moves. One GPU queue draws them all.
 use crate::view::log;
 use exact_gpu_device::*;
-use exact_gpu_vulkan::{LayerMemory, VulkanDevice};
+use exact_gpu_vulkan::{LayerMemory, VulkanAdapter, VulkanDevice};
 use exact_painted::Read;
-use exact_uniform::{Layer, Place, Plan, RasterKey, Renderer, Scheme, Shape, Shows, Tiles};
+use exact_uniform::{
+    Layer, Place, Plan, QuickMap, QuickSet, RasterKey, Renderer, Scheme, Shape, Shows, Tiles,
+    uncover,
+};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::VecDeque,
     ffi::c_int,
     mem,
     sync::mpsc::{Receiver, Sender, TryRecvError, channel},
@@ -18,6 +21,11 @@ const RANGE: u32 = 1 << 20;
 const TILES: u32 = 1 << 30;
 /// How many frames are kept for their memory.
 const FRAMES: usize = 3;
+/// How many textures a surface keeps to draw other tiles into, as many as a fast scroll needs.
+const IDLE: usize = 4;
+/// After how many refreshes the window system has shown a frame, and no longer reads its textures. A
+/// window has at most four buffers, so one is free by then that a later frame has replaced.
+const READ: u64 = 6;
 const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
 
 unsafe extern "C" {
@@ -54,8 +62,8 @@ pub struct Gpu {
     shader: ShaderKey,
     surfaces: u32,
     next: u32,
-    /// The memory of each texture that the host has not taken.
-    pub drawn: HashMap<u32, LayerMemory>,
+    /// The memory of each texture that the GPU has drawn into.
+    pub drawn: QuickMap<u32, LayerMemory>,
     /// The textures that are gone since the host last asked what is shown.
     gone: Vec<i32>,
 }
@@ -75,7 +83,7 @@ fn draw(device: &mut VulkanDevice, works: &Receiver<Work>, tell: &Sender<Told>) 
             Ok(Work { number, frame, new }) => {
                 let mut drawn = vec![];
                 for (at, size) in new {
-                    match LayerMemory::new(size) {
+                    match device.layer_memory(size) {
                         Ok(memory) => {
                             device.draw_into(Handle::new(at, 1), &memory);
                             drawn.push((at, memory));
@@ -132,10 +140,13 @@ pub struct Surface {
     /// The left, top, right and bottom of all that it shows.
     pub extent: [i32; 4],
     /// The pictures that it waits for.
-    pub asked: HashSet<RasterKey>,
+    pub asked: QuickSet<RasterKey>,
     /// The plans whose frames the GPU has not done, the oldest first, each with the frame's number.
     flying: VecDeque<(u64, u64)>,
     layers: Vec<Layer>,
+    /// Textures that nothing shows, the oldest last, each with its size and the refresh that left it.
+    idle: VecDeque<(u32, [u32; 2], u64)>,
+    refreshes: u64,
     /// The boxes in it that surfaces of their own show.
     pub parts: Vec<Place>,
 }
@@ -150,7 +161,9 @@ impl Gpu {
             // The number of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait for
             // this one.
             setpriority(0, 0, -8);
-            let mut device = VulkanDevice::new(Capabilities::default())
+            // A frame that the window system draws late is seen, and a tile ahead of a scroll is not.
+            let mut device = VulkanAdapter::select(Capabilities::default(), None)
+                .and_then(|adapter| adapter.yielding().open())
                 .and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
             let _ = opened.send(device.as_ref().err().cloned());
             if let Ok(device) = &mut device {
@@ -170,7 +183,7 @@ impl Gpu {
             shader: shader.reflection.key,
             surfaces: 0,
             next: TILES,
-            drawn: HashMap::new(),
+            drawn: QuickMap::default(),
             gone: vec![],
         })
     }
@@ -222,15 +235,25 @@ impl Gpu {
             read: None,
             lowered: None,
             extent: [0; 4],
-            asked: HashSet::new(),
+            asked: QuickSet::default(),
             flying: VecDeque::new(),
             layers: vec![],
+            idle: VecDeque::new(),
+            refreshes: 0,
             parts: vec![],
         }
     }
 
+    /// Lets go of the textures that a surface keeps to draw others into.
+    pub fn rest(&mut self, surface: &mut Surface) {
+        let idle = surface.idle.drain(..).map(|(at, ..)| Handle::new(at, 1));
+        let views: Vec<_> = idle.collect();
+        self.free(&views);
+    }
+
     /// Lets go of the tiles of a surface that nothing shows any longer.
     pub fn clear(&mut self, surface: &mut Surface) {
+        self.rest(surface);
         self.free(&surface.tiles.clear());
         (surface.changed, surface.lowered) = (true, None);
     }
@@ -254,12 +277,13 @@ impl Gpu {
         self.give(ends, vec![]);
     }
 
-    /// How many textures are gone since the last call, and those. A texture that is not among them can
-    /// be shown again.
+    /// The textures that are gone since the last call. One that is not among them can be shown again.
     pub fn gone(&mut self) -> Vec<i32> {
-        let mut out = vec![self.gone.len() as i32];
-        out.append(&mut self.gone);
-        out
+        mem::take(&mut self.gone)
+    }
+
+    pub fn has_gone(&self) -> bool {
+        !self.gone.is_empty()
     }
 }
 
@@ -273,6 +297,7 @@ impl Surface {
         ground: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
     ) -> (Vec<RasterKey>, bool) {
+        self.refreshes += 1;
         let mut plan = self.draw_once(gpu, size, ground, &scrolled);
         if plan.urgent {
             // What the first plan drew shows from the second on. Boxes that move are in their new
@@ -281,6 +306,7 @@ impl Surface {
             plan = self.draw_once(gpu, size, ground, &scrolled);
         }
         (self.layers, self.parts) = (plan.layers, plan.parts);
+        uncover(&mut self.layers);
         let more = !self.flying.is_empty() || plan.busy || plan.late;
         (plan.wanted, more)
     }
@@ -301,10 +327,18 @@ impl Surface {
             self.tiles.reuse(frame);
         }
         let mut new = vec![];
-        let next = &mut gpu.next;
+        let (next, gone) = (&mut gpu.next, &mut gpu.gone);
+        let (idle, now) = (&mut self.idle, self.refreshes);
         let mut plan = self
             .tiles
             .plan(size, ground, scrolled, &mut |sides: [u32; 2]| {
+                let ready = |(_, of, since): &_| *of == sides && since + READ <= now;
+                if let Some(at) = idle.iter().rposition(ready) {
+                    let (at, ..) = idle.remove(at).expect("an idle texture");
+                    // The host's bitmap of it is of what it showed before.
+                    gone.push(at as i32);
+                    return Handle::new(at, 1);
+                }
                 new.push((*next, sides));
                 *next += 1;
                 Handle::new(*next - 1, 1)
@@ -327,7 +361,17 @@ impl Surface {
             frame.commands.splice(0..0, made);
             self.flying.push_back((number, gpu.give(frame, new)));
         }
-        gpu.free(&plan.free);
+        let mut old = vec![];
+        for view in &plan.free {
+            let size = gpu.drawn.get(&view.index).map(LayerMemory::size);
+            match size {
+                Some(size) => self.idle.push_front((view.index, size, now)),
+                None => old.push(*view),
+            }
+        }
+        let extra = self.idle.split_off(self.idle.len().min(IDLE));
+        old.extend(extra.into_iter().map(|(at, ..)| Handle::new(at, 1)));
+        gpu.free(&old);
         plan
     }
 
@@ -336,16 +380,30 @@ impl Surface {
         (self.layers, self.parts) = (vec![], vec![]);
     }
 
-    /// What it shows, the lowest first. The left and top of its node in it, as the bits of floats. How
-    /// many boxes in it have surfaces of their own, and for each its node, how far what it is in is
-    /// moved, and its [cut](cut).
+    /// What it shows, the lowest first, where `corner` gives the left and top of a node's box before
+    /// anything is scrolled. The left and top of its own node, as the bits of floats. How many
+    /// scrollers are in it, and for each its node, the scroller whose layers show it or 0, its left
+    /// and top, and its [cut](cut). How many boxes in it have surfaces of their own, and for each its
+    /// node, how far what it is in is moved, and its [cut](cut).
     ///
     /// Then for each layer:
     /// - how many of those boxes it is over;
-    /// - how far its tiles are moved, and its [cut](cut);
-    /// - how many tiles it has, and for each its edges, and its colour as 0xAARRGGBB or its texture.
-    pub fn shown(&self, corner: [f32; 2]) -> Vec<i32> {
-        let mut out = corner.map(|at| at.to_bits() as i32).to_vec();
+    /// - the scroller that moves it, or 0, how far its tiles are moved, and its [cut](cut);
+    /// - how many tiles it has, and for each its edges, its colour as 0xAARRGGBB or its texture, and 1
+    ///   if nothing behind it shows through.
+    pub fn shown(&self, node: u32, corner: impl Fn(u32) -> [f32; 2]) -> Vec<i32> {
+        let ports = self.tiles.ports();
+        let tiles: usize = self.layers.iter().map(|layer| layer.tiles.len()).sum();
+        let cuts = ports.len() + self.parts.len() + self.layers.len();
+        let mut out = Vec::with_capacity(4 + cuts * 22 + tiles * 6);
+        out.extend(corner(node).map(|at| at.to_bits() as i32));
+        out.push(ports.len() as i32);
+        for port in ports {
+            out.extend([port.node as i32, port.mover as i32]);
+            let corner = corner(port.node);
+            out.extend([0, 1].map(|i| (corner[i] + port.offset[i] as f32).to_bits() as i32));
+            cut(&mut out, port.clip, port.round);
+        }
         out.push(self.parts.len() as i32);
         for part in &self.parts {
             out.push(part.node as i32);
@@ -353,7 +411,7 @@ impl Surface {
             cut(&mut out, part.clip, part.round);
         }
         for layer in &self.layers {
-            out.push(layer.over as i32);
+            out.extend([layer.over as i32, layer.key.node as i32]);
             out.extend(layer.offset);
             cut(&mut out, layer.clip, layer.round);
             out.push(layer.tiles.len() as i32);
@@ -365,6 +423,7 @@ impl Surface {
                     }
                     Shows::Drawn(view) => view.index as i32,
                 });
+                out.push(tile.opaque.into());
             }
         }
         out

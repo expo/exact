@@ -34,7 +34,7 @@ pub fn only_blocks(plan: &Plan, node: &NodesRow) -> bool {
 /// A literal dataset must round-trip with only the known keys. For a computed
 /// dataset, account for every pair the compiler emits.
 #[cfg(not(exact_core_no_std))]
-pub(crate) fn only_keys(plan: &Plan, node: &NodesRow, keys: [&str; 2]) -> bool {
+pub(crate) fn only_keys<const N: usize>(plan: &Plan, node: &NodesRow, keys: [&str; N]) -> bool {
     let mut datasets = node_bindings(plan, node).filter(|b| b.is_prop(PropId::Dataset));
     let (Some(dataset), None) = (datasets.next(), datasets.next()) else {
         return false;

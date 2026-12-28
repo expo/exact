@@ -97,7 +97,8 @@ impl CompactIntrinsicKey {
             | (u16::from(key.orthogonal_flow) << 8)
             | (u16::from(key.ignore_preferred_block_size) << 9)
             | (u16::from(key.max_content_only) * MAX_CONTENT_ONLY)
-            | (u16::from(key.fits_nested_table) << 11);
+            | (u16::from(key.fits_nested_table) << 11)
+            | ((key.height_known as u16) << 13);
         Self::Inline {
             epoch: key.epoch,
             env: key.env,
@@ -181,6 +182,11 @@ impl CompactIntrinsicKey {
                 ignore_inline_bounds: flags & (1 << 4) != 0,
                 max_content_only: flags & MAX_CONTENT_ONLY != 0,
                 fits_nested_table: flags & (1 << 11) != 0,
+                height_known: match flags >> 13 & 3 {
+                    0 => HeightKnown::First,
+                    1 => HeightKnown::Late,
+                    _ => HeightKnown::Limited,
+                },
             },
         }
     }

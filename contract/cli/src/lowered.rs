@@ -398,7 +398,7 @@ fn compile_loaded_once(
     let every_arm = cx.selected.is_some();
     crate::search_controls::check(&file, host)
         .and_then(|()| {
-            if !matches!(host, None | Some("macos" | "ios")) {
+            if host.is_some_and(|host| !crate::module_targets::restores(host)) {
                 if let Some(p) = file
                     .components
                     .iter()
@@ -969,7 +969,9 @@ fn compile_loaded_once(
         }
         account => account,
     };
-    if let (true, Some(sites), Some(warnings)) = (checking, &sites, warned) {
+    // A web build counts the warnings that `exact check web` shows.
+    let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
+    if let (true, Some(sites), Some(warnings)) = (grouped, &sites, warned) {
         let plan = match &lowered {
             LoweredPlan::Ordinary(plan) => plan,
             LoweredPlan::Collection(plan, _) => plan.plan(),

@@ -1,7 +1,8 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
 use exact_core_plan::{
-    lists, needs_date_picker, needs_time_picker, open_url_required, orientationlock_required,
-    share_required, wakelock_required, window_requests_required,
+    lists, needs_date_picker, needs_file_picker, needs_time_picker, open_url_required,
+    orientationlock_required, share_required, uses_show_picker, wakelock_required,
+    window_requests_required,
 };
 use exact_plan::Plan;
 
@@ -166,6 +167,10 @@ pub(crate) fn bridges(
         ("DescriptionStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
+        ("FileInputHost", needs_file_picker(plan), &[]),
+        ("FilePickerStubKt", false, &[]),
+        ("ShowPickerKt", uses_show_picker(plan), &[]),
+        ("ShowPickerStubKt", false, &[]),
         ("TimePickerKt", needs_time_picker(plan), &[]),
         ("TimePickerStubKt", false, &[]),
         ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),
@@ -205,6 +210,12 @@ pub(crate) fn bridges(
             &["take", "answer", "running"],
         ),
         ("LiveUpdateStubKt", false, &[]),
+        (
+            "MarkdownNative",
+            exact_core_link::plan_uses_markdown_field(plan),
+            &["style", "format"],
+        ),
+        ("MarkdownFieldStubKt", false, &[]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
         (

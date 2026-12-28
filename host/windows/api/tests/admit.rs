@@ -31,6 +31,22 @@ fn hello() -> (exact_windows_api::App, Plan) {
 }
 
 #[test]
+fn a_grading_button_keeps_its_two_captions() {
+    let p = plan(
+        r#"component App:
+  state next = "4 days"
+  action grade:
+    next = "9 days"
+  view:
+    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
+      text "Good"
+      text next
+"#,
+    );
+    assert_eq!(refused(&p), "");
+}
+
+#[test]
 fn seeded_a_named_radio_needs_the_standard_program() {
     let radio = view(r#"input type="radio" name="size" aria-label="Small""#);
     assert_eq!(admit(&radio, &App::default()).unwrap(), Runner::Standard);
@@ -499,6 +515,10 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     };
     let documents = packed(r#""terms.html" sandbox="" border-width=1"#).unwrap();
     assert_eq!(documents, [b"<p>Terms"]);
+    let fits = packed(r#""terms.html" sandbox="" frame-sizing="content-height" max-height=90"#);
+    assert_eq!(fits.unwrap(), [b"<p>Terms"]);
+    let more = frame(r#""terms.html" sandbox="" frame-sizing="content-height" data-kind="mail""#);
+    assert!(refused(&more).contains("the property Dataset"));
     // A `data:` source is in the plan.
     let data = packed(r#""data:text/html,<p>A" sandbox="" width=90 height=90"#);
     assert!(data.unwrap().is_empty());
@@ -565,6 +585,10 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
     encode(&app, &shows, &Art::default()).unwrap();
     for (frame, reason) in [
         (r#""https://example.com""#, "with a web page needs sandbox"),
+        (
+            r#""https://example.com" sandbox="" frame-sizing="content-height""#,
+            "only from a document of the app",
+        ),
         (
             r#""https://example.com" sandbox="allow-scripts" message=hear"#,
             "Only a document of the app exchanges messages",
@@ -1381,4 +1405,18 @@ fn a_range_needs_a_field() {
         message.contains("setSelectionRange") && message.contains("input"),
         "{message}"
     );
+}
+
+#[test]
+fn windows_shapes_each_run_in_its_language() {
+    let plan = view("text lang=\"en\":\n        text \"Read \"\n        text \"骨\" lang=\"ja\"");
+    assert_eq!(refused(&plan), "");
+}
+
+#[test]
+fn windows_accepts_room_between_lines() {
+    for height in ["calc(1lh + 4px)", "-exact-gap(4px)"] {
+        let p = view(&format!("text \"one\" line-height=\"{height}\""));
+        assert_eq!(refused(&p), "");
+    }
 }

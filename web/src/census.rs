@@ -116,6 +116,8 @@ pub(crate) struct Census {
     pub(crate) lang: Option<String>,
     pub(crate) mounted_refs: bool,
     pub(crate) settings: Option<crate::web_persist::Settings>,
+    /// The root states that say `restore`, which only this tab keeps.
+    pub(crate) restored: std::collections::BTreeSet<String>,
     /// The manifest's `auth.web`, with its issuer, for a page with web sign-in (`auth.rs`).
     pub(crate) web_auth: Option<contract::WebAuth>,
     pub webpage_origin: Option<String>,
@@ -249,9 +251,9 @@ impl Census {
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         use crate::{diagnostic::input_error, shortcuts, web_persist};
         self.mounted_refs = manifest["web_mounted_references"] == true;
-        self.settings = web_persist::Settings::read(manifest, plan).map_err(input_error(
-            "Declare root persisted states in web_settings.slots in app.json",
-        ))?;
+        self.settings = web_persist::Settings::read(manifest, plan, &self.restored).map_err(
+            input_error("Declare root persisted states in web_settings.slots in app.json"),
+        )?;
         self.tooltips = contract::TooltipSettings::from_manifest(manifest)
             .map_err(input_error("Check the web_tooltips settings in app.json"))?;
         self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(
@@ -300,6 +302,7 @@ impl Census {
             app_id,
             mounted_refs,
             settings,
+            restored,
             keeps_early,
             web_auth,
             webpage_origin,

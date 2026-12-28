@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/background/src/identity.rs"]
 pub mod background;
+#[path = "../../packages/bluetooth/src/schema.rs"]
+pub mod bluetooth;
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
 #[path = "../../packages/clipboard/src/identity.rs"]
@@ -38,7 +40,7 @@ pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
     ios_calls_requested, ios_entitlements, mounts_routes, refused_background_modes,
     requests_background_audio, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
-    LAUNCH,
+    LAUNCH, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -705,6 +707,7 @@ pub fn provider_interface(id: &str) -> &str {
             | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
+            | bluetooth::PACKAGE_ID
             | sensors::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
@@ -756,6 +759,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | browser::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
+            | bluetooth::PACKAGE_ID
             | sensors::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
@@ -843,7 +847,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos")
         }
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
-        (sensors::PACKAGE_ID, "core", sensors::HINGE) => matches!(target, "ios" | "android"),
+        (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
+            matches!(target, "ios" | "android")
+        }
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",

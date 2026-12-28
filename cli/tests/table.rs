@@ -890,13 +890,11 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
         )
         .0
     };
-    for host in ["web", "android"] {
+    for host in ["web", "android", "ios", "macos"] {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
     for (host, works) in [
-        ("ios", "bind `transition` to a state"),
-        ("macos", "bind `transition` to a state"),
         ("linux", "bind `transition` to a state"),
         ("windows", "each change already shows at once"),
     ] {

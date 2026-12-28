@@ -78,12 +78,17 @@ fn an_app_keeps_its_own_share() {
 fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
     let path = Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, APP).unwrap();
-    contract::check_plan_target(&plan, "web", Some(&map), path).unwrap();
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, APP);
+    for host in ["ios", "macos", "web"] {
+        session
+            .check_target(path, Some(host), &mut Default::default())
+            .unwrap();
+        for sites in [Some(&map), None] {
+            contract::check_plan_target(&plan, host, sites, path).unwrap();
+        }
+    }
     for (host, instead) in [
-        ("ios", "without `send`"),
-        ("macos", "without `send`"),
         ("android", "without `send`"),
         ("linux", "`copyText`"),
         ("windows", "`copyText`"),
@@ -97,12 +102,18 @@ fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
         };
         assert_eq!(error.id, "share-outcome-target");
         assert_eq!(error.span.line, 4);
-        for word in [&format!("`{host}`"), "Only the web", instead] {
+        for word in [&format!("`{host}`"), "iOS, macOS and the web", instead] {
             assert!(error.message.contains(word), "{error}");
         }
         for errors in [built, saved] {
             assert_eq!(errors.unwrap_err()[0].message, error.message);
         }
+    }
+    let file = APP.replace(SHARE, r#"share(files=["app:/word.png"])"#);
+    let (sent, sites) = contract::compile_path_source_mapped(path, &file).unwrap();
+    for host in ["ios", "macos"] {
+        let errors = contract::check_plan_target(&sent, host, Some(&sites), path).unwrap_err();
+        assert_eq!(errors[0].id, "share-file-target");
     }
     let statement = APP.replace("send outcome = share", "share");
     let (plan, map) = contract::compile_path_source_mapped(path, &statement).unwrap();

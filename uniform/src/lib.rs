@@ -6,11 +6,13 @@
 //! frames.
 #![forbid(unsafe_code)]
 mod atlas;
+mod cover;
 mod gradient;
 mod letter;
 mod lower;
 mod outline;
 mod picture;
+mod quick;
 mod render;
 mod rest;
 mod shadow;
@@ -18,6 +20,7 @@ mod tiles;
 mod vector;
 mod workers;
 
+pub use cover::uncover;
 pub use exact_uniform_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
 pub use letter::{Letter, LetterKey};
@@ -26,10 +29,11 @@ pub use lower::{
 };
 pub use outline::Outline;
 pub use picture::{Picture, Pictures, RasterKey};
+pub use quick::{QuickMap, QuickSet};
 pub use render::{PAGE_WGSL, Renderer, vertex_layout};
 pub use rest::lower_rest;
 pub use shadow::{Blurred, Shadow};
-pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Shows, Tile, Tiles};
+pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, Shows, Tile, Tiles};
 pub use vector::Vectors;
 pub use workers::{Encoded, Workers};
 

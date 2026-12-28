@@ -311,6 +311,37 @@ fn seeded_manifest_and_plist_validation_refuses_bad_bounds_and_escapes_xml() {
     assert!(xml.contains("NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac"));
     assert!(xml.contains("<real>800</real>"));
 
+    let error = MacosAppConfig::parse_json(
+        r#"{"host":{"macos":{"window":{"named":{"main":{"width":1000}}}}}}"#,
+        "shop",
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("window.named.main") && error.contains("use host.macos.window"),
+        "{error}"
+    );
+
+    let named = |entry: serde_json::Value| {
+        let manifest = serde_json::json!({"host":{"macos":{"window":{
+            "minWidth":820, "named":{"tools&more":entry}
+        }}}});
+        MacosAppConfig::parse_json(&manifest.to_string(), "shop")
+    };
+    for bad in [
+        serde_json::json!({"width":540}),
+        serde_json::json!({"minHeight":641}),
+        serde_json::json!({"height":0}),
+        serde_json::json!({"width":"wide"}),
+        serde_json::json!({"minwidth":500}),
+    ] {
+        assert!(named(bad).unwrap_err().contains("window.named.tools&more"));
+    }
+    let custom = named(serde_json::json!({"minWidth":500})).unwrap();
+    assert_eq!(custom.named_windows["tools&more"].width, 900.0);
+    assert!(render_info_plist(&custom)
+        .unwrap()
+        .contains("tools&amp;more"));
+
     // Missing host.macos falls back cleanly to defaults.
     let minimal = MacosAppConfig::parse_json(r#"{"name": "Shop"}"#, "shop").unwrap();
     assert_eq!(minimal.minimum_os, "14.0");
@@ -847,6 +878,12 @@ fn menus_project_only_authored_commands() {
     assert!(menu_links.contains("menuHost.publishCommands()"));
     assert!(!menu_links.contains("func syncAppShortcuts("));
     assert!(!menu_links.contains("snapshot.all"));
+
+    // A menu that takes no keys from a list links none of the code for it.
+    assert!(!sel_menu.list_menus && !menu_links.contains("captureKeys"));
+    let list_plan = contract::compile(include_str!("mail/list-menus.contract")).unwrap();
+    let sel_list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
+    assert!(sel_list.list_menus && emit_links(&sel_list).1.contains("captureKeys"));
 
     let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);

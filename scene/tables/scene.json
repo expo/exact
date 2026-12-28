@@ -1009,7 +1009,7 @@
     {
       "name": "boundList",
       "uikit": "",
-      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4)."
+      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4). On AppKit it is also `selected` while one of its rows is, if a menu or `delete` takes them."
     },
     {
       "name": "selectionMode",
@@ -1083,6 +1083,11 @@
       "prop": "accessibilityDisabled",
       "uikit": "notEnabled",
       "source": "aria-disabled adds UIAccessibilityTraits.notEnabled without changing hit testing."
+    },
+    {
+      "name": "horizontalGroup",
+      "uikit": "",
+      "source": "A horizontal menu group can present its radio actions in a symbol palette."
     }
   ],
   "relations": [
@@ -2755,9 +2760,9 @@
           "u32",
           [
             1,
-            5
+            6
           ],
-          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names"
+          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a checkable menu action that keeps its owner open"
         ],
         [
           "style",
@@ -3251,7 +3256,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred), bit 20 Back control that shows its title when nonempty and the chevron otherwise (header is 0 when the bar has no other item for it); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3557,7 +3562,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name), bit 4 inert, by itself or through an ancestor. The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
+        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name), bit 4 inert, by itself or through an ancestor, bit 5 search tab set apart from the others. The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
       }
     },
     {
@@ -3712,7 +3717,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 disabled, bit 1 checked; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
+        "flags": "bit 0 disabled, bit 1 checked, bit 2 list selection command; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
       }
     },
     {
@@ -3758,7 +3763,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01 and uses bit 5 to limit selection to listed days or bit 6 for multiple selection with comma-separated ISO days in node text. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes, bit 9 for a page of the navigation stack and bit 10 for an inline wheel. Color uses the bit in color_flags for a value with opacity. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01 and uses bit 5 to limit selection to listed days or bit 6 for multiple selection with comma-separated ISO days in node text. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes, bits 8 and 5 together for removable search tokens, bit 9 for a page of the navigation stack and bit 10 for an inline wheel. Color uses the bit in color_flags for a value with opacity. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {
@@ -3972,10 +3977,10 @@
       "rows": "scroll_extents",
       "native_fields": [
         [
-          "drag_start",
+          "scroll_events",
           "u32",
-          [0, 1],
-          "Report the start of a user drag on this scroller (LLP 1172.002 E7)."
+          [0, 3],
+          "Bit 0 reports user drags. Bit 1 reports changes of snap target (LLP 1172.002 E7)."
         ],
         [
           "overscroll_y",
@@ -5643,6 +5648,17 @@
         ["fade", "f32", "The milliseconds in which the image's picture fades in, 0 without a fade."],
         ["source", "str", "The picture that shows until the image's own is ready, empty without one."]
       ]
+    },
+    {
+      "name": "KeyboardContext",
+      "rows": "keyboard_contexts",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["role", "str", "The stable keyboard role of a UIKit editor."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -6600,6 +6616,7 @@
     "textReplacement",
     "smartInsertDelete",
     "writingSuggestions",
+    "keyboardContext",
     "keyboardAccessory",
     "enterKeyHint",
     "inputMode",
@@ -6916,6 +6933,10 @@
     [
       "pinch-release",
       78
+    ],
+    [
+      "share-end",
+      79
     ]
   ],
   "geometry_events": [

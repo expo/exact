@@ -327,11 +327,16 @@ fn a_module_that_runs_at_launch_needs_a_standalone_ios_link() {
         "build ios --host-pack {} --sdk simulator",
         pack.path().display()
     );
-    let packed = mobile(&probe, &args, false);
-    assert_eq!(packed["exit_code"], 1, "{packed}");
-    let message = packed["findings"][0]["message"].as_str().unwrap();
-    let expected = "app.launch needs a standalone iOS";
-    assert!(message.contains(expected), "{message}");
+    for (app, grant) in [
+        (probe, "app.launch"),
+        (fixtures.join("spotlight"), "app.spotlight"),
+    ] {
+        let packed = mobile(&app, &args, false);
+        assert_eq!(packed["exit_code"], 1, "{packed}");
+        let message = packed["findings"][0]["message"].as_str().unwrap();
+        let expected = format!("{grant} needs a standalone iOS");
+        assert!(message.contains(&expected), "{message}");
+    }
 }
 
 #[test]
@@ -860,4 +865,47 @@ component App:
             );
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_data_drawer_plans_a_local_link_without_running_cargo() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let fixture = exact_apple_tool::root().join("apple/tool/tests/canvas/workspace");
+    for name in ["app.contract", "app.json"] {
+        fs::copy(fixture.join(name), dir.join(name)).unwrap();
+    }
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::copy(fixture.join("data/Cargo.toml"), dir.join("data/Cargo.toml")).unwrap();
+    let plan = |args: &[&str]| {
+        let output = Command::new(exact_bin())
+            .current_dir(dir)
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env_remove("EXACT_REMOTE_IOS_HOST")
+            .env("DEVELOPER_DIR", dir)
+            .env("PATH", "")
+            .args(["build", "ios", "--sdk", "simulator", "--plan", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{response}");
+        assert!(!dir.join(".exact").exists());
+        response["result"].clone()
+    };
+    let needs_drawer = |result: serde_json::Value| {
+        let reasons = result["native_reasons"].as_array().unwrap();
+        assert!(reasons.iter().any(|r| r["kind"] == "canvas_surface"));
+    };
+    needs_drawer(plan(&[]));
+    fs::create_dir_all(dir.join("Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"))
+        .unwrap();
+    let ready = plan(&[]);
+    assert_eq!(ready["state"], "prepared", "{ready}");
+    assert_eq!(ready["build_mode"], "local-xcode");
+    assert_eq!(ready["stampable"], false);
+
+    make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
+    needs_drawer(plan(&["--host-pack", "pack"]));
 }

@@ -330,6 +330,7 @@ pub fn enable_plan_updates(links: &mut String) {
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
+        SAFE_ALIGNMENT,
         FIXED_BOXES,
         TEXT_FIT,
         FACE_OPTIONS,
@@ -1155,7 +1156,7 @@ pub use android::{
 };
 
 /// On iOS, macOS and Linux, which play a transition and cannot yet skip it for one update.
-pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. Only the web and Android skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
+pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
 pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. Only the web runs an action when a motion ends. Here, run the action from a gated task's `after(ms, action)`, with the length that the motion declares.";

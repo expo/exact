@@ -193,6 +193,9 @@ pub fn run(request: &Request) -> Outcome {
                     key @ (b'i' | b'I') => {
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
+                        if ios.active_sim.is_some() {
+                            observe_ios(&mut inputs, &app);
+                        }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
                         }
@@ -223,7 +226,8 @@ pub fn run(request: &Request) -> Outcome {
                 if let Some(s) = server.as_mut() {
                     let built = if manual { s.rebuild() } else { s.refresh() };
                     report_build(inputs, built);
-                } else if ios.active_sim.is_some() {
+                }
+                if ios.active_sim.is_some() {
                     observe_ios(inputs, &app);
                 }
                 if manual {
@@ -1177,12 +1181,20 @@ fn open_browser(url: &str) {
         .spawn();
 }
 
-/// Watch the files outside the app's folder, which a web build reports when there is one.
 fn observe_ios(inputs: &mut InputWatch, app: &Path) {
     let entry = app.join("app.contract");
     let (built, paths) = contract::CompileSession::new()
         .observe_source_paths(|session| session.compile_path_ported_for_target(&entry, "ios"));
-    inputs.observe(SourceTarget::Web, paths, built.is_ok());
+    if let Ok(product) = &built {
+        let plan = match product {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            contract::PortCompiled::Collection(app) => app.plan.plan(),
+        };
+        inputs.draws_ios_canvas(exact_apple_tool::selection::app_drawers_requested(
+            plan, app, false,
+        ));
+    }
+    inputs.observe(SourceTarget::Ios, paths, built.is_ok());
 }
 
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {

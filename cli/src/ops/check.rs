@@ -6,7 +6,7 @@ use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_module_schema::local::LAUNCH;
-use exact_op::{Outcome, Request};
+use exact_op::{Next, Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -156,11 +156,55 @@ pub fn run(request: &Request) -> Outcome {
         .or(request.target.as_deref())
         .unwrap_or("app.contract");
     if request.host.is_none() {
-        if let Some(out) = configured(request, target, request.flag("stdin"), None) {
-            return out;
+        let configured = configured(request, target, request.flag("stdin"), None);
+        let mut out = configured.unwrap_or_else(|| {
+            check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
+        });
+        if out.result["ok"] == true && !request.flag("stdin") {
+            out.next.extend(unchecked(&request.cwd.join(target)));
         }
+        return out;
     }
     check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
+}
+
+/// The hosts that a check of the app at `path` without a host left out, and the command for one.
+fn unchecked(path: &Path) -> Option<Next> {
+    if path.file_name()? != "app.contract" {
+        return None;
+    }
+    let checked = hosts(&contract::Manifest::read(path.parent()?).ok()?);
+    let left = HOSTS.into_iter().filter(|host| !checked.contains(host));
+    let left: Vec<_> = left.collect();
+    let next = left.iter().find(|host| **host == "web").or(left.first())?;
+    Some(Next {
+        argv: ["exact", "check", next].map(String::from).into(),
+        why: format!(
+            "Not checked: {}. Check each one that the app is for. {CHECK_TOO}",
+            left.join(", ")
+        ),
+        applicability: Applicability::None,
+    })
+}
+
+const CHECK_TOO: &str =
+    "To include one in `exact check`, name it in app.json, as in `\"host\": {\"web\": {}}`.";
+const HOSTS: [&str; 6] = ["ios", "macos", "android", "web", "linux", "windows"];
+
+/// The hosts that a check without a host includes.
+fn hosts(manifest: &contract::Manifest) -> Vec<&'static str> {
+    let named = |host: &&str| manifest.json["host"][*host].is_object();
+    let mut hosts: Vec<_> = HOSTS.into_iter().filter(named).collect();
+    if hosts.is_empty()
+        && (!manifest.data_actor().is_empty()
+            || manifest.frame_health_core()
+            || manifest.json.get("controls").is_some()
+            || manifest.json["share_target"]["claim"] == "acknowledged"
+            || manifest.json["share_target"].get("handle").is_some())
+    {
+        hosts.push("ios");
+    }
+    hosts
 }
 
 /// Check `target` for no host and for each host that `app.json` names, or for `only` if it is
@@ -176,20 +220,7 @@ pub(super) fn configured(
     if path.file_name()? != "app.contract" {
         return None;
     }
-    let manifest = contract::Manifest::read(path.parent()?).ok()?;
-    let mut hosts = ["ios", "macos", "android", "web", "linux", "windows"]
-        .into_iter()
-        .filter(|&host| manifest.json["host"][host].is_object())
-        .collect::<Vec<_>>();
-    if hosts.is_empty()
-        && (!manifest.data_actor().is_empty()
-            || manifest.frame_health_core()
-            || manifest.json.get("controls").is_some()
-            || manifest.json["share_target"]["claim"] == "acknowledged"
-            || manifest.json["share_target"].get("handle").is_some())
-    {
-        hosts.push("ios");
-    }
+    let mut hosts = hosts(&contract::Manifest::read(path.parent()?).ok()?);
     hosts.retain(|&host| only.is_none_or(|only| only == host));
     if hosts.is_empty() {
         return None;
@@ -595,6 +626,10 @@ fn check_report(
         Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
+    // An app can choose that a live read is slower than two others.
+    if request.flag("strict") {
+        (report.diagnostics).retain(|d| d.error.id != "lower-live-held");
+    }
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -1197,17 +1232,6 @@ fn check_report(
             }
             if let Err(message) = exact_android_tool::check_videos(app_dir, &plan) {
                 refuse(message, None, None, [].into());
-            }
-            let files: std::collections::BTreeSet<_> = exact_core_plan::file_inputs(&plan)
-                .map(AdmissionSite::Node)
-                .collect();
-            if !files.is_empty() {
-                refuse(
-                    "Android has no document picker for `input type=\"file\"`.".into(),
-                    Some("input.file".into()),
-                    None,
-                    files,
-                );
             }
             if !is_origin {
                 if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
