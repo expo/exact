@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func nativeViewsShown(_: some UIView) {}
+
 @MainActor private func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
 
 // Apps with `toolbarPlacement="sidebar-adaptable"` link SidebarTabs.swift.
@@ -20,6 +22,12 @@ private func placeAtList(
   _: some UIViewController, _ bar: UInt32, _ outlet: UInt32, in target: UIView,
   on session: some UIView
 ) -> Bool { false }
+
+// Apps with `tabPlacement="separate"` link SeparateTab.swift.
+@available(iOS 18.0, *)
+@inline(__always) private func separateSearchTab(_: some UIViewController, _: some Any, _: some Any)
+{
+}
 
 // Apps with `inert` link InertTabs.swift.
 @inline(__always) private func hideInertTabs(_: some NSObject) {}
@@ -318,7 +326,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #if NAVIGATION
       // A hidden bar can still own a page. Hide the controller only when it has neither.
       let empty = bar.hidden != 0 && session.navigation[bar.outlet] == nil
-      if tbc.view.isHidden != empty { tbc.view.isHidden = empty }
+      if tbc.view.isHidden != empty {
+        tbc.view.isHidden = empty
+        nativeViewsShown(session)
+      }
     #endif
     let deferred = rememberTabVisibility(session, bar)
     hidden = bar.hidden != 0
@@ -944,6 +955,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           return tab
         }
         tbc.tabs = uiTabs
+        if let scene = session.snapshot { separateSearchTab(tbc, scene, items) }
         if let barItems = authoredItems(in: tbc) {
           for (idx, spec) in items.enumerated() where idx < barItems.count {
             barItems[idx].accessibilityIdentifier = spec.identifier

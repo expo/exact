@@ -10,6 +10,7 @@ extension ExactMacAppDelegate {
       let range = named("Level"), let goal = named("Minutes"), let even = named("Even"),
       let goalCell = goal.slider.cell as? NSSliderCell,
       let toggle = scene.order.first(where: { scene.name($0) == "Toggle" }),
+      let other = named("Release"),
       let cell = range.slider.cell as? NSSliderCell,
       let refine = scene.order.first(where: { scene.name($0) == "Refine" }),
       let anyStep = scene.order.first(where: { scene.name($0) == "Any step" }),
@@ -145,7 +146,97 @@ extension ExactMacAppDelegate {
     fills(from: 100)
     precondition(host.performAccessiblePress(plain))
     fills(from: 50)
-    range.resetForRecycle(newId: 42)
+    window.alphaValue = 0
+    window.orderBack(nil)
+    window.layoutIfNeeded()
+    var expected = ""
+    func edges(_ events: String) {
+      expected += events
+      let texts = scene.order.map { scene.text($0) }
+      guard texts.contains("edges=\(expected)") else { fatalError("got \(texts)") }
+    }
+    edges("")
+    func mouse(
+      _ type: NSEvent.EventType, _ dx: CGFloat = 0, _ dy: CGFloat = 0, on tracked: NSSlider = slider
+    ) -> NSEvent {
+      let knob = (tracked.cell as! NSSliderCell).knobRect(flipped: tracked.isFlipped)
+      let point = tracked.convert(NSPoint(x: knob.midX + dx, y: knob.midY + dy), to: nil)
+      return NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    func startTracking(_ tracked: NSSlider) {
+      // Dequeue the down so AppKit tracks this event through the slider’s mouse loop.
+      NSApp.postEvent(mouse(.leftMouseDown, on: tracked), atStart: true)
+      let down = NSApp.nextEvent(
+        matching: .leftMouseDown, until: .distantPast, inMode: .default, dequeue: true)!
+      tracked.mouseDown(with: down)
+    }
+    precondition(range.setValueFromScript("50"))
+    NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+    startTracking(slider)
+    edges("DU")
+    let seek = scene.order.first { scene.name($0) == "Seek" }!
+    precondition(host.performAccessiblePress(seek))
+    check("2", 0)
+    func move(_ value: Double) {
+      slider.doubleValue = value
+      precondition(slider.sendAction(slider.action, to: slider.target))
+    }
+    range.trackDrag(mouse(.leftMouseDown)) {
+      move(4)
+      move(2)
+    }
+    edges("DIIU")
+    func counts(_ expected: String) {
+      let texts = scene.order.map { scene.text($0) }
+      guard texts.contains(expected) else { fatalError("expected \(expected), got \(texts)") }
+    }
+    counts("2/2 2/0")
+    range.trackDrag(mouse(.leftMouseDown)) {
+      move(4)
+      host.pointerInput.end(host)
+      move(5)
+    }
+    edges("DIC")
+    counts("2/2 3/0")
+    range.trackDrag(mouse(.leftMouseDown)) {
+      move(4)
+      precondition(host.performAccessiblePress(lock))
+    }
+    edges("DIC")
+    counts("2/2 4/0")
+    precondition(host.performAccessiblePress(lock))
+    range.trackDrag(mouse(.leftMouseDown)) { move(4) }
+    edges("DIUV")
+    counts("4/4 5/1")
+    for (control, distance) in [(slider, "M40,3U5,2"), (other.slider, "U5,2")] {
+      window.layoutIfNeeded()
+      NSApp.postEvent(mouse(.leftMouseUp, 45, 5, on: control), atStart: true)
+      NSApp.postEvent(mouse(.leftMouseDragged, 40, 3, on: control), atStart: true)
+      startTracking(control)
+      counts(distance)
+      edges("DIUV")
+    }
+    let hide = scene.order.first { scene.name($0) == "Hide" }!
+    range.trackDrag(mouse(.leftMouseDown)) {
+      precondition(host.performAccessiblePress(hide))
+    }
+    edges("DC")
+    precondition(host.performAccessiblePress(hide))
+    host.pointerInput.moved(host, mouse(.mouseMoved), host.views[lock])
+    let down = mouse(.leftMouseDown)
+    let released = host.pointerInput.trackSlider(host, range, range.nodeId, down) { _ in
+      range.trackDrag(down) {}
+    }
+    precondition(!released)
+    edges("HDCDU")
+    range.trackDrag(mouse(.leftMouseDown)) {
+      range.resetForRecycle(newId: 42)
+      move(3)
+    }
+    edges("D")
     fills(from: 0)
     precondition(slider.altIncrementValue == 0)
   }

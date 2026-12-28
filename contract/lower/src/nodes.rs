@@ -448,7 +448,13 @@ impl Lowerer<'_> {
         // type is a text field, `checkbox` a form control.
         let canonical_type = controls::canonical_type_attrs(tag, expanded);
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
-        controls::check_rel_and_tab_role(tag, in_text, expanded)?;
+        if let Some(a) = controls::separate_tab(expanded)? {
+            if let Some(sites) = &mut self.sites {
+                sites.tab_placement.get_or_insert(a.span);
+            }
+        } else {
+            controls::check_rel_and_tab_role(tag, in_text, expanded)?;
+        }
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let wheel = options::wheel(tag, expanded, children)?;
         let expanded = wheel.as_ref().map_or(expanded, |(rest, _)| rest);

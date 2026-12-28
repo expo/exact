@@ -1202,7 +1202,12 @@ fn build_at(
         if own.config.motion_transaction
             && (hooks.transform || hooks.gestures || hooks.vector_motion)
         {
-            header += "bool exact_revision_still(const void *);\n";
+            if companion {
+                header += "bool exact_images_revision_still(const void *);\n";
+                registry += "let exact_revision_still = exact_images_revision_still\n";
+            } else {
+                header += "bool exact_revision_still(const void *);\n";
+            }
             sources.swift(true, "transform/MotionTransaction");
             if hooks.vector_motion {
                 registry += r#"

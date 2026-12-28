@@ -2,7 +2,7 @@ use crate::code::{action_command, any_instruction, native_action_entries, Scan};
 use crate::sites::BindingKey;
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, Stdlib, StrId};
-use exact_schema::{PropId, StyleId};
+use exact_schema::{NodeType, PropId, StyleId};
 
 /// Inspect the command name and argument count, including compiled action bodies.
 pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool {
@@ -48,6 +48,16 @@ pub fn routes_keys(p: &Plan) -> bool {
             || (mounts.ancestors(&field).into_iter())
                 .any(|id| crate::handles(p, &p.node(id), Keycapture))
     })
+}
+
+/// Whether an Android page has more for Tab to reach than its text fields.
+pub fn has_focus_stops(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| {
+        node.node_type == NodeType::Pressable as u8
+            || crate::code::has_press_action(p, &node)
+            || crate::sites::button(p, &node)
+            || crate::sites::form_control(p, &node).is_some()
+    }) || routes_keys(p)
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.

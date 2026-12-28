@@ -118,7 +118,7 @@ class SceneNode(var id: Int) : ZoomNode() {
     val cutsMiddle: Boolean get() = (textFlags and 256) != 0
 
     fun layoutText(source: String): String =
-        if (singleLine) source.replace('\n', ' ').replace('\r', ' ') else source
+        if (maxLines == 1) source.replace('\n', ' ').replace('\r', ' ') else source
 
     var lineHeight: Float = 0f
     var letterSpacing: Float = 0f
@@ -287,7 +287,7 @@ internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
     fontFamily = buf.short.toInt() and 0xFFFF
     maxLines = when {
         singleLine -> 1
-        ellipsize -> buf.int.also { require(it > 1) }
+        ellipsize -> buf.int.also { require(it > 0) }
         else -> 0
     }
     letterSpacing = if (alignment and 0x80 != 0) buf.float else 0f

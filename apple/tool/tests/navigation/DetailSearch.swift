@@ -113,6 +113,14 @@ enum FoldHost {
   return 0
 }
 
+extension UITextField {
+  var textInputText: String { text ?? "" }
+}
+
+@MainActor func nativeViewsShown(_ host: SessionView) {
+  if let sketch = host.sketch { host.paused = searchCovers(host, sketch) }
+}
+
 final class SceneContent: UIView {}
 
 final class SessionView: UIView {
@@ -148,6 +156,8 @@ final class SessionView: UIView {
   var views = [UInt32: UIView]()
   func hostViewController() -> UIViewController? { owner }
   var secondary: UINavigationController?
+  var sketch: UIView?
+  var paused = false
   weak var restored: UIViewController?
   func refreshChromeTitles(_ touched: Set<UInt32>?, restored nav: UINavigationController?) {
     restored = nav?.topViewController
@@ -1027,6 +1037,22 @@ enum Probe {
     let primary = host.navigation[1]!
     host.secondary = secondary
     host.controllers[detail.visit] = page
+
+    // Results are already on screen when the detail arrives. Another owner hid it from VoiceOver.
+    let sketch = UIView()
+    secondary.view.addSubview(sketch)
+    host.sketch = sketch
+    secondary.view.accessibilityElementsHidden = true
+    host.layoutEntries()
+    precondition(host.paused, "the covered detail kept drawing")
+    precondition(!searchCovers(host, sidebar) && !searchCovers(host, results))
+    host.secondary = nil
+    host.layoutEntries()
+    precondition(
+      !host.paused && secondary.view.accessibilityElementsHidden, "lost prior visibility")
+    sketch.removeFromSuperview()
+    secondary.view.accessibilityElementsHidden = false
+    host.secondary = secondary
     split.addChild(primary)
     split.addChild(secondary)
     secondary.loadViewIfNeeded()
