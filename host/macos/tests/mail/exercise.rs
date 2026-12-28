@@ -50,6 +50,12 @@ pub(in super::super) fn exercise_list_fixture(
     if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
+    if case == "Cancel" {
+        manifest["host"]["macos"]["workspace"] = serde_json::json!({
+            "panes":["left","right"], "dividers":["divider"], "rows":"scroll",
+            "documentField":"draft", "documentTitle":"find"
+        });
+    }
     if case == "Protocol" {
         manifest["protocol_handlers"] = serde_json::json!([
             {"protocol":"orders-demo","url":"/open?source=%s"},

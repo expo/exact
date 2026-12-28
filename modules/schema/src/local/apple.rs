@@ -149,6 +149,12 @@ pub(super) fn check_provider_requirements(
             ));
         }
     }
+    if requires("device.system-audio-recording") && target != Target::Macos {
+        return Err(format!(
+            "device.system-audio-recording is macOS only. On {}, select a provider without process audio capture.",
+            target.as_str()
+        ));
+    }
     if requires(HEALTH_BACKGROUND) && target != Target::Ios {
         return Err(format!(
             "{HEALTH_BACKGROUND} is iOS only. On {}, select a module without it. That module can read new samples when the app opens.",

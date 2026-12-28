@@ -101,6 +101,18 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
     },
     AppleOnly {
+        hosts: IOS,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::MagicTap),
+        site: |sites| sites.magic_tap,
+        message: "cannot handle Magic Tap. Remove `-exact-accessibility-action=\"magic-tap\"` and keep the visible button",
+    },
+    AppleOnly {
+        hosts: APPLE,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::Escape),
+        site: |sites| sites.escape_action,
+        message: "cannot handle accessibility Escape. Remove `-exact-accessibility-action=\"escape\"` and keep the visible button",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::input_labels,
         site: |sites| sites.input_labels,

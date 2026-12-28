@@ -389,6 +389,7 @@ pub(super) struct SwiftHooks {
     pub icon_items: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub accessibility_actions: bool,
     pub access_focus: bool,
     pub textarea: bool,
     pub field_selection: bool,

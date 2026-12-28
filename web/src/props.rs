@@ -142,6 +142,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
+        P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),

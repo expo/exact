@@ -1048,6 +1048,20 @@
       "word": "no-drag",
       "uikit": "",
       "source": "app-region=\"no-drag\": a box inside such a region that leaves the window still (LLP 1252)."
+    },
+    {
+      "name": "magicTap",
+      "prop": "accessibilityAction",
+      "word": "magic-tap",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformMagicTap in this presentation."
+    },
+    {
+      "name": "escapeAction",
+      "prop": "accessibilityAction",
+      "word": "escape",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformEscape or AppKit accessibilityPerformCancel."
     }
   ],
   "relations": [

@@ -66,6 +66,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-value" => Some(
             "The current value of a button for screen readers on iOS, macOS and Android. Use `button value aria-label=\"Edit reading for 生\" -exact-accessibility-value=value press=edit`. An empty string clears the value.",
         ),
+        "-exact-accessibility-action" => Some(
+            "Designate one visible button with a press action. Use `magic-tap` on iOS or `escape` on iOS and macOS.",
+        ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
         ),
