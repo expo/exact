@@ -41,7 +41,7 @@ async function open(browser, site, run, { seed = html => html, options = {}, hel
       const html = seed(await file.text(), pathname);
       if (!held?.waits) return new Response(html, { headers });
       // The view, and later the scripts that start the page.
-      const starts = html.indexOf('<script', html.indexOf('<body'));
+      const starts = scripts(html);
       const body = new ReadableStream({
         async start(stream) {
           stream.enqueue(new TextEncoder().encode(html.slice(0, starts)));
@@ -67,6 +67,9 @@ async function open(browser, site, run, { seed = html => html, options = {}, hel
     server.stop(true);
   }
 }
+
+/** Where the scripts begin that follow the view. A page has a short one before it. */
+const scripts = html => html.indexOf('<script', html.indexOf('data-testid', html.indexOf('<body')));
 
 /** Replace `from`, which the page must hold, with `to`. */
 const swap = (from, to) => html => {
@@ -376,7 +379,7 @@ test('the accent of controls, links and fills follows the slider, and is there i
       await page.evaluate(([key, text]) => localStorage.setItem(key, text), [KEY, '120']);
       await page.reload();
       await shows(page, 120, 'light');
-    }, { seed: html => seed(html.replace(/(<body[^]*?)<script[^]*$/, '$1')) });
+    }, { seed: html => seed(html.slice(0, scripts(html))) });
     await first(html => html);
     await expect(first(fixed)).rejects.toThrow('toEqual');
   });
