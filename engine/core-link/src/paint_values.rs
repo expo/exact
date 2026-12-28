@@ -6,6 +6,7 @@ use super::super::paint::{
 };
 use super::{literal_pair, resolve_role_pair, Roles};
 use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
+use exact_kernel_style::gradient::GradientKind;
 use exact_kernel_style::style::relative;
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
@@ -35,7 +36,11 @@ pub(super) fn gradient(
     let Some((bottom, above)) = image.layers().split_last() else {
         return Some(None);
     };
-    let source = if image.layers().iter().any(|g| !g.repeating && g.needs_box()) {
+    let source = if image
+        .layers()
+        .iter()
+        .any(|g| g.needs_box() || matches!(g.kind, GradientKind::Conic { .. }))
+    {
         source()
     } else {
         0
@@ -53,7 +58,7 @@ pub(super) fn gradient(
 /// and Core Animation interpolates the kernel's premultiplied ramp.
 fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<LinearFill> {
     use exact_color::ramp;
-    use exact_kernel_style::gradient::{Direction, GradientKind, StopUnit};
+    use exact_kernel_style::gradient::{Direction, StopUnit};
     let (axis, corner) = match g.kind {
         GradientKind::Linear(direction) => direction.axis(),
         GradientKind::Radial { .. } if LAYERS => ([0.; 2], false),
@@ -100,7 +105,7 @@ fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<Line
         GradientKind::Radial { circle, size, at } => {
             LinearFill::radial(Radial { circle, size, at }, ramps)?
         }
-        GradientKind::Conic { at, .. } => LinearFill::conic(at, axis, ramps)?,
+        GradientKind::Conic { at, .. } => LinearFill::conic(at, axis, ramps, source)?,
         GradientKind::Linear(_) => LinearFill::linear(axis, corner, ramps),
     };
     if needs_box {
@@ -121,8 +126,8 @@ pub(crate) fn emit_gradient(g: &LinearFill) -> String {
         ),
         (_, Some(centre)) => write!(
             out,
-            "conic({{ use exact_core_plan::paint::shape::Length::*; {centre:?} }}, {:?}, {ramps}).unwrap()",
-            g.axis
+            "conic({{ use exact_core_plan::paint::shape::Length::*; {centre:?} }}, {:?}, {ramps}, {}).unwrap()",
+            g.axis, g.stop_source()
         ),
         _ => write!(out, "linear({:?}, {}, {ramps})", g.axis, g.corner),
     };

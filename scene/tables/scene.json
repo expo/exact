@@ -4600,7 +4600,7 @@
         "radial": "A set bit makes that layer radial, counting up from the bottom one: it starts at the centre and ends at the centre plus both radii.",
         "conic": "A set bit makes that layer conic: it starts at the centre, and its turn starts toward its end and runs clockwise.",
         "repeating": "A set bit repeats the ramp of that linear layer, which starts at the first stop and ends at the last one.",
-        "stop_source": "One plus the plan string index for each layer with size-dependent stop locations. Only matching nonzero values let locations follow a resize.",
+        "stop_source": "One plus the plan string index for each layer with size-dependent stop locations, a conic centre or a repeating origin. Only matching nonzero values let these follow a resize.",
         "above": "The first above_count layers paint over this one, in order. Only a build with `exact_background_layers` has these fields (LLP 1066)."
       }
     },

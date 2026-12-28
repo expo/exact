@@ -53,7 +53,7 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
         (
             "whole * turns",
             "whole * 0",
-            "100x60 short repeats, 160x60 short repeats",
+            "100x60 short repeats, 160x60 short repeats, seam",
         ),
         (
             "CATransform3DMakeRotation(atan2(dy, dx), 0, 0, 1)",

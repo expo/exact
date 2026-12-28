@@ -265,4 +265,63 @@ func differs(
   return failures
 }
 
-print(MainActor.assumeIsolated { run() }.joined(separator: ", "))
+/// Inspect the image before the compositor resamples it.
+@MainActor func retina() -> [String] {
+  let owner = CALayer()
+  owner.contentsScale = 3
+  let view = NSObject()
+  let snapshot = Snapshot()
+  var row = ExactSceneLinearGradient()
+  row.light = ramp(0xff00_00ff, 0x0000_ffff)
+  row.repeating = 1
+  row.stop_source.0 = 1
+  var failures: [String] = []
+  func paint(_ width: Int, _ offset: Int) -> CALayer {
+    owner.bounds = CGRect(x: 0, y: 0, width: width, height: 40)
+    row.start_x = Float(offset) / Float(width)
+    row.end_x = Float(offset + 24) / Float(width)
+    snapshot.row = row
+    NativeGradient.configure(view, snapshot, 1)
+    let fill = NativeGradient.current(view)!
+    fill.paint(owner, dark: false)
+    return gradientFace(fill.layer)!
+  }
+  // At the start of the first turn, the fractional part can round up to one.
+  let face = paint(128, 10)
+  let image = face.contents as! CGImage
+  let data = image.dataProvider!.data! as Data
+  let edge = Array(data.dropFirst(29 * 4).prefix(8))
+  if edge != [2, 0, 253, 255, 253, 0, 2, 255] { failures.append("seam") }
+  for (name, width, offset) in [("offset", 128, -20000), ("shrink", 4096, 0)] {
+    row.stop_source.0 += 1
+    _ = paint(width, offset)
+    if offset != 0 { row.stop_source.0 += 1 }
+    let small = paint(128, 0)
+    let strip = small.contents as! CGImage
+    if abs(CGFloat(strip.width) / small.bounds.width - 3) > 0.001 { failures.append(name) }
+  }
+  let clock = CABasicAnimation(keyPath: "bounds.size.width")
+  (clock.beginTime, clock.duration) = (CACurrentMediaTime(), 60)
+  let resize = GradientResize(clock: clock, holds: false)
+  for conic in [false, true] {
+    (row.conic, row.repeating) = conic ? (1, 0) : (0, 1)
+    let first = paint(100, 20)
+    if conic && (first.contentsScale != 3 || first.sublayers?.first?.contentsScale != 3) {
+      failures.append("scale")
+    }
+    let layer = NativeGradient.current(view)!.layer
+    var old = GradientDetail()
+    old.read(layer, row, 0)
+    row.stop_source.0 += 1
+    let next = paint(200, 160)
+    var new = GradientDetail()
+    new.read(layer, row, 0)
+    new.follow(layer, old, resize, true)
+    if next.animation(forKey: "exact.position") != nil {
+      failures.append(conic ? "centre" : "origin")
+    }
+  }
+  return failures
+}
+
+print(MainActor.assumeIsolated { run() + retina() }.joined(separator: ", "))

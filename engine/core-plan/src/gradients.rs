@@ -74,10 +74,11 @@ impl LinearFill {
 
     /// A conic gradient around `centre`, in a build with [`LAYERS`].
     #[cfg_attr(not(gradient_layers), allow(unused_variables))]
-    pub fn conic(centre: [Length; 2], axis: [u32; 2], ramps: Ramps) -> Option<Self> {
+    pub fn conic(centre: [Length; 2], axis: [u32; 2], ramps: Ramps, source: u32) -> Option<Self> {
         #[cfg(gradient_layers)]
         return Some(Self {
             conic: Some(centre),
+            stop_source: source,
             ..Self::linear(axis, false, ramps)
         });
         #[cfg(not(gradient_layers))]
@@ -92,7 +93,7 @@ impl LinearFill {
         return Some(Self {
             stops,
             repeating,
-            stop_source: if repeating { 0 } else { source },
+            stop_source: source,
             ..self
         });
         #[cfg(not(gradient_layers))]
@@ -135,7 +136,7 @@ impl LinearFill {
         &[]
     }
 
-    /// One plus the plan string index for stops that move with the box. Zero when the
+    /// One plus the plan string index for stops or origins that move with the box. Zero when the
     /// host cannot attribute a change to resizing the same declaration.
     #[inline]
     pub fn stop_source(&self) -> u32 {

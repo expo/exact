@@ -890,10 +890,10 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
             format!("background-color=\"#404040\" border-radius=12 {ring}"),
             height,
         ),
-        // A see-through box with a child nests its paint.
+        // The nested layers must cover the larger box until the shrink finishes.
         (
-            [40, 60],
             [40, 240],
+            [40, 60],
             format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{turned}\""),
             height,
         ),

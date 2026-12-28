@@ -203,6 +203,7 @@ fn stops_in_px_keep_their_distance_through_a_resize() {
       view testId="stops" width=(wide ? 200 : 80) height=100 background-image="linear-gradient(90deg, red -10px, lime 20px, blue 160px)"
       view testId="circle" width=(wide ? 200 : 80) height=100 background-image="radial-gradient(circle closest-side, red 20px, blue 60px)"
       view testId="repeats" width=(wide ? 200 : 80) height=100 background-image="repeating-linear-gradient(90deg, red 5px, lime 15px, blue 25px), conic-gradient(from 90deg at 25% 10px, red, blue)"
+      view testId="closed" box-sizing="border-box" width=20 height=20 border-width=10 border-style="dashed" border-color="black" background-image="repeating-linear-gradient(90deg, red 10px, blue 34px)"
       view testId="solid" width=(wide ? 200 : 80) height=100 background-image="repeating-linear-gradient(red 5px, lime 5px)"
 "##,
     );
@@ -229,6 +230,8 @@ fn stops_in_px_keep_their_distance_through_a_resize() {
         // A repeating line runs from its first stop to its last.
         let row = app.row("repeats").unwrap();
         assert_eq!((row.radial, row.conic, row.repeating), (0, 0b01, 0b10));
+        assert_ne!(row.stop_source[0], 0, "conic centre");
+        assert_ne!(row.stop_source[1], 0, "repeating origin");
         let top = row.above[0];
         near([top.start_x * w, top.end_x * w, 0., 0.], [5., 25., 0., 0.]);
         assert_eq!(places(top.light, 5., 25.), [5., 15., 25.]);
@@ -236,6 +239,11 @@ fn stops_in_px_keep_their_distance_through_a_resize() {
         let [x, y, u, v] = points([row.start_x, row.start_y, row.end_x, row.end_y], [w, 100.]);
         near([x, y, 0., v], [w / 4., 10., 0., 10.]);
         assert!(u > x);
+
+        let row = app.row("closed").unwrap();
+        assert_ne!(row.start_x, row.end_x);
+        assert_eq!(row.repeating, 0);
+        assert!(row.light.stops[..2].iter().all(|s| s.rgba == 0x0000ffff));
 
         // Without a period, the last colour fills the box.
         let row = app.row("solid").unwrap();

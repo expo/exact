@@ -54,19 +54,22 @@ struct GradientDetail {
     _ layer: CAGradientLayer, _ row: ExactSceneLinearGradient, _ index: Int
   ) {
     source = withUnsafeBytes(of: row.stop_source) { $0.bindMemory(to: UInt32.self)[index] }
-    if source != 0 { locations = layer.locations ?? [] }
     face = gradientFace(layer)?.position
+    if source != 0 && face == nil { locations = layer.locations ?? [] }
   }
 
   @MainActor func follow(
     _ layer: CAGradientLayer, _ old: Self, _ resize: GradientResize, _ turns: Bool
   ) {
-    if source != 0 || old.source != 0 {
-      let same = turns && source == old.source && locations.count == old.locations.count
-      resize.follow(layer, "locations", old.locations, locations, same)
+    let same = turns && source != 0 && source == old.source
+    if !locations.isEmpty || !old.locations.isEmpty {
+      resize.follow(
+        layer, "locations", old.locations, locations, same && locations.count == old.locations.count
+      )
     }
-    if let drawn = gradientFace(layer), let face {
-      resize.follow(drawn, "position", old.face ?? face, face, turns)
+    if let drawn = gradientFace(layer) as? GradientFace, let face {
+      resize.follow(drawn, "position", old.face ?? face, face, same)
+      drawn.cover(resize.clock)
     }
   }
 }
@@ -74,6 +77,7 @@ struct GradientDetail {
 @MainActor func stopGradientDetails(_ layer: CALayer) {
   layer.removeAnimation(forKey: "exact.locations")
   gradientFace(layer)?.removeAnimation(forKey: "exact.position")
+  gradientFace(layer)?.removeAnimation(forKey: "exact.cover")
 }
 
 /// What draws a conic or repeating layer.
@@ -110,11 +114,13 @@ private func layersAbove(_ bottom: CALayer) -> [CAGradientLayer] {
 /// stretched across the line and turned.
 @MainActor private final class GradientFace: CALayer {
   private var cone: CAGradientLayer?
-  /// The corners of the box from the start of the gradient, now and before the last change. A
-  /// transition can show the face at both places.
-  private var corners: [CGPoint] = []
-  private var previous: [CGPoint] = []
-  private var strip: (ramp: [UInt8], places: [Double]) = ([], [])
+  private var strip: (ramp: ExactSceneGradientRamp, dx: CGFloat, dy: CGFloat, places: [Double])?
+
+  private func corners(_ size: CGSize, _ start: CGPoint) -> [CGPoint] {
+    [(0, 0), (size.width, 0), (0, size.height), (size.width, size.height)].map {
+      CGPoint(x: $0 - start.x, y: $1 - start.y)
+    }
+  }
 
   func draw(_ line: ExactSceneGradientLayer, _ ramp: ExactSceneGradientRamp, conic: Bool) {
     guard let box = superlayer, !box.bounds.isEmpty else { return }
@@ -125,11 +131,9 @@ private func layersAbove(_ bottom: CALayer) -> [CAGradientLayer] {
     let dy = CGFloat(line.end_y) * size.height - start.y
     let length = hypot(dx, dy)
     guard length > 0 else { return }
-    let now = [(0, 0), (size.width, 0), (0, size.height), (size.width, size.height)].map {
-      CGPoint(x: $0 - start.x, y: $1 - start.y)
-    }
-    if now != corners { (previous, corners) = (corners, now) }
-    let reach = previous + corners
+    contentsScale = box.contentsScale
+    let reach = corners(size, start)
+    position = start
     transform = CATransform3DIdentity
     if conic {
       let radius = reach.map { hypot($0.x, $0.y) }.max()!
@@ -138,35 +142,97 @@ private func layersAbove(_ bottom: CALayer) -> [CAGradientLayer] {
       let cone = self.cone ?? CAGradientLayer()
       if self.cone == nil { addSublayer(cone) }
       self.cone = cone
+      cone.contentsScale = contentsScale
       cone.type = .conic
       cone.frame = bounds
       cone.startPoint = anchorPoint
       cone.endPoint = CGPoint(x: 0.5 + dx / length / 2, y: 0.5 + dy / length / 2)
       cone.paint(ramp)
       contents = nil
-      strip = ([], [])
+      strip = nil
     } else {
       cone?.removeFromSuperlayer()
       cone = nil
-      let along = reach.map { ($0.x * dx + $0.y * dy) / length }
-      let across = reach.map { ($0.y * dx - $0.x * dy) / length }
-      // Pixels of the image fall on those of the screen where the line is level or upright.
-      let scale = max(box.contentsScale, 1)
-      let low = (along.min()! * scale).rounded(.down) / scale
-      let pixel = max(1 / scale, (along.max()! - low) / 8192)
-      let count = Int(((along.max()! - low) / pixel).rounded(.up)) + 1
-      let (top, bottom) = (across.min()! - 1, across.max()! + 1)
-      bounds = CGRect(x: 0, y: 0, width: CGFloat(count) * pixel, height: bottom - top)
-      anchorPoint = CGPoint(x: -low / bounds.width, y: -top / bounds.height)
-      let places = [Double(low / length), Double(pixel / length), Double(count)]
-      let bytes = withUnsafeBytes(of: ramp) { Array($0) }
-      if strip.ramp != bytes || strip.places != places {
-        strip = (bytes, places)
-        contents = repeated(ramp, from: places[0], step: places[1], count: count)
-      }
+      stripe(ramp, dx, dy, reach, nil)
       transform = CATransform3DMakeRotation(atan2(dy, dx), 0, 0, 1)
     }
-    position = start
+  }
+
+  // Cover the starting box only for the duration of the resize. Keeping its corners in
+  // the model can spread the limited number of samples over a much larger distance.
+  func cover(_ clock: CABasicAnimation?) {
+    let key = "exact.cover"
+    removeAnimation(forKey: key)
+    guard let clock, let box = superlayer else { return }
+    func from(_ axis: String) -> CGFloat? {
+      (box.animation(forKey: "exact.bounds.size." + axis) as? CABasicAnimation)?.fromValue
+        as? CGFloat
+    }
+    let size = box.bounds.size
+    let old = CGSize(width: from("width") ?? size.width, height: from("height") ?? size.height)
+    let move = animation(forKey: "exact.position") as? CABasicAnimation
+    let start = move?.fromValue as? CGPoint ?? position
+    let reach = corners(old, start)
+    if let strip {
+      let area = CGRect(origin: CGPoint(x: -position.x, y: -position.y), size: size)
+      if area.contains(CGRect(origin: CGPoint(x: -start.x, y: -start.y), size: old)) { return }
+      stripe(strip.ramp, strip.dx, strip.dy, reach + corners(size, position), clock)
+    } else if let radius = reach.map({ hypot($0.x, $0.y) }).max(), radius * 2 > bounds.width {
+      hold(clock, [("transform.scale", radius * 2 / bounds.width)])
+    }
+  }
+
+  private func hold(_ clock: CABasicAnimation, _ values: [(String, Any)]) {
+    let group = CAAnimationGroup()
+    (group.beginTime, group.duration, group.fillMode) = (
+      clock.beginTime, clock.duration, clock.fillMode
+    )
+    group.animations = values.map { key, value in
+      let fixed = CABasicAnimation(keyPath: key)
+      (fixed.fromValue, fixed.toValue, fixed.duration) = (value, value, clock.duration)
+      return fixed
+    }
+    add(group, forKey: "exact.cover")
+  }
+
+  private func stripe(
+    _ ramp: ExactSceneGradientRamp, _ dx: CGFloat, _ dy: CGFloat, _ reach: [CGPoint],
+    _ clock: CABasicAnimation?
+  ) {
+    let length = hypot(dx, dy)
+    let along = reach.map { ($0.x * dx + $0.y * dy) / length }
+    let across = reach.map { ($0.y * dx - $0.x * dy) / length }
+    // Pixels of the image fall on those of the screen where the line is level or upright.
+    let scale = max(contentsScale, 1)
+    let low = (along.min()! * scale).rounded(.down) / scale
+    let pixel = max(1 / scale, (along.max()! - low) / 8192)
+    let count = Int(((along.max()! - low) / pixel).rounded(.up)) + 1
+    let (top, bottom) = (across.min()! - 1, across.max()! + 1)
+    let rect = CGRect(x: 0, y: 0, width: CGFloat(count) * pixel, height: bottom - top)
+    let anchor = CGPoint(x: -low / rect.width, y: -top / rect.height)
+    let places = [Double(low / length), Double(pixel / length), Double(count)]
+    if let clock {
+      var values: [(String, Any)] = [("bounds", rect), ("anchorPoint", anchor)]
+      if strip?.places != places,
+        let image = repeated(ramp, from: places[0], step: places[1], count: count)
+      {
+        values.append(("contents", image))
+      }
+      hold(clock, values)
+      return
+    }
+    bounds = rect
+    anchorPoint = anchor
+    let same = strip.map { old in
+      old.places == places
+        && withUnsafeBytes(of: old.ramp) { bytes in
+          withUnsafeBytes(of: ramp) { bytes.elementsEqual($0) }
+        }
+    }
+    strip = (ramp, dx, dy, places)
+    if same != true {
+      contents = repeated(ramp, from: places[0], step: places[1], count: count)
+    }
   }
 }
 
@@ -191,6 +257,8 @@ private func repeated(
   guard let whole = stops.last?.area else { return nil }
   func area(_ at: Double) -> SIMD4<Double> {
     let (turns, part) = (at.rounded(.down), at - at.rounded(.down))
+    // Just below zero, subtracting the floor can round the fraction up to one.
+    if part == 1 { return whole * (turns + 1) }
     var sum = whole * turns
     if let next = stops.firstIndex(where: { $0.at > part }), next > 0 {
       let (a, b) = (stops[next - 1], stops[next])

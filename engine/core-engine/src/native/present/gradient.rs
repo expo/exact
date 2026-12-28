@@ -57,10 +57,21 @@ pub(super) fn layer(
         line = [(x, y), (x + axis[0] * reach, y + axis[1] * reach)];
     }
     #[cfg(exact_background_layers)]
-    let repeating = place_stops && place(fill, &mut line, &mut ramps);
+    if place_stops {
+        place(fill, &mut line, &mut ramps);
+    }
     let [(x, y), (u, v)] = line.map(|(x, y)| (x + left, y + top));
+    let ends = [x / w, y / h, u / w, v / h];
+    #[cfg(exact_background_layers)]
+    let (ends, repeating) = if fill.repeats() && ends[..2] == ends[2..] {
+        // A zero period or borders that consume the box leave no line to repeat.
+        last_colour(&mut ramps);
+        ([0., 0., 1., 0.], false)
+    } else {
+        (ends, fill.repeats())
+    };
     Layer {
-        ends: [x / w, y / h, u / w, v / h],
+        ends,
         ramps,
         #[cfg(exact_background_layers)]
         forms: [fill.shape().is_some(), fill.centre().is_some(), repeating].map(u32::from),
@@ -69,13 +80,13 @@ pub(super) fn layer(
 
 /// Gives the evenly spaced stops of `ramps` their places on the line, and moves the end of the
 /// line to a stop that lies past it. The line of a repeating layer runs from its first stop to
-/// its last. Returns whether the layer still repeats.
+/// its last.
 #[cfg(exact_background_layers)]
 fn place(
     fill: &exact_core_plan::paint::LinearFill,
     line: &mut [(f32, f32); 2],
     ramps: &mut [GradientRamp; 2],
-) -> bool {
+) {
     let [start, end] = *line;
     let (dx, dy) = (end.0 - start.0, end.1 - start.1);
     let length = if fill.shape().is_some() {
@@ -90,9 +101,8 @@ fn place(
     let last = stops.len() - 1;
     let (mut low, mut high) = (stops[0].0, stops[last].0);
     if fill.repeats() && high <= low {
-        // Browsers paint the last colour for a period without a length.
-        last_colour(ramps);
-        return false;
+        *line = [start; 2];
+        return;
     }
     if !fill.repeats() {
         (low, high) = (low.min(0.), high.max(100.));
@@ -110,7 +120,6 @@ fn place(
     }
     let at = |percent: f32| (start.0 + dx * percent / 100., start.1 + dy * percent / 100.);
     *line = [at(low), at(high)];
-    fill.repeats()
 }
 
 #[cfg(exact_background_layers)]
