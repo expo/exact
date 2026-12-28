@@ -255,6 +255,22 @@ class FilePickerTest {
         assertEquals(sentBefore, sent.size)
     }
 
+    @Test fun aPageThatEndsWhileAnActionRunsLeavesNoFile() {
+        lateinit var answered: (Boolean) -> Unit
+        val page = Robolectric.buildActivity(Activity::class.java).setup()
+        val slow = FilePicker(page.get(), scene, {}) { _, _, _, taken -> answered = taken }
+        slow.open(INPUT, GENERATION)
+        val before = Thread.getAllStackTraces().keys
+        slow.answer(Activity.RESULT_OK, Intent().setData(provider.add("a", "a.txt")))
+        settle(before)
+        assertEquals(1, left())
+        page.pause().stop().destroy()
+        slow.close()
+        answered(true)
+        settle(before)
+        assertEquals(0, left())
+    }
+
     @Test fun onePickerOpensForAnInputThatCanTakeFiles() {
         assertFalse(picker.open(2, GENERATION))
         for (block in listOf<(SceneNode) -> Unit>({ it.flags = FLAG_DISABLED }, { it.inert = true }, { it.generation++ })) {

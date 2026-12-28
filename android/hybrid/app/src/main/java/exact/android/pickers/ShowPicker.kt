@@ -13,9 +13,11 @@ internal fun ExactActivity.readShowPicker() {
             buf.int
             val count = buf.int
             check(count in 1..buf.remaining() / 4) { "Invalid picker count" }
-            val inputs = List(count) { buf.int }
+            // Another scene, or the end of the page, can come before the post runs.
+            val inputs = List(count) { buf.int }.mapNotNull { id -> scene.nodeById(id)?.let { id to it.generation } }
             canvasView.post {
-                for (id in inputs) scene.nodeById(id)?.let { openPicker(scene.revision, id, it.generation) }
+                if (activityDestroyed) return@post
+                for ((id, generation) in inputs) openPicker(scene.revision, id, generation)
             }
         }
     }
