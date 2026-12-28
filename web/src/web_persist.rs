@@ -4,7 +4,6 @@
 //! Emits zero bytes on plans with no `slot.persist` (`P9`), decodes stored values fail-closed
 //! against each slot's declared type (falling back to the slot initializer on
 //! malformed or type-mismatched storage), and writes only after a turn commits (`P13`).
-use crate::control_emission::optional;
 use crate::resource::quote;
 use crate::{census::Census, plan::Plan};
 use exact_kernel_style::PropId;
@@ -62,15 +61,19 @@ pub(crate) fn declared_values(plan: &Plan, census: &Census) -> String {
     code
 }
 
-/// The head script `past-page.js` of a tab that kept values from before a `reset`.
-pub(crate) fn past_page(script: &str, census: &Census) -> String {
+/// The script that removes every `restore` state from the storage of the tab.
+pub(crate) fn drop_restored(census: &Census) -> Option<String> {
     let id = census.app_id.as_deref();
     let keys = census.restored.iter().map(|name| quote(&key(id, name)));
     let drop: String = keys
         .map(|key| format!("sessionStorage.removeItem({key});"))
         .collect();
-    let drop = optional(!drop.is_empty(), || format!("try{{{drop}}}catch{{}}\n"));
-    script.replace("/*app.restored*/\n", &drop)
+    (!drop.is_empty()).then(|| format!("try{{{drop}}}catch{{}}\n"))
+}
+
+/// `script` with the [`drop_restored`] of its app.
+pub(crate) fn with_drop(script: &str, drop: Option<&str>) -> String {
+    script.replace("/*app.restored*/\n", drop.unwrap_or_default())
 }
 
 /// Whether the page that `census` describes keeps the slot `id`.

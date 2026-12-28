@@ -1150,13 +1150,15 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "back", back);
     let asks = !sources::guard_sources(plan).is_empty();
     let source = select_template(&source, "asks", asks);
-    let restored = plan.facts.route_options.restored;
+    let drop = plan.facts.route_options.restored.as_deref();
+    let restored = drop.is_some();
     let source = select_template(&source, "stays", asks || restored);
     let asked = options.data_module && plan.facts.route_options.client_shell;
     let source = select_template(&source, "asked", asked);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);
     let source = select_template(&source, "restored", restored);
+    let source = crate::web_persist::with_drop(&source, drop);
     let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);

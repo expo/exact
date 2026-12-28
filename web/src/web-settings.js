@@ -31,7 +31,8 @@ function persistOpen(name) {
   /*tab{*/// `null` is a fence. A confirmed session keeps only its own values in this tab.
   if (name !== null) try {
     for (const key of Object.keys(globalThis.sessionStorage))
-      if (key.includes(':' + PERSIST_PRE) && !key.startsWith(name + ':')) globalThis.sessionStorage.removeItem(key);
+      // An account's name holds no colon.
+      if (key.slice(key.indexOf(':') + 1).startsWith(PERSIST_PRE) && !key.startsWith(name + ':')) globalThis.sessionStorage.removeItem(key);
   } catch {}
   /*}else{*//*}tab*/if (!name) return;
   for (const row of PERSIST_SLOTS) {
@@ -105,14 +106,14 @@ addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
 /*hears{*/// The restored states belong to the person before the `reset` of another tab. The history entry
 // takes the number of that reset, so that `past-page.js` keeps what is chosen from here on.
-let persistHears = false;
 function persistHearReset() {
   const gen = routeAfRead()?.g;
   if (!published || !gen || routeAfNum(gen) <= routeAfNum(routeAuthGen)) return;
+  routeEndRestored();
   routeAuthGen = gen;
   routeAfTab();
-  persistHears = true;
-  try { turn(() => {}); writeRecord({}); } finally { persistHears = false; }
+  turn(() => {});
+  writeRecord({});
 }
 addEventListener('storage', ({key}) => { if (key === routeAfKey) persistHearReset(); });
 addEventListener('pageshow', ({persisted}) => { if (persisted) persistHearReset(); });

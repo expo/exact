@@ -878,14 +878,17 @@ pub(super) fn guarded_turn(
     enforce.push_if(guards, "routeGuardEnforce();");
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
-    if fence && !restart.is_empty() {
-        let heard = choose(guards, "routeFenceBusy", "persistHears");
-        enforce.push_str(&format!("if(routeFenceNext||{heard}){{{restart}}}"));
+    // One fact decides whether the page hears of a `reset` and whether a turn acts on it.
+    let restores = plan.facts.route_options.restored.is_some();
+    if restores {
+        enforce.push_str(&format!(
+            "if(routeFenceNext||routeRestart){{{restart}routeRestart=false;}}"
+        ));
     }
     // In a full storage the number of the reset found no room, and the other tabs need it.
     let forget =
         "if(saved.forget){keptDrop();const last=routeAfRead();if(last)routeAfStore(last);}";
-    let code = |codes: [(bool, &str); 4]| codes.map(|(on, code)| pick(on, code)).concat();
+    let code = |codes: [(bool, &str); 5]| codes.map(|(on, code)| pick(on, code)).concat();
     Ok([
         ("/*guard.enforce*/", enforce),
         (
@@ -901,6 +904,7 @@ pub(super) fn guarded_turn(
                 (calls, "calls:routeCalls,"),
                 (refused, "refused:routeRefused,"),
                 (tabs, "clean:routeClean,"),
+                (restores, "restart:routeRestart,"),
             ]),
         ),
         (
@@ -910,6 +914,8 @@ pub(super) fn guarded_turn(
                 (calls, "routeCalls=saved.calls;"),
                 (refused, "routeRefused=saved.refused;"),
                 (tabs, "routeClean=saved.clean;"),
+                // The page can also have heard of a `reset` during this turn.
+                (restores, "routeRestart||=saved.restart;"),
             ]),
         ),
         (

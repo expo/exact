@@ -347,6 +347,9 @@ export async function save(label: string) {
       await tab.reload();
       await until(tab, 'A', 'subject');
       assert.equal(await text(tab, 'pane'), 'pane of A');
+      // Another app of this origin, whose id ends with this one's.
+      const foreign = 'account-0:exact:persist:v1:other.com.exact.notebook:pane';
+      await tab.evaluate(key => sessionStorage.setItem(key, '"theirs"'), foreign);
       await install(context, 'B');
       await tab.reload();
       await until(tab, 'B', 'subject');
@@ -364,6 +367,7 @@ export async function save(label: string) {
       assert.equal(await text(tab, 'other'), 'tab of B');
       // A sign-out ends what `restore` kept, also for the same person.
       assert.equal(await text(tab, 'pane'), 'closed');
+      assert.equal(await tab.evaluate(key => sessionStorage.getItem(key), foreign), '"theirs"');
       await install(context, 'A');
       await tab.reload();
       await until(tab, 'A', 'subject');

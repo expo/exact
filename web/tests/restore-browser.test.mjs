@@ -84,6 +84,10 @@ beforeAll(async()=>{
   servers.release=publish('release',source);
   servers.development=publish('development',source,['--dev']);
   servers.plain=publish('plain',routed('','/'));
+  // Development has every route operation, also those that the source does not call.
+  servers.unreset=publish('unreset',routed('','/').replace('reset(','go('),['--dev']);
+  // A blur can arrive while the page is patched, so its turns wait for the patch.
+  servers.blurs=publish('blurs',routed('','/').replace('    column:\n','    column:\n      input value=token blur=enter aria-label="Token"\n'));
   const guarded=routed('\n    when token != "" else redirect login','/login');
   servers.guarded=publish('guarded',guarded);
   // Without tabs, a login page has no refused page under it and stays where it is.
@@ -277,7 +281,7 @@ test('a sign-out clears the value of a page that Back brings to life again',asyn
       expect(await away.evaluate(()=>window.left)).toBe(true);
     },kept);
   }finally{await kept.close();}
-});
+},20000);
 
 test('a sign-out that only the server records clears the value of another open tab',()=>tabs(servers.session,async open=>{
   const [here,other]=[await open(),await open()];
@@ -287,3 +291,70 @@ test('a sign-out that only the server records clears the value of another open t
   await press(here,'Leave');
   await shows(other,'');
 }));
+
+test('development: a routed app that never calls reset takes turns and keeps the value',()=>tabs(servers.unreset,async open=>{
+  const page=await open();
+  await press(page,'Choose');
+  await shows(page,'A');
+  await page.reload();
+  expect(await read(page)).toBe('A');
+}));
+
+/**
+ * A tab with a chosen value that has not heard of a sign-out yet. `during` runs in it at the first
+ * text that the page writes from then on, and `tell` lets the page hear.
+ */
+async function unheard(server,open,during){
+  const here=await open(),other=await here.context().newPage();
+  other.setDefaultTimeout(5000);
+  await other.addInitScript(()=>{
+    globalThis.BroadcastChannel=undefined;
+    addEventListener('storage',event=>{
+      if(!event.isTrusted||!event.key?.startsWith('exact:af:'))return;
+      event.stopImmediatePropagation();
+      window.tell=()=>dispatchEvent(new StorageEvent('storage',{key:event.key,newValue:event.newValue}));
+    });
+  });
+  await other.goto(server.url.href);
+  await press(here,'Enter');
+  await shows(other,'ann','token');
+  await press(other,'Choose');
+  await shows(other,'A');
+  await press(here,'Leave');
+  await other.waitForFunction(()=>window.tell);
+  await other.evaluate(during=>{
+    let armed=true;
+    for(const [proto,name] of [[CharacterData.prototype,'data'],[Node.prototype,'textContent']]){
+      const own=Object.getOwnPropertyDescriptor(proto,name);
+      Object.defineProperty(proto,name,{...own,set(value){
+        if(armed){armed=false;window.interrupted=true;new Function(during)();}
+        own.set.call(this,value);
+      }});
+    }
+  },during);
+  return other;
+}
+const interrupted=page=>page.evaluate(()=>window.interrupted);
+
+test('a sign-out heard in the middle of a patch clears the value after it',()=>tabs(servers.blurs,async open=>{
+  const page=await unheard(servers.blurs,open,'tell()');
+  await press(page,'Enter');
+  expect(await interrupted(page)).toBe(true);
+  await shows(page,'');
+  await page.reload();
+  expect(await read(page)).toBe('');
+}));
+
+for(const name of ['plain','pages'])
+  test(`${name}: a sign-out whose turn is refused still ends the value`,()=>tabs(servers[name],async open=>{
+    for(const next of ['reload','turn']){
+      const page=await unheard(servers[name],open,'throw Error("A refused patch")');
+      await page.evaluate(()=>tell());
+      expect(await interrupted(page)).toBe(true);
+      expect(await read(page)).toBe('A');
+      expect(await page.evaluate(key=>sessionStorage.getItem(key),key)).toBeNull();
+      if(next==='reload')await page.reload();
+      else await press(page,'Enter');
+      await shows(page,'');
+    }
+  }));

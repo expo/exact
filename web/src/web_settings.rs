@@ -160,7 +160,7 @@ pub(crate) fn runtime(
     let script = select_template(&script, "forget", forgets);
     let script = select_template(&script, "legacy", has_imports && !account);
     // The router of an app with guards hears of a `reset` itself.
-    let hears = plan.facts.route_options.restored && plan.route_guards.is_empty();
+    let hears = plan.facts.route_options.restored.is_some() && plan.route_guards.is_empty();
     let script = select_template(&script, "hears", restored > 0 && hears);
     let script = select_template(&script, "window", windows > 0);
     let script = select_template(&script, "origin", windows < rows.len());
