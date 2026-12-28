@@ -964,6 +964,56 @@ for (const dev of [false, true]) {
     });
   });
 
+  test(`${mode} a forgotten value leaves the store and every tab`, async () => {
+    const source = `component App:
+  state units = "C" persist
+  state names = "a,b"
+  state few: string[1] = []
+  action choose:
+    units = "F"
+  action reset:
+    forget units
+  action refuse:
+    forget units
+    few = names.split(",")
+  view:
+    column:
+      text units testId="units"
+      text few.length.toString() testId="few"
+      button "F" press=choose testId="choose"
+      button "Reset" press=reset testId="reset"
+      button "Refuse" press=refuse testId="refuse"
+`;
+    let html = publish(`${mode}-forget`, source, dev);
+    const next = publish(`${mode}-forget-next`, once(source, 'units = "C"', 'units = "K"'), dev);
+    const serve = path => path === '/' ? new Response(html, { headers: { 'content-type': 'text/html' } }) : undefined;
+    await visit('', async (page, url) => {
+      const open = async page => {
+        await page.goto(url.href);
+        await fixtureReady(page, 'units', "!!document.querySelector('[data-testid=reset]')?.onclick");
+      };
+      const kept = page => page.evaluate(() => Object.entries(localStorage)
+        .filter(([key]) => key.endsWith(':units')).map(([, value]) => value));
+      await open(page);
+      await page.getByTestId('choose').click();
+      expect(await kept(page)).toEqual(['"F"']);
+      await page.getByTestId('refuse').click();
+      expect([await read(page, 'units'), await read(page, 'few'), await kept(page)]).toEqual(['F', '0', ['"F"']]);
+      const other = await page.context().newPage();
+      await open(other);
+      expect(await read(other, 'units')).toBe('F');
+      await page.getByTestId('reset').click();
+      expect([await read(page, 'units'), await kept(page)]).toEqual(['C', []]);
+      await other.waitForFunction(() => document.querySelector('[data-testid=units]').textContent === 'C');
+      expect(await kept(other)).toEqual([]);
+      await open(page);
+      expect([await read(page, 'units'), await kept(page)]).toEqual(['C', []]);
+      html = next;
+      await open(page);
+      expect([await read(page, 'units'), await kept(page)]).toEqual(['K', []]);
+    }, serve);
+  });
+
   test.skipIf(!process.env.EXACT_WEB_BAKE)(`${mode} Rust app data admits only fitting baked lists`, async () => {
     const fixture = join(root, 'apps/web-fixture/data');
     const source = readFileSync(join(fixture, 'app.contract'), 'utf8')

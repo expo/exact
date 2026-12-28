@@ -52,7 +52,7 @@ function persistOpen(name) {
     if (current !== null && value === undefined) why = "What was saved is too long or does not fit the state's type.";
     /*settings{*/if (current === null && row[3]) {
       value = persistDecode(row, storage.getItem(key + ':import'));
-      /*legacy{*/if (value === undefined) {
+      /*legacy{*/if (value === undefined/*forget{*/ && storage.getItem(key + ':import') !== ''/*}else{*//*}forget*/) {
         for (const [source, path] of row[3]) {
           value = persistDecode(row, storage.getItem(source), path);
           if (value === undefined) continue;
@@ -98,12 +98,34 @@ function persistOpen(name) {
 }
 addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
-function persistSave() {/*account{*/
+/*forgets{*/// The initial value that the turn stores. Its key goes once the turn stands.
+function persistForget(index, value) {
+  browserCommands.push([persistRemove, index, persistSnapshot(value)]);
+  return value;
+}
+function persistRemove(index, initial) {
+  /*account{*/if (!persistPartition) return;
+  /*}else{*//*}account*/// A later assignment in the turn is a choice.
+  if (persistSnapshot(read()[index]) !== initial) return persistSave();
+  const row = PERSIST_SLOTS.find(r => r[0] === index), key = row[1];
+  row.saved = initial;
+  try {
+    const storage = /*window{*/row[4] ? globalThis.sessionStorage : /*}else{*//*}window*/globalThis.localStorage;
+    storage.removeItem(key);
+    // The empty import keeps the next start from importing the older key again.
+    /*settings{*/if (row[3]) /*legacy{*/if (row[3].length) storage.setItem(key + ':import', ''); else /*}else{*//*}legacy*/storage.removeItem(key + ':import');/*}else{*//*}settings*/
+    row.lost = 0;
+  } catch (why) {
+    console.warn(key + ' was not forgotten. The next start reads the last saved value. ' + why);
+  }
+}
+/*}else{*//*}forgets*/function persistSave() {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
   const values = read();
   for (const row of PERSIST_SLOTS) {
     const [index, key] = row;
-    try {
+    /*forget{*/if (browserCommands?.some(([run, slot]) => run === persistRemove && slot === index)) continue;
+    /*}else{*//*}forget*/try {
       const value = values[index];
       const next = persistSnapshot(value);
       if (next === undefined || row.saved === next) continue;
