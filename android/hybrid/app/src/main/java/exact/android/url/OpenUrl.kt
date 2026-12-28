@@ -70,6 +70,11 @@ internal fun ExactActivity.drainActions(handle: Long, app: Long, active: () -> B
                     share(text, current)
                     return@inLaunchOrder
                 }
+                // It marks a file to show with U+0001.
+                if (SHOW_FILES && text.startsWith('\u0001')) {
+                    showFile(text, current)
+                    return@inLaunchOrder
+                }
                 val scheme = if (OPENS_URLS) openUrlScheme(text) else null
                 if (scheme == null) {
                     Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")

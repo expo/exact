@@ -61,7 +61,8 @@ impl<'a> Recording<'a> {
             match c {
                 CreateBuffer(h, _) => {
                     let buffer = r.buffer(h.index);
-                    self.access.buffer(h.index, buffer, TRANSFER_WRITE, true);
+                    self.access
+                        .buffer(h.index, buffer, 0..buffer.size, TRANSFER_WRITE, true);
                     self.access.flush(encoder, count);
                     encoder.zero_buffer(buffer);
                 }
@@ -70,8 +71,11 @@ impl<'a> Recording<'a> {
                     if texture.desc.usage.contains(TextureUsage::TRANSIENT) {
                         self.access.initialize_transient_image(h.index, texture);
                     } else {
-                        self.access
-                            .initialize_image(h.index, texture, TRANSFER_WRITE);
+                        if texture.raw.allocated().reused {
+                            self.access
+                                .take_over(encoder, count, texture, |id| r.texture(id));
+                        }
+                        self.access.initialize_image(h.index, texture);
                         self.access.flush(encoder, count);
                         if texture.desc.format.is_compressed() {
                             self.zero_compressed_image(encoder, texture, belt, count)
@@ -79,7 +83,7 @@ impl<'a> Recording<'a> {
                         } else {
                             encoder.zero_image(
                                 texture.raw.allocated(),
-                                texture.range(0, texture.levels, 0, texture.desc.layers.max(1)),
+                                texture.range(0, texture.levels, 0, texture.desc.array_layers()),
                             );
                         }
                     }
@@ -104,7 +108,16 @@ impl<'a> Recording<'a> {
                         0
                     };
                     let texture = r.texture(h.index);
-                    let range = texture.range(mip, 1, *layer, 1);
+                    let range = texture.range(
+                        mip,
+                        1,
+                        if texture.desc.shape() == TextureShape::Volume {
+                            0
+                        } else {
+                            *layer
+                        },
+                        1,
+                    );
                     self.access.define(encoder, count, h.index, texture, range);
                     let align = texture.desc.format.bytes_per_block() as usize;
                     let row = texture.desc.format.row_bytes(area.width) as usize;
@@ -134,6 +147,55 @@ impl<'a> Recording<'a> {
                         copy(texture, span.offset, area, *layer, mip),
                     );
                     count.upload_bytes(len as u64);
+                }
+                CopyBlocks { source, target } | CopyBlockRegion { source, target, .. } => {
+                    let src = r.buffer(source.index);
+                    let dst = r.texture(target.index);
+                    let format = dst.desc.format;
+                    let Size { width, height } = dst.desc.size;
+                    let full = Rect {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                    };
+                    let (area, offset, pitch, layer, mip) = match c {
+                        CopyBlockRegion {
+                            region,
+                            offset,
+                            bytes_per_row,
+                            layer,
+                            mip,
+                            ..
+                        } => (region, *offset, u64::from(*bytes_per_row), *layer, *mip),
+                        _ => (&full, 0, format.row_bytes(width), 0, 0),
+                    };
+                    let range = dst.range(mip, 1, layer, 1);
+                    self.access.define(encoder, count, target.index, dst, range);
+                    let bytes = pitch * u64::from(format.block_rows(area.height) - 1)
+                        + format.row_bytes(area.width);
+                    self.access.buffer(
+                        source.index,
+                        src,
+                        offset..offset + bytes,
+                        TRANSFER_READ,
+                        false,
+                    );
+                    self.access.image(
+                        target.index,
+                        dst,
+                        range,
+                        Layout::TRANSFER_DST_OPTIMAL,
+                        TRANSFER_WRITE,
+                        true,
+                    );
+                    self.access.flush(encoder, count);
+                    let row_length =
+                        pitch as u32 / format.bytes_per_block() * format.block_size().0;
+                    let region = copy(dst, 0, area, layer, mip)
+                        .buffer_offset(offset)
+                        .buffer_row_length(row_length);
+                    encoder.write_image(src, dst.raw.allocated(), region);
                 }
                 CopyTexture {
                     source,
@@ -243,7 +305,13 @@ impl<'a> Recording<'a> {
                         .reserve(&encoder.cx, belt, len, 4, count)
                         .map_err(fail)?;
                     self.transfers.prepare(span, encoder, count);
-                    self.access.buffer(buffer.index, src, TRANSFER_READ, false);
+                    self.access.buffer(
+                        buffer.index,
+                        src,
+                        *offset..*offset + *size,
+                        TRANSFER_READ,
+                        false,
+                    );
                     self.access.flush(encoder, count);
                     encoder.copy_buffer(
                         src,
@@ -482,7 +550,7 @@ impl<'a> Recording<'a> {
         let block = zero_compressed_block(texture.desc.format);
         let format = texture.desc.format;
         let align = (format.bytes_per_block() as usize).max(4);
-        let layers = texture.desc.layers.max(1);
+        let layers = texture.desc.array_layers();
         for mip in 0..texture.levels {
             let mw = (texture.desc.size.width >> mip).max(1);
             let mh = (texture.desc.size.height >> mip).max(1);
@@ -491,7 +559,12 @@ impl<'a> Recording<'a> {
             let span = self
                 .transfers
                 .reserve(&encoder.cx, belt, len, align, count)?;
-            self.transfers.write(span).as_chunks_mut().0.fill(*block);
+            let data = self.transfers.write(span);
+            if matches!(format, Format::Bc4RUnorm | Format::Bc5RgUnorm) {
+                data.fill(0);
+            } else {
+                data.as_chunks_mut().0.fill(*block);
+            }
             self.transfers.prepare(span, encoder, count);
             let area = Rect {
                 x: 0,
@@ -592,7 +665,15 @@ impl<'a> Recording<'a> {
         count: &mut Counters,
     ) {
         self.transfers.prepare(source, encoder, count);
-        self.access.buffer(id, dst, TRANSFER_WRITE, true);
+        for region in regions {
+            self.access.buffer(
+                id,
+                dst,
+                region.dst_offset..region.dst_offset + region.size,
+                TRANSFER_WRITE,
+                true,
+            );
+        }
         self.access.flush(encoder, count);
         encoder.copy_buffer(self.transfers.buffer(source), dst, regions);
         count.buffer_copies(1);
@@ -615,13 +696,21 @@ fn copy(
         .image_offset(vk::Offset3D {
             x: area.x as i32,
             y: area.y as i32,
-            z: 0,
+            z: if texture.desc.shape() == TextureShape::Volume {
+                layer as i32
+            } else {
+                0
+            },
         })
         .image_subresource(
             vk::ImageSubresourceLayers::default()
                 .aspect_mask(texture.range(mip, 1, layer, 1).aspect_mask)
                 .mip_level(mip)
-                .base_array_layer(layer)
+                .base_array_layer(if texture.desc.shape() == TextureShape::Volume {
+                    0
+                } else {
+                    layer
+                })
                 .layer_count(1),
         )
 }
@@ -682,6 +771,8 @@ fn records_commands(command: &Command) -> bool {
         | Command::BeginComputePass(..)
         | Command::ReadTexture { .. }
         | Command::ReadBuffer { .. }
+        | Command::CopyBlocks { .. }
+        | Command::CopyBlockRegion { .. }
         | Command::CopyTexture { .. }
         | Command::Present { .. } => true,
         _ => false,

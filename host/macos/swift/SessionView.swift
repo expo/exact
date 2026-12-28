@@ -616,6 +616,7 @@ final class SessionView: SessionViewBase {
     var export = MacExportCommand()
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(self, commands.compactMap { $0.0 == 61 ? $0.1 : nil })
+    var picker = MacPickerCommand()
     var ranges = MacRangeCommits()
     for (kind, arg) in commands {
       let saving = export.consume(self, kind, arg)
@@ -623,7 +624,7 @@ final class SessionView: SessionViewBase {
       if replacement.consume(self, kind, arg) || selection || ranges.consume(self, kind, arg) {
         continue
       }
-      if !url.consume(self, kind, arg) && !saving {
+      if !picker.consume(self, kind, arg) && !url.consume(self, kind, arg) && !saving {
         applyMacHostCommand(kind, arg, &reveal)
       }
     }

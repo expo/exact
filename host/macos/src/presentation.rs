@@ -107,8 +107,7 @@ impl PresentedApp {
             self.account.is_some(),
         );
         selected.picked_files = self.packages.calls && self.packages.picked_files;
-        selected.protocol_handlers =
-            self.packages.has_protocol_handlers() || self.packages.reminder_paths;
+        selected.protocol_handlers = self.packages.opens_window_routes();
         selected
     }
 

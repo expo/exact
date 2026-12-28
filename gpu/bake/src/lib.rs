@@ -10,6 +10,9 @@ pub use rewrite::{
 };
 
 mod compiler;
+mod inspect;
+mod specialize;
+pub use specialize::{Specialization, SpecializedShader};
 mod metal;
 pub use metal::{MetalTranslation, bake_metal, translate_metal};
 
@@ -51,3 +54,7 @@ pub use surface::{Call, REFUSED, bake_surface, check_surface, write_surfaces};
 
 mod game;
 pub use game::{GameShaderLedger, GameTarget, ShaderRequest, bake_game};
+mod passes;
+
+mod native;
+pub use native::TrustedCompute;

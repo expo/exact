@@ -775,6 +775,8 @@ mod generated_frames;
 mod model_tests;
 #[path = "probe.rs"]
 mod probe;
+#[path = "recording.rs"]
+mod recording;
 #[path = "repair_tests.rs"]
 mod repair_tests;
 
@@ -883,6 +885,9 @@ fn restricted_draws_are_refused_before_recording() {
 
 #[path = "indirect_readback.rs"]
 mod indirect_readback;
+
+#[path = "native_paths.rs"]
+mod native_paths;
 
 #[test]
 #[ignore = "requires the qualification Vulkan driver"]

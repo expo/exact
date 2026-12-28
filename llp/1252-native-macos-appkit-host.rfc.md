@@ -442,7 +442,7 @@ release window and a virtualized list on the worker.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
    - A posted `compositionend` keeps the mounted field unsettled through the worker turn. When the turn finishes, apply the current binding to a field with a held write even if the handler left the scene unchanged. An accepted candidate keeps its selection and undo history. Check both outcomes in the toolbar search window.
    - A press on an eligible app command first finishes marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
-   - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
+   - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. An app with `app.spotlight` also waits until then. An earlier selection starts the first window at the mapped path. A later selection opens like a custom link and brings the receiving window forward, restoring it if minimized. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
    - Before AppKit creates the application object for a regular launch, schedule one background task to draw a glyph in each of the regular, medium and bold system fonts. This lets Core Text read the glyph metadata before several threads draw the menu and window. Launch never waits for the task. Skip it for accessory and background launches.
    - Keep a background window deferred and offscreen. Lay out its content at the requested size. Ordering it behind other windows can constrain it to the screen and wait for the desktop's text services. `cached_window_menus_follow_the_current_plan` checks the initial content size. `nested_buttons_survive_row_background_changes` checks a scripted resize, hit testing and a median below five seconds for five launches through report delivery and exit.
    - Declare temporary offscreen window fixtures background-only in their own bundle. Otherwise the first field editor can wait for the login session's text service even for a deferred window. Keep native responders, editors and key events in these exercises. Leave the shipped bundle, visible fixtures and reusable live fixtures unchanged. The packaged probe still runs the shipped executable.
@@ -2851,12 +2851,30 @@ sets `LSUIElement` and starts without a Dock tile or a main menu. Refuse
 a Dock tile. Read the bundle setting in the reusable development host on
 each launch. Offscreen runs of regular apps keep the regular menu policy.
 
-An accessory waits for its primary session to place status items in the
+An `automatic` app starts as an accessory and installs the standard menu
+and document commands. Use regular activation while a document, Settings
+or another ordinary window is open, including minimized windows and tabs.
+Ignore panels, popovers, sheets and the kept primary window. Changing the
+policy never requests focus. The automatic window test checks the policy
+when reopening the kept primary by name, reusing Settings, minimizing
+a window, showing a document, closing each of two tabs and removing the
+last status item. Recount when the host presents a window because the
+window can appear without becoming main.
+
+Both accessory launch modes wait for the primary session to place status items in the
 first accepted frame. With an enabled item, keep the window hidden until
 a command shows it. Otherwise show it immediately. Show it again if its
 last enabled item goes away while hidden. Without a way back, Close ends
 the session and `hideWindow()` is refused even with `keepRunning`. The
 accessory window tests exercise both initial states and both engines.
+
+On macOS 27 and later, AppKit starts and ends a status popover through
+the expanded interface delegate. Dismissing the popover cancels its
+tracking session. Observe the target as well as the button so a change
+to or from the menu role switches tracking. The status popover test
+closes and reopens the panel in one action. A delayed end callback for
+the first session leaves the replacement open until the next press.
+Earlier systems use the button action. AppKit tracks status menus itself.
 
 When a status button opens a popover, request activation only for an
 accessory app that links the clipboard writer and has a hidden primary
@@ -3223,6 +3241,12 @@ rounded up and fit. Keep the key with each pending request so a completed
 decode serves only matching requests. The image test alternates between
 two spellings of the same filename and checks the displayed bitmap for
 both bundled paths and URLs.
+
+For a data URL longer than 1 KiB, key pending and decoded images by the
+SHA-256 digest of the full UTF-8 source, the rounded dimensions and the
+fit. Distinguish a digest from a path with the same spelling. A small
+thumbnail can then outlive a large source without keeping it in memory.
+The displayed view keeps the original URL for export.
 
 A hit for a bundled or remote image moves that size and fit to the most recently
 used end of the list. Evict from the opposite end until the next bitmap

@@ -446,6 +446,36 @@ component App:
     }
 }
 
+#[cfg(exact_host_appkit)]
+#[test]
+fn appkit_passes_over_a_picker_that_is_no_file_input() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  action pick:
+    showPicker("clock")
+    showPicker("files")
+  view:
+    column:
+      input id="clock" type="time" aria-label="Time" testId="clock"
+      input id="files" type="file" aria-label="Documents" testId="files"
+      button "Open" press=pick testId="open"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let target = host.node("files");
+    host.apply(&Op::Press("open"));
+    assert!(host.engine.take_revision().unwrap().is_none());
+    let commands = host.engine.take_host_commands();
+    assert!(
+        matches!(&commands[..], [ShowPicker { id, .. }] if *id == target),
+        "{commands:?}"
+    );
+}
+
 #[test]
 fn local_id_focuses_back_from_the_second_entry() {
     use crate::failure_tests::{Host, Op};

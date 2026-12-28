@@ -11,32 +11,6 @@ mod sites;
 mod structure;
 mod update;
 
-/// An authored placeholder belongs to its enclosing visit. An outlet's
-/// generated `empty=` box is a sibling of the visits and already selected.
-fn pane_matches(
-    reader: &exact_core::scene_delta::ReaderProjection,
-    slot: SlotId,
-    pane: &Entry,
-    entries: &exact_scene::Rows<Entry>,
-) -> bool {
-    let mut parent = reader.get(slot).and_then(|row| row.layout?.parent);
-    while let Some(row) = parent.and_then(|id| reader.get(id)) {
-        if helpers::has_back_action(&row) {
-            break;
-        }
-        if let Some(key) = row.properties.string(StringProperty::NavigationKey) {
-            return key
-                .with_str(|s| s.parse().ok())
-                .and_then(|id| entries.get(&id))
-                .is_some_and(|(owner, _)| {
-                    owner.route == pane.route && owner.stack() == pane.stack()
-                });
-        }
-        parent = row.layout.and_then(|l| l.parent);
-    }
-    true
-}
-
 #[cfg(any(
     exact_native,
     exact_host_appkit,
@@ -810,7 +784,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
-            || cfg!(exact_mac_focus) && flags & exact_scene::flag::FOCUSABLE != 0
+            || cfg!(any(exact_mac_focus, exact_key_routes))
+                && flags & exact_scene::flag::FOCUSABLE != 0
         {
             crate::submit::focus_flags(self, core, row.id, flags)
         } else {
@@ -1460,7 +1435,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                         spacing: f32::from_bits(t.spacing),
                         decoration: extended.map_or(0, |r| r.decoration.into()),
                         slant: text.face.slant.into(),
-                        numeric: text.face.numeric.into(),
+                        numeric: {
+                            let bits = u32::from(text.face.numeric);
+                            #[cfg(exact_numerals)]
+                            let bits = bits | (u32::from(t.content_transition()) << 6);
+                            bits
+                        },
                         family: text.face.family.into(),
                         whitespace: crate::viewport::text_white_space(
                             site.node_type == NodeType::TextInput as u8,

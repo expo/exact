@@ -19,7 +19,8 @@ struct Desc {
 
 /// `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`.
 const RGBA: u32 = 1;
-/// `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE` and `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`.
+/// `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE` and `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`. The driver
+/// adds its own, without which some keep the picture uncompressed.
 const USAGE: u64 = 1 << 8 | 1 << 9;
 
 #[link(name = "android")]
@@ -35,29 +36,12 @@ unsafe extern "C" {
 pub struct LayerMemory(NonNull<c_void>, [u32; 2]);
 
 impl LayerMemory {
-    pub fn new(pixels: [u32; 2]) -> std::result::Result<Self, String> {
-        let wanted = Desc {
-            width: pixels[0],
-            height: pixels[1],
-            layers: 1,
-            format: RGBA,
-            usage: USAGE,
-            reserved: [0; 2],
-        };
-        let mut made = std::ptr::null_mut();
-        // SAFETY: Both point to values of this call. The buffer is owned on success.
-        unsafe { AHardwareBuffer_allocate(&wanted, &mut made) };
-        NonNull::new(made)
-            .map(|buffer| Self(buffer, pixels))
-            .ok_or("no memory for a picture of a view; fix: reduce its size".into())
-    }
-
     /// The `AHardwareBuffer`, which lives as long as this does.
     pub fn as_ptr(&self) -> *mut c_void {
         self.0.as_ptr()
     }
 
-    pub(crate) fn size(&self) -> [u32; 2] {
+    pub fn size(&self) -> [u32; 2] {
         self.1
     }
 }
@@ -95,6 +79,43 @@ impl Drop for Imported {
 }
 
 impl Context {
+    /// Memory for a picture of this size that the window system shows.
+    pub fn layer_memory(&self, pixels: [u32; 2]) -> std::result::Result<LayerMemory, String> {
+        let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default()
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID);
+        let image = vk::PhysicalDeviceImageFormatInfo2::default()
+            .format(vk::Format::R8G8B8A8_UNORM)
+            .ty(vk::ImageType::TYPE_2D)
+            .tiling(vk::ImageTiling::OPTIMAL)
+            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST)
+            .push_next(&mut external);
+        let mut driver = vk::AndroidHardwareBufferUsageANDROID::default();
+        let mut found = vk::ImageFormatProperties2::default().push_next(&mut driver);
+        let mut made = std::ptr::null_mut();
+        // SAFETY: Each points to values of this call, and the device has the extension that defines
+        // the driver's usage, or leaves it zero. The buffer is owned on success.
+        unsafe {
+            let instance = &self.instance.raw;
+            let _ = instance.get_physical_device_image_format_properties2(
+                self.physical,
+                &image,
+                &mut found,
+            );
+            let wanted = Desc {
+                width: pixels[0],
+                height: pixels[1],
+                layers: 1,
+                format: RGBA,
+                usage: USAGE | driver.android_hardware_buffer_usage,
+                reserved: [0; 2],
+            };
+            AHardwareBuffer_allocate(&wanted, &mut made);
+        }
+        NonNull::new(made)
+            .map(|buffer| LayerMemory(buffer, pixels))
+            .ok_or("no memory for a picture of a view; fix: reduce its size".into())
+    }
+
     /// An image of `info`'s description in `memory`, which has its size and format.
     pub fn layer_image(
         self: &Rc<Self>,
@@ -133,7 +154,10 @@ impl Context {
             self.raw.bind_image_memory(handle.raw, raw, 0)?;
             Ok(Image {
                 handle,
-                _memory: Backing::Layer(memory),
+                backing: Backing::Layer(memory),
+                shareable: None,
+                reused: false,
+                pages: None,
             })
         }
     }
