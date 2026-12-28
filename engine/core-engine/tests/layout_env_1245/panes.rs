@@ -188,7 +188,8 @@ component App:
           column hatch="arranged-panes" data-pane-layout="split" testId="pair" flex=1 min-height=0 display="flex" flex-direction="row":
             scroll flex=1 min-width=0:
               text "First"
-            scroll testId="pane" position="absolute" top=0 inset-inline-start=40 width=464 height=531 box-sizing="border-box" aria-label="Second"
+            scroll testId="pane" position="absolute" top=0 inset-inline-start=40 width=464 height=531 box-sizing="border-box":
+              text "Second"
 "#;
         let plan = compile(&source.replace("DIRECTION", direction));
         let mut e = CoreEngine::new(&plan, 1, host(sample_at(951., 669.).viewport())).unwrap();
