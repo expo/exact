@@ -148,6 +148,11 @@ fn a_saved_plan_needs_the_same_host_for_a_runtime_dial() {
         );
         assert_eq!(authored.span.line, 4);
         assert_eq!(loaded.id, authored.id);
+        assert!(
+            authored.message.ends_with("Remove `runtime` and `setDial`"),
+            "{}",
+            authored.message
+        );
         assert_eq!(loaded.message, authored.message);
         assert_eq!(loaded.file.as_deref(), Some(input.as_path()));
         assert_eq!(loaded.span.line, 0);

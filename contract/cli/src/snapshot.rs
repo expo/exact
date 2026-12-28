@@ -144,11 +144,7 @@ fn attrs(tag: &str, attrs: &[Attr], colours: &[String], errors: &mut Vec<Compile
 }
 
 fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>> {
-    let colours: Vec<_> = file
-        .design
-        .as_ref()
-        .filter(|design| design.text.contains("runtime"))
-        .and_then(|design| exact_forma::check(&design.text, &contract_lower::forma_vocab()).ok())
+    let colours: Vec<_> = contract_lower::lint_folding(file)
         .into_iter()
         .flat_map(|folded| folded.tokens)
         .filter(|token| {

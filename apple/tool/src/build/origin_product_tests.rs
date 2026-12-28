@@ -113,7 +113,9 @@ fn origin_archive_matches_the_swift_readers() {
         };
         let native = press_detail || context_events || access_focus || apple_backdrop;
         let catalogue = if native { "rust-native" } else { "rust" };
-        let mut command = |list_selection, images| {
+        let mut command = |list_selection, images, modes, dials| {
+            selected.code.theme_modes = modes;
+            selected.code.dials = dials;
             selected.list_selection = list_selection;
             hooks.images = images;
             let (_, args) = origin_product::command(
@@ -125,11 +127,24 @@ fn origin_archive_matches_the_swift_readers() {
             .unwrap();
             args
         };
-        let args = command(false, false);
-        assert_eq!(args, command(false, true));
+        let paths =
+            [(false, false), (true, false), (false, true), (true, true)].map(|(modes, dials)| {
+                let args = command(false, false, modes, dials);
+                args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone()
+            });
+        assert_eq!(
+            paths
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            4,
+            "{paths:?}"
+        );
+        let args = command(false, false, false, false);
+        assert_eq!(args, command(false, true, false, false));
         if native {
             let mut directory = |images| {
-                let args = command(true, images);
+                let args = command(true, images, false, false);
                 assert_eq!(
                     args.iter().any(|arg| arg.contains("exact_canvas_images")),
                     images

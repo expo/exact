@@ -120,7 +120,7 @@ pub(crate) fn refusals(
         CompileError::from(contract_lower::LowerError {
             id: "forma-dial-target",
             span: line(name).unwrap_or_default(),
-            message: format!("`{name}` changes while the app runs, which {host} does not show yet. Target the web, or remove `runtime` and `setDial`"),
+            message: format!("`{name}` changes while the app runs, which {host} does not show yet. Remove `runtime` and `setDial`"),
         })
     };
     plan.dials.iter().cloned().map(refusal).collect()
