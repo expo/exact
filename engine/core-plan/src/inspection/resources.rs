@@ -200,6 +200,10 @@ pub(super) fn completions(
             }
             record(&key, 1);
         }
+        if state::geometry::geometry_size_classes(p, r) {
+            site(AdmissionSite::Resource(res_id), support::SIZE_CLASSES);
+            record(support::SIZE_CLASSES, 1);
+        }
         if state::geometry::reads_visible_keys(p, r) {
             site(AdmissionSite::Resource(res_id), support::VISIBLE_KEYS);
             record(support::VISIBLE_KEYS, 1);
