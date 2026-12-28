@@ -1125,6 +1125,7 @@ fn seeded_memory_switches_sign_only_the_device_app() {
 
 #[test]
 fn apple_sign_in_uses_the_signed_identifier_only_when_called() {
+    use exact_module_schema::local::SIGN_IN;
     let dir = TempDir::new().unwrap();
     let app = dir.path();
     let fixture =
@@ -1146,7 +1147,16 @@ fn apple_sign_in_uses_the_signed_identifier_only_when_called() {
         classify(&request).map(|c| c.entitlements.contains("com.apple.developer.applesignin"))
     };
     let entry = app.join("app.contract");
-    fs::write(&entry, "use { SignInCredential } from \"@exact/sign-in\"\n\ncomponent App:\n  mutation cred as shape SignInCredential\n  view:\n    text \"Hello\"\n").unwrap();
+    let unused = format!(
+        r#"use {{ SignInCredential }} from "{SIGN_IN}"
+
+component App:
+  mutation cred as shape SignInCredential
+  view:
+    text "Hello"
+"#
+    );
+    fs::write(&entry, unused).unwrap();
     assert!(!run(&json, None).unwrap());
     fs::copy(fixture.join("app.contract"), &entry).unwrap();
     assert!(run(&json, None).unwrap());
@@ -1156,14 +1166,14 @@ fn apple_sign_in_uses_the_signed_identifier_only_when_called() {
         mismatch.contains("dev.example.preview") && mismatch.contains("org.example.store"),
         "{mismatch}"
     );
-    json["config"]["@exact/sign-in"]["apple.clientId"] = "org.example.store".into();
+    json["config"][SIGN_IN]["apple.clientId"] = "org.example.store".into();
     assert!(run(&json, None).unwrap());
-    let dev = Some("org.example.dev");
-    let mismatch = run(&json, dev).unwrap_err().message;
+    let dev = "org.example.dev";
+    let mismatch = run(&json, Some(dev)).unwrap_err().message;
     assert!(
         mismatch.contains("org.example.store") && mismatch.contains("org.example.dev"),
         "{mismatch}"
     );
-    json["config"]["@exact/sign-in"]["apple.clientId"] = dev.unwrap().into();
-    assert!(run(&json, dev).unwrap());
+    json["config"][SIGN_IN]["apple.clientId"] = dev.into();
+    assert!(run(&json, Some(dev)).unwrap());
 }
