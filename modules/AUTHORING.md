@@ -3205,6 +3205,41 @@ Align the versions and checksums of shared libraries. If two JARs define a
 class, keep one copy or share
 the same JAR byte for byte, as the Stocktake camera and labels providers do.
 
+**Share the language model's dependencies.** If a local SDK and
+`@exact/language-model` need different versions of AndroidX, resolve them
+together in one selected module's `android/SDK/`. Copy
+[`build.gradle`](packages/language-model/android/prompt/build.gradle) and
+[`settings.gradle`](packages/language-model/android/prompt/settings.gradle)
+there. Put your extra dependencies in `sdk.gradle` beside them. The
+project already requests ML Kit and Android coroutines.
+
+```groovy
+dependencies {
+    runtimeClasspath 'androidx.credentials:credentials:1.6.0'
+    runtimeClasspath 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    runtimeClasspath 'com.google.android.libraries.identity.googleid:googleid:1.2.0'
+    runtimeClasspath 'com.revenuecat.purchases:purchases:11.11.1'
+    runtimeClasspath 'androidx.media3:media3-transformer:1.11.2'
+}
+```
+
+If the app also uses Exact's maps or push package, set `partner=maps`,
+`partner=push` or `partner=both` in `gradle.properties`. For immediate
+passkey sign-in set `passkeys=immediate`. For account change signals
+set `passkeys=signal` instead.
+
+In `android/SDK/`, lock both configurations in one run.
+
+```sh
+gradle --write-locks --write-verification-metadata sha256 dependencies
+```
+
+Review and commit the project, lock and checksums. Gradle selects the
+versions on `runtimeClasspath`. The `exactLanguageModel` rows give Exact
+the part of that lock the standard packages use. The local module still
+needs the app's approval for its permissions and manifest entries.
+Regenerate both configurations when the SDK or the selected packages change.
+
 ## Pin Swift dependencies
 
 If two modules depend on remote Swift packages, resolve them together.

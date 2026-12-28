@@ -68,6 +68,7 @@ fn shares_libraries_with_maps_and_push() {
         );
         assert_eq!(staged.join("jni/libmaplibre.so").exists(), maps);
     }
+    share_with_local_sdk();
 }
 
 #[test]
@@ -116,6 +117,106 @@ fn release_pins_the_shared_project_for_each_package() {
     }
     for id in ["@exact/notifications", "@exact/passkeys"] {
         assert_ne!(all[id], without_maps[id], "{id}");
+    }
+}
+
+#[test]
+fn the_model_receipt_tracks_only_a_selected_shared_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    write_app(&app, false, false, None);
+    let plan = android_plan(&app);
+    let model = || {
+        crate::native_views::inspect(&app, &plan)
+            .map(|r| r.implementations["@exact/language-model"].clone())
+    };
+    let stock = model().unwrap();
+    let sdk = app.join("modules/news/android/SDK");
+    fs::create_dir_all(sdk.join("gradle")).unwrap();
+    let lock = sdk.join("gradle.lockfile");
+    let checksums = sdk.join("gradle/verification-metadata.xml");
+    let prompt = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/language-model/android/prompt");
+    let pins = fs::read_to_string(prompt.join("gradle.lockfile")).unwrap();
+    let xml = fs::read_to_string(prompt.join("gradle/verification-metadata.xml")).unwrap();
+    fs::write(&checksums, &xml).unwrap();
+    fs::write(&lock, &pins).unwrap();
+    assert_eq!(model().unwrap(), stock);
+    let shared = pins.replace("=runtimeClasspath", "=exactLanguageModel,runtimeClasspath");
+    fs::write(&lock, shared.replace("core:1.9.0=", "core:1.15.0=")).unwrap();
+    assert_ne!(model().unwrap(), stock);
+    fs::write(&lock, shared.replacen(",runtimeClasspath", "", 1)).unwrap();
+    let error = model().unwrap_err();
+    assert!(
+        error.contains("local/news") && error.contains("exactLanguageModel"),
+        "{error}"
+    );
+}
+
+fn share_with_local_sdk() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    write_app(&app, false, false, None);
+    let prompt = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/language-model/android/prompt");
+    let sdk = app.join("modules/news/android/SDK");
+    fs::create_dir(&sdk).unwrap();
+    for file in ["build.gradle", "settings.gradle"] {
+        fs::copy(prompt.join(file), sdk.join(file)).unwrap();
+    }
+    fs::write(
+        sdk.join("sdk.gradle"),
+        "dependencies {
+            runtimeClasspath 'androidx.core:core:1.15.0'
+            runtimeClasspath 'androidx.concurrent:concurrent-futures:1.2.0'
+        }",
+    )
+    .unwrap();
+    let output = std::process::Command::new("gradle")
+        .current_dir(&sdk)
+        .args([
+            "--no-daemon",
+            "--max-workers=2",
+            "--write-locks",
+            "--write-verification-metadata",
+            "sha256",
+            "dependencies",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::copy(
+        prompt.join("AndroidManifest.xml"),
+        app.join("android/AndroidManifest.xml"),
+    )
+    .unwrap();
+    let mut config = crate::hybrid_verify::app_config(&app).unwrap();
+    config["android"]["permissions"] =
+        serde_json::json!(["com.google.android.apps.aicore.service.BIND_SERVICE"]);
+    fs::write(app.join("app.json"), config.to_string()).unwrap();
+    let staged = dir.path().join("staged");
+    crate::native_views::stage_or_check(&android_plan(&app), &app, Some(&staged), None, true)
+        .unwrap();
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&fs::read(staged.join("ExactLibraries.json")).unwrap()).unwrap();
+    let core: Vec<_> = inventory["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["module"] == "androidx.core:core")
+        .collect();
+    for pin in &core {
+        assert_eq!(pin["version"], "1.15.0");
+        assert_eq!(pin["digest"], core[0]["digest"]);
+    }
+    for id in ["local/news", "@exact/language-model"] {
+        assert!(core
+            .iter()
+            .any(|a| a["via"].as_str().unwrap().starts_with(id)));
     }
 }
 

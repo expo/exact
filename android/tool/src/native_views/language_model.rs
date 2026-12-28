@@ -6,7 +6,10 @@ use exact_module_schema::{
 };
 use exact_pkg_notifications as notifications;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub(super) const ID: &str = language_model::PACKAGE_ID;
 pub(super) const PACKAGE: &str = "exact.modules.exact_language_model";
@@ -19,8 +22,106 @@ macro_rules! files {
         )))),*]
     };
 }
+
+const VERIFICATION: &str = "gradle/verification-metadata.xml";
+const REVIEWED: &str = files!["prompt/": "gradle/verification-metadata.xml"][0].1;
+
+pub(super) struct SharedLock {
+    lock: String,
+    verification: String,
+}
+
+// The SDK owns the combined classpath. Resolve the package separately against just
+// its part of that lock, so local archives never inherit the package's approvals.
+pub(super) fn shared_lock(app: &Path, plan: &exact_plan::Plan) -> Result<Option<SharedLock>> {
+    let mut selected = None;
+    let root = app.canonicalize().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let root = dunce::simplified(&root);
+    for id in local::provider_ids(plan).filter(|id| local::app_owned(id)) {
+        let sdk = root
+            .join("modules")
+            .join(local::slug(id)?)
+            .join("android/SDK");
+        if !sdk
+            .join("gradle.lockfile")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            continue;
+        }
+        let inputs = local::inputs(app, id)?;
+        let read = |name: &str| {
+            let path = sdk.join(name);
+            if !inputs.contains(&path) {
+                bail!("{id}: supply android/SDK/{name} to lock exactLanguageModel.");
+            }
+            std::fs::read_to_string(path).map_err(|e| format!("{id}: {name}: {e}"))
+        };
+        let mut pins = BTreeSet::new();
+        let lock = read("gradle.lockfile")?;
+        for (pin, configurations) in lock.lines().filter_map(|line| line.split_once('=')) {
+            let mut names = configurations.split(',');
+            if !names.clone().any(|name| name == "exactLanguageModel") {
+                continue;
+            }
+            if !names.any(|name| matches!(name, "runtimeClasspath" | "releaseRuntimeClasspath"))
+                || pin == "empty"
+            {
+                bail!("{id}: {pin} must be locked for both exactLanguageModel and the SDK runtime. Run `gradle --write-locks --write-verification-metadata sha256 dependencies` in android/SDK.");
+            }
+            pins.insert(pin);
+        }
+        if pins.is_empty() {
+            continue;
+        }
+        if let Some((other, _)) = selected {
+            bail!("{other} and {id} both lock exactLanguageModel. Resolve the model in one selected Android SDK.");
+        }
+        let xml = read(VERIFICATION)?;
+        let verification =
+            verification(&xml, &pins).map_err(|e| format!("{id}: {VERIFICATION}: {e}"))?;
+        let mut lock = String::new();
+        for pin in pins {
+            lock.push_str(&format!("{pin}=runtimeClasspath\n"));
+        }
+        lock.push_str("empty=\n");
+        selected = Some((id, SharedLock { lock, verification }));
+    }
+    Ok(selected.map(|(_, lock)| lock))
+}
+
+// Keep the package's checksums for every version it knows. Only new versions
+// in the shared lock take their metadata and binary digests from the SDK.
+fn verification(xml: &str, pins: &BTreeSet<&str>) -> Result<String> {
+    let components = |node: &roxmltree::Node| node.has_tag_name("component");
+    let coordinate = |node: roxmltree::Node| {
+        let [group, name, version] =
+            ["group", "name", "version"].map(|a| node.attribute(a).unwrap_or_default());
+        format!("{group}:{name}:{version}")
+    };
+    let reviewed = roxmltree::Document::parse(REVIEWED).map_err(|e| e.to_string())?;
+    let mut known: BTreeSet<_> = reviewed
+        .descendants()
+        .filter(components)
+        .map(coordinate)
+        .collect();
+    let sdk = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
+    let mut extra = String::new();
+    for node in sdk.descendants().filter(components) {
+        let pin = coordinate(node);
+        if pins.contains(pin.as_str()) && known.insert(pin) {
+            extra.push_str(&xml[node.range()]);
+        }
+    }
+    Ok(REVIEWED.replace("</components>", &(extra + "</components>")))
+}
+
 // Gradle resolves a single copy of Guava, AndroidX and the transport runtime for the app.
-pub(super) fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 5] {
+pub(super) fn project<'a>(
+    plan: &exact_plan::Plan,
+    shared: Option<&'a SharedLock>,
+) -> [(&'static str, &'a str); 5] {
     macro_rules! variant {
         ($partner:literal, $lock:literal) => {{
             let [plain, immediate, signal] = files!["prompt/": $lock,
@@ -38,13 +139,15 @@ pub(super) fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str);
         (false, true) => variant!("push", "push.lockfile"),
         (true, true) => variant!("both", "both.lockfile"),
     };
-    let [build, settings, checksums] = files![
-        "prompt/": "build.gradle", "settings.gradle", "gradle/verification-metadata.xml"
-    ];
+    let [build, settings] = files!["prompt/": "build.gradle", "settings.gradle"];
+    let (lock, verification) = match shared {
+        Some(sdk) => (sdk.lock.as_str(), sdk.verification.as_str()),
+        None => (lock, REVIEWED),
+    };
     [
         build,
         settings,
-        checksums,
+        (VERIFICATION, verification),
         ("gradle.properties", options),
         ("gradle.lockfile", lock),
     ]
@@ -99,6 +202,7 @@ pub(super) fn record(
 
 pub(super) fn link(
     libraries: &mut Libraries,
+    app: &Path,
     plan: &exact_plan::Plan,
     dir: &Path,
     min_sdk: u32,
@@ -117,7 +221,8 @@ pub(super) fn link(
         packages.push((credentials.manifest(), None));
     }
     packages.push((MANIFEST, None));
+    let shared = shared_lock(app, plan)?;
     libraries
-        .link_packages(ID, &project(plan), &packages, dir, min_sdk)
+        .link_packages(ID, &project(plan, shared.as_ref()), &packages, dir, min_sdk)
         .map_err(|e| format!("The language model links ML Kit with Gradle. {e}"))
 }
