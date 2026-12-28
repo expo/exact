@@ -6,15 +6,20 @@ import UIKit
 }
 
 private let pressDuration: CFTimeInterval = 0.12
-private let maxGhostPixels: CGFloat = 2048.0
 private let pressEaseOutTiming = CAMediaTimingFunction(name: .easeOut)
 
 @inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 
 @inline(__always)
-private func drawExitShadows<T: UIView>(
-  _: T, over _: CALayer?, from _: CALayer?, bounds _: CGRect, in _: CGContext
+private func pressEndEvents(_: some NSObject, _: UIControl) -> UIControl.Event {
+  [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
+}
+
+@inline(__always)
+private func drawDisplayedExit<T: UIView>(
+  _: T, over _: CALayer?, from _: CALayer?, bounds _: CGRect, in _: CGContext,
+  motion _: MotionHost, session _: SessionView
 ) -> Bool { false }
 
 /// Opt-in native iOS tactile press feedback (`Table::PressFeedback`, `LLP 1061` D1/D7) and
@@ -28,7 +33,12 @@ final class MotionHost: NSObject {
     // A named child points to its control. A shared background owns its row and has no control.
     let owner: UInt32
     weak var control: UIControl?
-    var isPressed: Bool = false
+    enum Phase { case idle, down, tapped }
+    var phase: Phase
+    var isPressed: Bool {
+      get { phase == .down }
+      set { phase = newValue ? .down : .idle }
+    }
   }
 
   private struct AnimState {
@@ -292,9 +302,9 @@ final class MotionHost: NSObject {
     ghost.maskedCorners = styleLayer.maskedCorners
     ghost.masksToBounds = styleLayer.masksToBounds || styleLayer.cornerRadius > 0
 
-    let scale = displayScale(for: view, on: session)
-    let maxDim = max(bounds.width, bounds.height)
-    let renderScale = maxDim > 0 ? min(scale, maxGhostPixels / maxDim) : scale
+    let renderScale = Self.exitScale(
+      bounds.size, in: (view?.window ?? session.window)?.bounds.size ?? .zero,
+      displayScale: displayScale(for: view, on: session))
     ghost.contentsScale = max(renderScale, 0.001)
     let savedBg = styleLayer.backgroundColor
 
@@ -314,8 +324,9 @@ final class MotionHost: NSObject {
       format.opaque = false
       let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { ctx in
         if let view, liveOpacity == 1, savedViewOp == 1, !exitHasBg,
-          drawExitShadows(
-            view, over: backing, from: presented, bounds: bounds, in: ctx.cgContext)
+          drawDisplayedExit(
+            view, over: backing, from: presented, bounds: bounds, in: ctx.cgContext,
+            motion: self, session: session)
         {
           return
         }
@@ -527,18 +538,18 @@ final class MotionHost: NSObject {
     let control = shared ? nil : session.views[owner] as? UIControl
     let previous = pressStates[id]
     let same = previous?.control === control
-    if !same {
-      control?.addTarget(
+    if !same, let control {
+      control.addTarget(
         self, action: #selector(handlePressDown), for: [.touchDown, .touchDragEnter])
-      control?.addTarget(
-        self, action: #selector(handlePressUp),
-        for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+      control.addTarget(
+        self, action: #selector(handlePressUp), for: pressEndEvents(self, control))
     }
     let enabled =
       shared || (control?.isEnabled == true && control?.isUserInteractionEnabled == true)
     let held = same && previous?.isPressed == true
     pressStates[id] = PressState(
-      row: row, owner: owner, control: control, isPressed: held && enabled)
+      row: row, owner: owner, control: control,
+      phase: same && enabled ? previous?.phase ?? .idle : .idle)
     if !same { unhook(previous?.control) }
     // A child keeps its view, and so its pressed look, when its control gets another.
     let kept = owner != id && previous?.isPressed == true
@@ -573,19 +584,20 @@ final class MotionHost: NSObject {
   }
 
   @objc private func handlePressDown(_ control: UIControl) {
-    if control.isEnabled && control.isUserInteractionEnabled { setPressed(control, true) }
+    if control.isEnabled && control.isUserInteractionEnabled { setPressPhase(control, .down) }
   }
 
   @objc private func handlePressUp(_ control: UIControl) {
-    setPressed(control, false)
+    setPressPhase(control, .idle)
   }
 
-  private func setPressed(_ control: UIControl, _ pressed: Bool) {
+  func setPressPhase(_ control: UIControl, _ phase: PressState.Phase) {
+    let pressed = phase == .down
     let owner = UInt32(truncatingIfNeeded: control.tag)
     guard let session else { return }
     for (id, state) in pressStates
     where state.owner == owner && state.control === control && state.isPressed != pressed {
-      pressStates[id]?.isPressed = pressed
+      pressStates[id]?.phase = phase
       applyPressVisual(id, row: state.row, pressed: pressed, animated: true, on: session)
     }
     SharedPress.refresh(self, on: session, animated: true)
