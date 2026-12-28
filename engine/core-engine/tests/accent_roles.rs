@@ -496,7 +496,7 @@ fn the_ink_on_an_accent_follows_its_hue() {
 
 #[test]
 fn clearing_the_root_accent_restores_the_current_hue() {
-    for reset in [r#""auto""#, "none"] {
+    for reset in [r#""auto""#, r#""inherit""#, r#""unset""#, "none"] {
         let view = HUES.replace(
             "main testId",
             &format!(r##"main accent-color=(picked == 0 ? "#e0218a" : {reset}) testId"##),

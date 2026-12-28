@@ -338,6 +338,17 @@ pub(super) fn accent_pair(plan: &Plan, role: u8) -> Option<([u32; 2], AccentUse)
     Some((resolve_role_pair(plan, id)?, how))
 }
 
+/// A terminal draws only these in an accent that follows a dial. Its own colours show for the rest.
+fn terminal_accent(id: u8) -> bool {
+    let role = roles::role_of(id).map(|role| role.name);
+    matches!(role, Some("AccentColor" | "AccentColorText"))
+}
+
+/// [`accent_pair`] on a terminal.
+pub(super) fn terminal_pair(plan: &Plan, role: u8) -> Option<([u32; 2], AccentUse)> {
+    accent_pair(plan, role).filter(|_| role.checked_sub(1).is_some_and(terminal_accent))
+}
+
 /// Resolve `ColorValue::Role(id)` under literal-colour Apple links ([`Roles::Accent`]),
 /// checking fixed literal `plan.theme` role overrides first (e.g. `AccentColor` in `app.forma`,
 /// `LLP 1258.003` D3) before falling back to `roles::role_pair(id, Column::Apple)`.
@@ -1012,14 +1023,14 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = Roles::read(Some(column));
-    // Terminal cells take pairs. The engine resolves accent roles under the implied root scope.
+    // Terminal cells take pairs. The engine resolves the accent under the implied root scope.
     #[cfg(exact_dials)]
     let allow_roles = match column {
         Column::Terminal
             if plan.has_dials()
-                && value
-                    .as_str()
-                    .is_some_and(|name| roles::role(name.trim()).is_some())
+                && (value.as_str())
+                    .and_then(|name| roles::role(name.trim()))
+                    .is_some_and(terminal_accent)
                 && has_accent_scope(plan) =>
         {
             Roles::pairs(false)

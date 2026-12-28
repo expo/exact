@@ -348,6 +348,11 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        if accent.is_some() && expanded.iter().any(|a| a.name == "accent-color") {
+            let rows = expanded.to_mut().iter_mut();
+            rows.filter(|a| a.name == "accent-color")
+                .for_each(|a| crate::theme::dials::root_accent(&mut a.value));
+        }
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);

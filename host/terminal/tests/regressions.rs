@@ -1077,7 +1077,7 @@ component App
 fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
     use exact_terminal::{image::Protocol, ColorDepth, Rgb};
     let app = tempfile::tempdir().unwrap();
-    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n  AccentColor = oklch(0.55 0.2 hue)\n  same = AccentColor\n";
+    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n  AccentColor = oklch(0.55 0.2 hue)\n  same = AccentColor\n  onto = AccentColorText\n";
     std::fs::write(app.path().join("app.forma"), design).unwrap();
     let entry = app.path().join("app.contract");
     let source = r#"component App:
@@ -1092,13 +1092,17 @@ fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
       text "Ink" color="AccentColorText" background-color="AccentColor"
       text "Alias" color="same"
       row height="3lh" width="10ch" border="1px solid AccentColor"
+      text "Onto" color="onto"
+      text "Page" color="CanvasText" background-color="Canvas"
+      text "Mark" color="LinkText" background-color="Highlight"
       button "Pick" press=pick aria-keyshortcuts="p"
       button "Teal" press=teal aria-keyshortcuts="t"
 "#;
     std::fs::write(&entry, source).unwrap();
     let plan = contract::compile_path_terminal(&entry).unwrap();
-    exact_core_link::emit_terminal_module(&plan).unwrap();
-    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 10).unwrap();
+    let product = exact_core_link::emit_terminal_module(&plan).unwrap();
+    assert!(product.contains(".with_accent_roles("), "{product}");
+    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 13).unwrap();
     let read = |host: &mut Host, colors| {
         host.set_capabilities(colors, Protocol::Blocks, (8, 16), false);
         let grid = &host.frame().grid;
@@ -1107,7 +1111,14 @@ fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
         assert_eq!(grid.cell(0, 2).style.bg, accent);
         assert_eq!(grid.cell(0, 3).style.fg, accent);
         assert_eq!(grid.cell(0, 4).style.fg, accent);
-        (accent, grid.cell(0, 2).style.fg)
+        let ink = grid.cell(0, 2).style.fg;
+        assert_eq!(grid.cell(0, 7).style.fg, ink);
+        // Other roles keep the colours of the terminal, as they do without a dial.
+        for row in [8, 9] {
+            let style = &grid.cell(0, row).style;
+            assert_eq!((style.fg, style.bg), (None, None), "row {row}");
+        }
+        (accent, ink)
     };
     let white = Some(Rgb(255, 255, 255));
     let check = |host: &mut Host, full, reduced| {
