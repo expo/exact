@@ -117,3 +117,194 @@ fn a_grid_at_its_maximum_height_sizes_its_row_again_in_a_wider_line() {
         assert_boxes(column(wrap, grid(width, align)), &expected);
     }
 }
+
+/// The width that a grid takes from its content follows its height limits as it follows its
+/// `height`: Chromium's boxes. Firefox lays it out the same with either, but as if the square in
+/// it had no width.
+#[test]
+fn a_grid_is_as_wide_as_a_square_in_its_minimum_height() {
+    fn minimum(s: &mut BoxStyle) {
+        s.min_size[1] = px(250.);
+    }
+    fn rows(s: &mut BoxStyle, rows: Vec<GridTrackSize>) {
+        minimum(s);
+        s.grid.rows = rows;
+    }
+    const HALF: LengthValue = LengthValue::Percent(0.5);
+    let (auto, given) = (LengthValue::Auto, px(400.));
+    type Case = (&'static str, LengthValue, fn(&mut BoxStyle), [f32; 4]);
+    let cases: [Case; 17] = [
+        ("a height", auto, |s| s.size[1] = px(250.), [250.; 4]),
+        ("a minimum", auto, minimum, [250.; 4]),
+        ("a minimum in a given height", given, minimum, [250.; 4]),
+        ("half of no height", auto, |s| s.min_size[1] = HALF, [0.; 4]),
+        (
+            "half of a height",
+            given,
+            |s| s.min_size[1] = HALF,
+            [200.; 4],
+        ),
+        (
+            "a minimum that grows",
+            given,
+            |s| {
+                minimum(s);
+                s.flex_grow = 1.;
+            },
+            [400.; 4],
+        ),
+        (
+            "a maximum that stops growth",
+            given,
+            |s| {
+                s.max_size[1] = px(250.);
+                s.flex_grow = 1.;
+            },
+            [250.; 4],
+        ),
+        (
+            "a minimum over a height",
+            auto,
+            |s| {
+                minimum(s);
+                s.size[1] = px(100.);
+            },
+            [250.; 4],
+        ),
+        (
+            "a minimum over half of no height",
+            auto,
+            |s| {
+                minimum(s);
+                s.size[1] = HALF;
+            },
+            [250.; 4],
+        ),
+        (
+            "a maximum under a height",
+            auto,
+            |s| {
+                s.max_size[1] = px(250.);
+                s.size[1] = px(300.);
+            },
+            [250.; 4],
+        ),
+        (
+            "a minimum over a basis",
+            auto,
+            |s| {
+                minimum(s);
+                s.flex_basis = px(100.);
+            },
+            [250.; 4],
+        ),
+        ("a basis", auto, |s| s.flex_basis = px(250.), [250.; 4]),
+        (
+            "a min-content row",
+            auto,
+            |s| rows(s, vec![GridTrackSize::MinContent]),
+            [0., 250., 0., 0.],
+        ),
+        (
+            "two rows",
+            auto,
+            |s| rows(s, vec![GridTrackSize::Auto; 2]),
+            [125., 250., 187.5, 187.5],
+        ),
+        (
+            "a flexible row",
+            auto,
+            |s| rows(s, vec![GridTrackSize::Fr(1.)]),
+            [0., 250., 0., 0.],
+        ),
+        (
+            "rows at the start",
+            auto,
+            |s| {
+                minimum(s);
+                s.align_content = AlignContent::Start;
+            },
+            [0., 250., 0., 0.],
+        ),
+        (
+            "padding",
+            auto,
+            |s| {
+                minimum(s);
+                s.padding = [px(10.); 4];
+            },
+            [270., 270., 250., 250.],
+        ),
+    ];
+    for (name, height, edit, expected) in cases {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.align_items = AlignItems::FlexStart;
+        column.size = [px(320.), height];
+        let mut grid = style(Display::Grid);
+        edit(&mut grid);
+        let mut square = style(Display::Block);
+        square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let grid = node(grid, vec![node(square, vec![])]);
+        let root = node(column, vec![grid]);
+        let paths = [
+            ("cold", solve(&root, u32::MAX)),
+            ("general", solve(&root, 1)),
+            ("turn", solve_in_turn(&root)),
+        ];
+        for (path, tree) in paths {
+            let boxes = boxes(&tree);
+            let sizes = [boxes[1][2], boxes[1][3], boxes[2][2], boxes[2][3]];
+            assert_eq!(sizes, expected, "{name}, {path}");
+        }
+    }
+}
+
+/// A square that takes its height from its row lets a maximum height shrink the row of an item that
+/// clips, as `height` does, also where it leaves its column as wide as before: Chromium's boxes.
+/// Firefox shrinks the row in every column, and never in a block.
+#[test]
+fn a_maximum_height_shrinks_the_row_beside_a_square() {
+    use AlignSelf::{Auto, Center, Normal, Start, Stretch};
+    for (align, clipped) in [
+        (Auto, 0.),
+        (Normal, 0.),
+        (Stretch, 0.),
+        (Start, 10.),
+        (Center, 10.),
+    ] {
+        for inside in [Display::Flex, Display::Block] {
+            let mut page = style(inside);
+            page.flex_direction = FlexDirection::Column;
+            page.size[0] = px(101.);
+            let mut grid = style(Display::Grid);
+            grid.grid.columns = vec![GridTrackSize::Fr(1.)];
+            grid.max_size[1] = px(19.);
+            let mut clip = style(Display::Block);
+            clip.overflow = [Overflow::Hidden; 2];
+            let mut square = style(Display::Block);
+            square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            square.align_self = align;
+            let sized = |width| {
+                let mut s = style(Display::Block);
+                s.size = [px(width), px(10.)];
+                node(s, vec![])
+            };
+            let items = vec![
+                node(clip, vec![sized(20.)]),
+                node(square, vec![sized(150.)]),
+            ];
+            assert_boxes(
+                node(page, vec![node(grid, items)]),
+                &[
+                    [0., 0., 101., 19.],
+                    [0., 0., 101., 19.],
+                    [0., 0., 150., clipped],
+                    [0., 0., 20., 10.],
+                    [0., clipped, 150., 150.],
+                    [0., 0., 150., 10.],
+                ],
+            );
+        }
+    }
+}
