@@ -175,6 +175,8 @@ final class CIContext: Sendable {
       try finder.setProps(["facingMode": facing])
       try await until { preview()?.session.isRunning == true }
       guard let live = preview() else { fatalError("no preview") }
+      let source = try module.movieSource()
+      check(try source?.1() === live.session, "recording must use the preview camera")
       picture.layoutIfNeeded()
       check(live.frame == picture.bounds && live.videoGravity == .resizeAspectFill, "preview crop")
       scene.effectiveGeometry = .init(.landscapeLeft)
@@ -204,6 +206,7 @@ final class CIContext: Sendable {
       await nextTurn()
       try await until { !live.session.isRunning }
       check(preview() == nil && !live.session.isRunning, "review kept camera")
+      check((try? source?.1()) == nil, "a stale recording start can still use the camera")
       check(picture.contentMode == .scaleAspectFill && picture.clipsToBounds, "still crop")
       check(picture.image?.imageOrientation == expected, "orientation or mirror")
       check(picture.image?.cgImage?.width == 640 && picture.image?.cgImage?.height == 480, "frame")

@@ -1,16 +1,22 @@
 package exact.modules.exact_media
 
 import android.app.Activity
+import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraManager
 import android.media.MediaCodecList
 import android.media.MediaRecorder
 import android.util.Range
 import android.util.Size
+import android.view.TextureView
+import android.widget.FrameLayout
+import exact.android.ExactModule
 import exact.android.ExactModuleContext
+import exact.android.ExactNativeEvents
 import exact.android.ExactPermissionDenied
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import exact.modules.exact_media.photo.viewfinder
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.Continuation
@@ -175,6 +181,41 @@ private fun oneMicrophone() {
     }
 }
 
+private fun behindPreview() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val events = ExactNativeEvents({ _, _ -> }, { _, _, _ -> })
+    val finder = viewfinder(app.context).create(object : ExactModule(app.context) {}, emptyMap(), events)
+    val view = finder.view as FrameLayout
+    view.onVisibilityAggregated(true)
+    val preview = view.children.single() as TextureView
+    val texture = SurfaceTexture()
+    val listener = checkNotNull(preview.surfaceTextureListener)
+    listener.onSurfaceTextureAvailable(texture, preview.width, preview.height)
+    listener.onSurfaceTextureUpdated(texture)
+    val camera = app.camera
+    val screen = camera.targets.single()
+    fun record() {
+        app.start(width = 1280.0, height = 720.0, rate = 60.0, lasts = 5000.0)()!!.getOrThrow()
+        check(app.camera === camera) { "Recording opened a second camera" }
+        same(camera.rate, Range(60, 60), "the shared rate")
+        same(camera.targets.toSet(), setOf(screen, app.recorder.surface), "the shared request")
+    }
+    record()
+    app.recorder.inform(MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)
+    check(!camera.closed && camera.targets.single() === screen)
+    check(app.stop().getOrThrow().bytes == 4096L)
+    record()
+    app.stop().getOrThrow()
+    check(!camera.closed && camera.targets.single() === screen)
+    record()
+    finder.destroy()
+    check(camera.closed && app.recorder.state == "released")
+    check(app.stop().getOrThrow().bytes == 4096L)
+    app.calls.close()
+    app.context.close()
+}
+
 fun main() {
     choices()
     val app = App()
@@ -236,6 +277,7 @@ fun main() {
     brokenRecorder()
     distanceSensor()
     oneMicrophone()
+    behindPreview()
 
     val before = app.files
     MediaRecorder.pictures = 0

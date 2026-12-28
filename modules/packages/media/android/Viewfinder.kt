@@ -62,6 +62,12 @@ suspend fun takePhoto(context: ExactModuleContext): String {
     }
 }
 
+/** A visible finder owns the lens, including while its first frame is pending. */
+internal fun borrowCamera(context: ExactModuleContext, lost: () -> Unit): Triple<CameraDevice, Surface, () -> Unit>? {
+    val finder = context.shutter().active ?: return null
+    return finder.borrow(lost)
+}
+
 private class Finder(
     private val activity: Activity, private val shutter: Shutter, events: ExactNativeEvents,
 ) : ExactNativeInstance(events), Application.ActivityLifecycleCallbacks {
@@ -171,6 +177,8 @@ private class Finder(
 
     private fun refuse(reason: String) = events.event("unavailable", reason)
 
+    fun borrow(lost: () -> Unit) = live?.borrow(lost) ?: unavailable()
+
     fun capture(): String {
         if (!allowed()) throw ExactCallFailure("PermissionDenied", "Allow camera access in Settings.")
         val frame = live?.snapshot() ?: unavailable()
@@ -220,6 +228,25 @@ private class Preview(
     private var size: Size? = null
     private var rotation = 0
     private var ready = false
+    private var recording: (() -> Unit)? = null
+
+    // A Camera2 session fixes its outputs at creation. The recorder replaces the preview
+    // request with one targeting both surfaces, then hands this same device back.
+    fun borrow(lost: () -> Unit): Triple<CameraDevice, Surface, () -> Unit> {
+        val camera = device ?: unavailable()
+        val surface = target ?: unavailable()
+        if (!ready || recording != null) unavailable()
+        recording = lost
+        return Triple(camera, surface) {
+            activity.mainExecutor.execute {
+                if (recording !== lost) return@execute
+                recording = null
+                try {
+                    configure(camera, surface)
+                } catch (_: Exception) { fail("failed") }
+            }
+        }
+    }
 
     init {
         isOpaque = false
@@ -228,10 +255,13 @@ private class Preview(
 
     fun close() {
         ready = false
-        target?.release()
-        target = null
         device?.close()
         device = null
+        target?.release()
+        target = null
+        val lost = recording
+        recording = null
+        lost?.invoke()
     }
 
     private fun fail(reason: String) {

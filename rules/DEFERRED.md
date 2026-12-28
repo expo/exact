@@ -371,13 +371,13 @@ than the beta still needs that reason answered.
   note again until the session ends. General temporary writes stay
   unavailable on macOS.
 
-- **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
+- **Video recording on Android and iOS** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
-  Android app, with the camera, size, frame rate and length that an app
+  Android or iOS app, with the camera, size, frame rate and length that an app
   chooses. The owner released still capture from a live `Viewfinder` on iOS,
   Android and the web under the same waiver. This includes
-  `object-fit` and `zoom` on the web. A preview during video recording,
-  muting on Android and the options on other hosts remain outside it.
+  `object-fit` and `zoom` on the web. The owner also released recording from
+  the live preview on both phones and the web. Muting on Android remains outside it.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.

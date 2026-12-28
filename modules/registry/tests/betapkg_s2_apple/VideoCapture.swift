@@ -33,8 +33,8 @@ extension MovieCapture {
     queue.async { [self] in
       do {
         for t in [0, 100, 200] {
-          try movie?.append(frame(t), video: true, at: now)
-          try movie?.append(packet(t), video: false, at: now)
+          try accept(frame(t), video: true)
+          try accept(packet(t), video: false)
         }
       } catch {
         checks.that(false, "could not enqueue samples")
@@ -48,12 +48,12 @@ extension ExactMediaModule {
     let host = ExactSDKHost()
     let provider = ExactMediaModule(context: ExactModuleContext())
     let sessions = ExactMediaAudioSessions.process
-    func start(_ request: UInt64) async throws {
+    func start(_ request: UInt64, limit: Int64? = nil) async throws {
       let call = movieCall(request)
       host.begin(call) { true }
       host.bind(provider.context, call, grants: ["media.camera", "media.microphone"])
       defer { host.retire(request) }
-      try await provider.startVideoRecording(context: call, args: .init())
+      try await provider.startVideoRecording(context: call, args: .init(maxDuration: limit))
     }
     for (id, input) in [(2, "camera"), (3, "microphone")] {
       do {
@@ -112,6 +112,7 @@ extension ExactMediaModule {
     }
     let take = try provider.current()
     await take.interrupt()
+    await take.drain()
     checks.that(!provider.busy, "interruption held the microphone")
     checks.that((try? provider.current()) == nil, "an interrupted take stayed current")
     await refused("wrong refusal after interruption", mute)
@@ -129,6 +130,19 @@ extension ExactMediaModule {
       provider.movie == nil && !provider.busy && sessions.holderCount == 0,
       "stop held the microphone")
     try await provider.session.removeFile(clip.path!)
+    for limit: Int64? in [200, nil] {
+      try await start(11, limit: limit)
+      let short = try provider.current()
+      short.enqueueSamples(checks)
+      if limit == nil { await short.interrupt() }
+      await short.drain()
+      checks.that(
+        sessions.holderCount == 0 && provider.busy,
+        "automatic stop lost the take or held the microphone")
+      let saved = try await provider.stopVideoRecording(context: movieCall(), args: .init())
+      checks.that(saved.durationMs == (limit ?? 300), "wrong duration after automatic stop")
+      try await provider.session.removeFile(saved.path!)
+    }
     try await start(10)
     let last = try provider.current()
     provider.destroy()

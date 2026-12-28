@@ -8,7 +8,7 @@ pub const PROBES: &[Probe] = &[
         swift: "media-video.swift",
         support: &[],
         rust_core: None,
-        checks: 46,
+        checks: 55,
     },
     Probe {
         name: "media-limit",
@@ -120,7 +120,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "media-video",
         dir: "media",
         file: "VideoProvider.swift",
-        edits: &[("[weak self] in self?.discard()", "[weak self] in _ = self")],
+        edits: &[("if self?.deadline == nil { self?.end() }", "_ = self")],
         message: "timeout held the microphone",
     },
     Seed {

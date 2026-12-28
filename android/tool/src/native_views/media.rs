@@ -104,8 +104,13 @@ pub(super) fn stage(
         let bindings = bindings(&part, "exact.android.app", Some((KOTLIN_PACKAGE, class)))?
             .ok_or("Missing recording operations")?;
         add(&format!("{class}Bindings.kt"), &bindings)?;
+        let preview = if slice == VIDEO && schema.slice(CAMERA).is_some() {
+            "{ context, lost -> exact.modules.exact_media.photo.borrowCamera(context, lost) }"
+        } else {
+            ""
+        };
         staged.held.push_str(&format!(
-            "    private val {field} = {KOTLIN_PACKAGE}.{class}()\n"
+            "    private val {field} = {KOTLIN_PACKAGE}.{class}({preview})\n"
         ));
         staged.closes.push(if slice == VIDEO {
             "camera.close()"

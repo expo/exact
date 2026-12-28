@@ -101,7 +101,14 @@ fn only_an_app_that_records_video_links_the_camera() {
 fn a_movie_through_generated_calls() {
     let dir = tempfile::tempdir().unwrap();
     let staged = dir.path().join("clip");
-    stage_package(&records_both(dir.path()), &staged);
+    let app = records_both(dir.path());
+    let source = app.join("app.contract");
+    let preview = std::fs::read_to_string(&source)
+        .unwrap()
+        .replace("use start", "use Viewfinder as camera-view, start")
+        .replace("column:", "column:\n      camera-view width=320 height=240");
+    std::fs::write(source, preview).unwrap();
+    stage_package(&app, &staged);
     // The doubles of the test take the place of these classes of the SDK.
     let jdk = tools::Jdk::resolve(&["java"]);
     let output = compile_generated_calls(&jdk, &staged, &[activity_types(dir.path())])
@@ -113,7 +120,12 @@ fn a_movie_through_generated_calls() {
         tools::diagnostic(&output.stderr)
     );
     std::fs::remove_dir_all(dir.path().join("classes")).unwrap();
-    let doubles = [tests().join("android-video"), dir.path().join("Host.kt")];
+    let doubles = [
+        tests().join("android-video"),
+        tests().join("android-still"),
+        tests().join("../../barcode-scanner/tests/android/Json.kt"),
+        dir.path().join("Host.kt"),
+    ];
     run_staged(&staged, "exact.modules.exact_media.VideoTestKt", &doubles);
 }
 
