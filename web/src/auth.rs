@@ -122,7 +122,7 @@ pub(crate) fn refusal(
         let restored = first.is_some_and(|s| census.restored.contains(plan.str(s.name)));
         let word = choose(restored, "restore", "persist");
         let mut why =
-            format!("routed account sign-in cannot share state between logins. Remove `{word}`",);
+            format!("routed account sign-in cannot share state between logins. Remove `{word}`");
         let dial = first.and_then(|s| plan.str(s.name).strip_prefix(DIAL_SLOT));
         if let Some(dial) = dial {
             why += &format!(" from the line of the dial `{dial}` in the design");
