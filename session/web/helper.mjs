@@ -444,6 +444,7 @@ function browserInput(host,verb,id,motion,testing){
   return {x,y};
 }
 async function input(verb,id,motion){
+  if(authored)await (await gestures()).reach(verb,id);
   const result=await evaluate(`(${browserInput})(${surface},${JSON.stringify(verb)},${JSON.stringify(id)},${JSON.stringify(motion)},${authored})`);
   if(result.reason)throw new InputRefusal(verb,id,result.reason,Boolean(result.missing));
   return result;
@@ -701,11 +702,12 @@ async function elementAction({target,name,refused}){
   if(refused&&!refusal)fail('the app accepted the action');
   if(refusal&&!refused)fail('the app refused the action: '+refusal);
 }
-async function runGesture(step){
-  if(step.form==='action')return elementAction(step);
-  gesture??=(await import('./gestures.mjs')).gestures(
+async function gestures(){
+  return gesture??=(await import('./gestures.mjs')).gestures(
     {cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal});
-  return gesture(step);
+}
+async function runGesture(step){
+  return step.form==='action'?elementAction(step):(await gestures())(step);
 }
 async function beginReplacement(name,edit,revision){
   if(replacement||awaitingEdit)throw Error('Settle the previous offer before reopening');

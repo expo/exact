@@ -8,6 +8,8 @@ mod function_requests;
 mod gestures;
 #[path = "web_tests/pages.rs"]
 mod pages;
+#[path = "web_tests/reach.rs"]
+mod reach;
 #[path = "web_tests/replies.rs"]
 mod replies;
 #[path = "web_tests/routes.rs"]

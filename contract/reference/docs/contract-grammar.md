@@ -830,9 +830,10 @@ Optional `within N` permits a difference of up to N in each 8-bit channel, from 
 The hostless commands report the test as `unknown`.
 
 `exact test web` also runs these steps. It sends them as the browser's own input, so an
-element that is covered, has `pointer-events: none` or lies outside the viewport fails the
-step. The message names the element that takes the pointer instead. Use `scroll` first to
-bring an element into view. `exact test` and `exact verify` report the test as `unknown`.
+element that is covered or has `pointer-events: none` fails the step. The message names the
+element that takes the pointer instead. `hover`, `dblclick`, `modifiers`, `copy` and `cut`
+first scroll to the element as a person can. Before the other forms, use `scroll` to bring an
+element into view. `exact test` and `exact verify` report the test as `unknown`.
 
 | Form | Rule | Example |
 | --- | --- | --- |
