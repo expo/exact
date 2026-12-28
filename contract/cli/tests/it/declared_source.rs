@@ -555,3 +555,70 @@ component App:
     compile().unwrap();
     std::fs::remove_dir_all(&app).unwrap();
 }
+
+const PICTURE: &str = r#"source thumb(id: string, token: string) -> Image
+  url "https://photos.example.test/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App
+  resource picture = thumb("a", "t")
+  view
+    image picture.src alt="Photo" width=60 height=60
+"#;
+
+/// LLP 1162.003.
+#[test]
+fn a_source_that_answers_an_image_reads_a_picture() {
+    let plan = contract::compile(PICTURE).unwrap();
+    let row = plan.fetch_named("thumb").unwrap();
+    assert!(plan.answers_picture(row));
+    let headers: Vec<_> = plan.fetch_parts(row.headers).collect();
+    assert_eq!(
+        headers,
+        [("Authorization", "Bearer {token}"), ("Accept", "image/*")]
+    );
+    // An app's own type of that name is JSON.
+    let own = format!("type Image = {{ src: string }}\n{PICTURE}");
+    assert!(!contract::compile(&own).unwrap().has_pictures());
+
+    let resource = "resource picture = thumb(\"a\", \"t\")";
+    for (from, to, expected) in [
+        ("-> Image", "-> Image[]", "one picture"),
+        ("-> Image", "-> Image?", "one picture"),
+        ("-> Image", "-> Image\n  pointer \"/a\"", "Remove `pointer`"),
+        ("-> Image", "-> Image\n  live", "Remove `live`"),
+        (
+            resource,
+            "resource picture = thumb(\"a\", \"t\") keep",
+            "Remove `keep`",
+        ),
+        (
+            resource,
+            "resource picture = thumb(\"a\", \"t\")\n  mutation sent as shape Image\n  action go\n    send sent = thumb(\"a\", \"t\")",
+            "only a resource can hold",
+        ),
+    ] {
+        let app = PICTURE.replace(from, to);
+        let app = app.replace("image picture.src alt=\"Photo\" width=60 height=60", "text \"\"");
+        let why = refused(&app);
+        assert!(why.contains(expected), "{to}: {why}");
+    }
+}
+
+#[test]
+fn a_host_that_cannot_show_the_picture_of_a_source_refuses_it() {
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, PICTURE).unwrap();
+    contract::check_plan_target(&plan, "web", Some(&map), path).unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        for map in [Some(&map), None] {
+            let errors = contract::check_plan_target(&plan, host, map, path).unwrap_err();
+            let refusal = format!("{errors:?}");
+            assert!(refusal.contains("source-image-target"), "{refusal}");
+            assert!(
+                refusal.contains(&format!("`{host}` cannot show")),
+                "{refusal}"
+            );
+        }
+    }
+}

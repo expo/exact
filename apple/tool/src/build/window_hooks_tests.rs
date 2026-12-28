@@ -111,6 +111,12 @@ fn only_a_button_that_names_a_controller_links_its_reader() {
         let mut source = String::new();
         hooks.emit(&mut source);
         let linked = source.contains("class PadKeys");
+        assert!(!source.contains("sendPadKey"));
+        assert!(!source.contains("ExactPadChanged"));
+        hooks.field_keys = true;
+        source.clear();
+        hooks.emit(&mut source);
+        assert_eq!(source.contains("sendPadKey"), linked);
         // A fullscreen route covers the first page.
         let above = source.contains("soleSession?.modals.presentedWindow");
         assert!(above || !linked, "{keys}");

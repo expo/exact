@@ -24,7 +24,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
   view:
     column:
       button "Count" press=count backgroundMaterial="glass"
-      dialog:
+      dialog aria-label="Count":
         ::backdrop:
           background-color="oklch(0.6 0.2 30)"
         svg:

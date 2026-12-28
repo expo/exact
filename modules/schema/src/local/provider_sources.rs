@@ -287,6 +287,9 @@ pub(super) fn add_sources(
                     if slug == "reading-text" && reads && target != Target::Web {
                         reason += ". `exact module install` has one for the web. On this host, show the sentence in a `text` without its readings.";
                     }
+                    if slug == "gamepad" && schema.streams.iter().any(|s| s.name == "gamepadShortcuts") {
+                        reason += ". The installed gamepadShortcuts stream works on iOS, macOS and the web. Show the buttons without hints on this host.";
+                    }
                     let taps = schema.operations.iter().any(|op| op.name == "readMicrophone");
                     if slug == "microphone" && taps && !matches!(target, Target::Web | Target::Android) {
                         reason += ". `exact module install` has one for Android and the web. ";
