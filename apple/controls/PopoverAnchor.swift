@@ -14,14 +14,7 @@ final class NamedPanel: AnchoredPanel {
   /// The view that holds the box and the part of the box that shows in `container`. A box that only
   /// lays out its children has no view of its own.
   func box(in container: UIView) -> (view: UIView, shown: CGRect)? {
-    guard let host,
-      let part: ExactSceneDialogPart = host.snapshot?.row(UInt32(view.tag), .dialogpart),
-      part.part == 5,
-      let (holder, frame) = host.views[part.owner].map({ ($0, $0.bounds) })
-        ?? host.placement(part.owner),
-      let (shown, _) = DialogHost.visibleRect(frame, of: holder, in: container)
-    else { return nil }
-    return (holder, shown)
+    host.flatMap { namedBox($0, UInt32(view.tag), container) }
   }
 
   func leaveBox() {
@@ -75,5 +68,49 @@ final class NamedPanel: AnchoredPanel {
   } else {
     // The app can close the panel in the turn that removes the box. The panel then stays put.
     DispatchQueue.main.async { [weak panel] in panel?.leaveBox() }
+  }
+}
+
+@MainActor
+private func namedBox(_ host: SessionView, _ id: UInt32, _ container: UIView)
+  -> (view: UIView, shown: CGRect)?
+{
+  guard
+    let part: ExactSceneDialogPart = host.snapshot?.row(id, .dialogpart),
+    part.part == 5,
+    let (holder, frame) = host.views[part.owner].map({ ($0, $0.bounds) })
+      ?? host.placement(part.owner),
+    let (shown, _) = DialogHost.visibleRect(frame, of: holder, in: container)
+  else { return nil }
+  return (holder, shown)
+}
+
+// A button can stay mounted while its named box moves or disappears.
+@MainActor
+private final class MenuAnchors {
+  static let key = unsafeBitCast(MenuAnchors.self, to: UnsafeRawPointer.self)
+  let controls = NSHashTable<UIControl>.weakObjects()
+}
+
+@MainActor func trackMenuAnchor(_ host: SessionView, _ control: UIControl) {
+  let key = MenuAnchors.key
+  let anchors = objc_getAssociatedObject(host, key) as? MenuAnchors ?? MenuAnchors()
+  anchors.controls.add(control)
+  objc_setAssociatedObject(host, key, anchors, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
+
+@MainActor func placeMenuAnchors(
+  _ host: SessionView, _ place: (UIControl, UInt32, CGRect?) -> Void
+) {
+  guard let anchors = objc_getAssociatedObject(host, MenuAnchors.key) as? MenuAnchors
+  else { return }
+  for control in anchors.controls.allObjects {
+    guard let id = UInt32(exactly: control.tag), host.views[id] === control,
+      let binding: ExactSceneInvocation = host.snapshot?.row(id, .invocation), binding.command == 6
+    else {
+      anchors.controls.remove(control)
+      continue
+    }
+    place(control, id, namedBox(host, binding.target, host)?.shown)
   }
 }

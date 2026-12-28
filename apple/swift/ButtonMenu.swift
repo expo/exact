@@ -200,8 +200,10 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
     ControlMenuButton.of(control)?.remove()
     return
   }
+  if holdMenu(scene, node.node) == nil { trackMenuAnchor(host, control) }
   let button =
-    control as? SceneButton ?? ControlMenuButton.of(control) ?? ControlMenuButton(control, host)
+    ControlMenuButton.of(control) ?? (control as? SceneButton)
+    ?? ControlMenuButton(control, host)
   if button !== control {
     let mount = boxEdgeContent(materialMountTargetHook(host, control))
     if button.superview !== mount {
@@ -222,6 +224,19 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
 // UIKit calls back only while the menu is open.
 @MainActor
 func refreshButtonMenus(_ host: SessionView) {
+  // UIKit chooses the source frame before it asks for the menu. Keep the touch
+  // area on the control and give its clear menu button the visible box.
+  placeMenuAnchors(host) { control, id, box in
+    if box != nil, let button = control as? SceneButton, button.menu != nil {
+      button.showsMenuAsPrimaryAction = false
+      button.menu = nil
+      _ = ControlMenuButton(button, host)
+      bindButtonMenu(host, control, host.snapshot?.node(id))
+    }
+    guard let cover = ControlMenuButton.of(control), let mount = cover.superview else { return }
+    let frame = box.map { mount.convert($0, from: host) } ?? mount.bounds
+    if cover.frame != frame { cover.frame = frame }
+  }
   refreshLinkContent(host)
   guard let open = OpenMenu.of(host) else { return }
   open.interaction?.updateVisibleMenu { [weak host] in open.refresh(host, $0) }
@@ -457,3 +472,6 @@ func menuElements(
 @inline(__always) private func rememberPickerMenu<T>(_: T, _: UInt32, _: UInt32) {}
 
 @MainActor private func refreshLinkContent(_: some UIView) {}
+
+@MainActor private func trackMenuAnchor(_: some UIView, _: UIControl) {}
+@MainActor private func placeMenuAnchors(_: some UIView, _: (UIControl, UInt32, CGRect?) -> Void) {}

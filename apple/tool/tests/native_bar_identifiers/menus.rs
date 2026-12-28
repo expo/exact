@@ -384,6 +384,19 @@ pub(super) fn link_menu() -> Probe {
     check(button.showsMenuAsPrimaryAction && button.menu?.children.first is UIDeferredMenuElement,
           "the page button has no deferred pull-down")
     checkBareButton(host, scene)
+    let field = UIView(frame: CGRect(x: 80, y: 240, width: 300, height: 80))
+    host.views[29] = field
+    host.views[10] = button
+    button.frame = CGRect(x: 290, y: 245, width: 80, height: 44)
+    refreshButtonMenus(host)
+    let anchored = ControlMenuButton.of(button)
+    check(anchored.map { $0.convert($0.bounds, to: host) } == field.frame,
+          "the menu missed its named field")
+    host.views[29] = nil
+    refreshButtonMenus(host)
+    check(anchored?.frame == button.bounds, "a missing field did not fall back to the button")
+    bindButtonMenu(host, button, nil)
+    bindButtonMenu(host, button, scene.node(10))
     checkNewBarMenu(host, scene)
     checkMenuFace(host, scene, button)
     checkOpenMenu(host, scene, button)
@@ -1002,6 +1015,20 @@ pub(super) fn link_menu() -> Probe {
     retiredPreview()
     check(host.presses.isEmpty, "a retired preview activated")
     host.aims = []
+    let plainRow = UIView(frame: host.bounds)
+    host.views[18] = plainRow
+    host.addSubview(plainRow)
+    bindLinkMenu(host, plainRow, scene.node(18))
+    let hold = plainRow.interactions.compactMap { $0 as? LinkMenu }.first
+    let opening = hold?.opening(host, .zero)
+    var choices: [UIMenuElement] = []
+    opening?.provider { choices = $0 }
+    check(!choices.isEmpty && host.aims == [18], "a plain row did not aim its menu once")
+    host.aims = []
+    bindLinkMenu(host, plainRow, nil)
+    host.views[18] = nil
+    refused(opening!.provider, "a recycled row still aimed the menu")
+    plainRow.removeFromSuperview()
     print("Link menu passed")
   }
 }

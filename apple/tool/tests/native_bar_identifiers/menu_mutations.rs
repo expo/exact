@@ -483,8 +483,8 @@ pub(super) const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         file: "LinkMenu.swift",
-        anchor: "control.isEnabled,",
-        replacement: "($active || control.isEnabled),",
+        anchor: "(view as? UIControl)?.isEnabled != false,",
+        replacement: "($active || (view as? UIControl)?.isEnabled != false),",
         failure: "a disabled link still supplied a preview",
     },
     Mutation {

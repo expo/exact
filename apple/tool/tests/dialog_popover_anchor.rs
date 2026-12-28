@@ -305,6 +305,7 @@ final class ShareOwner: UIViewController {
 }
 
 final class SessionView: UIView {
+  var returned: [String]?
   var button: (UIViewController, UIBarButtonItem)?
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? { id == 77 ? button : nil }
   var session: UnsafeMutableRawPointer? = nil
@@ -334,7 +335,9 @@ extension DialogHost {
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
-  func auditDialogFocus(_ phase: String, _ labels: [String]) {}
+  func auditDialogFocus(_ phase: String, _ labels: [String]) {
+    if phase == "close" { host?.returned = labels }
+  }
 }
 
 @main
@@ -721,6 +724,25 @@ struct DialogPopoverAnchorMain {
       shownSheetPop.sourceItem === sheetInvoker && shownSheetPop.sourceView == nil,
       "invoker-triggered actionSheet must bind sourceItem to invoker button"
     )
+
+    let barHost = SessionView(frame: window.bounds)
+    let barRoot = UIViewController()
+    barRoot.view = barHost
+    window.rootViewController = barRoot
+    barHost.snapshot = snap
+    let item = UIBarButtonItem()
+    item.accessibilityLabel = "Options"
+    barHost.button = (barRoot, item)
+    let barDialogs = DialogHost(barHost)
+    barDialogs.refresh(replaced: [])
+    barDialogs.show(2, invoker: 77, animated: false)
+    guard let barPopover = barDialogs.controllers[2]?.popoverPresentationController else {
+      check(false, "a bar menu action sheet needs a popover")
+      return
+    }
+    check(barPopover.sourceItem === item, "a menu choice must open its action sheet from the bar item")
+    barDialogs.presentationControllerWillDismiss(barPopover)
+    check(barHost.returned == ["Options"], "the action sheet lost focus on the bar item")
 
     // 8. Showing alert (kind == 0) with invoker 99 still leaves popover sourceView nil.
     let alertHost = SessionView(frame: window.bounds)

@@ -127,11 +127,19 @@ class LinkMenu: UIContextMenuInteraction {
   }
 
   func source(_ host: SessionView) -> ExactSceneNode? {
-    guard let control = view as? UIControl, control.window != nil, control.isEnabled,
-      host.views[id] === control, let snapshot = host.snapshot,
-      snapshot.acceptsTarget(id, generation: generation),
+    guard let view, view.window != nil, (view as? UIControl)?.isEnabled != false,
+      host.views[id] === view, let snapshot = host.snapshot,
       let binding: ExactSceneContextMenu = snapshot.row(id, .contextmenu)
     else { return nil }
+    if view is UIControl {
+      guard snapshot.acceptsTarget(id, generation: generation) else { return nil }
+    } else {
+      // A plain row receives context events without accepting a control press.
+      guard let row = snapshot.node(id), row.generation == generation, !snapshot.inert(id),
+        row.flags & (SceneFlag.nativeContextMenu | SceneFlag.disabled)
+          == SceneFlag.nativeContextMenu
+      else { return nil }
+    }
     return snapshot.node(binding.target)
   }
 
@@ -145,7 +153,6 @@ class LinkMenu: UIContextMenuInteraction {
 
 @MainActor
 func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {
-  guard view is UIControl else { return }
   let current = view.interactions.first { $0 is LinkMenu } as? LinkMenu
   let binding: ExactSceneContextMenu? = node.flatMap { node in
     host.snapshot.flatMap { holdMenu($0, node.node) == nil ? $0.row(node.node, .contextmenu) : nil }

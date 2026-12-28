@@ -691,9 +691,8 @@ fn popover_side_selects_the_session_publisher() {
 }
 
 #[test]
-fn popover_side_skips_uikit_menus() {
-    let menu = contract::compile(
-        r#"component App:
+fn a_named_menu_links_its_anchor_but_a_side_alone_needs_no_code() {
+    let source = r#"component App:
   state saved = false
   action save:
     saved = true
@@ -702,9 +701,22 @@ fn popover_side_skips_uikit_menus() {
       button "Actions" anchor-name="--actions" popovertarget="actions"
       column id="actions" popover="auto" role="menu" position-anchor="--actions" position-area="right span-bottom":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
-"#,
-    )
+"#;
+    let named = contract::compile(source).unwrap();
+    let warnings = crate::admit::menu_warnings(&named);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].1.contains("position-area"));
+    let row = contract::compile(&source.replace(
+        r#"button "Actions" anchor-name="--actions" popovertarget"#,
+        r#"row anchor-name="--actions" contextmenu=save contextPopover"#,
+    ))
     .unwrap();
+    assert!(crate::admit::menu_warnings(&row)
+        .iter()
+        .any(|(_, text)| text.contains("position-anchor")));
+    assert!(crate::selection::popover_anchor(&named));
+    assert!(crate::selection::popover_side(&named));
+    let menu = contract::compile(&source.replace(r#"position-anchor="--actions""#, "")).unwrap();
     assert!(!crate::selection::popover_side(&menu));
     assert!(!crate::selection::popover_anchor(&menu));
     let links = exact_core_link::emit_uikit(&menu, false, false, true, false).unwrap();
