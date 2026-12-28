@@ -479,6 +479,9 @@ pub(crate) mod wake_http {
         start: Start,
         control: Control,
     ) -> *const HttpCalls<()> {
+        if raw.is_null() || name.is_null() {
+            return std::ptr::null();
+        }
         let holder = &mut *raw.cast::<AppleIbexCarrier>();
         let Ok(handler) = std::str::from_utf8(slice::from_raw_parts(name, len)) else {
             return std::ptr::null();

@@ -162,17 +162,19 @@ pub(super) fn emit_hooks(
 ) {
     return_if!(tasks.is_empty() && presses.is_empty());
     let task_entries = format_task_entries(tasks);
-    let params = "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0])\n";
-    let invoke_args = "name, context in exactInvokeBundledBackgroundHandler(name, context)";
-    let prepare = if http && !tasks.is_empty() {
-        ", prepareHTTP: { WakeHTTP($0, context, handlerName) }"
+    let params = "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0]),\n  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil\n";
+    // Only a task sends. A press of a Live Activity passes no transport (LLP 1126.001).
+    let transport = if http {
+        ", prepareHTTP: { WakeHTTP($0, context, name) }"
     } else {
         ""
     };
+    let invoke_args =
+        format!("name, context in exactInvokeBundledBackgroundHandler(name, context{transport})");
     let body = if app_modules {
-        format!("  return exactInvokeBackgroundHandlerWithModules(handlerName, context, args: args, plan: plan, ibc: ibc{prepare})\n")
+        "  return exactInvokeBackgroundHandlerWithModules(handlerName, context, args: args, plan: plan, ibc: ibc, prepareHTTP: prepareHTTP)\n"
     } else {
-        format!("  return exactRunBundledCarrier(handlerName, args: args, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: {{ context.isAuthorized }}{prepare})\n")
+        "  return exactRunBundledCarrier(handlerName, args: args, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: { context.isAuthorized }, prepareHTTP: prepareHTTP)\n"
     };
     let (mut table, mut start) = (String::new(), String::new());
     if !task_entries.is_empty() {

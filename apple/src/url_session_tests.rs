@@ -415,6 +415,35 @@ fn only_a_streaming_reply_without_a_download_gets_the_stream_marker() {
     assert!(captured_head(&hop).starts_with("stream\nhttp://"));
 }
 
+/// The sender of a background wake has no callbacks for app files.
+#[test]
+fn a_wake_refuses_app_files_and_names_the_foreground() {
+    unsafe extern "C" fn start(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: *const c_void,
+        _: Event,
+    ) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+    let sender = Sender::<()> {
+        owner: Default::default(),
+        start,
+        control,
+        upload: None,
+        download: None,
+    };
+    for refusal in [
+        sender.open_file("app:/data/clip").err().unwrap(),
+        sender.stage_file("app:/data/clip").err().unwrap(),
+    ] {
+        assert!(refusal.contains("in the foreground"), "{refusal}");
+    }
+}
+
 #[test]
 fn https_names_use_the_relay_unless_the_system_bypasses_it() {
     let mut hop = request("https://localhost/", "localhost", 443);
@@ -559,6 +588,16 @@ export {{ save }};"#
             )
         };
         assert!(!ticket.is_null());
+        let none = std::ptr::null_mut();
+        let absent = unsafe {
+            exact_wake_http_install(none, b"save".as_ptr(), 4, sender.start, sender.control)
+        };
+        assert!(absent.is_null());
+        let raw = std::ptr::from_mut(&mut wake).cast();
+        let absent = unsafe {
+            exact_wake_http_install(raw, std::ptr::null(), 4, sender.start, sender.control)
+        };
+        assert!(absent.is_null());
         let reply = std::thread::scope(|scope| {
             let calls = unsafe { &*ticket };
             let server = scope.spawn(|| {
