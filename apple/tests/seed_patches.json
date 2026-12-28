@@ -617,8 +617,8 @@
         "misses-removed-scroll-ancestor"
       ],
       "infrastructure": false,
-      "find": "      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n    #endif\n",
-      "replace": "      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n    #endif\n"
+      "find": "      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n",
+      "replace": "      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n"
     },
     {
       "file": "ApplierApply.swift",

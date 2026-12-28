@@ -1121,3 +1121,48 @@ fn the_scroll_paint_mask_links_only_for_a_margin() {
         );
     }
 }
+
+#[test]
+fn only_a_scroll_that_zooms_links_magnification() {
+    for value in [
+        "",
+        " -exact-max-zoom=4",
+        r#" -exact-max-zoom=4 touch-action="manipulation""#,
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    scroll height=200{value}:\n      column height=100"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("photo"), true);
+        let (header, swift) = emit_links(&selected);
+        let zoom = !value.is_empty();
+        assert_eq!(header.contains("exact_snapshot_scroll_zoom"), zoom);
+        assert_eq!(swift.contains("class PhotoClick"), zoom);
+        if value.contains("manipulation") {
+            assert!(selected.native_hints && swift.contains("func zoomDoubleTap(_ scene:"));
+            assert!(exact_apple_tool::selection::native_hints(&plan));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn magnification_keeps_the_clicked_point_and_resets_for_a_new_photo() {
+    let mut readers = String::new();
+    exact_apple_tool::build::scroll_zoom::emit(false, &mut String::new(), &mut readers);
+    let apply = include_str!("../swift/ScrollZoomApply.swift").replace(
+        "!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion",
+        "false",
+    );
+    let mut sources = scroll_sources::sources();
+    sources.extend([
+        "let macosIsUniform = false",
+        "@MainActor func scrollMacUniform(_: SessionView, _: UInt32, _: NSView) {}",
+        include_str!("../swift/Scroll.swift"),
+        &readers,
+        include_str!("../swift/ScrollZoom.swift"),
+        &apply,
+        include_str!("ScrollZoom.swift"),
+    ]);
+    run_appkit(&sources);
+}

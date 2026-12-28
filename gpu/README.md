@@ -72,8 +72,10 @@ crates forbid unsafe code and declare no Cargo features.
   copies with the compute commands and refuses them without compute.
 - Passes declare sampled textures, including those referenced by bind groups.
   Attachments cannot also be sampled. Depth uses a zero clear and GreaterEqual
-  comparison, with larger depths nearer the viewer. The only depth format is
-  Depth32Float, so nondefault stencil operations are refused. Indexed strips
+  comparison, with larger depths nearer the viewer. Choose `Depth32Float` or explicitly
+  request `Depth16Unorm` for two-byte normalized depth. Both use `DepthTexture`
+  for sampling and require disabled stencil. Draws must match the attachment
+  format and sample count. A depth copy covers whole textures of the same format. Indexed strips
   require a matching strip index format. Four-sample color attachments may resolve
   into a single-sample view with matching format and size. A missing fragment
   entry requires a depth-only pipeline with no color targets.
@@ -153,23 +155,39 @@ the transition before clearing the next image. Dedicated allocations and
 memoryless or lazily allocated attachments keep their existing paths.
 Presented textures and external layer memory are excluded individually.
 
-For a single-level sampled RGBA8 atlas, call `MetalDevice::create_atlas` with a
-tile budget. A returned tile size means the atlas starts unmapped. Pass the
-complete desired set of tile coordinates to `set_atlas_tiles` before uploading.
-This operation waits for the queue. Retained tiles keep their pixels and newly
-mapped tiles start at zero. Uploads and copies into unmapped tiles are refused.
-A zero budget, unsupported sparse storage or a budget covering the whole image
-selects a dense texture and returns `None`. Other executors can use
-`Command::CreateTexture(handle, atlas_texture(size))` for dense storage.
+### Sparse images and storage buffers
 
-For a sampled `Depth32Float` render attachment, call
-`create_depth_atlas(handle, size, budget)` on Metal or Vulkan. It returns the
-format-specific tile size or `None` for dense storage. Map the working set before
-rendering. Unmapped pixels read as zero and discard writes. Use depth load and
-store to preserve cached tiles across passes. A pass clear affects all mapped
-tiles. Depth copies cover the whole image, so a sparse atlas can be the source
-but cannot be the destination. Other executors can create a dense texture with
-`depth_atlas_texture(size)`.
+Metal and Vulkan expose `atlas_tile_size(format, usage)` for planning.
+Call `create_texture_atlas(handle, AtlasDesc { texture, init }, budget)`
+with a single-level, single-sample 2D texture. The budget counts hardware
+tiles. `AtlasBacking::Sparse(tile)` starts unmapped. `Dense(reason)` explains
+why the whole image was initialized. A zero budget forces dense backing.
+The requested format and precision remain unchanged. Metal reserves one
+extra heap page per sparse atlas for reliable mapping under load. A nonzero
+initial value also uses one reusable tile of staging memory on Metal.
+The caller's budget still limits the number of resident tiles.
+
+Use RGBA8, R32Float or R32Uint for color, and Depth16Unorm or Depth32Float
+for depth. The convenience methods `create_atlas` and `create_depth_atlas`
+use zeroed RGBA8 and Depth32Float respectively. They return the tile size
+or `None`. Metal's automatic sparse heaps require dense backing for
+`STORAGE_BINDING`. Check the actual result before submitting page updates.
+
+`AtlasInit::Word` repeats the raw 32-bit pattern in each newly mapped color
+tile or the entire dense image. Depth requires `AtlasInit::Zero`. Unmapped
+texels read as zero and discard shader writes. CPU uploads and texture copies
+require all destination tiles mapped. Depth copies cover the whole image.
+Use depth load and store to preserve cached tiles across passes. A pass
+clear affects all mapped tiles.
+
+On Vulkan, check `supports_image_atomic32()` before binding
+`StorageTextureAtomicR32Uint` to a compute shader's
+`texture_storage_2d<r32uint,atomic>`. Declare the view as a pass write.
+For minima of finite nonnegative depths in [0, 1], initialize with
+`AtlasInit::Word(1.0_f32.to_bits())`, bitcast normalized positive depth to
+u32, reduce with `textureAtomicMin` and bitcast back on load. Clear retained
+pages explicitly when reusing them. The atomic image uses a compute pass.
+Hardware depth tests still require a depth attachment.
 
 Use `AtlasUpdate::Delta` to change a subset of mappings. Both
 `update_atlas_tiles` and `set_atlas_tiles` wait for completion, even when an
@@ -183,8 +201,18 @@ orders sparse binds on the GPU, with binary semaphores on devices without
 timeline semaphores. Rebuild residency after device loss.
 
 Vulkan requires sparse binding on the graphics queue, 2D sparse residency,
-strict nonresident reads and support for the depth image's format and usage.
+strict nonresident reads and support for the image's format and usage.
 Images needing separate metadata bindings or a mip tail use dense storage.
+
+Vulkan storage buffers have an independent sparse residency feature.
+Query `sparse_buffer_page_size(&desc)` for the stride in bytes. Use
+`create_sparse_buffer(handle, desc, budget)` for zero initialization or
+`create_sparse_buffer_with_init(handle, desc, budget, init)` for a repeated
+word. Both return `None` for dense storage. Sparse storage uses the ordinary
+buffer handle, limits and bindings. Map half-open page ranges with
+`BufferPageUpdate::Replace` or `Delta`. Call `enqueue_buffer_pages` to order
+the change before later work or `update_buffer_pages` to wait. Unmapped
+buffer reads return zero and writes disappear. Map pages before first use.
 
 ## Checks and bounds
 

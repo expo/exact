@@ -117,9 +117,13 @@ component App:
     }
     assert_eq!(ios(lookup, own), stops);
     use AdmissionHost::*;
-    for host in [AppKit, AndroidCanvas, Gtk] {
+    for host in [AppKit, Gtk] {
         assert_eq!(gap(host, lookup, &whole), absent);
     }
+    assert_eq!(gap(AndroidCanvas, lookup, &whole), None);
+    assert_eq!(gap(AndroidCanvas, lookup, &choice("90", "120")), stops);
+    // Android has no heights of a page's own.
+    assert_eq!(gap(AndroidCanvas, shared, own), absent);
     let many: Vec<_> = (1..=33).map(|n| n.to_string()).collect();
     let long = source(lookup, &whole).replace(
         "120 medium large\" undimmed",
@@ -1431,5 +1435,39 @@ fn gtk_admits_hover_boxes_and_only_sized_symbols_in_a_paragraph() {
             !accepted,
             "{image}: {missing:?}"
         );
+    }
+}
+
+#[test]
+fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
+    let missing = |host, field: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state flag = true\n  action hear(s: MarkdownSelection):\n    flag = s.mixed\n  action plain(e: InputEvent):\n    flag = e.isComposing\n  view:\n    {field} aria-label=\"Draft\" value=\"a\"\n"
+        ))
+        .unwrap();
+        DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing
+    };
+    let markdown = "textarea markup=\"markdown\" select=hear";
+    let bound = "textarea markup=(flag ? \"markdown\" : \"none\") select=hear";
+    for field in [markdown, bound] {
+        let gtk = missing(AdmissionHost::Gtk, field);
+        assert!(gtk.is_empty(), "{field}: {gtk:?}");
+    }
+    for field in [
+        "textarea select=plain",
+        "textarea markup=\"none\" select=plain",
+        "input select=plain",
+    ] {
+        let gtk = missing(AdmissionHost::Gtk, field);
+        let target = gtk.get("handlers.select-target");
+        assert_eq!(target, Some(&1), "{field}: {gtk:?}");
+    }
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Portable,
+    ] {
+        assert!(missing(host, markdown).contains_key("handlers.event.select"));
     }
 }

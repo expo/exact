@@ -294,7 +294,9 @@ pub(crate) fn stage_slots(
                 target.buffer = slot.buffer;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            StorageTextureAtomicR64Uint => return Err("64-bit image atomics require Vulkan".into()),
+            StorageTextureAtomicR64Uint | StorageTextureAtomicR32Uint => {
+                return Err("image atomics require Vulkan".into());
+            }
             Uniform | StorageRead | StorageReadWrite | TextureHeap => {
                 slot.buffer = Some(take_slot(&mut buffers, buffer_limit, "buffer")?);
                 target.buffer = slot.buffer;
