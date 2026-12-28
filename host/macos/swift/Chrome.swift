@@ -309,6 +309,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     }
     for case let win as ExactWindow in NSApp.orderedWindows where !win.isMiniaturized {
       append(win)
+      for case let tab as ExactWindow in win.tabbedWindows ?? [] { append(tab) }
     }
     for id in remaining.keys.sorted() {
       if let win = remaining[id] { append(win) }
@@ -330,16 +331,19 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   /// Records where a named window reopens. A window that closes before its first page has not
   /// been placed by anyone, and full screen is not a place to return to.
   private func saveFrame(of window: ExactWindow) {
-    guard let host = window.sessionView, host.snapshot != nil, !windowName(host.sessionId).isEmpty,
+    guard (window.tabbedWindows?.count ?? 0) < 2,
+      let host = window.sessionView, host.snapshot != nil, !windowName(host.sessionId).isEmpty,
       let target = requests[host.sessionId]?.target
     else { return }
     window.saveFrame(target)
   }
 
+  enum Placement { case automatic, separate, tab }
+
   /// Opens or shows the window that the page of `host` asked for, at the size of that page.
   @MainActor func openWindow(
     askedBy host: SessionView, planData: Data = Data(), url: String, target: String, reuse: Bool,
-    epoch: UInt64
+    epoch: UInt64, placement: Placement = .automatic
   ) {
     _ = openAuxiliaryWindow(
       planData: planData, url: url, title: host.window?.title ?? "Exact",
@@ -349,12 +353,14 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
           width: host.window?.contentLayoutRect.width ?? host.frame.width, height: host.frame.height
         )
         : NSSize(width: 680, height: 500),
-      targetId: target.isEmpty ? nil : target, reuse: reuse, epoch: epoch)
+      targetId: target.isEmpty ? nil : target, reuse: reuse, epoch: epoch,
+      placement: placement, source: host.window)
   }
 
   @MainActor func openAuxiliaryWindow(
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
-    reuse: Bool, epoch: UInt64, present: Bool = true
+    reuse: Bool, epoch: UInt64, present: Bool = true,
+    placement: Placement = .automatic, source: NSWindow? = nil
   ) -> ExactWindow {
     let named = macosHasNamedWindows && targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
@@ -427,7 +433,16 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     MainActor.assumeIsolated { installMacWorkspace(win, view) }
     view.bootIfNeeded()
     if present && windows[sessionId] != nil && !ExactWindow.headless {
+      if !settings && placement != .automatic {
+        if placement == .tab, let source, source.tabbingMode != .disallowed {
+          source.addTabbedWindow(win, ordered: .above)
+        } else {
+          win.tabbingMode = .disallowed
+        }
+      }
       win.makeKeyAndOrderFront(nil)
+      // A separate window can itself receive tabs after its first presentation.
+      if !settings && placement != .automatic { win.tabbingMode = .automatic }
     }
     return win
   }

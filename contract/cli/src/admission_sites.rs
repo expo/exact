@@ -491,6 +491,28 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if target != "macos" {
+        use exact_core_plan::{native_tables::literal_string, node_bindings, BindingKey};
+        for (index, node) in plan.nodes.iter().enumerate() {
+            for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Target)) {
+                let value = match literal_string(plan, b.expr) {
+                    Some("_exact_tab") => "tab",
+                    Some("_exact_separate") => "separate",
+                    _ => continue,
+                };
+                let at = map.and_then(|m| m.named_binding_source(index, "target"));
+                let mut error = CompileError::from(contract_lower::LowerError {
+                    id: "type-link-window",
+                    message: format!(
+                        r#"`window="{value}"` needs macOS. Use `window="new"` on `{target}`."#
+                    ),
+                    span: at.map_or_else(Span::default, |(_, span)| span),
+                });
+                error.file = at.map(|(file, _)| file.into());
+                errors.push(error);
+            }
+        }
+    }
     errors.extend(value_refusals(plan, target, map));
     errors.extend(group_drop_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));

@@ -498,11 +498,13 @@ impl Lowerer<'_> {
                 let sentinel = match &a.value {
                     Expr::Str(s, _) if s == "auto" => "_exact_auto",
                     Expr::Str(s, _) if s == "reuse" => "_exact_reuse",
+                    Expr::Str(s, _) if s == "tab" => "_exact_tab",
+                    Expr::Str(s, _) if s == "separate" => "_exact_separate",
                     Expr::Str(s, _) if s == "new" => "_exact_new",
                     _ => {
                         return err(
                             "lower-attr-value",
-                            "`window` on `link` accepts \"auto\", \"reuse\", or \"new\"",
+                            "`window` on `link` accepts \"auto\", \"reuse\", \"new\", \"tab\", or \"separate\"",
                             a.span,
                         );
                     }

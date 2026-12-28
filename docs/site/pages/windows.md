@@ -46,6 +46,8 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 | Written as | Use it for |
 | --- | --- |
 | `openWindow(location)` in an action | A button or a shortcut. It works on the web, iOS, macOS, Android and Linux. |
+| `link href=... window="tab" aria-keyshortcuts="Meta+T"` | On macOS, opens a native tab in the window that issued the command. The tab keeps its history when detached. |
+| `link href=... window="separate" aria-keyshortcuts="Meta+N"` | On macOS, opens a separate window even when the user prefers tabs. On other hosts use `window="new"`. |
 | `link href=... window="new"` | A link that opens its own window. `window="reuse"` brings back a window that already shows the location. |
 | `link href=... target="compose"` | One window with a name of its own, on the Mac |
 

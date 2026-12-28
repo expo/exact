@@ -11,11 +11,50 @@ private final class MiddleClick: NSEvent {
 }
 
 extension ExactMacAppDelegate {
+  @MainActor private func exerciseTabs(_ main: ExactWindow, _ registry: MacWindowRegistry) {
+    let always = CommandLine.arguments.last == "always"
+    precondition(NSWindow.userTabbingPreference == (always ? .always : .manual))
+    func open(_ source: ExactWindow, _ key: String, _ code: UInt16, _ id: UInt64) -> ExactWindow {
+      source.becomeKey()
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+        windowNumber: source.windowNumber, context: nil, characters: key,
+        charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+      guard source.sessionView!.performKeyEquivalent(with: event),
+        let opened = registry.findWindow(sessionId: id, targetId: nil)
+      else { fatalError("shortcut \(key) failed to open session \(id)") }
+      return opened
+    }
+    let settings = open(main, ",", 43, 2)
+    let second = open(main, "n", 45, 3)
+    let separate = open(second, "n", 45, 4)
+    // Focus moved to the third window before the second window issued its request.
+    let tab = open(second, "t", 17, 5)
+    for win in [main, settings, separate] {
+      precondition((win.tabbedWindows?.count ?? 0) < 2)
+    }
+    precondition(second.tabbedWindows?.count == 2 && second.tabbedWindows?.contains(tab) == true)
+    let page = tab.sessionView!
+    let detail = page.testIds.first { $0.value == "detail" }!.key
+    precondition(page.performAccessiblePress(detail))
+    func location(_ win: ExactWindow) -> String {
+      stringBytes { exact_session_url(win.sessionView!.session!, $0) }
+    }
+    precondition(location(tab) == "/privacy" && location(second) == "/preferences")
+    tab.moveTabToNewWindow(nil)
+    precondition((tab.tabbedWindows?.count ?? 0) < 2)
+    precondition(page.performNavigationBack() && location(tab) == "/preferences")
+  }
+
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView,
       let registry = windowRegistryStorage as? MacWindowRegistry
     else { fatalError("missing link window") }
+    if !ExactWindow.headless {
+      exerciseTabs(window, registry)
+      return
+    }
     host.externalLinks.open = { _ in fatalError("internal route reached the system opener") }
     func click(_ name: String) {
       guard let id = host.testIds.first(where: { $0.value == name })?.key,
