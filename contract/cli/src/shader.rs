@@ -1,6 +1,6 @@
 //! The canvases `@exact/shader` draws (LLP 1181). Each is named by its `id`, so
 //! `exactSurface("fog")` reads the canvas `id="fog"`, and `exactSurface("shader")` one
-//! without an `id`. The web build checks the WGSL and the uniforms it declares.
+//! without an `id`. A build checks the WGSL and the uniforms it declares.
 
 use crate::modules::error;
 use crate::CompileError;
@@ -29,7 +29,12 @@ pub(crate) fn name_surfaces(file: &mut File, errors: &mut Vec<CompileError>) {
                 }
                 let id = id.as_deref().unwrap_or("shader");
                 name.push_str(id);
-                *canvases.entry(id.to_owned()).or_default() += 1;
+                let count = canvases.entry(id.to_owned()).or_default();
+                *count += 1;
+                // A native library has one drawer for each name, and an `id` holds no space.
+                if *count > 1 {
+                    name.push_str(&format!(" {count}"));
+                }
                 errors.extend(args.iter().filter_map(|arg| {
                     let why = match arg {
                         Expr::NamedArg(_, value, _) if !own_color && is_color(value) => {
@@ -83,8 +88,8 @@ fn is_color(value: &Expr) -> bool {
     matches!(value, Expr::Call(name, ..) if name == "color")
 }
 
-/// The rule for one of the surface's own arguments. The web build holds a computed number to
-/// its range when it knows the value, and the canvas when it is bound.
+/// The rule for one of the surface's own arguments. A build holds a computed number to its
+/// range when it knows the value, and the canvas when it is bound.
 fn check(arg: &Expr) -> Result<(), String> {
     let Expr::NamedArg(name, value, _) = arg else {
         return Err("`shader` takes named arguments: write `src=\"assets/fog.wgsl\"`".into());
@@ -117,12 +122,12 @@ fn check(arg: &Expr) -> Result<(), String> {
 
 /// A compiled plan reaches a host without its sources, whose `use` names the package.
 pub(crate) fn target_refusal(plan: &exact_plan::Plan, target: &str) -> Option<CompileError> {
-    let drawn = target != "web"
+    let drawn = !matches!(target, "web" | "android")
         && (plan.surfaces.iter()).any(|surface| plan.str(surface.name).starts_with(SHADER));
     drawn.then(|| {
         error(
             "contract-module-target-unsupported",
-            format!("`shader` of `@exact/shader` is not supported on `{target}`: a shader canvas draws on the web only"),
+            format!("`shader` of `@exact/shader` is not supported on `{target}`: a shader canvas draws on the web and Android only"),
             Default::default(),
         )
     })

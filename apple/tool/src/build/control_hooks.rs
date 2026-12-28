@@ -250,6 +250,11 @@ impl SwiftHooks {
                 &flag("SliderThumbless", self.slider_thumbless)
             ];
             self.select_control => [
+                if self.sized_select {
+                    include_str!("../../../swift/MenuConfiguration.swift")
+                } else {
+                    "@MainActor @inline(__always) func menuConfiguration(_: Snapshot, _: UInt32) -> UIButton.Configuration { .plain() }\n"
+                },
                 &flag("LiveOptions", self.live_options),
                 &flag("OptionGroups", self.option_groups),
                 &flag("OptionLines", self.option_lines)

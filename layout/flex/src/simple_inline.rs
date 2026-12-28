@@ -414,27 +414,14 @@ fn solve_simple_flex_items(
                         || px_min
                         || cdeps.percentage[0] != 0
                         || !cs.size[0].is_auto()
+                        || cs.display == Display::Grid
                         || (cs.display == Display::Block
                             && !crate::item::natural_width_item(tree, ctx.arena, ch, cs)))
                     && cdeps.calc[0] == 0
                 {
-                    Some(if cs.display == Display::Grid {
-                        cold_path();
-                        let input = IntrinsicInput {
-                            writing: Writing::default(),
-                            epoch: cinfo.epoch,
-                            env: space.env,
-                            percent_basis: item_basis,
-                            max_content_only: true,
-                            ..Default::default()
-                        };
-                        let child = ctx.cold_child(ch);
-                        let sizes =
-                            cold.try_widths(Display::Grid, input, U::MAX, &child, 0, budget)?;
-                        it.reads_widest(sizes.max_content)
-                    } else {
-                        row_item_content_width(it, m, space.env, ctx, cold, budget, depth)?
-                    })
+                    Some(row_item_content_width(
+                        it, m, space.env, ctx, cold, budget, depth,
+                    )?)
                 } else {
                     None
                 };

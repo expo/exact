@@ -341,8 +341,10 @@ impl<'a> ColdContext<'a> {
         let found = memos.pages.get(&node);
         let refused =
             !self.answers_generally() && found.is_some_and(|f| holds(f.0) && f.1.is_none());
-        if let Some(container) = tree.parent(node).filter(|_| refused) {
-            self.note_misfit(container);
+        if refused {
+            if let Some(container) = tree.parent(node) {
+                self.note_misfit(container);
+            }
         }
         refused
     }

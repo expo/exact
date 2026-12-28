@@ -547,6 +547,7 @@ pub(crate) mod tests {
                 source: source.into(),
                 component: component.into(),
                 sync: Vec::new(),
+                independent: true,
                 watch_state: Vec::new(),
             };
             crate::compile_watch(&self.0, &entry)
@@ -555,6 +556,50 @@ pub(crate) mod tests {
     impl Drop for App {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_watch_call_needs_no_provider_on_another_host_but_an_app_call_does() {
+        let app = App::new(&[
+            (
+                "app.json",
+                r#"{"app":{"id":"dev.exact.w","name":"W"},"packages":["local/pulse"],"watch":{"source":"watch.contract","component":"Workout"}}"#,
+            ),
+            (
+                "app.contract",
+                "component App:\n  view:\n    text \"Phone\"\n",
+            ),
+            (
+                "watch.contract",
+                "use pulse from \"local/pulse\"\ncomponent Workout:\n  resource bpm = pulse() as shape number\n  view:\n    text `${bpm}`\n",
+            ),
+        ]);
+        let module = app.0.join("modules/pulse");
+        std::fs::create_dir_all(module.join("watchos")).unwrap();
+        std::fs::write(module.join("watchos/Pulse.swift"), "").unwrap();
+        std::fs::write(
+            module.join("module.contract"),
+            "module:\n  read pulse() -> number\n",
+        )
+        .unwrap();
+        let hosts = ["ios", "macos", "android", "web", "linux", "windows"];
+        let check =
+            |host: &str| crate::sources::load_snapshot_entries(&app.0, None, Some(host), None);
+        for host in hosts {
+            let loaded = check(host).unwrap_or_else(|errors| panic!("{host}: {errors:?}"));
+            loaded.1.unwrap();
+        }
+
+        std::fs::copy(app.0.join("watch.contract"), app.0.join("app.contract")).unwrap();
+        for host in hosts {
+            let errors = check(host).err().expect(host);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.code == "contract-module-target-unsupported"),
+                "{host}: {errors:?}"
+            );
         }
     }
 
@@ -700,6 +745,7 @@ component PhoneValue:
                 } else {
                     vec!["day-plan".into()]
                 },
+                independent: true,
                 watch_state: if back {
                     vec!["day-plan".into()]
                 } else {

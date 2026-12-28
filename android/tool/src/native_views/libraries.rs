@@ -620,6 +620,23 @@ impl Libraries {
         local::android_permissions(app, schema, &requests)
     }
 
+    fn reviewed(&mut self, xml: &str, allowed: &mut Requests) -> Approvals {
+        let mut approvals = Approvals::default();
+        manifest(
+            (APP.into(), xml.into(), None),
+            0,
+            allowed,
+            &mut self.refusals,
+            &mut approvals,
+        );
+        approvals
+    }
+
+    pub(super) fn check_package_removals(&mut self, xml: &str) {
+        let package = self.reviewed(xml, &mut Requests::new());
+        self.approvals.cover_permissions(&package);
+    }
+
     /// Link the locked project of a standard package. The package approves what its libraries
     /// declare in `reviewed`, so the app does not have to.
     pub(super) fn link_package(
@@ -631,6 +648,18 @@ impl Libraries {
         out: &Path,
         min_sdk: u32,
     ) -> Result<()> {
+        self.link_packages(id, files, &[(reviewed, native)], out, min_sdk)
+    }
+
+    /// Standard packages that resolve a shared dependency together keep their own approvals.
+    pub(super) fn link_packages(
+        &mut self,
+        id: &str,
+        files: &[(&str, &str)],
+        packages: &[(&str, Option<(&str, &str)>)],
+        out: &Path,
+        min_sdk: u32,
+    ) -> Result<()> {
         let project = tempfile::tempdir_in(out).map_err(|e| e.to_string())?;
         let sdk = project.path().join("SDK");
         std::fs::create_dir_all(sdk.join("gradle")).map_err(|e| e.to_string())?;
@@ -639,18 +668,14 @@ impl Libraries {
             super::write(&sdk, name, text)?;
             inputs.push(sdk.join(name));
         }
-        let mut approvals = Approvals::default();
         let mut allowed = Requests::new();
-        manifest(
-            (APP.into(), reviewed.into(), None),
-            0,
-            &mut allowed,
-            &mut self.refusals,
-            &mut approvals,
-        );
-        let keys = self.approvals.adopt(approvals);
-        if let Some(entry) = native {
-            self.natives.allow(entry);
+        let mut keys = Vec::new();
+        for &(reviewed, native) in packages {
+            let approvals = self.reviewed(reviewed, &mut allowed);
+            keys.extend(self.approvals.adopt(approvals));
+            if let Some(entry) = native {
+                self.natives.allow(entry);
+            }
         }
         for (name, source) in self.link(id, project.path(), &inputs, Some(out), min_sdk)? {
             if !allowed.iter().any(|(known, _)| *known == name) {

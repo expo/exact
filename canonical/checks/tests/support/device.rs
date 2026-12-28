@@ -151,9 +151,11 @@ impl Window {
         let size = Size { width, height };
         let layers = loop {
             let (next, mut made) = (&mut self.next, vec![]);
-            let plan = self
-                .tiles
-                .plan(size, Some(background), &scrolled, |[width, height]| {
+            let plan = self.tiles.plan(
+                size,
+                Some(background),
+                &scrolled,
+                &mut |[width, height]: [u32; 2]| {
                     *next += 1;
                     let desc = TextureDesc {
                         size: Size { width, height },
@@ -166,7 +168,8 @@ impl Window {
                     let texture = Handle::new(*next, 1);
                     made.push(Command::CreateTextureView(Handle::new(*next, 1), texture));
                     Handle::new(*next, 1)
-                });
+                },
+            );
             if let Some((number, mut frame)) = plan.frame {
                 self.drawn += made.len() / 2;
                 frame.commands.splice(0..0, made);
