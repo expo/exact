@@ -896,6 +896,10 @@ fn an_ios_update_names_the_parts_of_the_drawing_code_that_it_needs() {
             &["color:system-red"],
         ),
         (
+            r#"circle r=4 fill=(r > 5 ? "-exact-system-red" : "blue")"#,
+            &["color:system-red"],
+        ),
+        (
             "circle r=4 stroke=\"red\" stroke-dasharray=4 pathLength=9",
             &[],
         ),
