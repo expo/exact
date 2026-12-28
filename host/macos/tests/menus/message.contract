@@ -22,6 +22,8 @@ component App:
     menu = !menu
   action move(id: string):
     moved = id
+  action empty:
+    folders = []
   action trim:
     folders = [Folder(id="ar", name="Archive")]
   action replace:
@@ -42,8 +44,16 @@ component App:
           for f in folders key=f.id:
             button f.name aria-checked=(moved == f.id) press=move(f.id)
         hr
-        button "Trash" aria-keyshortcuts="Meta+K Meta+J" disabled=(moved == "in") press=move("trash")
+        button "Trash" title=(renamed ? "" : "Delete message") aria-keyshortcuts="Meta+K Meta+J" disabled=(moved == "in") press=move("trash")
         button "Keep" aria-keyshortcuts="i u Meta+H" press=move("keep")
+        button "More" popovertarget="more" disabled=(moved == "in") display=(named ? "flex" : "none")
+      column popover="auto" role="menu" id="more":
+        button "Later" aria-keyshortcuts="Meta+O" press=move("later")
+      button "Empty" press=empty testId="empty"
+      button "Options" command="show-modal" commandfor="options" testId="open-options"
+      dialog id="options" aria-label="Options" testId="options":
+        button "Enable" press=lock testId="enable"
+        button "Apply" aria-keyshortcuts="Meta+U" disabled=(!locked) press=move("apply")
       button "Other" -exact-menu="file" aria-keyshortcuts="Meta+K" press=move("other")
       button "Rename" press=rename testId="rename"
       button "Toggle name" press=toggleName testId="name"

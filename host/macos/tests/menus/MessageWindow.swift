@@ -36,13 +36,20 @@ extension ExactMacAppDelegate {
         }
         items.removeFirst()
       }
-      return items.map { $0.isSeparatorItem ? "-" : $0.title } == names + ["-", "Trash", "Keep"]
+      return items.map { $0.isSeparatorItem ? "-" : $0.title } == names + [
+        "-", "Trash", "Keep", "More",
+      ]
     }
     guard rows(["Inbox", "Archive"]), let inbox = folders.item(withTitle: "Inbox"),
       let trash = folders.item(withTitle: "Trash"), trash.keyEquivalent == "k",
       trash.keyEquivalentModifierMask == .command, command("k", 40), result() == "trash"
     else { fatalError("wrong folder rows or shortcut \(folders.items)") }
 
+    let menus = host.menuHostStorage as! MacMenuHost
+    keys.check(trash.toolTip == "Delete message", "missing Trash help")
+    let more = folders.item(withTitle: "More")!
+    let later = more.submenu!.item(withTitle: "Later")!
+    keys.check(command("o", 31) && result() == "later", "nested shortcut failed")
     keys.send("i", [])
     keys.check(result() == "keep", "printable i gave \(String(describing: result()))")
     precondition(command("r", 15) && result() == "reply")
@@ -57,6 +64,12 @@ extension ExactMacAppDelegate {
     func send(_ row: NSMenuItem) {
       precondition(NSApp.sendAction(row.action!, to: row.target, from: row))
     }
+    keys.send("o", .command)
+    keys.check(!more.isEnabled && result() == "in", "disabled intermediate accepted shortcut")
+    // A stale AppKit flag must not override the disabled opener in the scene.
+    more.isEnabled = true
+    keys.check(!menus.validateMenuItem(later), "stale intermediate accepted action")
+    more.isEnabled = false
     send(trash)
     precondition(result() == "in")
     folders.performActionForItem(at: folders.indexOfItem(withTitle: "Archive"))
@@ -89,6 +102,8 @@ extension ExactMacAppDelegate {
     let liveTrash = folders.item(withTitle: "Trash")!
     send(liveTrash)
     keys.check(!move.isEnabled && result() == "new", "disabled parent accepted click")
+    keys.send("o", .command)
+    keys.check(result() == "new", "disabled opener accepted nested shortcut")
     keys.send("j", .command)
     keys.check(result() == "new", "disabled parent accepted secondary shortcut")
     keys.check(
@@ -105,28 +120,48 @@ extension ExactMacAppDelegate {
     move.submenu = folders
     folders.update()
     precondition(rows(["Saved", "Work"]) && command("k", 40) && result() == "trash")
-    let menus = host.menuHostStorage as! MacMenuHost
     precondition(host.triggerContextMenu(for: keys.node("message"), at: .zero))
     if #available(macOS 14, *) {
       let first = menus.activeContextMenu?.items.first
       keys.check(first?.isSectionHeader == true && first?.title == "Actions", "context header")
       keys.press("rename")
+      keys.check(liveTrash.toolTip == nil, "stale Trash help")
       keys.check(message.items.first?.title == "Mail", "stale bar label")
       keys.check(folders.items.first?.title == "Destinations", "stale submenu label")
       keys.check(folders.item(withTitle: "Trash") === liveTrash, "header replaced Trash")
       keys.press("name")
       keys.check(message.items.first?.title == "Respond", "empty label left header")
+      keys.send("o", .command)
+      keys.check(!more.isEnabled && result() == "trash", "hidden opener accepted nested shortcut")
       keys.press("name")
       keys.check(message.items.first?.title == "Mail", "missing restored header")
+      keys.check(command("o", 31) && result() == "later", "restored opener lost shortcut")
     }
     keys.press("menu")
     keys.check(move.submenu == nil, "detached menu still attached")
+    precondition(command("r", 15))
+    send(liveTrash)
+    keys.check(result() == "reply", "detached row accepted a press")
     keys.press("menu")
     keys.check(move.submenu != nil, "menu failed to reattach")
     precondition(keys.dialogs.openDialogIds.isEmpty)
     keys.press("add")
     let extra = bar.items.compactMap(\.submenu).compactMap { $0.item(withTitle: "Extra") }.first
-    keys.check(extra?.submenu?.item(withTitle: "Saved") != nil, "new command missing submenu")
+    guard let added = extra?.submenu, added.item(withTitle: "Saved") != nil else {
+      fatalError("new command missing submenu")
+    }
+    keys.press("empty")
+    let empty = added.items.map { $0.isSeparatorItem ? "-" : $0.title }
+    keys.check(empty == ["-", "Trash", "Keep", "More"], "empty group left \(empty)")
+    window.resignKey()
+    keys.useWindows()
+    keys.open("options")
+    keys.press("enable")
+    let sheet = macInputWindow(host)!
+    precondition(sheet !== window && macHearsKeys(host, sheet) && !host.isWindowKey)
+    keys.send("u", .command, to: sheet)
+    keys.check(result() == "apply", "sheet shortcut gave \(String(describing: result()))")
+    keys.close("options")
     keys.finish()
   }
 }

@@ -120,8 +120,13 @@ extension MacMenuHost {
         changed = true
       }
       if item.title != row.title { item.title = row.title }
-      if item.isEnabled != row.enabled {
-        item.isEnabled = row.enabled
+      let help = macAdvisoryTitle(snapshot, row.nodeId)
+      if item.toolTip != help { item.toolTip = help }
+      let enabled =
+        row.enabled && host?.hasCommandLayout(node, in: snapshot) == true
+        && snapshotEffectRow(snapshot, row.nodeId)?.interactive != 0
+      if item.isEnabled != enabled {
+        item.isEnabled = enabled
         changed = true
       }
       let state: NSControl.StateValue = row.checked ? .on : .off
@@ -151,14 +156,21 @@ func macSubmenuDisplays(_ item: NSMenuItem, _ chord: MacKeyChord) -> Bool {
   return row.chord == chord
 }
 
-func macSubmenuAttached(_ item: NSMenuItem, _ snapshot: Snapshot, _ main: NSMenu) -> Bool {
+func macSubmenuAttached(
+  _ item: NSMenuItem, _ host: SessionView, _ snapshot: Snapshot, _ main: NSMenu
+) -> Bool {
   var row = item
   while let menu = row.menu as? MacBarSubmenu {
     guard let link = row.representedObject as? MacBarRow, row.isEnabled,
       snapshot.node(UInt32(row.tag))?.generation == link.generation,
       snapshot.node(menu.root)?.generation == menu.generation,
       let parent = row.parent, parent.isEnabled,
-      macSubmenu(snapshot, UInt32(parent.tag)) == menu.root
+      let id = UInt32(exactly: parent.tag), let opener = snapshot.node(id),
+      opener.flags & SceneFlag.disabled == 0,
+      !snapshot.inert(id) || macBarShortcut(snapshot, opener),
+      host.hasCommandLayout(opener, in: snapshot),
+      snapshotEffectRow(snapshot, id)?.interactive != 0,
+      macSubmenu(snapshot, id) == menu.root
     else { return false }
     row = parent
   }

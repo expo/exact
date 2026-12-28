@@ -380,7 +380,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       }
       if commandsChanged { updateShortcutIndex(commands.values) }
     }
-    if commandsChanged { syncEditorKeys() }
+    if commandsChanged { syncEditorKeys(refresh: macMenuSubmenus && changed == nil) }
   }
 
   @MainActor private func syncMenuHeaders() {
@@ -621,15 +621,18 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   /// describe it. Publish the empty index too when the final command disappears.
   @MainActor
   private func updateShortcutIndex(_ ordered: [Command]) {
+    let active = !macMenuSubmenus || host?.isWindowKey == true
     var next: [MacKeyChord: [UInt32]] = [:]
     next.reserveCapacity(ordered.count)
     for command in ordered {
       for chord in command.chords where next[chord]?.last != command.nodeId {
-        if macMenuSubmenus, let items = keyItems[chord], let snapshot = host?.snapshot,
-          let main = NSApp.mainMenu
+        if macMenuSubmenus, active, let items = keyItems[chord], let host,
+          let snapshot = host.snapshot, let main = NSApp.mainMenu
         {
           let rows = items.commands.lazy.filter { $0.tag == Int(command.nodeId) }
-          if !rows.isEmpty && !rows.contains(where: { macSubmenuAttached($0, snapshot, main) }) {
+          if !rows.isEmpty
+            && !rows.contains(where: { macSubmenuAttached($0, host, snapshot, main) })
+          {
             continue
           }
         }
@@ -639,6 +642,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if next != shortcutIndex {
       let previous = shortcutIndex
       shortcutIndex = next
+      if !active { return }
       // A shortcut-only owner can change without changing any visible item.
       for chord in keyItems.keys where previous[chord]?.first != next[chord]?.first {
         syncKey(chord)
@@ -648,7 +652,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
   @MainActor func publishCommands() {
     let ordered = commands.values
-    if !macMenuSubmenus { updateShortcutIndex(ordered) }
+    // A sheet can receive shortcuts while the window's menu bar stays mounted.
+    if !macMenuSubmenus || host?.isWindowKey != true { updateShortcutIndex(ordered) }
     // Keep one standard Settings slot for the first eligible owner of ⌘,.
     // When all owners are disabled, leave the first one visible but disabled.
     let activeSettings =
@@ -697,7 +702,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         (node.flags & SceneFlag.disabled) == 0
       else { return false }
       var inSubmenu = false
-      if macMenuSubmenus, let items = keyItems[chord] {
+      if macMenuSubmenus, host.isWindowKey, let items = keyItems[chord] {
         let rows = items.commands.lazy.filter { $0.tag == Int(id) }
         if !rows.isEmpty {
           guard let live = rows.first(where: validateMenuItem) else { return false }
@@ -913,7 +918,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
       guard let main = NSApp.mainMenu,
-        item.menu?.supermenu === main || macSubmenuAttached(item, snapshot, main),
+        item.menu?.supermenu === main || macSubmenuAttached(item, host, snapshot, main),
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
       if macBarShortcut(snapshot, node) { return true }

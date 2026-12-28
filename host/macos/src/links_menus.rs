@@ -71,7 +71,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }
 @inline(__always) func macSubmenuKeys(_: NSMenuItem, _: (MacKeyChord, NSMenuItem) -> Void) {}
 @inline(__always) func macSubmenuDisplays(_: NSMenuItem, _: MacKeyChord) -> Bool { true }
-@inline(__always) func macSubmenuAttached(_: NSMenuItem, _: Snapshot, _: NSMenu) -> Bool { false }
+@inline(__always) func macSubmenuAttached(_: NSMenuItem, _: SessionView, _: Snapshot, _: NSMenu) -> Bool { false }
 "#);
         hooks! { swift, selected.menu_groups;
             "macMenuHeader(_ snapshot: Snapshot?, _ id: UInt32, _ previous: inout UInt32?, _ existing: NSMenuItem?) -> NSMenuItem?" => [r#"{
