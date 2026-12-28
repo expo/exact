@@ -329,7 +329,14 @@ final class MaskModule: ExactModule {
 
 final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
   func claims(_ touch: UITouch) -> Bool { touch.type == .pencil }
-  private let surface = UIView()
+  // This probe runs without a window, so UIKit has no presented frame to snapshot.
+  private final class Surface: UIView {
+    override func snapshotView(afterScreenUpdates update: Bool) -> UIView? {
+      precondition(!update && superview != nil)
+      return UIView(frame: bounds)
+    }
+  }
+  private let surface = Surface()
   private var mask: UIView.AutoresizingMask = .flexibleHeight
   private(set) var titleLengths: [Int] = []
   init(_ props: [String: String], _ events: ExactNativeEvents) {
