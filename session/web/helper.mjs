@@ -613,7 +613,9 @@ async function presented(documentId,op,value,check,textGeometry){
         if(!field||field!==d.node)return {at,reason:'the edit target changed'};
         const actual=d.input&&d.delivered!==value.text?d.delivered:field.value;
         if(!d.input||actual!==value.text){
-          const detail=d.secure||field.type==='password'?'secure value withheld':
+          const limit=field.maxLength,over=limit>=0&&value.text.length>limit;
+          const detail=over?'the field takes at most '+limit+' characters, its `maxlength`':
+            d.secure||field.type==='password'?'secure value withheld':
             'expected '+JSON.stringify(value.text)+', got '+JSON.stringify(actual);
           return {at,reason:(d.input?'incomplete replacement: ':'no trusted edit: ')+detail};
         }

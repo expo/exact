@@ -34,7 +34,7 @@ fn seeded_a_step_scrolls_only_where_a_person_can() {
       box position="relative" width=100 height=30:
         button "Under" testId="under" press=press("under") width=100 height=30
         box testId="cover" position="absolute" inset=0
-      input value=draft input=edit aria-label="Far" testId="far"
+      input value=draft maxlength=12 input=edit aria-label="Far" testId="far"
       button "Last" testId="last" press=press("last")
       box height=200
       box testId="bar" position="fixed" left=0 bottom=0 width=400 height=80
@@ -54,6 +54,7 @@ test "the page":
   expect state draft == "Tea"
   tap "side" hover
   tap "far" dblclick
+  type "far" "Thirteen char" // wrong: takes at most 12 characters
 test "from under a bar":
   size 400x700
   tap "last"
