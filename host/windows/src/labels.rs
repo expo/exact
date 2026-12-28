@@ -189,8 +189,7 @@ impl Measurer {
             space: paragraph.white_space,
             break_words,
             clamp: paragraph.line_clamp,
-            balance: paragraph.text_wrap_style as u8 != 0
-                && matches!(request.width, AxisOffer::Definite(_)),
+            balance: paragraph.balances_lines() && matches!(request.width, AxisOffer::Definite(_)),
             height: lead.line_height.filter(|&h| h > 0.),
         };
         let width = match request.width {

@@ -462,3 +462,52 @@ fn walk<'a>(parent: &'a Node, bar: &mut Bar<'a>, styles: &[StyleDecl]) {
 fn has_press(node: &Node) -> bool {
     matches!(node, Node::Element { attrs, .. } if has(attrs, "press"))
 }
+
+/// Only unconditional elements establish the order. A binding or inherited style
+/// adds no node between its body and the screen.
+fn direct_elements<'a>(nodes: &'a [Node], out: &mut Vec<(&'a str, &'a [Attr], Span)>) {
+    for node in nodes {
+        match node {
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                direct_elements(body, out);
+            }
+            Node::Element {
+                tag, attrs, span, ..
+            } => out.push((tag, attrs, *span)),
+            _ => {}
+        }
+    }
+}
+
+/// iOS tests the last child even when a dialog takes no space (LLP 1123).
+pub(super) fn toolbar_order(children: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+    let mut elements = Vec::new();
+    direct_elements(children, &mut elements);
+    for (index, &(tag, attrs, span)) in elements.iter().enumerate() {
+        let after = &elements[index + 1..];
+        if after.is_empty()
+            || literal(attrs, "role") != Some("toolbar")
+            || literal(attrs, "toolbarPlacement") != Some("bottom")
+        {
+            continue;
+        }
+        let styled = has(attrs, "class")
+            .then(|| super::styled_attrs(tag, attrs, styles))
+            .flatten();
+        if nested_header::no_bar(styled.as_deref().unwrap_or(attrs)) {
+            continue;
+        }
+        let fix = match after {
+            [("dialog", ..)] => "Move the `dialog` above this row.",
+            _ if after.iter().all(|(tag, ..)| *tag == "dialog") => {
+                "Move the dialogs above this row."
+            }
+            _ => "Move this row below the other content to use the native toolbar.",
+        };
+        out.push(LowerError {
+            id: "lower-toolbar-order",
+            message: format!("iOS leaves these actions inline because the bottom toolbar must be the last child of the route. {fix}"),
+            span,
+        });
+    }
+}

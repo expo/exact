@@ -345,7 +345,12 @@ impl super::swift_hooks::SwiftHooks {
         self.layout_sources(keyboard, sources);
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
-        sources.swift(self.field_decorations, "controls/DecoratedTextArea");
+        sources.swift(self.field_decorations, "controls/FieldSpans");
+        sources.swift(self.field_decorations, "controls/DecoratedField");
+        sources.swift(
+            self.field_decorations && self.textarea,
+            "controls/DecoratedTextArea",
+        );
         sources.swift(self.field_atoms, "fonts/FieldAtoms");
         sources.swift(self.field_atoms, "selection/AtomTextArea");
         sources.swift(self.field_presses, "fonts/FieldPress");

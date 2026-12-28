@@ -134,6 +134,7 @@ extension SessionView {
     _ input: T, _ head: Int, _ tail: Int, _ events: UInt32
   ) -> Bool { false }
   @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
+  @inline(__always) func repaintLine<T>(_ input: T) {}
   @inline(__always) func retireDecorations<T>(_ input: T) {}
   @inline(__always) func observeMarkedRange<T>(_ input: T, beforeWrite: String? = nil) {}
   @inline(__always) func sendMarkedInput<T>(_ id: T, _ text: String, _ capture: FieldCapture)
@@ -413,6 +414,7 @@ extension SessionView: UITextFieldDelegate {
       if let field = field as? UITextField { settleFieldDelivery(id, field) }
       guard let value = fieldValues[id] else { continue }
       writeTextInput(id, field, value, from: edit.text, source: edit.source)
+      repaintLine(field)
     }
   }
   func textFieldDidChangeSelection(_ field: UITextField) {

@@ -294,10 +294,16 @@ impl View {
         self.surfaces.insert(top, surface);
         let surfaces = &mut self.surfaces;
         self.workers.give(|key, pixels| {
-            for surface in surfaces.values_mut() {
-                if surface.asked.remove(&key) {
-                    surface.tiles.give(key, pixels.clone());
-                }
+            let mut asked: Vec<_> = surfaces
+                .values_mut()
+                .filter_map(|surface| surface.asked.remove(&key).then_some(surface))
+                .collect();
+            let last = asked.pop();
+            for surface in asked {
+                surface.tiles.give(key, pixels.clone());
+            }
+            if let Some(surface) = last {
+                surface.tiles.give(key, pixels);
             }
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);

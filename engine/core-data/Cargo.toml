@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+spin = { version = "0.9", default-features = false, features = ["once"] }
 exact-num = { path = "../../num" }
 exact-core = { path = "../core" }
 exact-core-eval = { path = "../core-eval" }

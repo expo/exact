@@ -1434,7 +1434,7 @@ fn local_auth_answers_on_supported_hosts() {
 }
 
 #[test]
-fn markdown_format_keeps_other_linux_refusals() {
+fn linux_formats_markdown_in_a_plain_and_a_collection_app() {
     let source = r#"component App:
   action apply:
     format("draft", "bold")
@@ -1452,19 +1452,11 @@ fn markdown_format_keeps_other_linux_refusals() {
         run("exact check linux", &files).0
     };
     let out = check(source);
-    let key = "command.format";
-    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
-    let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-    assert!(
-        hint.contains("web") && !hint.contains("moveBlock"),
-        "{hint}"
-    );
     assert_eq!(finding_sites(&out, "prop.wakelock"), [("app.contract", 5)]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
 
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);
     let out = check(&origin);
-    let range = finding(&out, key).unwrap().range.as_ref().unwrap();
-    assert_eq!(&origin[range.start..range.end], "format");
-    assert_eq!(out.findings.len(), 1);
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
 }
