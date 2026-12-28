@@ -909,9 +909,9 @@ pub(crate) fn startup_activation(
     js.push_str(before);
     if let Some(first) = first {
         if !first.begin(js, "routeAddress()!==shown||") {
-            let (kept, cold) = crate::tx_opt::cold_values(first.guards);
-            if first.kept {
-                let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}}}else coldPatch={cold};try{{");
+            let (_, cold) = crate::tx_opt::cold_values(first.guards);
+            if let Some(adopt) = first.apart(js) {
+                let _ = write!(js, "{adopt}}}else coldPatch={cold};try{{");
             } else {
                 let _ = write!(js, "coldPatch={cold};try{{");
             }

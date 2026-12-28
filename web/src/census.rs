@@ -498,6 +498,7 @@ impl Census {
         app: &std::path::Path,
     ) -> Vec<exact_diag::Diagnostic> {
         let mut binding_nodes = None;
+        let mut refused_resources = None;
         self.refusals
             .iter()
             .map(|((site, _, action), d)| {
@@ -572,7 +573,6 @@ impl Census {
                     .range
                     .or_else(|| node.and_then(|n| crate::provenance::range(map, n, app).ok()))
                     .or_else(|| {
-                        use crate::resource::sources::{arguments, resource};
                         if matches!(kind, "plan" | "region") {
                             let missing = crate::bindings::missing::range(plan, map, app, &d.message);
                             if missing.is_some() {
@@ -581,11 +581,16 @@ impl Census {
                         }
                         let name = match (kind, *action) {
                             ("plan", _) => {
-                                let refused = |row: &&exact_plan::ResourcesRow| {
-                                    let why = resource(plan, row).and(arguments(plan, row)).err();
-                                    why.is_some_and(|why| why == d.message)
-                                };
-                                plan.resources.iter().find(refused)?.name
+                                let names = refused_resources.get_or_insert_with(|| {
+                                    let mut names = BTreeMap::new();
+                                    for row in plan.resources.iter() {
+                                        if let Some(why) = crate::resource::sources::refusal(plan, row) {
+                                            names.entry(why).or_insert(row.name);
+                                        }
+                                    }
+                                    names
+                                });
+                                *names.get(&d.message)?
                             }
                             ("mutation" | "use_action", Some((id, _))) => plan.action(id).name,
                             ("slot", _) => plan.slots[id?].name,

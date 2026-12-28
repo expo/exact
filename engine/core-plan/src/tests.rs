@@ -804,6 +804,7 @@ component App:
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
+            "style.symbol_value",
             "style.allows_tightening",
         ] {
             assert_eq!(lookup(key).is_some(), apple, "{key}");

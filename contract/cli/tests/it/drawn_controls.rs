@@ -91,10 +91,10 @@ fn an_alerts_buttons_stay_the_platforms() {
 fn a_host_that_cannot_draw_it_refuses_the_app() {
     let app = App::new("host", "canonical", &button(""));
     let compiled = |host| contract::compile_path_ported_for_target(&app.page(), host);
-    for host in ["ios", "macos"] {
+    for host in ["android", "ios", "macos"] {
         assert!(compiled(host).is_ok(), "{host}");
     }
-    for host in ["android", "linux", "windows"] {
+    for host in ["linux", "windows"] {
         let refused = compiled(host).err().unwrap();
         assert!(
             refused[0].message.contains("`renderer`"),
@@ -110,11 +110,11 @@ fn renderer_checks_follow_the_selected_host() {
     let source = std::fs::read_to_string(&path).unwrap();
     let mut session = contract::CompileSession::new();
     let mut check = |host| session.check_path_source_for_target(&path, &source, host);
-    for host in [Some("macos"), Some("ios"), None] {
+    for host in [Some("android"), Some("macos"), Some("ios"), None] {
         let report = check(host);
         assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
     }
-    for host in ["web", "android", "linux", "windows"] {
+    for host in ["web", "linux", "windows"] {
         let report = check(Some(host));
         assert!(
             !report.ok

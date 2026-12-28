@@ -1335,7 +1335,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    {replacement} hintSize: node.frame.size, scale: host.textScale,
+    symbolValue: symbolValue(style), {replacement} hintSize: node.frame.size, scale: host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}
