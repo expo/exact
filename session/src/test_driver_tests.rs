@@ -38,6 +38,8 @@ mod date_input_tests;
 mod defer_send_tests;
 #[path = "test_driver_tests/dialog_close_tests.rs"]
 mod dialog_close_tests;
+#[path = "test_driver_tests/element_action_tests.rs"]
+mod element_action_tests;
 #[path = "test_driver_tests/emit_tests.rs"]
 mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
@@ -97,6 +99,8 @@ mod authored_scroll_tests;
 mod file_input_tests;
 #[path = "test_driver_tests/long_reply_tests.rs"]
 mod long_reply_tests;
+#[path = "test_driver_tests/picture_tests.rs"]
+mod picture_tests;
 #[path = "test_driver_tests/refusal_tests.rs"]
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]

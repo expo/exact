@@ -2,6 +2,8 @@
 
 Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` runs it while you edit, and `exact build macos` writes an app bundle.
 
+A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours.
+
 ## Install the tools
 
 On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
@@ -199,7 +201,11 @@ Write each `testId` as a literal, and use it once. `exact check macos` names a `
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. Pass `--out <dir>` to write it elsewhere.
+
+Two exports of the same app to different `--out` directories share a compiler cache. Keep `.exact/build/macos/work` in the app’s directory between release builds. A development build can also reuse a host shared across apps. To find the Swift files for a particular build, read `result.compiler_work` in the `--json` output. It gives the directory the compiler used, even if both the app and the export directory contain a `work` folder. With `--plan` it is `null`.
+
+The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To see in advance whether an app builds, run `exact build macos --plan`, with `--release` for a release. It works on any computer. It refuses the source that the build refuses, and lists what signing still needs.
 
@@ -264,7 +270,7 @@ Run the executable in a built app with these flags to press, type and resize wit
 | `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` of every mounted screen, also of one that a pushed screen or another tab hides, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
 | `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. A sheet, dialog or popover with a window of its own, as without `--exact-background`, is in the picture alone. A transition that is still running appears at its end, so watch it on the screen. |
-| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. The system runs no animation in a window that is not on screen and draws its switches grey, as in an inactive window, so check both without this flag. |
+| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. Until the person has answered the request for notifications in a normal run, `scheduleLocal` with `requestPermission=true` fails with `PermissionDenied` here and leaves the choice open. A module of the app that asks for a permission itself should not do so in such a run, because macOS can keep the missing answer as a refusal. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. The system runs no animation in a window that is not on screen and draws its switches grey, as in an inactive window, so check both without this flag. |
 | `--exact-exit-after-probe` | Quits after the report is written. The exit status is 1 if the script missed a step. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
@@ -318,7 +324,7 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 | `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
 | `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
-| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window, without modifiers. For a chord, write `shortcut:Meta+Z` in place of `key:cmd+z`. |
+| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the app's own key listeners and commands, without modifiers. It types nothing into a field: write `type`, `submit` or `tab` for that. The step is missed if a field has the focus and nothing in the app took the key. For a chord, write `shortcut:Meta+Z` in place of `key:cmd+z`. |
 | `tab`, `tab:back` | Moves the focus to the next control or the previous one, as Tab and Shift-Tab do, also in an open sheet. |
 | `back` | Goes back a page, as the toolbar’s Back button and ⌘[ do. |
 | `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
@@ -355,7 +361,7 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
 | `{"op":"press","testId":"save"}` | Presses the element, as the step `press:save` does. |
 | `{"op":"type","testId":"name","text":"Ada"}`, `{"op":"submit","testId":"name"}` | Replaces the text of a field, or submits the field as Enter does. The text can contain `;`. |
-| `{"op":"key","key":"j"}` | Sends a key-down event without modifiers. Add `"keyCode":53` for a key without a character, such as Escape. A chord such as ⌘K has no command here. Use the step `shortcut:Meta+K` of [`--exact-script`](#script-steps). |
+| `{"op":"key","key":"j"}` | Sends a key-down event without modifiers, as the step `key:j` does. `ok` is `false` if nothing in the app took it. Add `"keyCode":53` for a key without a character, such as Escape. A chord such as ⌘K has no command here. Use the step `shortcut:Meta+K` of [`--exact-script`](#script-steps). |
 | `{"op":"select","testId":"size","value":"m"}`, `{"op":"range","testId":"volume","value":4}`, `{"op":"toggle","testId":"done"}` | Changes a menu of options, a slider, or a checkbox or switch. |
 | `{"op":"open","url":"/notes/3"}`, `{"op":"back"}` | Opens a URL of the app, or goes back a page. |
 | `{"op":"show"}` | Returns the `url`, the `texts` of every mounted screen, `view_count` and `revision`, a number that grows with each change of the page. The commands above that act on the page return the same. An action can finish after its reply, so send `show` until the text you expect is there. |

@@ -34,9 +34,6 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **Refusing an undescribed image or dialog on every host** (LLP 1172.024 V11).
-  Every target checks both. The web refuses the app, and the other hosts warn
-  so that existing apps keep building.
 - **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -373,8 +370,9 @@ than the beta still needs that reason answered.
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
   Android app, with the camera, size, frame rate and length that an app
-  chooses. A preview, muting on Android, and the options on other hosts
-  remain outside this waiver.
+  chooses. The owner released still capture from a live `Viewfinder` on iOS
+  and Android under the same waiver. A preview during video recording,
+  muting on Android and the options on other hosts remain outside it.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.

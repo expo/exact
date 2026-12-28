@@ -76,6 +76,8 @@ mod sliders;
 mod snapshot;
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions;
+#[cfg(exact_text_size_limit)]
+mod text_sizes;
 #[cfg(all(
     target_vendor = "apple",
     not(exact_core_product),
@@ -84,8 +86,10 @@ mod suggestions;
 mod watch_clock;
 #[cfg(all(
     target_vendor = "apple",
-    not(exact_core_product),
-    any(test, not(feature = "captured-archive"))
+    any(
+        exact_watch_state,
+        all(not(exact_core_product), any(test, not(feature = "captured-archive")))
+    )
 ))]
 mod watch_state;
 #[cfg(all(
@@ -1128,6 +1132,7 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+pub use core_product::LAUNCH_TABLES;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
 /// Give the engine what the host knows. Answers 1 when the session has something to take, 0 when
 /// nothing it reads changed or it is not open yet, and -1 with the session's error when it refuses.

@@ -1,6 +1,6 @@
 //! Target-host plan-admission diagnostics with source ranges for native checks and builds.
 
-use exact_core_plan::AdmissionSite;
+use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_diag::{ids, Applicability, Diagnostic, Fix, Range};
 use exact_op::Outcome;
 use exact_plan::Plan;
@@ -129,6 +129,8 @@ pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web 
 
 pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS or macOS.";
 
+const DROP_ACCEPT: &str = "value.prop.dropAccept";
+
 /// Only expand the link refusal the presenter actually returned. An earlier
 /// packaging error (for example an invalid app id) keeps its own diagnostic.
 pub(super) fn linux_findings(
@@ -147,7 +149,7 @@ pub(super) fn linux_findings(
             linux::account::links(plan),
             linux::delivery::live_links(),
         ];
-        let Some((mut missing, sites)) = links.into_iter().find_map(|links| {
+        let Some((mut missing, mut sites)) = links.into_iter().find_map(|links| {
             let mut sites = Sites::new();
             let missing = links
                 .admit_with_sites(plan, |id, key| {
@@ -160,6 +162,21 @@ pub(super) fn linux_findings(
         }) else {
             return false;
         };
+        if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
+            // Admission names the `drop` handler, and the repair is for the attribute beside it.
+            *drops = std::mem::take(drops)
+                .into_iter()
+                .map(|site| {
+                    let AdmissionSite::Handler(node, _) = site else {
+                        return site;
+                    };
+                    let mut bindings = plan.node(node).bindings.iter();
+                    bindings
+                        .find(|&id| plan.binding(id).is_prop(exact_schema::PropId::DropAccept))
+                        .map_or(site, |id| AdmissionSite::NodeBinding(node, id))
+                })
+                .collect();
+        }
         if has_video {
             // The player and its picture-in-picture controls have one repair.
             let controls = missing
@@ -181,6 +198,9 @@ pub(super) fn linux_findings(
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                if key == DROP_ACCEPT {
+                    return Some(linux::DROP_REPAIR.into());
                 }
                 binding_repair(key).is_none().then(remove)
             },
@@ -296,7 +316,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
-        "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android and standalone iOS apps report release or cancellation.",
+        "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Windows and Android do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "Only the web and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
@@ -311,6 +331,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",

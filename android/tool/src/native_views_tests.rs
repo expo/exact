@@ -897,7 +897,12 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         .env("stage", dir.path())
         .env("nv_stage", dir.path());
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
-    let calls = ["location/tests/nearby", "media/tests/clip"].map(|app| {
+    let calls = [
+        "location/tests/nearby",
+        "media/tests/clip",
+        "media/tests/still",
+    ]
+    .map(|app| {
         let staged = dir.path().join(app.replace('/', "-"));
         stage_package(&root.join("../../modules/packages").join(app), &staged);
         let mut calls = kotlinc();
@@ -1127,6 +1132,22 @@ fn timed_reminders_through_generated_calls() {
         let row = format!("\"android.intent.action.{action}\"");
         assert!(receiver.contains(&row), "{row} is not in {receiver}");
     }
+
+    // Only an app that asks for exact alarms gets the permission.
+    let exact = "android.permission.USE_EXACT_ALARM";
+    assert!(!manifest.contains(exact), "{manifest}");
+    let asks = dir.path().join("asks");
+    std::fs::create_dir(&asks).unwrap();
+    std::fs::copy(app.join("app.contract"), asks.join("app.contract")).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join("app.json")).unwrap()).unwrap();
+    json["permissions"][exact] = "Rings when your timer ends.".into();
+    json.as_object_mut().unwrap().remove("host");
+    std::fs::write(asks.join("app.json"), json.to_string()).unwrap();
+    let out = dir.path().join("asks-staged");
+    stage_package(&asks, &out);
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains(exact), "{manifest}");
 }
 
 #[test]

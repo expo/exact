@@ -56,6 +56,7 @@ impl ReleaseOptions<'_> {
         };
         let display = |p: &PathBuf| p.display().to_string();
         result["dsym_archive"] = json!(product.dsym_archive.as_ref().map(display));
+        result["compiler_work"] = json!(display(&product.compiler_work));
         result["hardened_runtime"] =
             json!(package.map_or(product.hardened_runtime, |p| p.hardened_runtime));
         if let Some(package) = package {

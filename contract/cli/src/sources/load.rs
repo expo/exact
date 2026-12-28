@@ -81,7 +81,7 @@ impl Loader<'_, '_> {
         if self.active.contains(&key) {
             return Err(vec![name_error(
                 "contract-use-cycle",
-                format!("{described} returns to a file already being loaded"),
+                format!("{described} returns to a file already being loaded. Leave out sources and APIs: every file calls those of the app's root file by name, without `use`. Move any other shared declaration to a third file"),
                 span,
             )]);
         }

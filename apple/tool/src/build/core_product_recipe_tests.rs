@@ -807,6 +807,10 @@ fn a_store_build_of_a_fixed_text_compiles_the_text_session() {
         let options = Options::release(false);
         let (_, args) = command(out.path(), options, ("rust", "session"), &selected).unwrap();
         let has = |word: &str| args.iter().any(|arg| arg.contains(word));
+        assert!(
+            !has("exact_watch_state") || (has("exact_root_settings") && !has("exact_core_no_std")),
+            "{name}"
+        );
         assert_eq!(has("exact_text_root"), fixed, "{name}");
         assert_eq!(has("EXACT_CORE_LINKS"), !fixed, "{name}");
         assert!(has("exact_core_product"), "{name}");

@@ -738,10 +738,28 @@ impl Bindings<'_> {
             match node {
                 Node::Element {
                     tag,
+                    positional,
                     attrs,
                     children,
                     ..
                 } => {
+                    if crate::ast::input_control(tag, attrs) == Some("date") {
+                        // The attribute decides the type of the value and of the event.
+                        if let Some(at) =
+                            (positional.iter()).position(|w| crate::ast::is_input_multiple(tag, w))
+                        {
+                            let span = positional.remove(at).span();
+                            if !attrs.iter().any(|a| a.name == "multiple") {
+                                attrs.push(Attr {
+                                    name: "multiple".into(),
+                                    value: Expr::Bool(true, span),
+                                    span,
+                                    written: true,
+                                });
+                            }
+                        }
+                    }
+                    let dates = crate::ast::payload_control(tag, attrs) == Some("date multiple");
                     if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
                         let span = attrs[pos].span;
                         refuse_explicit_pair(tag, attrs, span)?;
@@ -753,8 +771,27 @@ impl Bindings<'_> {
                             self.decimal(attrs, pos)?;
                         } else {
                             let (prop, event, ty) = control_pair(tag, attrs, span)?;
-                            let ty = ty.map(|ty| TypeExpr::Named(ty.into(), span));
+                            let ty = ty.map(|name| {
+                                let t = TypeExpr::Named(name.into(), span);
+                                if dates {
+                                    TypeExpr::List(Box::new(t), span)
+                                } else {
+                                    t
+                                }
+                            });
                             self.expand(attrs, pos, prop, event, ty.as_ref())?;
+                        }
+                    }
+                    if dates {
+                        // ISO day keys contain no commas. Keep the existing scene text column.
+                        if let Some(value) = attrs.iter_mut().find(|a| a.name == "value") {
+                            let span = value.span;
+                            let days = std::mem::replace(&mut value.value, Expr::None(span));
+                            value.value = Expr::Call(
+                                "join".into(),
+                                vec![days, Expr::Str(",".into(), span)],
+                                span,
+                            );
                         }
                     }
                     self.nodes(children)?;
