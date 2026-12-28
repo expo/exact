@@ -620,6 +620,7 @@ fn main() {
         "scroll_clip",
         "hover_look",
         "scroll_zoom",
+        "text_size_limit",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -747,7 +748,9 @@ fn main() {
     select_standalone(&mut table, |name| !runtime.native && optional::named(name));
     runtime.filter(&mut table);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        for feature in ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom"] {
+        for feature in
+            ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom", "text_size_limit"]
+        {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);
             }
