@@ -1025,6 +1025,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
+                } else if handler.event == EventKind::Blur && owner.is_some_and(|n| {
+                    literal(plan, &plan.node(NodesId(n as u32)), PropId::InputMode)
+                        .is_some_and(|mode| mode.eq_ignore_ascii_case("decimal"))
+                }) {
+                    "Windows does not deliver `blur`, which numeric `bind` with `inputmode=\"decimal\"` needs. Bind a string and call `parseNumber` from a button action.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {
@@ -1108,7 +1113,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
-                false => format!("Windows does not run the command `{name}` yet."),
+                false => {
+                    let repair = exact_core_plan::lists::repair_for(&format!("command.{name}"));
+                    let repair = repair.map(|text| format!(" {text}.")).unwrap_or_default();
+                    format!("Windows does not run the command `{name}` yet.{repair}")
+                }
             };
             report.refuse(message, None);
         }
@@ -1126,6 +1135,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let mut message = format!("Windows does not supply `{name}()` yet.");
             if exact_core_plan::visible_rows(plan, &resource).is_some() {
                 message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
+            }
+            if let Some(repair) = exact_core_plan::lists::repair_for(&format!("resource.{name}")) {
+                message.push_str(&format!(" {repair}."));
             }
             report.refuse(message, None);
         }

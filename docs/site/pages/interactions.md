@@ -208,7 +208,27 @@ component Card:
       text `${good} good, ${again} again`
 ```
 
-A controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+By default a controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+
+On iOS and macOS, put key handlers on the button itself to hear a hold. The controller sends its name to the handlers and skips `press`. A tap still uses `press`.
+
+```contract
+component App:
+  state hint = false
+  action show(key: string):
+    hint = true
+  action hide(key: string):
+    hint = false
+  action toggle:
+    hint = !hint
+  view:
+    column:
+      button "明日" aria-keyshortcuts="GamepadRightShoulder" keydown=show keyup=hide press=toggle
+      if hint:
+        text "あした"
+```
+
+Opening a sheet keeps the release with the original button. Disconnecting the controller or leaving the app releases the hold once. Removing the button discards its release.
 
 - The face buttons are `GamepadA`, `GamepadB`, `GamepadX` and `GamepadY`, named as on an Xbox controller. The others are `GamepadDPadUp`, `GamepadDPadDown`, `GamepadDPadLeft`, `GamepadDPadRight`, `GamepadLeftShoulder`, `GamepadRightShoulder`, `GamepadLeftTrigger`, `GamepadRightTrigger`, `GamepadLeftThumbstick`, `GamepadRightThumbstick`, `GamepadMenu` and `GamepadView`. The thumbstick names mean a click on the stick.
 - A name takes no modifier. If the value is computed, write each name in full in the source.
@@ -891,7 +911,7 @@ To have UIKit draw the effect for this custom bar in a standalone iOS app, add `
 
 ### Hold new rows while a finger drags a list
 
-On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:
+On Android and in standalone iOS apps, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag or after the momentum that follows.
 
 ```contract
 component Photos:
@@ -924,18 +944,22 @@ component Photos:
           text photo height=200
 ```
 
-- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. Without `settling`, the list is already at rest.
-- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` say where the list will stop.
+- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. When `settling` is `false`, you can publish immediately. If you moved the list and held it still before lifting, `scrollend` can run immediately after `scrolldragend`.
+- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` give the projected stop. A second drag can interrupt that motion and has its own start and end.
 - A drag that the system cancels has no velocity, and `settling` is `false`.
 - A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
-- A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- On Android and iOS a mouse wheel and a keyboard send neither event. On every host, `scrollIntoView`, a write to `scrollTop` and a change of layout send neither event.
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
-A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldragstart` before the first `scroll` on the view that moves. In a nested list, the outer view starts only when it takes the input and moves. A key counts when AppKit starts a live scroll. In a selectable list, Home, End, Page Up and Page Down also count when they move the list.
+
+On macOS, `scrolldragend` runs once on release or when a wheel without phases comes to rest. Both velocity fields are zero. During momentum, `e.settling` is true and `e.targetLeft` and `e.targetTop` give the position at release because the destination is unknown. For a snap without momentum, the target is the stop. Only a glide there sets `e.settling` to true. A list that jumps straight to the stop is already at rest.
+
+The web, Linux and Windows send neither drag event. On the web a wheel event alone cannot tell whether a view moved or when the reader released the wheel.
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS and Android, `scrolldragstart` can, because only a finger sends it:
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over.
 
 ```contract
 component Transcript:
@@ -961,7 +985,7 @@ component Transcript:
           text `Line ${n}` font-weight=(n == line ? 700 : 400)
 ```
 
-The web and macOS have no such event. There, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
+On the web, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
 
 ### How a reveal ended
 
@@ -1034,7 +1058,9 @@ component Days:
           text name
 ```
 
-`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
+`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. With `mandatory` on iOS, macOS and Android, a quick flick or trackpad swipe moves on to the next element even when it is short, and a strong one can pass several. A finger that stops before it lifts leaves the scroller at the nearest element. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`.
+
+On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
 
 ### Know which card a scroll rests on
 
@@ -1712,7 +1738,7 @@ While the editor is open, no line stands between it and its deck. The other line
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Both Apple hosts require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
 
@@ -1819,7 +1845,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. For an in-app drag on iOS, macOS, Android or Linux, name one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On macOS, Android and Linux, name one type of your app for an in-app drag.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 
@@ -1946,7 +1972,7 @@ See [Motion and gestures](motion.md#gestures) for the gesture clauses, their def
 
 ### Start a pan at one side
 
-On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+On iOS, macOS, Android and the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
 
 ```contract
 component App:
@@ -1965,7 +1991,7 @@ component App:
 
 The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
 
-`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
+Changing the band during a drag affects the next contact. On iOS, a swipe from the edge of a pushed page still gives the system Back gesture priority.
 
 ### Turn a pan off
 
@@ -2059,6 +2085,16 @@ To tell an interruption from a release, add `pointercancel` on the web, iOS, mac
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
 On iOS, a button, box or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
+
+For handwriting on the web and iOS, bind the four handlers on the drawing pad.
+
+```contract
+view width=280 height=240 touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+```
+
+Read `e.samples` in an action that takes `e: PointerEvent`. Each `PointerSample` gives `offsetX` and `offsetY` from the pad's inner border and `timeStamp` in milliseconds on the host's clock. A move gives all the measured points in order, including the latest one. Append the list once. A browser without coalesced events gives just the current point.
+
+Start a fresh list on `pointerdown` and keep the event's `pointerId` until that contact ends. A press and a normal lift each give one sample. For a path, keep the first point in each run of identical positions. The pen can pause at a corner or lift at its last position. Commit on lift and clear the unfinished path on cancellation. A cancellation gives an empty list, even when it goes to `pointerup` because the pad has no `pointercancel` handler. The [drawing pad](../../@main/apple/tool/tests/gestures/strokes/app.contract) shows a complete example.
 
 On Android, an element with one of the four events hears a finger, a pen or the main button of a mouse. It keeps the pointer until the end, also outside its bounds. `e.pointerType` is `"touch"`, `"pen"` or `"mouse"`, and `e.pressure` is 0.5 on a screen that can't measure it. `pointermove` comes only during a hold, when the point has changed. Android gathers the moves of a frame, so you usually get one for each frame, with its last point.
 

@@ -16,6 +16,7 @@ component App:
   mutation words as shape string
   mutation reading as shape SpeechUtteranceInfo
   resource word = speechSynthesisState() as shape SpeechSynthesisState
+  state phase = "starting"
   state message = ""
   action search:
     send names = listFiles(cache=false)
@@ -24,6 +25,12 @@ component App:
     send reminder = addReminder(title="Read", timeZone="America/Los_Angeles", year=2028, month=2, day=29, hour=16, minute=30)
   action enable:
     send allowed = requestCamera()
+  action update(value: string):
+    phase = value
+  action shoot:
+    camera-preview.shutter(target="finder")
+  action again:
+    camera-preview.retake(target="finder")
   action listen:
     send listening = startListening(locale="en-US")
   action finish:
@@ -44,7 +51,9 @@ component App:
       button "Read" press=read
       button "Stop" press=stop
       text word.utterance
-      camera-preview(width="100%", height=160, unavailable=unavailable)
+      camera-preview(id="finder", front=true, phase=update, width="100%", height=160, unavailable=unavailable)
+      button "Shoot" press=shoot disabled=(phase != "live")
+      button "Retake" press=again disabled=(phase != "review")
       text message
 "#;
 
@@ -155,6 +164,122 @@ fn installed(check: impl Fn(&str, &Packages)) {
     check("macos", &selected);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn camera_scene_routing() {
+    let app = fs::read_to_string(root().join("apple/swift/App.swift")).unwrap();
+    let native =
+        fs::read_to_string(root().join("apple/native-views/NativeViewHost.swift")).unwrap();
+    let start = app.find("  func application(").unwrap();
+    let method = app[start..].split_once("\n}").unwrap().0;
+    let hooks = app
+        .lines()
+        .chain(native.lines())
+        .filter(|line| line.contains("func ownsScene("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+class UIApplication {{}}
+class UIScene {{ class ConnectionOptions {{}} }}
+enum Role {{ case windowApplication, accessory }}
+class UISceneConfiguration {{
+  var delegateClass: AnyClass?
+  init(name: String, sessionRole: Role) {{}}
+}}
+class UISceneSession {{
+  var role = Role.windowApplication
+  let configuration = UISceneConfiguration(name: "System", sessionRole: .accessory)
+}}
+class SceneDelegate {{}}
+func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
+{hooks}
+class AppDelegate {{
+{method}
+}}
+let session = UISceneSession()
+func connect() -> UISceneConfiguration {{
+  AppDelegate().application(UIApplication(), configurationForConnecting: session, options: .init())
+}}
+precondition(connect().delegateClass === SceneDelegate.self)
+session.role = .accessory
+precondition(connect() === session.configuration)
+precondition(session.configuration.delegateClass == nil)
+"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    fs::write(&file, source).unwrap();
+    assert!(std::process::Command::new("swift")
+        .arg(file)
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Xcode 27.1 or later and both Apple SDKs"]
+fn camera_prompt_guide() {
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let section = guide
+        .split_once("### Show a sentence on the outer display of iPhone Duo")
+        .unwrap()
+        .1
+        .split_once("\n## ")
+        .unwrap()
+        .0;
+    let mut swift = section
+        .split("```swift\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0);
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let camera = app.join("modules/camera");
+    for (file, content) in local::install::files("camera").unwrap() {
+        let path = camera.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let manifest = serde_json::json!({
+        "app":{"name":"Prompt","id":"dev.exact.prompt"},
+        "packages":["local/camera"],
+        "grants":["media.camera"],
+        "apple":{"permissions":{"NSCameraUsageDescription":"Show the rear camera during practice."}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        section
+            .split_once("```contract\n")
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0,
+    )
+    .unwrap();
+    let literal = |prefix: &str| section.split('`').find(|s| s.starts_with(prefix)).unwrap();
+    let schema = camera.join("module.contract");
+    let mut contract = fs::read_to_string(&schema).unwrap();
+    contract.push_str(&format!("\n    {}\n", literal("prop sentence")));
+    fs::write(schema, contract).unwrap();
+    let provider = camera.join("apple/Provider.swift");
+    let mut source = fs::read_to_string(&provider).unwrap().replace(
+        "AVCaptureDevice.default(for: .video)",
+        literal("previewCamera()"),
+    );
+    source.insert_str(
+        source.find("private final class Surface").unwrap(),
+        swift.next().unwrap(),
+    );
+    for marker in ["  let image =", "  override func destroy()"] {
+        source.insert_str(source.find(marker).unwrap(), swift.next().unwrap());
+    }
+    fs::write(provider, source).unwrap();
+    compile_app(app);
+}
+
 fn dictionary_app() -> (tempfile::TempDir, Packages) {
     let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
     let (_, example) = guide.split_once("### Read a picked file in place").unwrap();
@@ -250,6 +375,11 @@ fn builds_the_search_for_nearby_services_for_both_apple_hosts() {
 #[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
+    compile_app(&app);
+}
+
+#[cfg(target_os = "macos")]
+fn compile_app(app: &std::path::Path) {
     for (host, resolve) in [("ios", ios as fn(&_, &_) -> _), ("macos", macos)] {
         let entry = app.join("app.contract");
         let contract::PortCompiled::Ordinary(plan, _) =
@@ -257,7 +387,7 @@ fn compile_example(app: &str) {
         else {
             panic!()
         };
-        compile(host, &resolve(&plan, &app).unwrap());
+        compile(host, &resolve(&plan, app).unwrap());
     }
 }
 
@@ -839,4 +969,61 @@ fn live_video_plays_generated_frames() {
         .unwrap()
         .success());
     assert!(Command::new(program).status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires both Apple SDKs"]
+fn fit_caption_keeps_whole_lines() {
+    let app = root().join("contract/reference/docs/patterns/dashboard/chart");
+    compile_app(&app);
+    let provider = app.join("modules/fit-caption");
+    let source = fs::read_to_string(provider.join("apple/Caption.swift")).unwrap();
+    let (_, fit) = source.split_once("extension CaptionLabel").unwrap();
+    run_provider(
+        r#"
+extension CaptionLabel {
+  var shown: [String] { lines }
+}
+
+@main struct Test {
+  @MainActor static func main() {
+    let label = CaptionLabel()
+    label.choices = [["24", "Week"], ["24"]]
+    var reports: [CGSize] = []
+    label.report = { reports.append($0) }
+    let wide = ("Week" as NSString).size(withAttributes: [.font: label.bodyFont]).width
+    for width in [wide, wide - 1, 8] {
+      label.setFrameSize(CGSize(width: width, height: 60))
+      label.fit()
+      precondition(label.shown == label.choices[width == wide ? 0 : 1])
+      precondition(reports.last == CGSize(width: width, height: 2 * label.lineHeight))
+    }
+    label.reported = .zero
+    NSWorkspace.shared.notificationCenter.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    precondition(reports.count == 4)
+    label.report = nil
+    label.setFrameSize(CGSize(width: 80, height: 60))
+    label.fit()
+    precondition(reports.count == 4)
+  }
+}
+"#,
+        &format!(
+            "{}\nextension CaptionLabel{fit}",
+            fs::read_to_string(provider.join("macos/FitCaption.swift")).unwrap()
+        ),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the installed camera state with a stand-in lens"]
+fn camera_review_keeps_the_shot_until_retake() {
+    run_provider(
+        include_str!("../../../tests/CameraPreview.swift"),
+        &fs::read_to_string(root().join("modules/schema/src/local/install/camera/Preview.swift"))
+            .unwrap(),
+    );
 }

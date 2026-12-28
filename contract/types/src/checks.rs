@@ -251,6 +251,8 @@ impl Shapes {
         let hint = if crate::selection::is_character(shape, field) {
             "its type is the built-in `CharacterRange`: rename the app's type of that name"
                 .to_owned()
+        } else if shape == "PointerEvent" && field == "samples" {
+            "rename the app's type `PointerSample` to use the built-in sample type".to_owned()
         } else if fields.is_empty() {
             "this shape declares no fields".to_owned()
         } else {

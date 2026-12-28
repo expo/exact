@@ -49,10 +49,12 @@ use calls::*;
 #[derive(Clone, Copy)]
 pub enum CompileMode {
     Development,
+    /// A session on a platform's own files, still without its host.
+    DevelopmentFor(&'static str),
     Authored,
-    /// Authored tests on a platform's own files, still without its host.
     AuthoredFor(&'static str),
     Verification,
+    VerificationFor(&'static str),
 }
 
 impl CompileMode {
@@ -61,16 +63,38 @@ impl CompileMode {
         platform.map_or(Self::Authored, Self::AuthoredFor)
     }
 
+    pub(crate) fn development(platform: Option<&'static str>) -> Self {
+        platform.map_or(Self::Development, Self::DevelopmentFor)
+    }
+
+    pub fn verification(platform: Option<&'static str>) -> Self {
+        platform.map_or(Self::Verification, Self::VerificationFor)
+    }
+
+    /// The platform whose files the engine runs.
+    pub(crate) fn platform(self) -> Option<&'static str> {
+        match self {
+            Self::DevelopmentFor(platform)
+            | Self::AuthoredFor(platform)
+            | Self::VerificationFor(platform) => Some(platform),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_verification(self) -> bool {
+        matches!(self, Self::Verification | Self::VerificationFor(_))
+    }
+
     pub(crate) fn is_authored(self) -> bool {
         matches!(self, Self::Authored | Self::AuthoredFor(_))
     }
 
-    /// A compiler session for an engine of this mode.
-    pub(crate) fn compiler(self) -> contract::CompileSession {
+    /// A compiler session for an engine of this mode. Every mode for a platform compiles what
+    /// the platform's authored tests run.
+    pub fn compiler(self) -> contract::CompileSession {
         match self {
             Self::Development | Self::Verification => contract::CompileSession::for_target(None),
-            Self::Authored => contract::CompileSession::for_test(None),
-            Self::AuthoredFor(platform) => contract::CompileSession::for_test(Some(platform)),
+            _ => contract::CompileSession::for_test(self.platform()),
         }
     }
 
@@ -80,7 +104,7 @@ impl CompileMode {
     ) -> Result<(Plan, contract::SourceMap), contract::CompileError> {
         let mut session = self.compiler();
         match self {
-            Self::Verification => session.compile_path_for_verification(entry),
+            _ if self.is_verification() => session.compile_path_for_verification(entry),
             _ => session.compile_path_mapped(entry),
         }
     }
@@ -91,7 +115,7 @@ impl CompileMode {
         entry: &Path,
     ) -> Result<contract::PortCompiled, contract::CompileError> {
         let capture = match self {
-            Self::Verification => contract_lower::CaptureSites::Verification,
+            _ if self.is_verification() => contract_lower::CaptureSites::Verification,
             _ => contract_lower::CaptureSites::WithOmissions,
         };
         self.compiler().compile_path_captured(entry, capture)
@@ -122,8 +146,10 @@ impl CompileMode {
 
     pub(crate) fn start(self, app: &Compiled, session: u64) -> Result<CoreEngine, String> {
         match self {
-            Self::Development => CoreEngine::compiled(app, session),
-            Self::Verification => CoreEngine::compiled_for_verification(app, session),
+            Self::Development | Self::DevelopmentFor(_) => CoreEngine::compiled(app, session),
+            Self::Verification | Self::VerificationFor(_) => {
+                CoreEngine::compiled_for_verification(app, session)
+            }
             Self::Authored | Self::AuthoredFor(_) => {
                 let plan = app.plan();
                 let accounts = plan.account_call().is_some()
@@ -168,7 +194,7 @@ pub struct TestApp<'a> {
     pub fixtures: &'a Path,
     pub carrying: &'a Carrying,
     pub suite: Option<&'a SuitePlan<'a>>,
-    /// The platform whose files the tests run on. Without one they run on the shared files.
+    /// The platform whose files the sessions run on. Without one they run on the shared files.
     pub platform: Option<&'static str>,
 }
 
@@ -229,8 +255,18 @@ impl<'a> TestApp<'a> {
         if let Some(first) = undeclared.into_iter().next() {
             return Err(first);
         }
-        faults.lock().secrets = secrets::Secrets::new(root.into());
+        {
+            let mut table = faults.lock();
+            table.secrets = secrets::Secrets::new(root.into());
+            table.root = root.into();
+            table.fixtures = self.fixtures.into();
+        }
         run_case(self, test, mode, &faults, read).map_err(|why| (faults.lock().active_step, why))
+    }
+
+    /// The mode of the verifier's own sessions.
+    pub fn verification(self) -> CompileMode {
+        CompileMode::verification(self.platform)
     }
 
     /// Keep the input record across reloads, including replies served by fixtures.
@@ -799,7 +835,11 @@ fn run_lines(
                     return Err("the session did not return the clock reading".into());
                 };
                 *client = restart(progress.now_ms)?;
-                faults.lock().failed_call = None;
+                {
+                    let mut table = faults.lock();
+                    table.failed_call = None;
+                    table.picked.clear();
+                }
                 result.watch.reload(faults.lock().hits.len());
                 held_events.reload();
                 launch(client, viewport, edges, fold, &environment)?;
@@ -1153,13 +1193,19 @@ fn drive(
     client: &Client,
     step: &Step,
     case: Option<(&Path, &mut TestResult)>,
+    faults: Option<&Faults>,
     wait: bool,
 ) -> Result<(), String> {
     let require = |target: &str, kind: &str| {
         find(client, target)?.ok_or_else(|| format!("the Contract test found no {kind} {target:?}"))
     };
     let event = match step {
-        Step::Pick { target, paths, .. } => {
+        Step::Pick {
+            target,
+            paths,
+            failed,
+            ..
+        } => {
             let node = require(target, "file input")?;
             let (root, _) = case.ok_or("pick needs a test file")?;
             let root = root.canonicalize().map_err(|err| err.to_string())?;
@@ -1169,11 +1215,13 @@ fn drive(
                 let (name, mime, size) = photo(&root, path).ok_or_else(|| {
                     format!("invalid fixture {path:?}, choose a nonempty JPEG or PNG under the test directory")
                 })?;
-                rows.push(format!(
-                    "app:/tmp/picked/{batch}/{i}\0{name}\0{mime}\0{size}"
-                ));
+                let handle = format!("app:/tmp/picked/{batch}/{i}");
+                rows.push(format!("{handle}\0{name}\0{mime}\0{size}"));
+                if let (Some(faults), Some(file)) = (faults, fixture(&root, path)) {
+                    faults.lock().picked.insert(handle, file);
+                }
             }
-            let wire = (!rows.is_empty()).then(|| rows.join("\0"));
+            let wire = (*failed || !rows.is_empty()).then(|| rows.join("\0"));
             Event::Pick { node, wire }
         }
         Step::At { location, .. } => return open(client, location, false),

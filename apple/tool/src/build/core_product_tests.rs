@@ -308,7 +308,14 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         ("rust-typography", "inputs"),
         &host,
     );
-    for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
+    for cfg in [
+        SELECTS,
+        DYNAMIC,
+        IOS_DEVELOPMENT,
+        "exact_typography",
+        "exact_pointer_samples",
+        "exact_layout_pan",
+    ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
@@ -862,7 +869,8 @@ fn markdown_menu_survives_core_registration() {
         let mut selected = Selected::of(&BuildAction::LinkOwn(product));
         let (mut header, _) = register(&mut selected, &plan, false, true, false, ("catalogue", ""));
         swift_hooks::link_markdown(
-            crate::selection::markdown_menu(&plan),
+            crate::selection::markdown_editor(&plan),
+            exact_core_plan::field_atoms(&plan),
             false,
             &mut Vec::new(),
             &mut header,
@@ -1251,6 +1259,10 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         (list, "exact_grouped_rows"),
         (markdown, "exact_apple_markdown"),
         (card, "exact_swipe_toggles"),
+        (
+            contract::compile("component App:\n  state held = true\n  action release:\n    held = false\n  view:\n    scroll height=80 scrolldragend=release\n").unwrap(),
+            "exact_scroll_drags",
+        ),
     ];
     let plain = native_archive_args(&hello, true);
     for (app, expected) in &cases {

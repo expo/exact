@@ -209,6 +209,9 @@ fn unlowered(name: &str) -> String {
             crate::events::CANVAS_FILE
         );
     }
+    if let Some(repair) = exact_core_plan::lists::repair_for(&format!("command.{name}")) {
+        return format!("the web does not run {name}. {repair}");
+    }
     format!(
         "browser Command {name} needs its declared web lowering; use a supported browser command"
     )
