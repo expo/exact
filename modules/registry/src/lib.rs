@@ -100,6 +100,7 @@ pub fn all_roster_packages() -> Vec<RosterPackage> {
             Wave2,
             exact_module_schema::local::translation::schema(),
         ),
+        entry(Tier1B, Wave2, exact_module_schema::local::calls::schema()),
         entry(
             Tier1B,
             Wave2,

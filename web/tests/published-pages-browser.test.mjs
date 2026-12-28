@@ -1009,6 +1009,65 @@ component Detail:
 });
 
 const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
+for (const path of ['/', '/order']) {
+  published(`a form can post before the first action on ${path}`, 'post-form', storefront, path, async page => {
+    const posted = page.waitForRequest(request => request.method() === 'POST');
+    await page.evaluate(() => {
+      const form = document.createElement('form');
+      form.action = '/catering';
+      form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
+      document.body.append(form);
+    });
+    await page.getByRole('button', {name: 'Send', exact: true}).click();
+    expect((await posted).postData()).toBe('order=one');
+  });
+  published(`Enter in a field can post through a button before the first action on ${path}`, 'post-field-form',
+    storefront, path, async page => {
+      const requests = [], posted = page.waitForRequest(request => request.method() === 'POST');
+      page.on('request', request => requests.push(request.method()));
+      await page.evaluate(() => {
+        const form = document.createElement('form');
+        form.action = '/catering';
+        form.innerHTML = '<input aria-label="Order"><button formmethod="post">Send</button>';
+        form.firstChild.name = 'order';
+        document.body.append(form);
+      });
+      const field = page.getByRole('textbox', {name: 'Order', exact: true});
+      await field.click();
+      await field.pressSequentially('one');
+      await field.press('Enter', {noWaitAfter: true});
+      expect((await posted).postData()).toBe('order=one');
+      expect(requests[0], 'typing loads no script that replaces the form').toBe('POST');
+    });
+  published(`a form with a field named form can post before the first action on ${path}`, 'post-named-form',
+    storefront, path, async page => {
+      const posted = page.waitForRequest(request => request.method() === 'POST');
+      await page.evaluate(() => {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.innerHTML = '<input name="form" value="order">';
+        document.body.append(form);
+        setTimeout(() => form.requestSubmit());
+      });
+      expect((await posted).postData()).toBe('form=order');
+    });
+}
+
+published('a form can post after an action loads the session', 'post-awake-form', storefront, '/order', async page => {
+  const cards = page.getByTestId('menu-card'), all = await cards.count();
+  await page.getByTestId('cat-starters').click();
+  await page.waitForFunction(all => document.querySelectorAll('[data-testid="menu-card"]').length < all, all);
+  const posted = page.waitForRequest(request => request.method() === 'POST');
+  await page.evaluate(() => {
+    const form = document.createElement('form');
+    form.action = '/catering';
+    form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
+    document.body.append(form);
+    form.firstChild.click();
+  });
+  expect((await posted).postData()).toBe('order=one');
+});
+
 const column = '    column navigationKey="main" navigate=goTo:\n';
 if (storefront.split(column).length !== 2) throw new Error('the storefront has another root');
 published('a link in an app that loads the router later keeps the pages below', 'later-router',
