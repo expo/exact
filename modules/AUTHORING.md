@@ -1734,6 +1734,37 @@ Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
 requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
 `app.json`.
 
+#### Hash a picked file
+
+A server that stores uploads can ask for the SHA-256 of a file before it takes
+the file. On iOS and macOS, neither Contract nor `app.ts` can read the bytes of a
+picked file, so the hash needs a module. Declare an operation such as
+`async fileHash(path: string) -> string` beside `importDictionary`, and add it
+to the provider. It reads the file in parts, so a video of several gigabytes
+needs no more memory than a small one.
+
+```swift
+import CryptoKit
+
+extension DictionaryModule {
+  func fileHash(context: CallContext, args: LocalDictionary_FileHashArgs) async throws -> String {
+    try await self.context.withFile(args.path, for: context) { url in
+      let file = try FileHandle(forReadingFrom: url)
+      defer { try? file.close() }
+      var hash = SHA256()
+      while let part = try file.read(upToCount: 1 << 20), !part.isEmpty {
+        try Task.checkCancellation()
+        hash.update(data: part)
+      }
+      return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+  }
+}
+```
+
+Then [send the file](https://exact.expo.dev/docs/learn/typescript#send-an-app-file) from
+`app.ts` with the same `path` and the hash.
+
 ### Keep 64-bit IDs and revisions exact
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in
