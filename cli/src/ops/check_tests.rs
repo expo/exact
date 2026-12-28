@@ -569,18 +569,24 @@ fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
     }
 }
 
-/// Whether `exact check <host>` warns about `key` of this `app.json`, or without one.
-fn warns(host: &str, key: &str, manifest: Option<Value>) -> bool {
+/// Whether `exact check <target>` warns about `key` of this `app.json`, or without one. The app has
+/// a small `icon.png`.
+fn warns(target: &str, key: &str, manifest: Option<Value>) -> bool {
     let app = tempfile::tempdir().unwrap();
     let source = "component App:\n  state units = \"metric\" persist\n  action flip:\n    units = \"imperial\"\n  view:\n    button units press=flip\n";
     std::fs::write(app.path().join("app.contract"), source).unwrap();
     if let Some(manifest) = manifest {
         std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     }
-    let argv = ["check", host].map(String::from);
+    let picture = std::fs::File::create(app.path().join("icon.png")).unwrap();
+    let mut picture = png::Encoder::new(picture, 1, 1).write_header().unwrap();
+    picture.write_image_data(&[0]).unwrap();
+    picture.finish().unwrap();
+    let argv = format!("check {target}");
+    let argv: Vec<_> = argv.split(' ').map(String::from).collect();
     let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
     let mut findings = (op.handler)(&request).findings.into_iter();
-    findings.any(|d| d.actual.as_deref() == Some(key))
+    findings.any(|d| d.id == ids::CHECK_WARNING.name && d.actual.as_deref() == Some(key))
 }
 
 #[test]
@@ -597,9 +603,28 @@ fn an_icon_that_ios_does_not_take_is_named() {
     let sized = json!({"src": "icon.png", "sizes": "1024x1024"});
     assert!(warns(json!([{"src": "icon.png"}])));
     assert!(warns(json!([{"src": "icon.svg", "sizes": "1024x1024"}])));
-    // A picture that cannot be read is the build's to refuse.
+    // A picture of another size than it says is the build's to refuse.
     assert!(!warns(json!([{"src": "icon.svg"}, sized])));
     assert!(!warns(json!([])));
+}
+
+#[test]
+fn icons_without_a_png_for_android_or_macos_are_named() {
+    let app = json!({"id": "org.example.units", "name": "Units"});
+    let warns = |target: &str, icons: Value| {
+        warns(target, "icons", Some(json!({"app": app, "icons": icons})))
+    };
+    let svg = json!({"src": "icon.svg", "sizes": "any", "purpose": "any maskable"});
+    let png = |purpose: &str| json!({"src": "icon.png", "purpose": purpose});
+    for host in ["android", "macos"] {
+        assert!(warns(host, json!([svg])), "{host}");
+        assert!(warns(host, json!([svg, png("monochrome")])), "{host}");
+        assert!(!warns(host, json!([svg, png("any")])), "{host}");
+        assert!(!warns(host, json!([png("maskable")])), "{host}");
+        assert!(!warns(host, json!([])), "{host}");
+    }
+    // A Play export takes its icon from `--icon`.
+    assert!(!warns("android --profile play", json!([svg])));
 }
 
 #[test]

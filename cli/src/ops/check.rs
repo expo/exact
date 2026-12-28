@@ -870,10 +870,10 @@ fn check_report(
             }
         }
         let app_dir = map.compiled_app_root();
+        let play =
+            request.args.contains_key("profile") && request.string("profile") == Some("play");
         let manifest_file;
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
-            let play =
-                request.args.contains_key("profile") && request.string("profile") == Some("play");
             if matches!(request.verb, "check" | "build") && !play {
                 if let Err(message) =
                     exact_android_tool::HybridVerifyOptions::check_apk_version(manifest)
@@ -927,6 +927,20 @@ fn check_report(
         };
         if host == "ios" && settings.is_some_and(blank) {
             let message = "No PNG in `icons` of app.json has `\"sizes\": \"1024x1024\"`, so the app that `exact build ios` links whole has a blank icon. List an opaque PNG of 1024 × 1024 pixels with that size.";
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
+        }
+        let default_icon = match host {
+            // A Play export takes its icon from `--icon`.
+            "android" if !play => Some("Android"),
+            "macos" => Some("macOS"),
+            _ => None,
+        };
+        let listed = |(m, _): &(&contract::Manifest, _)| m.json["icons"].get(0).is_some();
+        let manifest = map.admitted_manifest().filter(listed);
+        // `check_files` reports a PNG that cannot be read.
+        let blank = manifest.is_some_and(|(m, _)| matches!(m.png_icon(app_dir, "any"), Ok(None)));
+        if let Some(system) = default_icon.filter(|_| blank) {
+            let message = format!("No entry in `icons` of app.json is a PNG with the purpose `any` or `maskable`, so the app has the default icon of {system}. List such a PNG beside the other entries.");
             findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
         }
         let manifest = map.admitted_manifest().filter(|_| host == "ios");
