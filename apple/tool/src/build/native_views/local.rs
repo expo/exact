@@ -206,29 +206,7 @@ pub(crate) fn reachable_ios_app_hatches(plan: &Plan) -> Vec<String> {
 }
 
 pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    ios_with_warnings(plan, app, |warning| eprintln!("warning: {warning}"))
-}
-
-fn ios_with_warnings(
-    plan: &Plan,
-    app: &Path,
-    mut warn: impl FnMut(String),
-) -> Result<Packages, String> {
-    let packages = resolve(plan, app, Target::Ios)?;
-    for key in [
-        "NSHealthShareUsageDescription",
-        "NSHealthUpdateUsageDescription",
-    ] {
-        // A short purpose has ended an app during authorization. This is a heuristic.
-        if packages
-            .purposes
-            .get(key)
-            .is_some_and(|reason| reason.trim().chars().count() < 20)
-        {
-            warn(format!("app.json apple.permissions.{key} is very short. HealthKit may end the app when it asks for access. Write a full sentence explaining how the app uses the data."));
-        }
-    }
-    Ok(packages)
+    resolve(plan, app, Target::Ios)
 }
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
@@ -479,6 +457,34 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    /// The app.json field and a warning for each HealthKit purpose that may end the app.
+    /// A short purpose has done so during authorization. The length is a heuristic.
+    pub(crate) fn short_purposes(&self) -> Vec<(String, String)> {
+        [
+            "NSHealthShareUsageDescription",
+            "NSHealthUpdateUsageDescription",
+        ]
+        .into_iter()
+        .filter(|key| {
+            self.purposes
+                .get(*key)
+                .is_some_and(|purpose| purpose.trim().chars().count() < 20)
+        })
+        .map(|key| {
+            let field = format!("apple.permissions.{key}");
+            let message = format!("app.json {field} is very short. HealthKit may end the app when it asks for access. Write a full sentence explaining how the app uses the data.");
+            (field, message)
+        })
+        .collect()
+    }
+
+    /// For a build, which reports no findings. `exact check ios` reports the same warnings.
+    pub(crate) fn warn_short_purposes(&self) {
+        for (_, message) in self.short_purposes() {
+            eprintln!("warning: {message}");
+        }
+    }
+
     pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
         if let Some(name) = crate::build::widgets::own::product(manifest) {
             self.graph.widget(name)?;
