@@ -682,7 +682,7 @@ fn show_collection(
             font,
             channels,
             false,
-            #[cfg(any(feature = "script", feature = "notifications"))]
+            #[cfg(any(feature = "script", feature = "providers"))]
             None,
         )
     })

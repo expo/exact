@@ -236,8 +236,31 @@ fn a_declaration_outside_the_root_file_is_refused() {
     )
     .unwrap();
     let error = contract::compile_path(&dir.join("app.contract")).unwrap_err();
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(error.id, "contract-source-root", "{}", error.message);
+    std::fs::write(
+        dir.join("app.contract"),
+        "use Card, s from \"./card.contract\"\ncomponent App\n  resource n = s()\n  view\n    Card()\n",
+    )
+    .unwrap();
+    let error = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+    assert_eq!(error.id, "contract-source-root", "{}", error.message);
+    assert!(error.message.contains("Move it to `app.contract`"));
+
+    // The remedy: the source in the root, called from a component without `use`.
+    let source = "source s() -> S:\n  url \"https://a.test/\"\n";
+    std::fs::write(dir.join("types.contract"), "type S = { n: number }\n").unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        format!("use Card from \"./card.contract\"\nuse S from \"./types.contract\"\n{source}component App\n  view\n    Card()\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("card.contract"),
+        "component Card:\n  resource got = s()\n  view:\n    text `${got.n}`\n",
+    )
+    .unwrap();
+    contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

@@ -445,10 +445,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Takes each committed clipboard text, with those of the released `calls` that its action
     /// made before it. A call that waits for an earlier one is not among `calls` yet.
     #[cfg(feature = "clipboard-order")]
-    pub fn take_ordered_clipboard_writes(
+    pub fn take_ordered_clipboard_writes<C>(
         &mut self,
-        calls: &mut Vec<Call<Capability>>,
-    ) -> Vec<(Vec<Call<Capability>>, String)> {
+        calls: &mut Vec<Call<C>>,
+    ) -> Vec<(Vec<Call<C>>, String)> {
         let Some(session) = self.session.as_mut() else {
             return Vec::new();
         };
