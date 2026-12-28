@@ -25,6 +25,12 @@ private struct TextBoxCuts {
   }
 }
 
+func trimWorkerMetrics(
+  _ p: ExactSceneMeasureParagraph, _ metrics: ExactSceneMetrics, _ font: @autoclosure () -> CTFont
+) -> ExactSceneMetrics {
+  trimMetrics(p, metrics, font() as UIFont)
+}
+
 func trimMetrics(
   _ p: ExactSceneMeasureParagraph, _ metrics: ExactSceneMetrics, _ font: @autoclosure () -> UIFont
 ) -> ExactSceneMetrics {

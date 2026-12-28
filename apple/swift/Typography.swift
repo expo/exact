@@ -13,10 +13,10 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
 @inline(__always) func normalLineHeight(_: @autoclosure () -> some UIFont) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(_: some UIFont, _: String?) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(
-  _: some NSAttributedString, _: @autoclosure () -> UIFont?
+  _: some NSAttributedString, _: @autoclosure () -> UIFont
 ) -> CGFloat? { nil }
 @inline(__always) func strutted<T: NSAttributedString>(
-  _ text: T, _: @autoclosure () -> UIFont?
+  _ text: T, _: @autoclosure () -> UIFont
 ) -> T { text }
 @inline(__always) func normalLines(
   _: some UILabel, _: UILabel, _: CGFloat
@@ -377,7 +377,6 @@ extension SessionView {
     )
     let hyphenate = row?.hyphens == SceneKernelHyphens.auto.rawValue
     let prewrap = white == SceneKernelWhiteSpace.prewrap.rawValue
-    let trimmed = (row?.trim ?? 0) != 0
     func styled(_ height: CGFloat?) -> NSAttributedString? {
       inlineParagraph(self, id, label, height, dir, hyphenate, white)
         ?? markdownText(
@@ -387,9 +386,8 @@ extension SessionView {
     }
     if var paragraph = styled(height) {
       if height == nil {
-        func strut() -> UIFont? { trimmed ? nil : platformFont(id) }
-        let line = normalLineHeight(paragraph, strut())
-        paragraph = line.flatMap { styled($0) } ?? strutted(paragraph, strut())
+        let line = normalLineHeight(paragraph, platformFont(id))
+        paragraph = line.flatMap { styled($0) } ?? strutted(paragraph, platformFont(id))
       }
       paragraph = spaceLines(paragraph, gap)
       typo?.wrapHints = prewrap && needsPrewrapHints(paragraph.string)
@@ -401,7 +399,7 @@ extension SessionView {
     let packed =
       UInt64(label.textAlignment.rawValue & 0xff) | (UInt64(mode.rawValue & 0xff) << 8)
       | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)
-      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (trimmed ? 1 << 58 : 0)
+      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)
       | (tightening ? 1 << 59 : 0)
     let cache = typoCache
     var key = TypographyAttrKey(
@@ -419,7 +417,7 @@ extension SessionView {
     if spacing != 0 { typo?.hadTracking = true }
     typo?.skipKernScan = true
     defer { typo?.skipKernScan = false }
-    let line = height ?? normalLineHeight(label.font, trimmed ? nil : text)
+    let line = height ?? normalLineHeight(label.font, text)
     let platform = line == nil && normalLineHeight(label.font) == nil
     if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains("\t")
@@ -442,7 +440,7 @@ extension SessionView {
     }
     markLanguage(&attributes, self, id)
     var content = NSAttributedString(string: text, attributes: attributes)
-    if line == nil { content = strutted(content, trimmed ? nil : label.font) }
+    if line == nil { content = strutted(content, label.font) }
     label.attributedText = spaceLines(paragraphText(content, white), gap)
   }
   func resetRecycledTypography(_ view: UIView) {
