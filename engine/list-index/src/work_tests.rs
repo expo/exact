@@ -503,7 +503,10 @@ fn a_gap_follows_a_displayed_row_without_a_size() {
     // A row stays without a box until it is measured again.
     index.invalidate_row("2").unwrap();
     index.set_gap(10.).unwrap();
-    assert_eq!([1, 2, 3].map(|i| index.prefix(i)), [58., 68., 68.].map(Some));
+    assert_eq!(
+        [1, 2, 3].map(|i| index.prefix(i)),
+        [58., 68., 68.].map(Some)
+    );
     let mounted = |index: &super::SizeIndex| {
         let window = index.window_led(0., 400., [0.; 2], [None; 2]);
         window.unwrap().segments
