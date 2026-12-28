@@ -130,6 +130,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .paintorder: return id == 12 ? ExactScenePaintOrder(node: 12, rank: 1) as? T : nil
     case .snapport: return port as? T
     case .scrollplacement: return placement as? T
     case .scrollpolicy: return policy as? T
@@ -138,7 +139,7 @@ final class Snapshot {
     default: return nil
     }
   }
-  func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : -1 }
+  func parent(_ id: UInt32) -> Int64 { id == 13 ? 12 : id == 2 ? 1 : -1 }
   func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : [] }
 }
 @MainActor func cornerCurveHook(_ host: SessionView, _ id: UInt32) -> CALayerCornerCurve {
@@ -413,6 +414,27 @@ struct StyleCornerClipMain {
   }
 
   static func main() {
+    for mounted in [false, true] {
+      let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+      let root = SceneBox(frame: frame)
+      let host = SessionView(frame: frame)
+      let wrapper = SceneBox(frame: frame)
+      let front = SceneControl(frame: frame)
+      let back = SceneControl(frame: frame)
+      if mounted {
+        host.views[12] = wrapper
+        root.addSubview(wrapper)
+      }
+      (mounted ? wrapper : root).addSubview(front)
+      root.addSubview(back)
+      host.views[13] = front
+      host.paintOrderNodes.insert(12)
+      if mounted { host.applyPaintOrder(12, host.snapshot!) }
+      host.applyPaintOrder(13, host.snapshot!)
+      check((mounted ? wrapper : front).layer.zPosition == 1, "positioned wrapper")
+      check(front.layer.zPosition == (mounted ? 0 : 1), "rank crossed a mounted parent")
+      check(root.hitTest(CGPoint(x: 50, y: 50), with: nil) === front, "positioned hit")
+    }
     virtualSnap()
     navigationList()
     borderedScroll()

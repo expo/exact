@@ -786,6 +786,38 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   let cardPaint = ExactScenePaint(background_light: 0xF1F5_F9FF, background_dark: 0x1E29_3BFF)
   let hoverPaint = ExactScenePaint(background_light: 0xE2E8_F0FF, background_dark: 0x3341_55FF)
 
+  for mounted in [false, true] {
+    try! host.apply(
+      makeRevision(&revNum, whole: true, roots: [1]) { rev, add in
+        add(1, .box, 0, 0, 0, 100, 100, [2, 4])
+        rev.paints[1] = cardPaint
+        add(2, .box, 0, 0, 0, 100, 100, [3])
+        rev.paintorders[2] = ExactScenePaintOrder(node: 2, rank: 1)
+        if mounted { rev.paints[2] = cardPaint }
+        add(3, .pressable, SceneFlag.pressable, 0, 0, 100, 100, [])
+        add(4, .pressable, SceneFlag.pressable, 0, 0, 100, 100, [])
+      })
+    let parent = host.views[1]!
+    let front = host.views[3]!
+    let face = host.views[2] ?? front
+    precondition((host.views[2] != nil) == mounted)
+    precondition(face.layer?.zPosition == 1 && parent.subviews.last === face, "wrapper rank")
+    precondition(front.layer?.zPosition == (mounted ? 0 : 1))
+    let point = CGPoint(x: parent.frame.midX, y: parent.frame.midY)
+    precondition(parent.hitTest(point) === front, "hit behind positioned wrapper")
+    try! host.apply(
+      makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+        rev.removals.append(ExactSceneRemoval(table: SceneTable.paintorder.rawValue, key: 2))
+      })
+    precondition(face.layer?.zPosition == 0 && parent.hitTest(point) === host.views[4])
+    try! host.apply(
+      makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+        rev.paintorders[2] = ExactScenePaintOrder(node: 2, rank: 1)
+        rev.presented = [2]
+      })
+    precondition(face.layer?.zPosition == 1 && parent.hitTest(point) === front)
+  }
+
   // Build initial tree:
   // 1 (root, fieldKey) -> [10 (left pane), 20 (right pane)]
   //   10 (box) -> [11 (focusable control, fieldKey), 12 (sibling box)]
