@@ -26,6 +26,7 @@ public final class UpdatesTest {
         aRefusedLinkKeepsTheUpdate();
         anOpenWindowKeepsItsRelease();
         windowsOpenInTurn();
+        collectionsOpenWithTheirRelease();
         endsOfALaunch();
         aLaunchOfAnotherApk();
         aFailedDownloadKeepsTheApp();
@@ -64,10 +65,36 @@ public final class UpdatesTest {
         check(paired == null, "an update never runs with a file of the APK: " + paired);
     }
 
+    private static void collectionsOpenWithTheirRelease() {
+        ExactActivity activity = new ExactActivity();
+        long session = ExactDeliveryKt.openRelease(activity, (plan, start) -> {
+            check(new String(plan).equals("new plan"), "the update opens its own declaration");
+            CollectionKt.bindCollection(activity, CollectionNative.UPDATED);
+            return 7L;
+        });
+        check(session == 7 && !activity.refused, "the update opens its own declaration");
+
+        ExactActivity busy = new ExactActivity();
+        List<String> opened = new ArrayList<>();
+        session = ExactDeliveryKt.openRelease(busy, (plan, start) -> {
+            String name = new String(plan);
+            opened.add(name);
+            check(opened.size() <= 4, "each release gets at most two attempts");
+            boolean update = name.equals("new plan");
+            CollectionKt.bindCollection(busy, update ? CollectionNative.INCOMPATIBLE : CollectionNative.EMBEDDED);
+            check(!update, "an incompatible declaration must refuse the update");
+            throw new IllegalStateException("store is busy");
+        });
+        check(opened.equals(List.of("new plan", "new plan", "APK app.plan", "APK app.plan")),
+            "retry the refused declaration before reporting the busy store: " + opened);
+        check(session == 0 && busy.refused, "report the final refusal");
+    }
+
     /** The windows of a process that runs an update, whose refusal selects the APK's release. */
-    private static ReleaseWindows windows(List<String> dropped) {
+    static ReleaseWindows windows(List<String> dropped) {
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());
+        update.put("app.collection", "new declaration".getBytes());
         ReleaseFiles files = release(update);
         return new ReleaseWindows(files, refusal -> {
             dropped.add(String.valueOf(refusal));
@@ -268,5 +295,33 @@ public final class UpdatesTest {
 
     private static void check(boolean holds, String what) {
         if (!holds) throw new AssertionError(what);
+    }
+}
+
+class ExactApplication extends Context {}
+
+final class ExactActivity extends Context {
+    private final ExactDeliveryApplication app = new ExactDeliveryApplication();
+    boolean refused;
+    public Context getApplicationContext() { return app; }
+    public File getFilesDir() { return new File("."); }
+    public void runOnUiThread(Runnable dialog) { refused = true; }
+}
+
+/** Start with a selected update without starting the download worker. */
+final class ExactDelivery extends RefusedUpdates {
+    private final ReleaseWindows windows = UpdatesTest.windows(new ArrayList<>());
+    ExactDelivery(ExactDeliveryApplication app) {}
+    public ReleaseWindows getWindows() { return windows; }
+    public ReleaseFiles getFiles() { return windows.getFiles(); }
+}
+
+final class CollectionNative {
+    static final long UPDATED = 1, INCOMPATIBLE = 2, EMBEDDED = 3;
+
+    public static void bind(long app, byte[] declaration, String files) {
+        String expected = app == EMBEDDED ? "APK app.collection" : "new declaration";
+        if (!expected.equals(new String(declaration))) throw new AssertionError("wrong release declaration");
+        if (app == INCOMPATIBLE) throw new IllegalStateException("refused declaration");
     }
 }

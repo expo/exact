@@ -424,8 +424,20 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
                     .any(|w| w == stub))
     });
     assert_eq!(left.collect::<Vec<_>>(), [PathBuf::new(); 0]);
-    const WINDOWS: &str = "ReleaseWindows.kt";
+    const WINDOWS: &str = "delivery/ReleaseWindows.kt";
     for (file, protection, without, reason) in [
+        (
+            "collection/Collection.kt",
+            r#"releaseFiles().open("app.collection")"#,
+            r#"assets.open("app.collection")"#,
+            "wrong release declaration",
+        ),
+        (
+            "delivery/ExactDelivery.kt",
+            "= openRecords {",
+            "= run {",
+            "store is busy",
+        ),
         (
             WINDOWS,
             r#"files[name] ?: throw FileNotFoundException("The update has no $name")"#,
@@ -451,31 +463,31 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             "windows open in turn",
         ),
         (
-            "PriorExit.kt",
+            "delivery/PriorExit.kt",
             " || parts[1] != apk",
             "",
             "another APK's launch",
         ),
         (
-            "UpdateDownload.kt",
+            "delivery/UpdateDownload.kt",
             "catch (failure: Throwable)",
             "catch (failure: Exception)",
             "a failed download ends the app",
         ),
         (
-            "UpdateDownload.kt",
+            "delivery/UpdateDownload.kt",
             "copy(it, METADATA_BYTES, metadata, ",
             "copy(it, 1, metadata, ",
             "the reason of a failed download",
         ),
         (
-            "refusals/Refusals.kt",
+            "delivery/refusals/Refusals.kt",
             "if (!expected(failure)) ",
             "",
             "a refusal is reported once",
         ),
     ] {
-        let source = read(&format!("delivery/{file}"));
+        let source = read(file);
         let seeded = folder(reason);
         let seed = seeded.join(Path::new(file).file_name().unwrap());
         assert_eq!(source.matches(protection).count(), 1, "{protection}");
