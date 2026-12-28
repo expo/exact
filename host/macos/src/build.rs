@@ -567,8 +567,13 @@ fn compile_presentation(
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
             .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
-    let (refusals, _) =
-        crate::admit::plan_refusals(&plan, app_dir, envelope.is_some(), account.is_some());
+    let (refusals, _) = crate::admit::plan_refusals(
+        &plan,
+        app_dir,
+        Some(&map),
+        envelope.is_some(),
+        account.is_some(),
+    );
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
     let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;
@@ -625,15 +630,24 @@ fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppCon
     Ok(config)
 }
 
+pub(super) fn mapped_manifest(
+    dir: &Path,
+    map: Option<&contract::SourceMap>,
+) -> Result<contract::Manifest, String> {
+    match map.and_then(|m| m.admitted_manifest()) {
+        Some((manifest, _)) => Ok(manifest.clone()),
+        None => contract::Manifest::read(dir),
+    }
+}
+
 /// The manifest and its event streams, as this kind of product can use them.
 fn admit_manifest(
-    app_dir: &Path,
+    manifest: contract::Manifest,
     plan: &Plan,
     standalone: bool,
     account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(standalone, !release)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
@@ -698,7 +712,7 @@ fn build_compiled(
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let standalone = !use_pack && origin.is_none();
     let (manifest, streams) = admit_manifest(
-        app_dir,
+        mapped_manifest(app_dir, Some(&compiled.map))?,
         plan,
         standalone,
         !use_pack && compiled.account.is_some(),
@@ -1252,11 +1266,11 @@ pub fn build_dev_selection(
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
-    let mut config = MacosAppConfig::load(&app_dir)?;
-    config.check_containers(&app_dir)?;
     let compiled = compile_presentation(&app_dir, inputs, false, preview)?;
+    let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
+    config.check_containers(&app_dir)?;
     reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
-    let manifest = contract::Manifest::read(&app_dir)?;
+    let manifest = mapped_manifest(&app_dir, Some(&compiled.map))?;
     plan::check_groups(
         &plan::app_groups(&manifest),
         &MacosBuildOptions::default(),
@@ -1463,4 +1477,27 @@ pub fn preview_recipe_args(
     let args = core_archive_recipe("out", &selected.archive_plan, Some("links.rs"))
         .map_err(|e| format!("{e:?}"))?;
     Ok((selected, args))
+}
+
+#[test]
+fn dev_preview_without_fieldbook_workspace_or_store() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        include_str!("../../../apps/fieldbook/app.json"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        concat!(
+            include_str!("../../../apps/fieldbook/app.contract"),
+            "\npreview \"Add\":\n  FolderIcon(name=\"plus\", size=15)\n"
+        ),
+    )
+    .unwrap();
+    let compiled = compile_presentation(dir, None, false, Some("Add")).unwrap();
+    let config = MacosAppConfig::load_mapped(dir, Some(&compiled.map)).unwrap();
+    assert!(config.workspace.is_none() && !config.store && config.store_sources.is_empty());
+    assert_eq!(config.window.width, 1160.);
 }

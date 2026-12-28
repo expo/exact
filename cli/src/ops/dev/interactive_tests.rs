@@ -738,8 +738,17 @@ fn dev_preview_requires_a_mac_and_an_exact_name() {
         r#"{"app":{"id":"org.example.row","name":"Row"}}"#,
     )
     .unwrap();
-    for (host, reason) in [("ios", "dev macos"), ("macos", "Long title")] {
-        let args = ["dev", host, "--once", "--preview", "Long"].map(String::from);
+    for (host, name, reason) in [
+        (Some("ios"), "Long", "dev macos"),
+        (None, "Long", "dev macos"),
+        (Some("macos"), "Long", "Long title"),
+        (Some("macos"), "", "Long title"),
+    ] {
+        let args = std::iter::once("dev")
+            .chain(host)
+            .chain(["--once", "--preview", name])
+            .map(String::from)
+            .collect::<Vec<_>>();
         let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
         let result = run(&request);
         assert!(
@@ -824,4 +833,117 @@ fn dev_preview_selects_an_imported_shop_card_without_replacing_the_app() {
     };
     assert!(has_sample(sample));
     assert!(!has_sample(app));
+}
+
+#[test]
+fn dev_preview_infers_omitted_action_after_module_resolution() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let module = root.join("modules/item-code");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        include_str!("../../../../apps/shop/modules/item-code/module.contract"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.row","name":"Row"},"packages":["local/item-code"]}"#,
+    )
+    .unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"app Root uses []
+use normalize from "local/item-code"
+component Row(pick: action):
+  view:
+    button "Pick" press=pick("sample")
+
+component Root:
+  mutation code as shape string
+  action choose(value: string):
+    send code = normalize(value=value)
+  view:
+    Row(pick=choose)
+
+preview "Pick":
+  Row()
+"#,
+    )
+    .unwrap();
+    contract::CompileSession::new()
+        .compile_dev_preview(&entry, "macos", "Pick")
+        .unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+#[test]
+fn dev_preview_reports_the_declaration() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    fs::write(
+        &entry,
+        "use Row from \"./rows.contract\"\ncomponent Root:\n  view:\n    Row()\n",
+    )
+    .unwrap();
+    let mut session = contract::CompileSession::new();
+    for (extra, id, file, line, col) in [
+        (
+            "preview \"Row\":\n  Row()\npreview \"Row\":\n  Row()\n",
+            "preview-name",
+            "rows.contract",
+            6,
+            1,
+        ),
+        (
+            "preview \"Row\"(scheme=\"blue\"):\n  Row()\n",
+            "preview-invalid-option",
+            "rows.contract",
+            4,
+            15,
+        ),
+        ("", "preview-name", "app.contract", 2, 1),
+    ] {
+        fs::write(
+            app.path().join("rows.contract"),
+            format!("component Row:\n  view:\n    text \"Row\"\n{extra}"),
+        )
+        .unwrap();
+        let errors = session
+            .compile_dev_preview(&entry, "macos", "Row")
+            .err()
+            .unwrap();
+        let e = &errors[0];
+        assert_eq!(
+            (e.id.as_str(), e.span.line, e.span.col),
+            (id, line, col),
+            "{errors:?}"
+        );
+        assert!(e.file.as_ref().unwrap().ends_with(file), "{errors:?}");
+    }
+}
+
+#[test]
+fn dev_preview_respects_the_string_table_read_limit() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        "component App:\n  view:\n    text \"App\"\npreview \"Row\":\n  text \"Sample\"\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("strings")).unwrap();
+    fs::write(
+        root.join("strings/en.json"),
+        format!("{{\"label\":\"{}\"}}", "x".repeat(512)),
+    )
+    .unwrap();
+    let policy = contract::WorkspacePolicy::new(root, 512, 4096).unwrap();
+    let mut session = contract::CompileSession::with_workspace_policy(policy);
+    let errors = session
+        .compile_dev_preview(&entry, "macos", "Row")
+        .err()
+        .unwrap();
+    assert_eq!(errors[0].id, "strings-table", "{errors:?}");
 }

@@ -137,7 +137,7 @@ pub(crate) fn compile_mapped(
         ),
         None => Default::default(),
     };
-    let manifest = contract::Manifest::read(dir)?;
+    let manifest = crate::build::mapped_manifest(dir, map)?;
     // The fallback bundle identifier comes from the folder name, which two apps can share.
     let app = &manifest.json;
     let id = app["app"].get("id").unwrap_or(&app["id"]);

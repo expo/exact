@@ -55,7 +55,7 @@ pub fn record_signing_plan(
     )
     .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
     let (manifest, _) = admit_manifest(
-        app_dir,
+        mapped_manifest(app_dir, Some(&map)).map_err(BuildError::Admission)?,
         &plan,
         !use_pack && !origin,
         !use_pack && account.is_some(),

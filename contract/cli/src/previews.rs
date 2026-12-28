@@ -133,9 +133,7 @@ pub fn verify_previews_path_json(
     let strings = crate::strings::load(&app_root, path)?;
     let mut normalized_base = file.clone();
     let _ = contract_syntax::normalize_merged(&mut normalized_base);
-    let base_checked =
-        contract_types::check_all(&normalized_base, false, style, strings.clone()).ok();
-    let base_types = base_checked.as_ref().map(|c| &c.types);
+    let base_types = preview_types(&normalized_base, strings.clone());
     let mut results = Vec::new();
     let mut all_ok = true;
     // Each preview sizes the components that it draws.
@@ -152,7 +150,14 @@ pub fn verify_previews_path_json(
             }
         }
         let base = (&file, &written);
-        let item = verify_one_preview(base, base_types, strings.clone(), &srcs, &app_root, p);
+        let item = verify_one_preview(
+            base,
+            base_types.as_ref(),
+            strings.clone(),
+            &srcs,
+            &app_root,
+            p,
+        );
         if item["status"].as_str() != Some("ok") {
             all_ok = false;
         }
@@ -439,16 +444,44 @@ fn verify_one_preview(
     })
 }
 
-/// Synthesize a throwaway root component (`__PreviewRoot`) wrapping `p.body` and `p.provides`,
-/// supplying noop action stubs for any omitted `action(...)` props/injects and neutralizing
-/// route-only `chrome` refusals. `base_file` answers for the types, and `written` has the
-/// components with their calls' styles.
+/// Keep the app's providers and appearance. Only the app root owns these bindings.
+pub(crate) fn isolate(manifest: &mut crate::Manifest) {
+    if let Some(app) = manifest.json.as_object_mut() {
+        for key in [
+            "event_streams",
+            "dataActor",
+            "background_tasks",
+            "quiet_push_when_shown",
+            "shortcuts",
+            "intents",
+        ] {
+            app.remove(key);
+        }
+    }
+    if let Some(mac) = manifest
+        .json
+        .pointer_mut("/host/macos")
+        .and_then(|m| m.as_object_mut())
+    {
+        for key in [
+            "workspace",
+            "store",
+            "storeSources",
+            "mcpHttp",
+            "mcpRelay",
+            "document",
+        ] {
+            mac.remove(key);
+        }
+    }
+}
+
 /// Select before platform pruning and sizing so only the sample sizes its children.
 pub(crate) fn select(
     file: &File,
     name: &str,
-    root: &Path,
-    path: &Path,
+    strings: Option<Arc<Strings>>,
+    prepare: impl FnOnce(&mut File) -> Result<(), Vec<CompileError>>,
 ) -> Result<File, Vec<CompileError>> {
     use crate::sources::name_error;
     let mut matches = file.previews().iter().filter(|p| p.name == name);
@@ -466,7 +499,11 @@ pub(crate) fn select(
         return Err(vec![name_error(
             "preview-name",
             format!("No preview named {name:?}. {remedy}"),
-            Span::default(),
+            file.previews()
+                .first()
+                .map(|p| p.span)
+                .or_else(|| file.components.first().map(|c| c.span))
+                .unwrap_or_default(),
         )]);
     };
     if let Some(other) = matches.next() {
@@ -483,17 +520,21 @@ pub(crate) fn select(
         return Err(diagnostics);
     }
     let mut base = file.clone();
-    let strings = crate::strings::load(root, path)?;
-    let checked = contract_syntax::normalize_merged(&mut base)
-        .ok()
-        .and_then(|()| contract_types::check_all(&base, false, style, strings).ok());
-    Ok(build_preview_file(
-        (file, file),
-        checked.as_ref().map(|c| &c.types),
-        p,
-    ))
+    prepare(&mut base)?;
+    let types = preview_types(&base, strings);
+    Ok(build_preview_file((&base, file), types.as_ref(), p))
 }
 
+fn preview_types(base: &File, strings: Option<Arc<Strings>>) -> Option<Types> {
+    contract_types::check_all(base, false, style, strings)
+        .ok()
+        .map(contract_lower::preview_types)
+}
+
+/// Synthesize a throwaway root component (`__PreviewRoot`) wrapping `p.body` and `p.provides`,
+/// supplying noop action stubs for any omitted `action(...)` props/injects and neutralizing
+/// route-only `chrome` refusals. `base_file` answers for the types, and `written` has the
+/// components with their calls' styles.
 fn build_preview_file(
     (base_file, written): (&File, &File),
     base_types: Option<&Types>,
@@ -633,14 +674,10 @@ fn fill_omitted_action_props<'a>(
             name, args, span, ..
         } = node
         {
-            if let Some((ci, target_c)) = base_file
-                .components
-                .iter()
-                .enumerate()
-                .find(|(_, c)| c.name == *name)
-            {
+            if let Some(target_c) = base_file.components.iter().find(|c| c.name == *name) {
                 exposes = &target_c.exposes;
-                let target_t = base_types.and_then(|t| t.components.get(ci));
+                let target_t =
+                    base_types.and_then(|t| t.components.iter().find(|c| c.name == *name));
                 for (i, param) in target_c.props.iter().chain(&target_c.injects).enumerate() {
                     let ty = target_t.and_then(|t| t.props.get(i));
                     if !matches!(param.ty, Some(TypeExpr::Action(..)))
