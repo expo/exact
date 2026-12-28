@@ -177,9 +177,9 @@ pub use queries::{
     lossless_stream, modal_back_required, needs_dialogs, never_wakes, open_url_required,
     opens_find, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_preview_required, share_required,
-    shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
-    uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
-    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    share_results_required, shares_stream, shares_streams, shows_time, sounds_required,
+    surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
+    uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -731,6 +731,12 @@ pub fn window_requests_required(plan: &Plan) -> bool {
     binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
 }
 
+/// Whether an `image` has a stand-in or fades its picture in.
+pub fn image_fade(plan: &Plan) -> bool {
+    use crate::vocab::PropId::{FadeDuration, ImagePlaceholder};
+    binds_property(plan, ImagePlaceholder) || binds_property(plan, FadeDuration)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     binds_column(plan, prop as u16)
 }
@@ -1180,16 +1186,16 @@ impl Links {
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
-                    // A test answers it. No native host can yet.
-                    "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
+                    "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.setRangeText" => apple,
+                    "command.format" => apple || host == AdmissionHost::AndroidCanvas,
+                    "command.setRangeText" => apple,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
-                    "command.showPicker" => uikit,
+                    "command.showPicker" => uikit || host == AdmissionHost::Gtk,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

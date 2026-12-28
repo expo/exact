@@ -151,27 +151,18 @@ fn markdown_commands_need_a_host_with_an_editor() {
     let files = [("app.contract", &source[..])];
     for host in ["ios", "macos", "linux", "android", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        let key = "command.format";
-        if matches!(host, "ios" | "macos" | "linux") {
-            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
-            continue;
-        }
         if host == "windows" {
             let named = |f: &exact_diag::Diagnostic| f.message.contains("command `format`");
             assert!(out.findings.iter().any(named), "{:?}", out.findings);
-            continue;
+        } else {
+            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
         }
-        // Android has no Markdown field at all, so it names the attribute too.
-        assert_eq!(out.findings.len(), 2, "{host} {:?}", out.findings);
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", 4), ("app.contract", 6)],
-            "{host} {:?}",
-            out.findings
-        );
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web, iOS, macOS or Linux") && hint.contains("Remove"));
     }
+    // Android links the editor of a Markdown field only for an app that has one.
+    let plain = String::from_utf8_lossy(source).replace(r#" markup="markdown""#, "");
+    let (out, _) = run("exact check android", &[("app.contract", plain.as_bytes())]);
+    let found = finding(&out, "command.format").expect("a command without its field");
+    assert!(found.message.contains("this app has none"), "{found:?}");
 }
 
 #[test]

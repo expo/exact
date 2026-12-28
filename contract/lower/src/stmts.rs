@@ -264,6 +264,16 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    fn record_share_files(&mut self, action: ActionsId, asm: &Asm, files: Option<&Expr>) {
+        if let (Some(files), Some(sites)) = (files, &mut self.sites) {
+            if let Some(paths) = share_paths(files) {
+                sites
+                    .share_files
+                    .insert((action, asm.position() as usize), paths);
+            }
+        }
+    }
+
     fn record_host_call(&mut self, action: ActionsId, asm: &Asm, span: Span) {
         if let Some(commands) = self
             .sites
@@ -562,6 +572,9 @@ impl Lowerer<'_> {
                     asm.op(Opcode::SendKey, &[exact_plan::asm::Arg::Idx(m.0)]);
                 }
                 self.record_host_call(action, asm, *span);
+                if shares {
+                    self.record_share_files(action, asm, args[3]);
+                }
                 asm.send(m, source, arguments(count, *span)?);
             }
             Stmt::Refresh { target, .. }
@@ -740,13 +753,7 @@ impl Lowerer<'_> {
                         locals,
                     )?;
                 }
-                if let (Some(files), Some(sites)) = (files, &mut self.sites) {
-                    let call = (action, asm.position() as usize);
-                    let paths = share_paths(files);
-                    if !paths.is_empty() {
-                        sites.share_files.insert(call, paths);
-                    }
-                }
+                self.record_share_files(action, asm, files);
                 if let (Some(preview), Some(sites)) = (preview, &mut self.sites) {
                     let call = (action, asm.position() as usize);
                     sites.share_previews.insert(call, preview.span());
@@ -892,19 +899,29 @@ impl Lowerer<'_> {
     }
 }
 
-/// The literal file paths in `files`.
-fn share_paths(files: &Expr) -> Vec<Span> {
+/// Only a list made entirely of picture references rules out an app file.
+fn share_paths(files: &Expr) -> Option<Vec<(Span, String)>> {
     let Expr::List(files, _) = files else {
-        return Vec::new();
+        return Some(Vec::new());
     };
-    let path = |file: &&Expr| match file {
-        Expr::Str(s, _) => s.starts_with("app:/"),
-        Expr::Template(parts, _) => {
-            matches!(&parts[..], [TemplatePart::Text(s)] if s.starts_with("app:/"))
+    let mut paths = Vec::new();
+    let mut computed = false;
+    for file in files {
+        let literal = match file {
+            Expr::Str(s, _) => Some(s),
+            Expr::Template(parts, _) => match parts.as_slice() {
+                [TemplatePart::Text(s)] => Some(s),
+                _ => None,
+            },
+            _ => None,
+        };
+        match literal {
+            Some(s) if s.starts_with('#') => {}
+            Some(s) => paths.push((file.span(), s.clone())),
+            None => computed = true,
         }
-        _ => false,
-    };
-    files.iter().filter(path).map(Expr::span).collect()
+    }
+    (computed || !paths.is_empty()).then_some(paths)
 }
 
 /// Check literal picture ids only when the expanded view has a closed set

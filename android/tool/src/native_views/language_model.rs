@@ -161,7 +161,8 @@ pub(super) fn project<'a>(
     ]
 }
 pub(super) const MANIFEST: &str = files!["prompt/": "AndroidManifest.xml"][0].1;
-const SOURCES: [(&str, &str); 3] = files!["": "Model.kt", "Availability.kt", "Prompt.kt"];
+const SOURCES: [(&str, &str); 4] =
+    files!["": "Model.kt", "Download.kt", "Availability.kt", "Prompt.kt"];
 
 pub(super) fn provider(plan: &exact_plan::Plan) -> Option<&str> {
     local::provider_ids(plan).find(|id| local::provider_interface(id) == ID)

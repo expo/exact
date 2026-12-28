@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 27 standard packages, named `@exact/<name>`. Their
+Exact includes 29 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -104,6 +104,8 @@ Check each package's entry for browser requirements.
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
+| [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
+| [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
@@ -121,7 +123,7 @@ Check each package's entry for browser requirements.
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
-| [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia`, `queryLibrary`, `openPhoto` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU or Vulkan |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -136,7 +138,8 @@ view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `hingeChanges` stream from
-`@exact/sensors`, the `clipboardKinds` stream from
+`@exact/sensors`, the `state`, `scan` and `notifications` streams from
+`@exact/bluetooth`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
@@ -612,6 +615,49 @@ name the package in `app.json`:
 
 `"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
 files.
+
+### `@exact/bluetooth`
+
+In a standalone iOS or Android app without collections, grant
+`device.bluetooth` and explain the permissions. Call `requestBluetooth()`
+from a press. Read `state()` for availability and `scan(services=["180D"])`
+for nearby devices. An empty filter fails with `InvalidServices`.
+
+Read `notifications(device, service, characteristic)` with named arguments
+to connect and subscribe. Each packet has a sequence number and a hex value.
+Use `write` with the same arguments and a hex `value` for an acknowledged
+write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
+
+| Operation | Options | Result |
+|---|---|---|
+| `requestBluetooth` | none | `bool` |
+| `write` | `device: string`, `service: string`, `characteristic: string`, `value: string` (hex) | `bool` |
+
+### `@exact/calls`
+
+Ring an iPhone app for an incoming call, also when the app is not running.
+First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios).
+Then add `@exact/calls` to `packages` in `app.json`, and add `app.launch` and
+`device.calls-push` to `grants` beside the transport's own.
+
+`callEvents()` is a stream of what happens to a call:
+
+```contract
+use callEvents, CallEvent from "@exact/calls"
+
+component App:
+  resource event = callEvents() as shape CallEvent
+  view:
+    text event.kind
+```
+
+`CallEvent` is
+`{ kind: string, id: string, displayName: string, video: bool, token: string }`.
+`kind` is `token`, `incoming`, `answer`, `decline` or `end`. Send the `token`
+to your server, which rings the phone with a VoIP push.
+
+Keep the resource on the root component of one window. See
+[the push payload, the order of the events and how to test on a locked phone](https://github.com/expo/exact/blob/main/modules/packages/calls/README.md).
 
 ### `@exact/clipboard`
 
@@ -1352,12 +1398,13 @@ Web only. Removes focus from a text field in the app. Contract's
 
 Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
 iOS, macOS or Android app without collections. The package sends prompts only to
-the on-device model. It never falls back to a network model or starts a
-download. Each prompt starts a new conversation.
+the on-device model. Each prompt starts a new conversation. Neither a status
+read nor a prompt starts a download or falls back to a network model.
 
 | Operation | Arguments | Result | Grant |
 |---|---|---|---|
 | `availability` | None | `LanguageModelAvailability` | None |
+| `downloadModel` | None | `bool` (Android only) | None |
 
 Read `status.availability` before offering to generate. It is `available`
 when the model is ready. Otherwise show `status.reason`. Apple devices can
@@ -1369,6 +1416,39 @@ The Android build uses Gradle to link ML Kit. AICore can report
 `downloadable` or `downloading`, both with reason `model-not-ready`.
 If the feature is unavailable, `device-not-eligible` can also mean
 the device has yet to receive its configuration. Check again later.
+
+On Android, offer `downloadModel()` from a button when the model is
+`downloadable`. It requires a foreground gesture. It returns true if the
+model was already available or the download completed. Otherwise it
+returns false. Refresh availability after either result and if the host
+rejects the call. Offer a retry while the model is still downloadable.
+
+While the call is pending, Android rejects other presentation requests,
+including pickers and a second download. Leaving the screen ends the call.
+AICore can continue downloading, so check availability when you return.
+On iOS and macOS the system manages installation.
+
+```contract
+use availability, LanguageModelAvailability, downloadModel from "@exact/language-model"
+
+component App:
+  resource status = availability() as shape LanguageModelAvailability
+  mutation downloaded as shape bool then recheck
+    on failed(e):
+      refresh status
+  action install:
+    send downloaded = downloadModel()
+  action recheck:
+    refresh status
+  view:
+    column:
+      text status.availability
+      if pending(downloaded):
+        text "Downloading"
+      elif status.availability == "downloadable":
+        button "Download model" press=install
+```
+
 On models without a separate system instruction, the instructions precede
 the prompt as plain text.
 
@@ -1466,7 +1546,8 @@ fails if the reason is blank, no press started it or a prompt is already open.
 On iOS and Android, a prompt closes when the screen with the pressed button
 goes away. The call then has no answer, so nothing unlocks.
 
-`LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
+`LocalAuthCapabilities` is
+`{ available: bool, biometry: string, biometryType?: string }`.
 `available` is false on a device without a passcode. `biometry` is `"none"`,
 `"weak-class2"` or `"strong-class3"` and describes what the person has set up
 and lets this app use. Apple devices report `"strong-class3"`. On Android,
@@ -1475,12 +1556,56 @@ and Android 10 reports it for all biometry. From Android 11, the prompt asks a
 person with only weak biometry for the passcode. Reading the capabilities
 shows nothing and needs no press.
 
+`biometryType` is `"face"`, `"fingerprint"` or `"iris"` on Android when the
+prompt asks for biometry and the device has one kind of sensor. It is absent
+otherwise. Android does not say which sensor the person set up, so a device
+with several has no answer. iOS and macOS do not report it. Give the button a
+label that is right without it.
+
 A pass shows that someone could unlock this device just now. It does not tell
 a server who they are, so keep your [sign-in](../docs/site/pages/sign-in.md).
 It does not encrypt anything either: code that skips the check can still read
 what the app stored. To protect a key, keep it in the Keychain or the Android
 Keystore under a rule that asks for the person on every read, from an
 [app-owned module](AUTHORING.md).
+
+#### Lock again when the person leaves
+
+Write `none` to the mutation when the page becomes hidden. The content goes,
+and the next prompt waits for a press. The label is read again at each return,
+because the person can change the device's settings while they are away.
+
+```contract
+use authenticate, canAuthenticate, LocalAuthCapabilities, LocalAuthResult from "@exact/local-auth"
+type Page = { visibilityState: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation ability as shape LocalAuthCapabilities
+  mutation result as shape LocalAuthResult
+  derive type = ability?.biometryType ?? ""
+  derive open = match result { case some(r) => r.status == "authenticated", case none => false }
+  action read:
+    send ability = canAuthenticate()
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  action lock:
+    if !pending(result):
+      result = none
+  task reading when page.visibilityState == "visible" key=page.visibilityState:
+    change(read)
+  task locking when page.visibilityState == "hidden" key=page.visibilityState:
+    change(lock)
+  view:
+    column:
+      if open:
+        text "correct horse battery staple"
+      else:
+        button (type == "face" ? "Unlock with your face" : type == "fingerprint" ? "Unlock with your fingerprint" : "Unlock") press=unlock disabled=pending(result)
+```
+
+`lock` leaves an open prompt alone, because a passcode screen of the system can
+hide the app while the person types. [Page fields](BUILTINS.md#page-fields) says when
+each host reports `"hidden"`, and how to cover content in the iOS app switcher.
 
 ### `@exact/local-network`
 
@@ -3132,14 +3257,16 @@ A contextual palette can offer undo and redo. Leave `ignore` and
 
 Use `pickMedia` on the web or in a standalone iOS, macOS or Android app
 without collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
-receives only the files a person selects. All four targets refuse
-`queryLibrary` even with the `photos.library` grant. The other native
-targets refuse both calls.
+receives only the files a person selects. To find a photo before the person
+chooses one, a standalone iOS or Android app can
+[search the library](#find-a-photo-by-its-capture-time). `exact check` refuses
+that on the web and macOS, and every call on the other native targets.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `pickMedia` | none | `PhotoAsset[]` | none |
-| `queryLibrary` | none | `PhotoAsset[]` | `photos.library` |
+| `queryLibrary` | `takenAfter?: number, takenBefore?: number, limit?: number` | `PhotoLibrary` | `photos.library` |
+| `openPhoto` | `id: string` | `PhotoAsset` | `photos.library` |
 
 `PhotoAsset` is `{ id: string, kind: string, path: string? }`, where `kind` is `"image"`
 or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
@@ -3159,6 +3286,91 @@ first photo finishes downloading last. Each `path` names a copy under
 `app:/tmp/picked/` until the session ends or the app releases the file.
 On Android and the web, `path` is `none`. The web adapter supplies an
 `objectUrl` for the file.
+
+#### Find a photo by its capture time
+
+`queryLibrary` lists photos of the person's library, newest first, without
+reading their files. The app compares the times and opens only the photo it
+wants. An app that only calls `pickMedia` asks for none of this.
+
+```json
+{
+  "app": { "id": "com.example.readings", "name": "Readings" },
+  "packages": ["@exact/photos"],
+  "grants": ["photos.library"],
+  "apple": { "permissions": { "NSPhotoLibraryUsageDescription": "Finds the photo you took with a reading." } },
+  "permissions": { "android.permission.READ_MEDIA_IMAGES": "Finds the photo you took with a reading." }
+}
+```
+
+`takenAfter` and `takenBefore` are epoch milliseconds. A photo taken exactly
+at `takenAfter` matches, and one taken exactly at `takenBefore` does not.
+`limit` is from 1 to 500, and 50 without it.
+
+`PhotoLibrary` is `{ status, photos }`. Each photo is `{ id, takenAt? }`.
+`takenAt` is the capture time in epoch milliseconds, or `none` if the library
+has no time for the photo. With either bound, photos without a time do not
+match. Without bounds, Android lists them last.
+
+| `status` | Meaning |
+|---|---|
+| `"granted"` | The app can read every photo. An empty `photos` means that none matches. |
+| `"limited"` | The person shared some photos, and `photos` holds only those that match. |
+| `"denied"` | The person or a device setting refused. |
+| `"prompt"` | Android could not ask. Call again from a button. |
+
+The first call asks for access. iOS can ask when the app opens, and Android
+only after a press. Later calls use the person's choice. With `"limited"`,
+iOS offers to share more photos once each time the app starts. On Android the
+person changes the selection in the system settings.
+
+`openPhoto(id=...)` copies one photo for this session and answers with a
+`PhotoAsset`, as `pickMedia` does. Show it with `image(photo.id)`. On iOS the
+photo can come from iCloud, so the call can take a while. The copy keeps the
+photo's location on iOS. By default, Android
+[removes it](https://developer.android.com/training/data-storage/shared/media#media-location-permission).
+Use an `id` only on the device that gave it.
+
+`openPhoto` opens JPEG, PNG, WebP, HEIC, HEIF and GIF files of up to 50 MiB,
+and `image(...)` displays files up to 16 MiB. The call can fail with these
+codes:
+
+| Code | Meaning |
+|---|---|
+| `NotFound` | The photo was deleted or is no longer shared. |
+| `PermissionDenied` | The app has no access. |
+| `Unsupported` | The file has another format or is empty. |
+| `TooLarge` | The file is larger than 50 MiB. |
+| `Unavailable` | iOS could not reach iCloud, or too many reads are waiting on Android. |
+
+```contract
+use queryLibrary, openPhoto, PhotoLibrary, PhotoAsset from "@exact/photos"
+component App:
+  state reading = 1766750400000
+  mutation library as shape PhotoLibrary
+  mutation photo as shape PhotoAsset
+  derive near = match library { case some(l) => l.photos, case none => [] }
+  derive access = match library { case some(l) => l.status, case none => "waiting" }
+  action find:
+    send library = queryLibrary(takenAfter=reading - 300000, takenBefore=reading + 300000, limit=10)
+  action open(id: string):
+    send photo = openPhoto(id=id)
+  view:
+    column:
+      button "Find photos" press=find disabled=pending(library)
+      if access == "denied":
+        text "Allow photos for this app in Settings"
+      for item in near key=item.id:
+        button "Open" press=open(item.id)
+      match photo:
+        some(file):
+          image(file.id, width=168, height=149, object-fit="contain", alt="The photo taken with the reading")
+        none:
+          text "No photo open"
+```
+
+The [complete example](packages/photos/tests/find) has scenario tests for
+limited access and a refusal.
 
 **Scan a photographed page on macOS or iOS.** Run `exact module install scanner`.
 Add both packages and the grant to `app.json`.

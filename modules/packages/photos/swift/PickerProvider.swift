@@ -7,15 +7,7 @@ import PhotosUI
   import AppKit
 #endif
 
-final class ExactPhotosModule: ExactModule {
-  let directory: URL = {
-    var tmp = FileManager.default.temporaryDirectory
-    #if os(macOS)
-      tmp.appendPathComponent(Bundle.main.bundleIdentifier ?? UUID().uuidString)
-    #endif
-    return tmp.appendingPathComponent("picked")
-  }()
-
+extension ExactPhotosModule {
   func pickMedia(context call: CallContext, args: ExactPhotos_PickMediaArgs) async throws
     -> [PhotoAsset]
   {

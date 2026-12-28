@@ -5,6 +5,7 @@ pub(crate) mod activities;
 pub(crate) mod car;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
+use exact_module_schema::local::bluetooth;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
 use exact_pkg_clipboard as clipboard;
 use exact_pkg_contacts as contacts;
@@ -325,6 +326,15 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
     Ok((schema, permission))
 }
 
+/// Drops the types that no linked slice uses.
+fn retain_reached(schema: &mut ModuleSchema) {
+    let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+    let types = exact_module_schema::codegen::reachable_types(schema, &slices);
+    let shapes = types.shapes.into_iter().cloned().collect();
+    schema.enums = types.enums.into_iter().cloned().collect();
+    schema.shapes = shapes;
+}
+
 /// The schema of a standard provider and the permissions that the linked calls ask for. The app
 /// must grant its capabilities and explain the requests.
 fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, Vec<String>)> {
@@ -339,6 +349,7 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         local_network::PACKAGE_ID => {
             local::local_network_provider(plan, id, local_network::schema())
         }
+        bluetooth::PACKAGE_ID => bluetooth::linked(plan, id),
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
@@ -355,9 +366,15 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
     let mut permissions: Vec<String> = Vec::new();
     for entry in contributions {
         if let BundleContribution::AndroidPermission { name } = entry {
+            if !contract::Manifest::requires_android_permission(&config, &schema.package_id, name) {
+                continue;
+            }
             // The location provider asks only for the first of its two.
             if permissions.is_empty()
-                || schema.package_id == local::media::PACKAGE_ID && !permissions.contains(name)
+                || matches!(
+                    schema.package_id.as_str(),
+                    local::media::PACKAGE_ID | bluetooth::PACKAGE_ID
+                ) && !permissions.contains(name)
             {
                 permissions.push(name.clone());
             }
@@ -454,6 +471,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | device::PACKAGE_ID
         | local_auth::PACKAGE_ID
         | local_network::PACKAGE_ID
+        | bluetooth::PACKAGE_ID
         | location::PACKAGE_ID
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID
@@ -600,6 +618,7 @@ pub(crate) fn stage_or_check(
     };
     let mut custom_tabs = false;
     let mut photo_picker = false;
+    let mut photo_library = false;
     let mut chooses_icon = false;
     let mut scanned = false;
     let mut media_linked = false;
@@ -609,6 +628,7 @@ pub(crate) fn stage_or_check(
     let mut held = String::new();
     let mut closes = Vec::new();
     let mut camera = false;
+    let mut bluetooth_manifest = None;
     let mut starts = String::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root, &routes, car.is_some())?
@@ -832,11 +852,26 @@ pub(crate) fn stage_or_check(
             sources += 1;
             (schema, contacts::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == photos::PACKAGE_ID {
-            let (schema, _) = granted(plan, id, &root)?;
-            photo_picker = true;
-            write(dir, "Picker.kt", photos::ANDROID_PICKER)?;
+            let (mut schema, permission) = granted(plan, id, &root)?;
+            write(dir, "PhotoFiles.kt", photos::ANDROID_FILES)?;
             write(dir, "PhotoSelection.kt", photos::ANDROID_SELECTION)?;
             sources += 2;
+            if schema.slice(photos::PICKER).is_some() {
+                photo_picker = true;
+                write(dir, "Picker.kt", photos::ANDROID_PICKER)?;
+                sources += 1;
+            }
+            if schema.slice(photos::LIBRARY).is_some() {
+                photo_library = true;
+                write(dir, "Library.kt", photos::ANDROID_LIBRARY)?;
+                sources += 1;
+                // Each Android version asks for the one that it has.
+                let asked = [photos::READ_IMAGES, photos::READ_STORAGE].join("\", \"");
+                prompts.push_str(&prompt(id, photos::QUERY_LIBRARY, &asked));
+                permissions.extend(permission);
+                permissions.extend([photos::READ_STORAGE, photos::READ_SELECTED].map(String::from));
+            }
+            retain_reached(&mut schema);
             (schema, photos::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == local_auth::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
@@ -853,6 +888,25 @@ pub(crate) fn stage_or_check(
             write(dir, "LocalNetwork.kt", local_network::ANDROID_SOURCE)?;
             sources += 1;
             (schema, local_network::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == bluetooth::PACKAGE_ID {
+            let (schema, asked) = granted(plan, id, &root)?;
+            write(
+                dir,
+                "Bluetooth.kt",
+                include_str!("../../../modules/packages/bluetooth/android/Bluetooth.kt"),
+            )?;
+            write(
+                dir,
+                "Central.kt",
+                include_str!("../../../modules/packages/bluetooth/android/Central.kt"),
+            )?;
+            sources += 2;
+            bluetooth_manifest = schema.slices[0]
+                .contributions
+                .iter()
+                .find(|c| matches!(c, BundleContribution::AndroidBluetoothScanNeverForLocation))
+                .cloned();
+            (schema, "exact.modules.exact_bluetooth".into(), asked)
         } else if local::provider_interface(id) == location::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             write(dir, "Location.kt", location::ANDROID_SOURCE)?;
@@ -864,11 +918,7 @@ pub(crate) fn stage_or_check(
             passkeys::PACKAGE_ID | language_model::ID
         ) {
             let (mut schema, _) = granted(plan, id, &root)?;
-            let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-            let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
-            let shapes = types.shapes.into_iter().cloned().collect();
-            schema.enums = types.enums.into_iter().cloned().collect();
-            schema.shapes = shapes;
+            retain_reached(&mut schema);
             let (package, files) = if schema.package_id == language_model::ID {
                 permissions.insert(language_model::BIND.into());
                 (language_model::PACKAGE, language_model::sources(&schema)?)
@@ -943,7 +993,10 @@ pub(crate) fn stage_or_check(
                 presentations.push_str(&presented(id, &op.name, &names));
             }
         }
-        permissions.extend(approved);
+        permissions.extend(approved.into_iter().filter(|name| {
+            schema.package_id != bluetooth::PACKAGE_ID
+                || !bluetooth::LEGACY.contains(&name.as_str())
+        }));
         for view in &schema.views {
             let tag = local::view_tag(id, &view.name);
             views.push_str(&format!(
@@ -1025,6 +1078,10 @@ pub(crate) fn stage_or_check(
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
     let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
+    if photo_library {
+        // Android 13 replaced the permission with one for each kind of media.
+        contributions.push(BundleContribution::AndroidReadExternalStorageThrough32);
+    }
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }
@@ -1086,8 +1143,17 @@ pub(crate) fn stage_or_check(
     if offline {
         network::omit_permissions(&mut base, &contributions)?;
     }
-    let mut manifest =
-        exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    let legacy: &[&str] = if bluetooth_manifest.is_some() && min_sdk <= 30 {
+        &bluetooth::LEGACY
+    } else {
+        &[]
+    };
+    contributions.extend(bluetooth_manifest);
+    let mut manifest = exact_module_schema::android::assemble_with_legacy_permissions(
+        &base,
+        &contributions,
+        legacy,
+    )?;
     if let Some(package) = &package {
         manifest = manifest.replace("${applicationId}", package);
     }

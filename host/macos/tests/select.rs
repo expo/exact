@@ -136,7 +136,7 @@ fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
         ] {
             let selected = select_for_plan(plan, &config, release);
             let (_, links) = emit_links(&selected);
-            assert_eq!(links.contains("SceneSelectView("), controls && !live);
+            assert_eq!(links.contains("MacMenuView("), controls && !live);
             assert_eq!(links.contains("LiveSelectView("), live);
             for path in [None, Some("links.rs")] {
                 let args = exact_apple_tool::build::core_archive_recipe(
@@ -335,22 +335,31 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
         "component App:\n  action send:\n    share(text=\"Hi\", html=\"<b>Hi</b>\")\n  view:\n    button \"Send\" press=send\n",
     )
     .unwrap();
+    let sent = contract::compile(
+        "component App:\n  mutation outcome as shape string\n  action send:\n    send outcome = share(url=\"https://example.org/\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    admit_plan(&sent, app.path(), false).unwrap();
+    let links = exact_core_link::emit_uikit(&sent, true, true, true, true).unwrap();
+    assert!(links.contains("exact_core_plan::CALL_SENDS"));
     let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
     let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
-        for (plan, expected, html, anchor, preview) in [
-            (&plan, true, false, false, false),
-            (&plain, false, false, false, false),
-            (&rich, true, true, false, false),
-            (&chosen, true, true, false, true),
-            (&toolbar, true, false, true, false),
+        for (plan, expected, html, anchor, preview, answers) in [
+            (&plan, true, false, false, false, false),
+            (&plain, false, false, false, false, false),
+            (&rich, true, true, false, false, false),
+            (&sent, true, false, false, false, true),
+            (&chosen, true, true, false, true, true),
+            (&toolbar, true, false, true, false, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             assert_eq!(selected.archive_plan.share_html, html);
             assert_eq!(selected.archive_plan.share_preview, preview);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
+            assert_eq!(swift.contains("didFailToShareItems"), answers);
             assert_eq!(swift.contains("registerDataRepresentation"), html);
             assert_eq!(swift.contains("if kind == 105"), preview);
             assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);

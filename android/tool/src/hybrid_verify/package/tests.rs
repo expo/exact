@@ -649,7 +649,10 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     // Read the shell's literal paths even on hosts without a shell. An
     // additional removal must be noticed even if no fixture emits that class.
-    let build = include_str!("../../../../hybrid/build.sh");
+    let build = concat!(
+        include_str!("../../../../hybrid/build.sh"),
+        include_str!("../../../../hybrid/host-sources.sh")
+    );
     let products = include_str!("../../../../hybrid/host-products.sh");
     let commands = [build, products]
         .join("\n")
@@ -728,6 +731,7 @@ unzip -q "$stage/app-classes.jar" -d "$stage/archive"
     assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
     assert!(plain.contains("ImageBlurStubKt"));
+    assert!(plain.contains("ImageFadeStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
     assert!(plain.contains("KeyframesStubKt"));

@@ -11248,12 +11248,13 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 `…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`…` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
 ```
 
 ### `share-outcome-target`
 
 ```text
-`…` cannot answer `send … = share(…)` yet. Only the web says how a share ended. ….
+`…` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. ….
 ```
 
 ### `share-preview-target`

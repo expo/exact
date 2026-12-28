@@ -234,6 +234,18 @@ impl Device {
         device
     }
 
+    /// Answers the system's question about the photo library for the probes: `grant` or `revoke`.
+    pub fn photo_access(&self, answer: &str) {
+        simctl(&[
+            "privacy",
+            &self.id,
+            answer,
+            "photos",
+            "dev.exact.betapkg.probe",
+        ])
+        .unwrap();
+    }
+
     /// Runs `exe` on the device, killed at the probe deadline.
     pub fn spawn(&self, exe: &Path) -> Result<Output, String> {
         let mut child = Command::new("xcrun")
@@ -382,7 +394,12 @@ pub fn run_probe(
     args.push("-lExactModules".into());
     if matches!(
         probe.name,
-        "media-audio" | "media-video" | "notifications" | "photos" | "photo-provider"
+        "media-audio"
+            | "media-video"
+            | "notifications"
+            | "photos"
+            | "photo-library"
+            | "photo-provider"
     ) {
         args.push("-lExactAppModules".into());
     }
@@ -425,6 +442,7 @@ const PROBE_INFO_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleExecutable</key><string>Probe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Reads test photos.</string>
 </dict></plist>
 "#;
 

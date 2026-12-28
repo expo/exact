@@ -59,6 +59,15 @@ pub fn assemble_android_manifest<'a>(
     base: &str,
     contributions: impl IntoIterator<Item = &'a BundleContribution>,
 ) -> Result<String, String> {
+    assemble_with_legacy_permissions(base, contributions, &[])
+}
+
+/// A permission also requested by another provider keeps its full range of SDKs.
+pub fn assemble_with_legacy_permissions<'a>(
+    base: &str,
+    contributions: impl IntoIterator<Item = &'a BundleContribution>,
+    through_30: &[&str],
+) -> Result<String, String> {
     let open = base
         .find("<application")
         .ok_or("the base manifest has no <application> element")?;
@@ -137,6 +146,15 @@ pub fn assemble_android_manifest<'a>(
     }
     let mut out = String::with_capacity(base.len() + components.len());
     out.push_str(&base[..open]);
+    for &name in through_30 {
+        if !permissions.contains(name)
+            && !base.contains(&format!(r#"<uses-permission android:name="{name}""#))
+        {
+            out.push_str(&format!(
+                r#"<uses-permission android:name="{name}" android:maxSdkVersion="30" />"#
+            ));
+        }
+    }
     for name in permissions {
         let flags = if name == BLUETOOTH_SCAN && never_for_location {
             r#" android:usesPermissionFlags="neverForLocation""#
@@ -198,6 +216,15 @@ mod tests {
                 "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <application>\n{body}    </application>\n</manifest>\n"
             ),
         }
+    }
+
+    #[test]
+    fn a_location_reader_keeps_its_permission_beside_a_bluetooth_scan() {
+        let fine = "android.permission.ACCESS_FINE_LOCATION";
+        let permission = BundleContribution::AndroidPermission { name: fine.into() };
+        let manifest = assemble_with_legacy_permissions(BASE, &[permission], &[fine]).unwrap();
+        assert_eq!(manifest.matches(fine).count(), 1);
+        assert!(!manifest.contains("maxSdkVersion"));
     }
 
     #[test]
