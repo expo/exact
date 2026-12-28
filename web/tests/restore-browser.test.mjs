@@ -262,14 +262,19 @@ test('a sign-out clears the value of a page that Back brings to life again',asyn
   try{
     await tabs(servers.plain,async open=>{
       const [here,away]=[await open(),await open()];
+      // Chromium hands such a page the events that it missed. Safari and Firefox do not.
+      await away.addInitScript(()=>{
+        addEventListener('pagehide',()=>{window.left=true;});
+        addEventListener('storage',event=>{if(window.left)event.stopImmediatePropagation();});
+      });
+      await away.reload();
       await press(away,'Choose');
       await shows(away,'A');
-      await away.evaluate(()=>{window.sameDocument=true;});
       await away.goto(new URL('/elsewhere',away.url()).href);
       await press(here,'Leave');
-      await away.goBack();
+      await away.goBack({waitUntil:'commit'});
       await shows(away,'');
-      expect(await away.evaluate(()=>window.sameDocument)).toBe(true);
+      expect(await away.evaluate(()=>window.left)).toBe(true);
     },kept);
   }finally{await kept.close();}
 });

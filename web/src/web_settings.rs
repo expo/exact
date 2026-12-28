@@ -153,8 +153,8 @@ pub(crate) fn runtime(
         format!("PERSIST_PRE={},", quote(&prefix))
     });
     // A legacy value has no confirmed owner.
-    let script = select_template(include_str!("web-settings.js"), "account", account);
-    let script = select_template(&script, "tab", restored > 0);
+    let script = select_template(include_str!("web-settings.js"), "tab", restored > 0);
+    let script = select_template(&script, "account", account);
     let script = select_template(&script, "record", records);
     let forgets = crate::commands::selected(plan).forgets;
     let script = select_template(&script, "forget", forgets);
