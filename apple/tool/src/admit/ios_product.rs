@@ -66,8 +66,7 @@ pub fn check_ios_product(
             None,
         ));
     }
-    // `build::admit_ios_collection` has refused a collection without an account partition.
-    let shares = !canvas && !has_world;
+    let shares = (!is_origin || account) && !canvas && !has_world;
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }

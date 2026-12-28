@@ -1307,15 +1307,15 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS scenes
 Android documents
-Web camera, maps, reading-text
+Web camera, maps
 Windows global-shortcuts, screen-capture
 Linux process
-Mac desktop-accessibility, system-audio
+Mac desktop-accessibility, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Android/web microphone
 iOS/Android/web audio, midi
-Apple/web gamepad
+Apple/web gamepad, reading-text
 Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants.
 

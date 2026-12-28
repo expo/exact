@@ -22,7 +22,9 @@ rustup target add aarch64-apple-ios-sim
 exact dev ios
 ```
 
-The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it, and relaunches it after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running with its state. Press `r` to relaunch it.
+The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it. Saving a file outside the build leaves the app running.
+
+In a single-window Contract app on the prebuilt host without a canvas or `app.ts`, try changing `text "Hello world"` to `text "Hello again"`. On save the new text appears in the running session. If the change needs a rebuild, the terminal tells you and the app stays on the current screen. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
@@ -307,6 +309,65 @@ component App:
       elif copied != none:
         text "Cancelled. Try again."
 ```
+
+## Preview a document
+
+Quick Look shows a PDF, a picture, a text or an Office document over the page. Take `app.json`, `module.contract`, `app.contract` and `Documents.swift` from [Preview a document on macOS](macos.md#preview-a-document) and add this provider. Tap a row to select it, then press **Preview**. The reply `true` comes when the person closes the preview, and an ID without a file sets `failed(opened)`.
+
+```swift modules/preview/ios/Preview.swift
+import ExactAppModules
+import ExactModules
+import QuickLook
+
+final class PreviewModule: ExactModule {
+  func preview(context: CallContext, args: LocalPreview_PreviewArgs) async throws -> Bool {
+    let file = try documentFile(args.id)
+    return try await self.context.present(context) { presenter, reply in
+      let document = PreviewedDocument(file) { reply.send(true) }
+      let controller = QLPreviewController()
+      controller.dataSource = document
+      controller.delegate = document
+      presenter.present(controller, animated: true)
+      // The controller does not retain its data source. The call keeps this closure until it ends.
+      return { document.close(controller) }
+    }
+  }
+
+  func togglePreview(
+    context: CallContext, args: LocalPreview_TogglePreviewArgs
+  ) async throws -> Bool { false }
+
+  func followPreview(
+    context: CallContext, args: LocalPreview_FollowPreviewArgs
+  ) async throws -> Bool { false }
+}
+
+private final class PreviewedDocument: NSObject, QLPreviewControllerDataSource,
+  @MainActor QLPreviewControllerDelegate
+{
+  private let file: URL
+  private let dismissed: () -> Void
+
+  init(_ file: URL, dismissed: @escaping () -> Void) {
+    self.file = file
+    self.dismissed = dismissed
+  }
+
+  func close(_ controller: QLPreviewController) { controller.dismiss(animated: true) }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+  func previewController(
+    _ controller: QLPreviewController, previewItemAt index: Int
+  ) -> QLPreviewItem { file as NSURL }
+
+  func previewControllerDidDismiss(_ controller: QLPreviewController) { dismissed() }
+}
+```
+
+The last two operations belong to the panel of macOS. A module implements all that it declares, so here they answer `false`.
+
+[Build a standalone app](#build-the-app) to include your Swift code.
 
 ## Foldable layouts
 

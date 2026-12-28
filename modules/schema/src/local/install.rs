@@ -153,6 +153,18 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "reading-text" => vec![
             (
+                "apple/Reading.swift".into(),
+                include_str!("install/reading-text/Reading.swift").into(),
+            ),
+            (
+                "ios/ReadingView.swift".into(),
+                include_str!("install/reading-text/ios/ReadingView.swift").into(),
+            ),
+            (
+                "macos/ReadingView.swift".into(),
+                include_str!("install/reading-text/macos/ReadingView.swift").into(),
+            ),
+            (
                 "module.contract".into(),
                 include_str!("install/reading-text/module.contract").into(),
             ),
@@ -164,6 +176,10 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
         "screen-capture" => windows!("screen-capture"),
+        "shortcut-holds" => vec![
+            ("module.contract".into(), include_str!("install/shortcut-holds/module.contract").into()),
+            ("macos/Provider.swift".into(), include_str!("install/shortcut-holds/Provider.swift").into()),
+        ],
         "system-audio" => vec![
             ("module.contract".into(), include_str!("install/system-audio/module.contract").into()),
             ("macos/Provider.swift".into(), include_str!("install/system-audio/Provider.swift").into()),
@@ -219,7 +235,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
                     .into(),
             )
         }

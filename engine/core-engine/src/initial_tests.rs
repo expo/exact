@@ -864,6 +864,7 @@ component App
         text: "boat".into(),
         url: None,
         pictures: vec!["boat".into()],
+        paths: vec![],
         html: String::new(),
         preview: None,
     })));

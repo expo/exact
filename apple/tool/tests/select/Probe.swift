@@ -10,6 +10,7 @@ final class Snapshot {
   var style = ExactSceneTextStyle()
   var insets: ExactSceneFieldInsets?
   var ink: ExactSceneTextColour?
+  var face: ExactSceneButtonFace?
   var size: Float?
   var covered = false
   func inert(_ id: UInt32) -> Bool { covered }
@@ -39,6 +40,7 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     if table == .text && bound { return ExactSceneText() as? T }
+    if table == .buttonface { return face as? T }
     if table == .fieldinsets { return insets as? T }
     if table == .textstyle { return style as? T }
     return table == .textcolour ? ink as? T : nil
@@ -84,6 +86,17 @@ struct Probe {
       host.syncSelectFace(1)
       button.layoutIfNeeded()
     }
+    for (index, size) in [UIButton.Configuration.Size.mini, .small, .medium, .large, .large]
+      .enumerated()
+    {
+      scene.face = ExactSceneButtonFace()
+      scene.face?.control_size = UInt32(index + 1)
+      sync()
+      precondition(button.configuration?.buttonSize == size)
+    }
+    scene.face = nil
+    sync()
+    precondition(button.configuration?.buttonSize == UIButton.Configuration.plain().buttonSize)
     scene.style.alignment = SceneKernelTextAlign.right.rawValue + 1
     sync()
     precondition(button.currentTitle == "Portrait")

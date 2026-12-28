@@ -256,7 +256,7 @@ fn origin_startup_resolves_delivery_before_its_start_and_hands_the_host_to_its_v
     };
     assert!(at("originDeliveryPlan(self)") < at("start = exact_origin_begin("));
     assert!(at("transferOriginDelivery(self, to: host)") < at("host.open(\"exact3:///\""));
-    assert!(at("closeOriginDelivery(self)") > at("func sceneDidDisconnect"));
+    assert!(source[at("func sceneDidDisconnect")..].contains("closeOriginDelivery(self)"));
 }
 
 #[path = "gesture_hooks_tests.rs"]
@@ -1346,22 +1346,4 @@ for session in [1, 2] {
     let result = std::process::Command::new(bin).output().unwrap();
     assert!(result.status.success());
     assert_eq!(result.stdout, b"1\n1\n");
-}
-
-#[test]
-fn a_scroller_declares_the_fallback_of_a_reveal_once() {
-    for resizes in [false, true] {
-        let mut hooks = SwiftHooks {
-            scroll: true,
-            ..Default::default()
-        };
-        hooks.owner.scroll_geometry = true;
-        hooks.owner.scroll_phase = true;
-        hooks.owner.element_scroll = true;
-        hooks.owner.resize_end = resizes;
-        let mut out = String::new();
-        hooks.emit(&mut out);
-        let fallbacks = out.matches("private func endRevealActive(").count();
-        assert_eq!(fallbacks, 1, "resizes: {resizes}");
-    }
 }

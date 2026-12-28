@@ -1103,6 +1103,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/BorderPatternStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ImageBlurStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ImageFadeStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyframesStub.kt"))
@@ -1156,7 +1157,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScreenTurnStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
-            .arg(root.join("app/src/main/java/exact/android/LineRoomStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CanonicalStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/RevealResultsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
@@ -1252,6 +1253,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("tests/jvm/NativeStretchTest.kt"))
             .arg(root.join("tests/jvm/NativeHoleTest.kt"))
             .arg(root.join("tests/jvm/NamedGroupTest.kt"))
+            .arg(root.join("tests/jvm/ReturnFocusTest.kt"))
             .arg(root.join("tests/jvm/SvgNameTest.kt"))
             .arg(root.join("tests/jvm/ToggleStateTest.kt"))
             .arg(root.join("tests/jvm/ElementActionsTest.kt"))
@@ -1307,7 +1309,10 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
         let calls = tools::diagnostic(&calls.stdout);
         assert!(calls.contains("Compiled from \"ExactNativeViewWire.kt\""));
         let removed = |class: &str| {
-            let build = include_str!("../build.sh");
+            let build = concat!(
+                include_str!("../build.sh"),
+                include_str!("../host-sources.sh")
+            );
             [" ", "/"]
                 .iter()
                 .any(|before| build.contains(&format!("{before}{class}.class")))

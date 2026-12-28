@@ -377,7 +377,10 @@ fn seeded_source_selects_link_flags_independently() {
 fn a_status_bar_style_and_a_shadow_select_the_parts_that_build_sh_selects() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    let script = include_str!("../../../../../hybrid/build.sh");
+    let script = concat!(
+        include_str!("../../../../../hybrid/build.sh"),
+        include_str!("../../../../../hybrid/host-sources.sh")
+    );
     let status = r#" status-bar-style="light-content""#;
     let shadow = r##" box-shadow="0 2px 4px #000000""##;
     for (styles, bar, shade) in [
@@ -1219,6 +1222,26 @@ fn only_a_zooming_scroll_ships_its_zoom() {
 }
 
 #[test]
+fn only_an_image_with_a_stand_in_or_a_fade_ships_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attributes, ships) in [
+        ("", false),
+        (" fadeDuration=250", true),
+        (" placeholder=\"https://example.com/b.png\"", true),
+    ] {
+        let body =
+            format!(r#"image "https://example.com/a.png" alt="" width=40 height=40{attributes}"#);
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("ImageFadeStub.kt"), !ships);
+        assert_eq!(has("paint/ImageFade.kt"), ships);
+    }
+}
+
+#[test]
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1308,7 +1331,7 @@ fn a_growing_field_has_the_sources_and_flags_of_the_shell_build() {
     let probe = [
         part("if [ \"$has_field_sizing\" = \"1\" ]", "\nfi\n"),
         part("if [ \"$has_vertical_input\" = \"1\" ]", "\nfi\n"),
-        part("for f in \"$host_dir\"/*.kt; do", "\ndone\n"),
+        include_str!("../../../../../hybrid/host-sources.sh"),
         "printf '%s\\n' $rustflags \"$@\"",
     ]
     .concat();

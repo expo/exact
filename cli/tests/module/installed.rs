@@ -232,7 +232,7 @@ fn scan_labels_from_bytes_without_camera_access() {
     for target in [Target::Ios, Target::Macos] {
         let schema = local::load(app, "local/scanner", target).unwrap();
         assert!(schema.slices[0].grants.is_empty());
-        for name in ["recognizeText", "readBarcodes"] {
+        for name in ["recognizeText", "recognizeLines", "readBarcodes"] {
             assert!(schema
                 .operations
                 .iter()
@@ -285,7 +285,7 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
-fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
+fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -303,7 +303,7 @@ fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
     .unwrap();
     for host in ["web", "ios", "macos", "android", "linux", "windows"] {
         let out = exact_cli::run(&["check".into(), host.into()], app);
-        if host == "web" {
+        if matches!(host, "web" | "ios" | "macos") {
             assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
             continue;
         }
@@ -318,7 +318,7 @@ fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
         );
     }
 
-    // The advice belongs to the installed package, on a host other than the web.
+    // Only hosts without an installable provider need a plain sentence.
     let advised = |host: &str| {
         let out = exact_cli::run(&["check".into(), host.into()], app);
         let missing = format!("needs a {host} implementation");
@@ -329,12 +329,12 @@ fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
     };
     assert!(advised("android"));
     let modules = app.join("modules");
-    fs::rename(
-        modules.join("reading-text/web"),
-        modules.join("reading-text/ios"),
-    )
-    .unwrap();
-    assert!(!advised("web"));
+    for folder in ["apple", "ios", "macos", "web"] {
+        fs::rename(modules.join("reading-text").join(folder), app.join(folder)).unwrap();
+    }
+    for host in ["web", "ios", "macos"] {
+        assert!(!advised(host), "{host}");
+    }
     fs::rename(modules.join("reading-text"), modules.join("story")).unwrap();
     for file in ["app.json", "app.contract"] {
         let source = fs::read_to_string(app.join(file)).unwrap();
@@ -1430,24 +1430,42 @@ fn window_resize_finishes_without_another_size() {
 
 #[test]
 fn seeded_focused_text_needs_both_grants_and_a_mac() {
+    check_mac_shortcut(
+        "desktop-accessibility",
+        "focusedTextContext",
+        include_str!(
+            "../../../modules/schema/src/local/install/desktop-accessibility/example.contract"
+        ),
+        &["device.desktop-accessibility", "device.global-shortcuts"],
+    );
+}
+
+#[test]
+fn seeded_shortcut_holds_need_a_mac_and_a_grant() {
+    check_mac_shortcut(
+        "shortcut-holds",
+        "shortcutHolds",
+        include_str!("../../../modules/schema/src/local/install/shortcut-holds/example.contract"),
+        &["device.global-shortcuts"],
+    );
+}
+
+fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let manifest = app.join("app.json");
     let mut doc = serde_json::json!({"app":{"id":"example.dictation","name":"Dictation"}});
     fs::write(&manifest, doc.to_string()).unwrap();
-    let install = ["module", "install", "desktop-accessibility"].map(String::from);
+    let install = ["module", "install", name].map(String::from);
     let out = exact_cli::run(&install, app);
     assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    let page = include_str!(
-        "../../../modules/schema/src/local/install/desktop-accessibility/example.contract"
-    );
     assert!(include_str!("../../../modules/AUTHORING.md").contains(page));
     fs::write(app.join("app.contract"), page).unwrap();
     doc = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
-    let grants = ["device.desktop-accessibility", "device.global-shortcuts"];
-    for [given, missing] in [grants, [grants[1], grants[0]]] {
-        doc["grants"] = serde_json::json!([given]);
+    for &missing in grants {
+        let given: Vec<_> = grants.iter().copied().filter(|&g| g != missing).collect();
+        doc["grants"] = serde_json::json!(given);
         fs::write(&manifest, doc.to_string()).unwrap();
         let out = check("macos");
         assert_ne!(out.verdict, Verdict::Pass);
@@ -1466,7 +1484,7 @@ fn seeded_focused_text_needs_both_grants_and_a_mac() {
         let why = format!("{:?}", out.findings);
         assert_ne!(out.verdict, Verdict::Pass, "{host}");
         assert!(
-            why.contains("focusedTextContext") && why.contains("macos"),
+            why.contains(operation) && why.contains("macos"),
             "{host}: {why}"
         );
     }

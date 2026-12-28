@@ -238,7 +238,7 @@ fn try_answer_cold_block_inner(
     let mut metrics = Metrics::new(s, sp, calc).ok()?;
     let mut shrink_intrinsics = [None; 8];
     if metrics.size[0].is_none() || metrics.grows[0] {
-        if !shrink_to_fit || metrics.grows[0] || prev.is_some() {
+        if !shrink_to_fit || metrics.grows[0] {
             return None;
         }
         if !cold.recording_obs() {
@@ -275,16 +275,20 @@ fn try_answer_cold_block_inner(
                 if cs.display == Display::None || cs.position == Position::Absolute {
                     continue;
                 }
-                if cs.display != Display::Block
-                    || !cinfo.children.is_empty()
-                    || sidx == shrink_intrinsics.len()
+                // The record names the question by the space the child is laid out in.
+                if sidx == shrink_intrinsics.len()
+                    || cs.uses_ratio()
+                    || cs.size[0].is_intrinsic_keyword()
+                    || cinfo.deps.reads_basis(0, false)
+                    || cinfo.hints.intrinsic_depends_on_block != 0
                     || simple_child(tree, ch, &cinfo, cold).is_none()
                 {
                     return None;
                 }
                 let m = block_margins(cs, None, calc).ok()?;
                 let cm = Metrics::new(cs, &intrinsic_sp, calc).ok()?;
-                let (lo, hi) = if let Some(w) = cm.size[0].filter(|_| !cm.grows[0]) {
+                let given = cm.size[0].filter(|_| !cm.grows[0]);
+                let (lo, hi) = if let Some(w) = given {
                     (w, w)
                 } else if cinfo.has_leaf {
                     let src = tree.leaf_source(ch).flatten()?;
@@ -297,11 +301,23 @@ fn try_answer_cold_block_inner(
                         cold.leaf_memos,
                     )?;
                     (cm.used(0, lmin), cm.used(0, lmax))
+                } else if !cinfo.children.is_empty() || cs.display != Display::Block {
+                    let input = IntrinsicInput {
+                        max_content_only: true,
+                        ..intrinsic_sp.intrinsic_input(cinfo.epoch)
+                    };
+                    let child = ctx.cold_child(ch);
+                    let sizes = cold.kept_widths(ch, U::MAX, true, |cold| {
+                        cold.try_widths(cs.display, input, U::MAX, &child, depth, budget)
+                    })?;
+                    (sizes.min_content, sizes.max_content)
                 } else {
                     let w = cm.used(0, Z);
                     (w, w)
                 };
-                shrink_intrinsics[sidx] = Some(MinMaxSizes {
+                // A container's solver answers with its content's width, which was not asked here.
+                let plain = cs.display == Display::Block && cinfo.children.is_empty();
+                shrink_intrinsics[sidx] = (plain || given.is_none()).then_some(MinMaxSizes {
                     min_content: lo,
                     max_content: hi,
                 });
@@ -496,15 +512,14 @@ fn try_answer_cold_block_inner(
                 && super::resume::child_fits(&child, m, flow_offset.x, inner_w, metrics.start.x);
         }
         let stands = keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot);
+        let widths = shrink_intrinsics.get(child_idx).copied().flatten();
+        let fitted = widths.map(|sizes| (sizes, U::MAX)).or(fitted);
         if rec_obs && !(stands && fitted.is_none()) {
-            let obs = ColdObs {
-                intrinsic_sizes: shrink_intrinsics.get(child_idx).copied().flatten(),
-                ..ColdObs::layout(
-                    (node, Solver::Block, my_serial),
-                    (ch, cs.display.child_solver(), child_run),
-                    child_id,
-                )
-            };
+            let obs = ColdObs::layout(
+                (node, Solver::Block, my_serial),
+                (ch, cs.display.child_solver(), child_run),
+                child_id,
+            );
             let obs = fitted.map_or(obs, |(sizes, room)| obs.fitted(sizes, room));
             if !stands || !cold.observed(&obs) {
                 cold.record_obs(obs);

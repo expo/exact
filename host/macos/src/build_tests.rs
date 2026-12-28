@@ -387,6 +387,43 @@ fn smoothed_text_typechecks_without_a_field() {
 }
 
 #[test]
+fn only_the_sized_control_samples_its_bezel() {
+    let config = super::MacosAppConfig::defaults_for("Editor");
+    for (view, sample) in [
+        (r#"input aria-label="Title""#, ""),
+        ("select aria-label=\"Status\":\n      option \"Open\"", ""),
+        (
+            r#"input aria-label="Title" -exact-control-size="small""#,
+            "Field",
+        ),
+        (
+            r#"select aria-label="Status" -exact-control-size="small":
+      option "Open""#,
+            "Select",
+        ),
+        (r#"button "Save" -exact-control-size="small""#, "Button"),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(links.contains("macFieldFont("), sample == "Field", "{view}");
+        assert_eq!(
+            links.contains("popup.controlSize"),
+            sample == "Select",
+            "{view}"
+        );
+        assert!(!include_str!("../swift/FormControls.swift").contains("macFormSize("));
+        for kind in ["Field", "Select", "Button"] {
+            assert_eq!(
+                links.contains(&format!("_ = mac{kind}Samples")),
+                kind == sample,
+                "{view}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_an_app_with_a_field_asks_appkit_for_its_border() {
     let mut config = super::MacosAppConfig::defaults_for("Notes");
     for (element, field) in [
@@ -503,7 +540,7 @@ fn account_links_typecheck_with_host_sources() {
     fs::copy(dir.join("app.json"), titled.path().join("app.json")).unwrap();
     let source = fs::read_to_string(dir.join("app.contract")).unwrap().replace(
         "    column gap=8:\n",
-        "    column gap=8 navigationKey=`${top(nav).id}`:\n      header:\n        button \"Sign out\" press=signOut\n        input type=\"search\" value=draft input=typeDraft aria-label=\"Find\"\n      text \"Yours\" user-select=\"text\"\n",
+        "    column gap=8 navigationKey=`${top(nav).id}`:\n      header:\n        button \"Sign out\" press=signOut\n        input type=\"search\" value=draft input=typeDraft aria-label=\"Find\"\n      link href=\"/notes/42\" target=\"_blank\":\n        text \"Open note\"\n      text \"Yours\" user-select=\"text\"\n",
     );
     fs::write(titled.path().join("app.contract"), source).unwrap();
     for (dir, title_bar) in [(dir.as_path(), false), (titled.path(), true)] {

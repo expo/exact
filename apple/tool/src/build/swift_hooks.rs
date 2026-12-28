@@ -389,6 +389,7 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub press_activation: bool,
     pub key_target: bool,
     pub press_pointer: bool,
     pub key_caps: bool,
@@ -407,6 +408,7 @@ pub(super) struct SwiftHooks {
     pub access_options: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
@@ -471,6 +473,7 @@ pub(super) struct SwiftHooks {
     pub background_calls: bool,
     pub menu_interactions: bool,
     pub select_control: bool,
+    pub sized_select: bool,
     pub live_options: bool,
     pub option_groups: bool,
     pub option_lines: bool,
@@ -563,7 +566,7 @@ pub(super) struct SwiftHooks {
     pub canvas: bool,
     pub worlds: bool,
     pub world_selector: String,
-    pub contact_surfaces: Vec<String>,
+    pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
     pub surface_events: bool,
     pub sdui: bool,
@@ -761,9 +764,6 @@ impl SwiftHooks {
         {
             out.push_str(include_str!("../../../scroll/StatusBar.swift"));
         }
-        let resizes = self.scroll
-            && self.owner.element_scroll
-            && (self.owner.resize_end || self.owner.reloadable);
         let universal = self.universal_readers();
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
         if self.scroll && !self.canvas && (self.owner.sibling_scrolls || self.owner.reloadable) {
@@ -775,17 +775,13 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
         }
-        if self.scroll && !self.canvas && self.owner.scroll_geometry {
+        let geometry = self.scroll && !self.canvas && self.owner.scroll_geometry;
+        if geometry {
             let _ = writeln!(out, "typealias GeometryScrollBase = {scroll}");
             out.push_str(include_str!("../../../swift/ScrollGeometry.swift"));
             out.when(
                 self.owner.scroll_phase,
                 include_str!("../../../scroll/ScrollPhase.swift"),
-            );
-            // `ResizeScroll.swift` brings the same fallback into this file.
-            out.when(
-                self.owner.scroll_phase && !resizes,
-                "private func endRevealActive(_: some UIScrollView) -> Bool { false }\n",
             );
             scroll = "GeometryScroll";
         }
@@ -793,14 +789,20 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
-        if resizes {
+        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
+        let end_reveal =
+            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
+        let resize = self.scroll
+            && self.owner.element_scroll
+            && (self.owner.resize_end || self.owner.reloadable);
+        if !end_reveal && (resize || (geometry && self.owner.scroll_phase)) {
+            *out += "private func endRevealActive(_: UIScrollView) -> Bool { false }\n";
+        }
+        if resize {
             let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
             out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
             scroll = "ResizeScroll";
         }
-        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
-        let end_reveal =
-            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
         if end_reveal {
             let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
             out.push_str(include_str!("../../../reveal/EndReveal.swift"));
@@ -839,7 +841,7 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.press_detail && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
+            swift(self.press_activation && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)

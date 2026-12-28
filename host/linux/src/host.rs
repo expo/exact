@@ -264,6 +264,9 @@ pub enum Aimed {
     ScrollBy([u32; 2]),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
+    /// Open the picker of a control.
+    #[cfg(feature = "commands")]
+    Picker,
 }
 
 /// Say in the log why a `format` changes nothing.
@@ -998,6 +1001,11 @@ impl<
             }
         }
         self.apply_aims();
+        #[cfg(feature = "commands")]
+        {
+            let commands = self.engine.take_host_commands();
+            self.open_pickers(commands);
+        }
         Ok(())
     }
 
