@@ -928,7 +928,6 @@ object PlainStubParityTest {
                 "CornerNative",
                 "getRoundedCorner",
                 "BorderPatternStubKt",
-                "BoxShadowStubKt",
                 "ImageBlurStubKt",
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
@@ -968,6 +967,7 @@ object PlainStubParityTest {
                 "SceneOverflowIndex",
                 // Kotlin keeps the inline stub file name in its source map.
                 // Only a class reference has the name's length before it.
+                "\0\u{1d}exact/android/BoxShadowStubKt",
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
@@ -1483,6 +1483,7 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
     let hybrid = repo_root().join("android/hybrid");
     let widget = hybrid.join("app/src/main/java/exact/android/widget");
     let mut sources = vec![
+        widget.join("../CornerRadii.kt"),
         widget.join("WidgetViews.kt"),
         widget.join("WidgetValues.kt"),
         hybrid.join("tests/jvm/DeclaredWidgets.kt"),

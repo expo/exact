@@ -16,6 +16,11 @@ pub use geometry::{geometry_record, Geometry, RangeReader};
 pub trait RootSettings: Send + Sync {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value>;
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value);
+    /// Remove the saved value, after `forget` gave the slot its `initial` value. Until the app
+    /// closes, `load` gives its other windows `initial`. A host without this refuses `forget`
+    /// when it admits a plan.
+    #[cfg(not(exact_core_product))]
+    fn forget(&self, _plan: &Plan, _id: SlotsId, _initial: &Value) {}
 }
 
 /// Visit each mounted slot in document order, including rows without a plan site.

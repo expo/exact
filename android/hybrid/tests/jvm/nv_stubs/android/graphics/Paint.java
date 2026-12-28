@@ -9,6 +9,7 @@ public class Paint {
     public void setStrokeJoin(Join join) {}
     public void setShadowLayer(float radius, float x, float y, int color) {}
     public void clearShadowLayer() {}
+    public float getShadowLayerRadius() { return 0f; }
     public Shader setShader(Shader shader) { return null; }
 
     public enum Style { FILL, STROKE, FILL_AND_STROKE }

@@ -117,8 +117,11 @@ fn lean_distinguishes_action_props_from_value_captures() {
 
 #[test]
 fn only_dispatchable_lifted_actions_need_their_own_bodies() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/nested.contract");
-    let (plan, map) = contract::compile_path_source_mapped(&path, NESTED).unwrap();
+    let path = std::env::temp_dir().join(format!("exact-nested-{}.contract", std::process::id()));
+    std::fs::write(&path, NESTED).unwrap();
+    let compiled = contract::compile_path_mapped_inline(&path, false);
+    std::fs::remove_file(&path).unwrap();
+    let (plan, map) = compiled.unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
     assert_eq!(plan.actions.len(), 3);
     let mut ranges = std::collections::HashSet::new();
@@ -158,7 +161,7 @@ fn forwarded_parameters_do_not_need_a_second_local() {
             "fn twice(x: number) -> number = x * 2\ncomponent App:",
         )
         .replace("callback(value)", "callback(twice(value))");
-    let plan = contract::compile(&source).unwrap();
+    let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
     let action = plan.action(plan.handlers[0].action);
     let ops: Vec<_> = instructions(plan.code(action.body))
         .map(|op| op.unwrap().op)

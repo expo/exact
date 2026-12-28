@@ -47,12 +47,21 @@ pub(super) fn validated(
     {
         return Err("Linux requires a device-local origin with its own app id".into());
     }
-    presentation(&envelope)?;
+    let part = match (linked, scripted) {
+        (true, _) => "Rust packages",
+        (_, true) => "a collection and app.ts",
+        _ => "a collection",
+    };
+    presentation(&envelope, part)?;
     Ok(envelope)
 }
 
-pub(super) fn presentation(envelope: &CollectionPlan) -> Result<(), String> {
+/// `part` names what chose the window in a refusal.
+pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), String> {
     let p = envelope.plan();
+    if super::interactions(p, false).drags {
+        return Err(super::motion::no_drags(part));
+    }
     for site in &envelope.declaration().sites {
         desktop_links().check_code(p, site.argument)?;
     }
@@ -191,12 +200,21 @@ pub fn describe(root: &Path, bytes: Vec<u8>, dev: bool) -> Result<(App, Plan), S
 }
 
 pub fn decode(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_window::<false>(bytes)
+}
+
+/// As [`decode`], in the presenter with a player.
+pub fn decode_moving(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_window::<true>(bytes)
+}
+
+fn decode_window<const MOTION: bool>(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
     let (mut header, payload) = unpack(bytes)?;
     let envelope = plan(payload)?;
     header.app.payload = Some(Payload::Device(payload.to_vec()));
     Ok((
         // plan() checked every collection source and excluded other data providers.
-        validate_header::<false, false>(header, envelope.plan())?,
+        validate_header::<MOTION, false>(header, envelope.plan())?,
         envelope,
     ))
 }

@@ -7,6 +7,8 @@ struct PickerValue: Equatable {
 
   let kind: Kind
   let calendar: Calendar
+  /// The language that the document chose. Without one the picker follows the system.
+  let locale: Locale?
   let lower: Date?, upper: Date?
   /// The minutes between two offered times, which count from the hour.
   let minuteStep: Int
@@ -57,8 +59,9 @@ struct PickerValue: Equatable {
     self.minuteStep = minuteStep
     let local = Calendar(identifier: .gregorian)
     var display = kind == .day ? local : Self.utc
-    display.locale = locale
+    if let locale { display.locale = locale }
     calendar = display
+    self.locale = locale
     let format =
       switch kind {
       case .day: Self.scene
@@ -135,8 +138,7 @@ struct PickerValue: Equatable {
     return chosen.formatted(
       Date.FormatStyle(
         date: kind == .time ? .omitted : .abbreviated, time: kind == .day ? .omitted : .shortened,
-        locale: calendar.locale ?? .autoupdatingCurrent, calendar: calendar,
-        timeZone: calendar.timeZone))
+        locale: locale ?? .autoupdatingCurrent, calendar: calendar, timeZone: calendar.timeZone))
   }
 
   /// UIKit can abort while preparing October 1582, even for a later visible month.
