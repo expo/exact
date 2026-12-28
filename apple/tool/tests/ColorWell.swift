@@ -79,5 +79,15 @@ final class Observe: XCTestCase {
     closed()
     shows("Asked 1")
     XCTAssertEqual(strict.value as? String, before)
+
+    app.buttons["Opacity"].firstMatch.tap()
+    let slider = app.sliders.firstMatch
+    XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
+    slider.adjust(toNormalizedSliderPosition: 0)
+    shows("Highlight #ffff0000")
+    shows("Saved #ffffff;#ff8c82;")
+    app.buttons["close"].firstMatch.tap()
+    closed()
+    shows("Saved #ffffff;#ff8c82;#ffff0000;")
   }
 }

@@ -1,5 +1,6 @@
 component App:
   state tint = "#336699"
+  state highlight = "#ffff004d"
   state previews = 0
   state saved = ""
   state strict = "#102030"
@@ -7,6 +8,8 @@ component App:
   action preview(next: string):
     tint = next == "#000000" ? "#ffffff" : next
     previews = previews + 1
+  action fade(next: string):
+    highlight = next
   action save(next: string):
     saved = `${saved}${next};`
   action reset:
@@ -17,6 +20,8 @@ component App:
     column padding=80 gap=20 align-items="flex-start":
       input type="color" value=tint input=preview change=save aria-label="Highlight color"
       input type="color" value=strict change=refuse aria-label="Fixed color"
+      input type="color" alpha=true value=highlight input=fade change=save aria-label="Opacity"
+      text `Highlight ${highlight}`
       button "Reset" press=reset
       text `Tint ${tint}`
       text (previews == 0 ? "No preview" : "Previewed")

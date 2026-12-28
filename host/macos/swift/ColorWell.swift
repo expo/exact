@@ -22,7 +22,6 @@ final class SceneColorWellView: MacFormView {
   private var choice = ColorChoice()
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
-    if #available(macOS 14, *) { well.supportsAlpha = false }
     super.init(nodeId: nodeId, frame: frame, control: well, action: #selector(picked))
   }
 
@@ -49,6 +48,9 @@ final class SceneColorWellView: MacFormView {
   ) {
     super.configure(host, id, snapshot, disabled, label, testId)
     if disabled || snapshot.inert(id) { abandon() }
+    let alpha = ColorChoice.supportsAlpha(snapshot.row(id, .formcontrol))
+    if choice.alpha != alpha { choice = ColorChoice(alpha: alpha) }
+    if #available(macOS 14, *) { well.supportsAlpha = alpha }
     show(choice.take(snapshot.text(id)))
   }
 
@@ -56,7 +58,10 @@ final class SceneColorWellView: MacFormView {
     if let color = color.flatMap(NSColor.init(cgColor:)) { well.color = color }
   }
 
-  fileprivate func opened() { choice.open() }
+  fileprivate func opened() {
+    if #unavailable(macOS 14) { NSColorPanel.shared.showsAlpha = choice.alpha }
+    choice.open()
+  }
 
   fileprivate func closed() {
     guard let text = choice.close() else { return }

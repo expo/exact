@@ -1269,10 +1269,36 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                if prop == PropId::Alpha
+                    && tag == "input"
+                    && siblings.iter().any(|s| {
+                        s.name == "type" && matches!(&s.value, Expr::Str(t, _) if t == "color")
+                    })
+                {
+                    if self
+                        .cx
+                        .named_host
+                        .is_some_and(|h| !matches!(h, "ios" | "macos"))
+                        || matches!(self.profile, crate::Profile::Terminal)
+                    {
+                        return err("lower-attr-tag", "Only iOS and macOS support `alpha` on a color input. Remove `alpha` and use a six-digit color.", a.span);
+                    }
+                    let Expr::Bool(alpha, _) = a.value else {
+                        return err(
+                            "lower-attr-value",
+                            "Use `alpha=true` to edit opacity or omit `alpha` for opaque colors.",
+                            a.span,
+                        );
+                    };
+                    let mut asm = Asm::new();
+                    asm.bool(alpha);
+                    bindings.push(prop_row(prop, self.b.code(asm), a.written));
+                    return Ok(());
+                }
                 if prop == PropId::Alpha && tag != "video" {
                     return err(
                         "lower-attr-tag",
-                        "`alpha` belongs on a `source` in a `video`. For the opacity of an element, use `opacity`",
+                        "`alpha` belongs on a color input or a `source` in a `video`. For the opacity of an element, use `opacity`",
                         a.span,
                     );
                 }

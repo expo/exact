@@ -270,7 +270,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("dragstart", "a draggable `link` with `dataTransfer`"),
     ("dragend", "a draggable `link` with `dataTransfer`"),
     (crate::media::VIDEO_POLICY, "`video`"),
-    ("alpha", "a `source` in a `video`"),
+    ("alpha", "a color input on iOS or macOS, or a `source` in a `video`"),
     (crate::media::START, "`video` without `controls` or standalone iOS `audio` without `controls`"),
     (crate::media::END, "`video` without `controls` or standalone iOS `audio` without `controls`"),
     // @ref LLP 1098 D1, D2 — the media session's, `media::check_session`.

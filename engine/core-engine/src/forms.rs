@@ -50,7 +50,7 @@ mod desktop {
         pub fn accepts(&self, text: &str) -> bool {
             use crate::input::controls::{accepts_time, simple_color, time_units};
             if self.kind == Kind::Color {
-                return simple_color(text);
+                return simple_color(text, false);
             }
             accepts_time(self.kind, text, |id| {
                 let limit = match id {

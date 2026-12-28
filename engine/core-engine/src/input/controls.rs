@@ -234,9 +234,10 @@ pub(super) fn settles_text(kind: Kind) -> bool {
     exact_color_input,
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
-pub(crate) fn simple_color(text: &str) -> bool {
+pub(crate) fn simple_color(text: &str, alpha: bool) -> bool {
     text.strip_prefix('#').is_some_and(|hex| {
-        hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        hex.len() == (if alpha { 8 } else { 6 })
+            && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
 }
 
@@ -253,7 +254,10 @@ fn day_list(text: &str) -> Value {
 #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
 fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
     if exact_core_plan::COLOR_WELLS && kind == Kind::Color {
-        return simple_color(text);
+        return simple_color(
+            text,
+            properties.and_then(|p| p.flag(PropId::Alpha as u16)) == Some(true),
+        );
     }
     #[cfg(any(not(exact_core_product), exact_date_input))]
     return {
@@ -844,6 +848,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let reason = crate::refusal::Reason::Named(match kind {
                     Kind::Date => {
                         "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
+                    }
+                    Kind::Color
+                        if props.as_ref().and_then(|p| p.flag(PropId::Alpha as u16))
+                            == Some(true) =>
+                    {
+                        "a colour with alpha takes `#rrggbbaa` in lower case"
                     }
                     Kind::Color => "a colour takes `#rrggbb` in lower case",
                     _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",
