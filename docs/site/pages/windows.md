@@ -49,7 +49,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 | `link href=... window="new"` | A link that opens its own window. `window="reuse"` brings back a window that already shows the location. |
 | `link href=... target="compose"` | One window with a name of its own, on the Mac |
 
-Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in an app that ships there. `openWindow` itself does not run in the Windows preview.
+Linux and Windows refuse `window` on a link, and `target` on a link into the app, so use `openWindow` in an app that ships there. They accept `target="_blank"` on a link whose `href` starts with `https://`. It opens in the person's browser, and the app stays where it is. `openWindow` itself does not run in the Windows preview.
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 

@@ -63,6 +63,50 @@ component App:
     }
 }
 
+/// Neither desktop opens a window of the app from a link.
+#[test]
+fn the_desktops_open_only_a_web_address_with_a_blank_target() {
+    let routed = "routes nav:\n  home \"/\"\n  item \"/item/:id\"\n";
+    let check = |routes: &str, link: &str| {
+        let source = format!(
+            "{routes}component App:\n  state id = \"a\"\n  state place = \"/item/1\"\n  action edit(value: string):\n    place = value\n  view:\n    column:\n      input value=place input=edit aria-label=\"Address\"\n      {link}:\n        text \"Open\"\n"
+        );
+        ["linux", "windows"].map(|host| {
+            let files: Files = &[("app.contract", source.as_bytes())];
+            let (out, _) = run(&format!("exact check {host}"), files);
+            let found = out.findings.iter();
+            let refused = found.filter(|f| f.message.contains("in the person's browser. Start"));
+            assert_eq!(
+                out.findings.len(),
+                refused.count(),
+                "{link}: {:?}",
+                out.findings
+            );
+            out.exit_code
+        })
+    };
+    for link in [
+        r#"link href="https://example.com/a" target="_blank""#,
+        r#"link href=(id == "a" ? "https://example.com/a" : "https://example.com/b") target="_BLANK""#,
+        r#"link href=`https://example.com/${id}` target="_blank""#,
+        r#"link href=`https://example.com/?q=${encodeURIComponent(id)}#top` target="_blank""#,
+    ] {
+        assert_eq!(check(routed, link), [0, 0], "{link}");
+    }
+    let computed = r#"link href=place target="_blank""#;
+    assert_eq!(check("", computed), [0, 0]);
+    for link in [
+        computed,
+        r#"link href="/item/1" target="_blank""#,
+        r#"link href=(id == "a" ? "https://example.com/a" : "/item/1") target="_blank""#,
+        r#"link href=path("item", id) target="_blank""#,
+        r#"link href="https://example.com/a" target="editor""#,
+        r#"link href="/item/1" window="new""#,
+    ] {
+        assert_eq!(check(routed, link), [1, 1], "{link}");
+    }
+}
+
 /// Every such call would fail.
 #[test]
 fn seeded_windows_refuses_a_module_call_from_typescript() {

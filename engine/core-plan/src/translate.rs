@@ -13,7 +13,8 @@ use exact_core::{
     layout_seam::{Constraints, LayoutKind},
     style_ir::{StyleOperand, StylePropId, StyleRule, StyleValue},
 };
-use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, StrId};
+use exact_plan::bytecode::instructions_of;
+use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, Stdlib, StrId};
 
 /// Fallback in points for linking a grouped row before UIKit supplies
 /// its inset (LLP 1263.004 D5).
@@ -83,6 +84,57 @@ pub fn plan_uses_hrefs(p: &Plan) -> bool {
     p.bindings
         .iter()
         .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
+}
+
+/// Whether a link's `target` can only be `_blank` and its address only one outside the app. A
+/// host then opens it in the person's browser, as it does without a `target`.
+pub fn opens_browser(p: &Plan, node: &NodesRow) -> bool {
+    let bound = |id| node_bindings(p, node).find(|b| b.is_prop(id));
+    let only = |b: &BindingsRow, test: fn(&str) -> bool| !may_supply(p, b, |word| !test(word));
+    bound(PropId::Target).is_some_and(|b| only(&b, |word| word.eq_ignore_ascii_case("_blank")))
+        // Without routes, no address leads into the app.
+        && (p.router.is_none()
+            || bound(PropId::Href).is_some_and(|b| only(&b, on_the_web) || begins_on_the_web(p, &b)))
+}
+
+fn on_the_web(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
+}
+
+/// Whether the text joins values onto a literal web address.
+fn begins_on_the_web(p: &Plan, b: &BindingsRow) -> bool {
+    use Opcode::{
+        Call, Concat, Field, LoadDerive, LoadIndex, LoadItem, LoadLocal, LoadSlot, Number, Return,
+        Str,
+    };
+    let mut ops = instructions_of(p.code_at(b.expr)).flatten();
+    let first = ops.next().filter(|op| op.op == Str);
+    if !first.is_some_and(|op| on_the_web(p.str(StrId(op.args[0] as u32)))) {
+        return false;
+    }
+    // The address stays at the bottom of the stack until `Concat` takes it as the left side.
+    let mut above = 0usize;
+    for op in ops {
+        let taken = match op.op {
+            Str | Number | LoadSlot | LoadDerive | LoadItem | LoadIndex | LoadLocal => 0,
+            Field => 1,
+            Call => match Stdlib::from_wire(op.args[0] as u8) {
+                Some(function) => function.arity(),
+                None => return false,
+            },
+            Concat if above > 0 => {
+                above -= 1;
+                continue;
+            }
+            Return => return above == 0,
+            _ => return false,
+        };
+        let Some(left) = above.checked_sub(taken) else {
+            return false;
+        };
+        above = left + 1;
+    }
+    false
 }
 
 /// An explicit role takes precedence over the role implied by a nonempty href.

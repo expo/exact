@@ -458,6 +458,7 @@ const STANDARD: &[&str] = &[
     "pictures downloaded by TypeScript",
     "dialog backdrops",
     "fitted frames",
+    "links to the browser",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -700,6 +701,12 @@ impl Report<'_> {
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
             {
+                continue;
+            }
+            if binding.is_prop(PropId::Target) {
+                if !exact_core_plan::opens_browser(self.plan, node) {
+                    self.refuse(BLANK.into(), Some(site));
+                }
                 continue;
             }
             // The compiler marks an option with two texts by its rows.
@@ -981,6 +988,9 @@ const FIELD_POINTER: &str =
 
 const RUN_POINTER: &str =
     "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
+
+const BLANK: &str =
+    "Windows opens a link with `target=\"_blank\"` in the person's browser. Start its `href` with https://, or remove `target` or `window`.";
 
 const PLACE: &str =
     "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
