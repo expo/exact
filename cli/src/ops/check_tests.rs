@@ -367,12 +367,8 @@ component Gym:
     assert!(findings.is_empty(), "{findings:?}");
     for (cmd, said) in [
         (
-            "check android",
-            "no effect on android. An iPhone app has them: run `exact build ios`",
-        ),
-        (
             "check web",
-            "no effect on web. An iPhone app has them: run `exact build ios`",
+            "no effect on web. An iPhone app and an Android app have them",
         ),
         (
             "build ios --sdk device --sign-identity me --provisioning-profile gym",
@@ -397,6 +393,50 @@ component Gym:
             "{next}: {findings:?}"
         );
     }
+    let declared = std::fs::read_to_string(app.path().join("app.json")).unwrap();
+    source(next, "text set");
+    let findings = run("check android --strict");
+    assert!(findings.is_empty(), "{findings:?}");
+    source("derive other = 1", "text set");
+    let findings = run("check android");
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("it shows only the app's name")),
+        "{findings:?}"
+    );
+    source(next, "video \"assets/a.mp4\"");
+    let findings = run("check android");
+    let at = |f: &Diagnostic| f.range.as_ref().map(|range| range.line);
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("`video`") && at(one) == Some(12)),
+        "{findings:?}"
+    );
+    // An APK with signed updates leaves the widgets out, and an iOS file has none for Android.
+    for (target, said) in [
+        ("android-arm64", "a signed update"),
+        ("ios-arm64", "`video`"),
+    ] {
+        write("delivery.json", &format!(r#"{{"target": "{target}"}}"#));
+        let findings = run("check android");
+        assert!(
+            matches!(&findings[..], [one] if one.message.contains(said)),
+            "{target}: {findings:?}"
+        );
+    }
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+    let left_out = |installed| super::no_android_widgets(app.path(), installed);
+    assert!(left_out(true).unwrap().contains("installed toolchain"));
+    assert_eq!(left_out(false), None);
+    source(next, "text set");
+    write(
+        "app.json",
+        &declared.replace("systemSmall", "accessoryCircular"),
+    );
+    let findings = run("check android");
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("Android does not offer it")),
+        "{findings:?}"
+    );
+    write("app.json", &declared);
     // These two products link another session, which saves nothing.
     let warned = |collection| {
         let manifest = contract::Manifest::read(app.path()).unwrap();
@@ -642,4 +682,24 @@ fn a_strict_build_skipping_target_checks_keeps_ellipsis_advisory() {
     let (_, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
     let warnings = build_source_warnings(&request);
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn macos_explains_why_it_ignores_a_text_size_limit() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    row -exact-max-text-size=\"xxx-large\":\n      text \"Speed\"\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    for host in ["ios", "macos"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert_eq!(out.result["ok"], true, "{:?}", out.findings);
+        let warning = out
+            .findings
+            .iter()
+            .find(|d| d.message.contains("-exact-max-text-size"));
+        assert_eq!(warning.is_some(), host == "macos", "{:?}", out.findings);
+        if let Some(warning) = warning {
+            assert_eq!(warning.id, ids::CHECK_WARNING.name);
+            assert_eq!(warning.range.as_ref().unwrap().line, 3);
+        }
+    }
 }

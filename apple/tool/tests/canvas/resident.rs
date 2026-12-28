@@ -934,7 +934,7 @@ fn image_and_canvas_share_the_acknowledged_revision() -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     fs::write(staged.join("app.contract"), concat!(
         "component App\n  view\n    column\n",
-        "      image \"assets/picture.png\" width=96 object-fit=\"contain\" testId=\"picture\"\n",
+        "      image \"assets/picture.png\" alt=\"Picture\" width=96 object-fit=\"contain\" testId=\"picture\"\n",
         "      canvas surface=rectangle(37,\"#d02020\") width=160 height=32 background-color=\"-exact-secondary-grouped-background\" testId=\"drawing\"\n",
     )).map_err(|error| error.to_string())?;
     let (host, witness) = resident(&staged, &out, "image-canvas")?;

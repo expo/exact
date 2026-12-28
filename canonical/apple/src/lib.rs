@@ -153,6 +153,19 @@ pub unsafe extern "C" fn exact_canonical_part(view: *mut c_void, top: u32, layer
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_moving(
+    view: *mut c_void,
+    nodes: *mut u32,
+    most: usize,
+) -> usize {
+    let moving = unsafe { held(view) }.moving();
+    let count = moving.len().min(most);
+    // SAFETY: the header says that `most` numbers fit there.
+    unsafe { moving.as_ptr().copy_to(nodes, count) };
+    count
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_canonical_place(view: *mut c_void, top: u32, x: f32, y: f32) {
     unsafe { held(view) }.place(top, [x, y]);
 }

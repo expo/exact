@@ -1648,6 +1648,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-widget"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-plan",
+ "exact-plan-observe",
+ "exact-scene",
+ "exact-schema",
+ "jni",
+]
+
+[[package]]
 name = "exact-apple-account-origin"
 version = "0.1.0"
 dependencies = [
@@ -3309,6 +3325,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-grants",
  "exact-js-ibex",
  "exact-kernel-style",
  "exact-linux-api",
@@ -3410,6 +3427,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-module-schema",
  "exact-native-cache",
  "exact-origin-start",
  "exact-pkg-webview",
