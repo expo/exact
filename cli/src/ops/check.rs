@@ -776,9 +776,11 @@ fn check_report(
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
         for key in ["shortcuts", "file_handlers"] {
-            if host != "web" && settings.is_some_and(|m| m[key].get(0).is_some()) {
-                let message =
-                    format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
+            if host != "web"
+                && !(host == "ios" && key == "shortcuts")
+                && settings.is_some_and(|m| m[key].get(0).is_some())
+            {
+                let message = format!("`{key}` in app.json has no effect on {host}.");
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }

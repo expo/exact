@@ -372,3 +372,34 @@ fn manifest_background_tasks_derive_physical_slots_and_leave_plain_apps_unchange
             .is_err());
     }
 }
+
+#[test]
+fn shortcuts_keep_explicit_items_and_add_each_destination_once() {
+    let explicit = serde_json::json!({
+        "UIApplicationShortcutItemType": "deck",
+        "UIApplicationShortcutItemTitle": "My Deck",
+        "UIApplicationShortcutItemUserInfo": {"url":"/deck"}
+    });
+    let mut manifest = contract::Manifest::default();
+    manifest.json = serde_json::json!({
+        "host":{"ios":{"infoPlist":{"UIApplicationShortcutItems":[explicit]}}},
+        "shortcuts":[
+            {"name":"Deck","url":"/deck"},
+            {"name":"Review & study","url":"/review"},
+            {"name":"Again","url":"/review"}
+        ]
+    });
+    let opts = PlistOptions::minimal("org.example.cards", "Cards")
+        .with_manifest(&manifest)
+        .unwrap();
+    let items = opts.info_keys["UIApplicationShortcutItems"]
+        .as_array()
+        .unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0], explicit);
+    assert_eq!(
+        items[1]["UIApplicationShortcutItemUserInfo"]["url"],
+        "/review"
+    );
+    assert!(render_info_plist(&opts).contains("Review &amp; study"));
+}

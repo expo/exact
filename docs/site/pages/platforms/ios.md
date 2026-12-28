@@ -168,29 +168,19 @@ component App:
 - A link opens its address. A button runs its action. If the button's page is covered, or the app has to start, the app opens that page first.
 - After a new start, the title finds the button again. Put a count that changes in the second text.
 - A `disabled` button is not listed.
-- An app with collections lists no rows, and `exact check ios` refuses `icon` there. If the collection keeps records [for each account](../sign-in.md#keep-records-per-account), `exact check macos` refuses it too.
+- A collection can supply rows. When you choose one after a restart, its button waits for the saved page to load.
 
 On macOS the rows are in the menu of the Dock, where a `disabled` button stays listed but cannot be chosen.
 
-For rows that are there before the first launch, list them in `app.json`. Each opens the path in `url`:
+For rows that appear before first launch, list destinations in `app.json`. Each opens its `url` through the root’s `navigate=` handler.
 
 ```json
 {
-  "host": {
-    "ios": {
-      "infoPlist": {
-        "UIApplicationShortcutItems": [
-          {
-            "UIApplicationShortcutItemType": "review",
-            "UIApplicationShortcutItemTitle": "Review",
-            "UIApplicationShortcutItemUserInfo": { "url": "/review" }
-          }
-        ]
-      }
-    }
-  }
+  "shortcuts": [{ "name": "Review", "url": "/review", "apple": { "symbol": "clock" } }]
 }
 ```
+
+Explicit `UIApplicationShortcutItems` in `host.ios.infoPlist` come first. If an item already carries the same `url` in `UIApplicationShortcutItemUserInfo`, it keeps its title and icon and appears once.
 
 ## Privacy manifest and permission text
 
