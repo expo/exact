@@ -1075,3 +1075,29 @@ for (const dev of [false, true]) test('a view command answers the mutation that 
     rmSync(root, {recursive: true, force: true});
   }
 }, 30000);
+
+for (const dev of [false, true]) test('lossless changes precede the disconnect, dev=' + dev, () =>
+  onDeck({
+    ...deck,
+    'modules/deck/module.contract': deck['modules/deck/module.contract'].replace('latest-value', 'lossless(32)'),
+    'app.contract': `use observeDeck, DeckPage from "local/deck"
+component App:
+  resource page = observeDeck(deck="birds", search="") as shape DeckPage
+  state log = ""
+  task collect when current(page) key=page.count:
+    change(record)
+  action record:
+    log = log + \`\${page.count}\`
+  view:
+    column:
+      text log testId="page"
+      text (failed(page) ? "true" : "false") testId="all"
+`,
+  }, dev, async ({page, calls, shows}) => {
+    await calls('', 1);
+    await page.evaluate(() => {
+      for (const n of [1, 2, 3]) window.publish('', n);
+      window.publish('', 0, 'lost');
+    });
+    await shows('123', 'true');
+  }), 30000);

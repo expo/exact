@@ -3231,6 +3231,44 @@ component App:
 - In a test, one [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
   for either resource answers both.
 
+Give each lossless sample a sequence number. Two packets can carry the
+same bytes. A task keyed by the bytes would see only one change. For
+example, declare this stream in `modules/meter/module.contract`.
+
+```contract
+type Packet = { seq: int, hex: string }
+module:
+  stream samples: Packet lossless(32)
+```
+
+Key the task by sequence and gate it on `current(packet)` so that it runs
+only on a live reading. Each value gets its own turn. Its immediate
+`change` actions run before the next value or error, even at the same
+millisecond. The page can draw the result once for the burst. A delayed
+task still restarts when its key changes.
+
+```contract
+use samples, Packet from "local/meter"
+component App:
+  resource packet = samples() as shape Packet
+  state log = ""
+  task collect when current(packet) key=packet.seq:
+    change(record)
+  action record:
+    log = log + packet.hex
+  action reconnect:
+    refresh packet
+  view:
+    column:
+      text log testId="log"
+      text (failed(packet) ? "Disconnected" : "Receiving") testId="status"
+      button "Reconnect" testId="again" press=reconnect
+```
+
+Packets numbered 1, 2 and 3 with values `0048`, `0048` and `0049` leave
+`004800480049` in the log. A disconnect or overflow follows the values
+already accepted. A refresh retires the old call and its pending replies.
+
 ### Rebuild the Swift adapter with the app
 
 On iOS and macOS, a precompiled library can own the query and return

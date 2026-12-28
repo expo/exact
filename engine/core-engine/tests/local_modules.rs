@@ -1283,3 +1283,34 @@ component App:
     expect_text(&mut first, "state", "1 true false");
     expect_text(&mut second, "state", "3 false true");
 }
+
+#[test]
+fn lossless_changes_run_before_the_next_sample_without_presenting() {
+    let source = r#"use tally from "local/meter"
+component App:
+  resource votes = tally(poll="birds") as shape number
+  state log = ""
+  task collect when current(votes) key=votes:
+    change(record)
+  action record:
+    log = log + `${votes}`
+  view:
+    text `${log} ${failed(votes)}` testId="log"
+"#;
+    for live in [false, true] {
+        let (_, mut engine, mut snapshot) = boot_with_source(source);
+        if live {
+            assert_eq!(engine.live_clock(Box::new(|| 1.)), Verdict::Accepted);
+        }
+        let cap = engine.take_calls().remove(0).capability;
+        for seq in 1..=3 {
+            assert_eq!(
+                engine.publish_module_value(&cap, seq, Value::Number(seq as f64)),
+                Verdict::Accepted
+            );
+        }
+        assert_eq!(engine.deliver(&cap, unavailable()), Verdict::Accepted);
+        present(&mut engine, &mut snapshot);
+        expect_text(&mut engine, "log", "123 true");
+    }
+}

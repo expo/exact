@@ -285,6 +285,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.record_reply(cap, None, None, false)
     }
 
+    /// A virtual clock has no host wake between samples with the same timestamp.
+    pub fn lossless_change_due(&self, source: &str) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let Some((at, Due::Timer(index))) = session.task_due(false) else {
+            return false;
+        };
+        let timer = &self.plan.timers[index];
+        at <= session.now()
+            && timer.change
+            && timer.interval_ms == 0
+            && self
+                .plan
+                .module_named(source)
+                .is_some_and(|m| exact_core_plan::lossless_stream(&self.plan, m))
+    }
+
     /// The first sample is numbered 1. A rejected proposal consumes no sequence.
     /// A new resource generation gets a fresh ticket, even for an identical source.
     /// A due timer advances the turn index and can cancel the stream before the sample lands.
@@ -301,10 +319,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return verdict;
         }
         let shared = self.calls.streams.answered_by(cap);
-        let (next, readers) = if let Some(at) = shared {
+        let (next, readers, source) = if let Some(at) = shared {
             let stream = &self.calls.streams.shared[at];
             let readers = stream.readers.iter().map(|(_, r)| r.clone()).collect();
-            (stream.sequence.checked_add(1), readers)
+            (stream.sequence.checked_add(1), readers, None)
         } else {
             let Some(session) = self.session.as_ref() else {
                 return Verdict::OwnerGone;
@@ -312,16 +330,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
                 return Verdict::AppRefused;
             };
-            (session.next_module_sequence(index), vec![cap.clone()])
+            (
+                session.next_module_sequence(index),
+                vec![cap.clone()],
+                Some(self.plan.resources[index].source),
+            )
         };
         if next != Some(sequence) {
             return Verdict::Dropped;
         }
         let arrival = self.begin_arrival();
         let verdict = self.land_sample(&readers, &value, arrival);
-        if let Some(at) = shared.filter(|_| verdict == Verdict::Accepted) {
+        if verdict != Verdict::Accepted {
+            return verdict;
+        }
+        if let Some(at) = shared {
             let stream = &mut self.calls.streams.shared[at];
             (stream.sequence, stream.latest) = (sequence, Some(value));
+        } else if arrival.is_none()
+            && source.is_some_and(|id| self.lossless_change_due(self.plan.str(id)))
+        {
+            // Live arrivals already fire due tasks before the next sample or terminal reply.
+            self.clock_due(Some(0.));
         }
         verdict
     }

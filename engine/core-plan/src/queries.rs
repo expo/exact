@@ -290,6 +290,11 @@ pub fn shares_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
         && (plan.str(module.substitute)).contains(r#""stream":{"kind":"latest-value""#)
 }
 
+/// A lossless reader must finish immediate changes before the next delivery.
+pub fn lossless_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
+    module.live && plan.str(module.substitute).contains(r#""kind":"lossless""#)
+}
+
 pub fn shares_streams(plan: &Plan) -> bool {
     plan.modules
         .iter()

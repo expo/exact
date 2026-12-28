@@ -856,3 +856,69 @@ fn a_real_clock_step_keeps_its_slices_beside_a_stream() {
     )
     .unwrap();
 }
+
+#[test]
+fn lossless_tasks_observe_each_packet_before_the_error() {
+    let dir = meter(
+        r#"use samples, Packet from "local/meter"
+component App:
+  resource packet = samples() as shape Packet
+  state log = ""
+  task collect when current(packet) key=packet.seq:
+    change(record)
+  action record:
+    log = log + packet.hex
+  action reconnect:
+    refresh packet
+  view:
+    column:
+      text log testId="log"
+      text (failed(packet) ? "Disconnected" : "Receiving") testId="status"
+      button "Reconnect" testId="again" press=reconnect
+"#,
+    );
+    std::fs::write(
+        dir.0.join("modules/meter/module.contract"),
+        r#"type Packet = { seq: int, hex: string }
+module:
+  stream samples: Packet lossless(32)
+"#,
+    )
+    .unwrap();
+    let script = r#"test "Burst then disconnect":
+  answer events "packet" with [at 1 {"seq":1,"hex":"0048"}, at 1 {"seq":2,"hex":"0048"}, at 1 {"seq":3,"hex":"0049"}] error at 1
+  clock +1
+  clock settle
+  expect text "log" == "004800480049"
+  expect text "status" == "Disconnected"
+  answer events "packet" with [at 1 {"seq":1,"hex":"004A"}]
+  tap "again"
+  clock +1
+  clock settle
+  expect text "log" == "004800480049004A"
+  expect sent samples times == 2
+"#;
+    let path = dir.0.join("app.test.contract");
+    std::fs::write(&path, script).unwrap();
+    let mut request = request(&dir.0, "app.test.contract");
+    let targets = ["ios", "android", "web"].map(String::from).to_vec();
+    request.args = [("target", Some(exact_op::Arg::Strings(targets)))].into();
+    let out = crate::cli::authored_test(&request);
+    assert_eq!(
+        out.text, "ios: 1 tests, 0 failed\nandroid: 1 tests, 0 failed\nweb: 1 tests, 0 failed",
+        "{:?}",
+        out.findings
+    );
+
+    let last_only = script.replace(
+        r#"at 1 {"seq":1,"hex":"0048"}, at 1 {"seq":2,"hex":"0048"}, "#,
+        "",
+    );
+    std::fs::write(path, last_only).unwrap();
+    let seeded = exact_test(&dir.0, "app.test.contract");
+    let failure = &failures(&seeded)[0].1[0];
+    assert!(
+        failure.contains("004800480049") && failure.contains(r#""0049""#),
+        "{failure}"
+    );
+}

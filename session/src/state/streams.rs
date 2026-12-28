@@ -453,7 +453,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.books.outstanding.remove(&ticket);
                 self.streams.remove(&ticket);
             }
+            let changes = verdict == Verdict::Accepted
+                && matches!(event, StreamTurn::Sample(_))
+                && self.engine.read_engine().lossless_change_due(&work.url);
             self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+            // Keep clock firings separate in the journal so replay can stop after the sample.
+            if changes {
+                if let Err(error) = self.engine.test_clock(TestClock::Advance(0.)) {
+                    table.error(error);
+                }
+                self.absorb(None);
+            }
             if ended || !refused {
                 break;
             }
