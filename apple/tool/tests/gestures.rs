@@ -10,6 +10,47 @@ use std::{fs, time::Instant};
 mod ui;
 
 #[test]
+#[ignore = "checks accessible zoom and fitted image geometry on an owned simulator"]
+fn a_zoomed_photo_keeps_its_name_and_focus() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("main.swift");
+    let binary = dir.path().join("zoom");
+    let mut swift = String::new();
+    build::scroll_zoom::emit(false, &mut String::new(), &mut swift);
+    swift += include_str!("../../scroll/ScrollZoom.swift");
+    swift += include_str!("gestures/ScrollZoom.swift");
+    fs::write(&source, swift)?;
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    run(
+        "xcrun",
+        &strings(&[
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-target",
+            &format!("{arch}-apple-ios17.0-simulator"),
+            source.to_str().unwrap(),
+            "-o",
+            binary.to_str().unwrap(),
+        ]),
+    )?;
+    let mut device = Simulator::named("scroll-zoom")?;
+    let result = device.run_probe(&binary);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "pinches and pages through photos on an owned simulator"]
 fn a_scroll_zooms_its_photo_before_turning_the_page() -> Result<()> {
     drag_test("gestures/scroll-zoom", "scroll-zoom", "testScrollZoom")

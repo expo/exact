@@ -27,6 +27,7 @@ final class PhotoClick: NSClickGestureRecognizer, NSGestureRecognizerDelegate {
     guard let scroll = view as? NSScrollView else { return false }
     var hit = scroll.contentView.hitTest(scroll.convert(event.locationInWindow, from: nil))
     while let item = hit, item !== scroll {
+      if (item as? SceneBoxView)?.isPressable == true { return false }
       if item is NSControl || item is NSTextView || item is NSScrollView { return false }
       hit = item.superview
     }
@@ -72,22 +73,22 @@ final class PhotoClick: NSClickGestureRecognizer, NSGestureRecognizerDelegate {
   }
 }
 
+@MainActor func resetPhotoZoom(_ scroll: SceneScrollView) {
+  guard let tap = scroll.photoClick else { return }
+  NotificationCenter.default.removeObserver(tap)
+  scroll.removeGestureRecognizer(tap.pan)
+  scroll.removeGestureRecognizer(tap)
+  scroll.magnification = 1
+  scroll.maxMagnification = 1
+  scroll.allowsMagnification = false
+}
+
 @MainActor func setPhotoZoom(
-  _ scroll: NSScrollView, _ child: NSView?, limit: CGFloat, source: String?, generation: UInt32,
+  _ scroll: SceneScrollView, _ child: NSView, limit: CGFloat, source: String?, generation: UInt32,
   taps: Bool, layout: CGRect = .zero, extent: CGSize = .zero
 ) {
-  let previous = scroll.gestureRecognizers.first { $0 is PhotoClick } as? PhotoClick
-  guard limit >= 1, let child else {
-    if let previous {
-      scroll.removeGestureRecognizer(previous.pan)
-      scroll.removeGestureRecognizer(previous)
-      scroll.magnification = 1
-      scroll.allowsMagnification = false
-    }
-    return
-  }
-  let tap = previous ?? PhotoClick()
-  if previous == nil {
+  let tap = scroll.photoClick ?? PhotoClick()
+  if tap.view == nil {
     tap.target = tap
     tap.action = #selector(PhotoClick.clicked)
     tap.delegate = tap

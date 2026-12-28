@@ -1147,8 +1147,21 @@ fn only_a_scroll_that_zooms_links_magnification() {
 #[cfg(target_os = "macos")]
 #[test]
 fn magnification_keeps_the_clicked_point_and_resets_for_a_new_photo() {
-    run_appkit(&[
+    let mut readers = String::new();
+    exact_apple_tool::build::scroll_zoom::emit(false, &mut String::new(), &mut readers);
+    let apply = include_str!("../swift/ScrollZoomApply.swift").replace(
+        "!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion",
+        "false",
+    );
+    let mut sources = scroll_sources::sources();
+    sources.extend([
+        "let macosIsUniform = false",
+        "@MainActor func scrollMacUniform(_: SessionView, _: UInt32, _: NSView) {}",
+        include_str!("../swift/Scroll.swift"),
+        &readers,
         include_str!("../swift/ScrollZoom.swift"),
+        &apply,
         include_str!("ScrollZoom.swift"),
     ]);
+    run_appkit(&sources);
 }

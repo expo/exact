@@ -18,9 +18,10 @@ func zoomChild(_ scene: Snapshot, _ id: UInt32) -> Bool {{
 func zoomChanges(_ revision: Revision, _ scene: Snapshot, _ changed: Set<UInt32>) -> Set<UInt32> {{
   var count = 0
   let rows = {prefix}_revision_scroll_zooms(revision.raw, &count)
-  var ids = Set(UnsafeBufferPointer(start: rows, count: count).map(\.node))
+  // A removed row leaves its owner in changed with a limit of zero.
+  var ids = changed
+  ids.formUnion(UnsafeBufferPointer(start: rows, count: count).lazy.map(\.node))
   for id in changed {{
-    if zoomLimit(scene, id) > 0 {{ ids.insert(id) }}
     if let parent = UInt32(exactly: scene.parent(id)), zoomLimit(scene, parent) > 0 {{
       ids.insert(parent)
     }}

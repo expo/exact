@@ -8,7 +8,7 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
     guard let view = host.views[id],
       let scroll = (view as? SceneScrollView) ?? (view.enclosingScrollView as? SceneScrollView),
       scroll.magnification > 1,
-      let tap = scroll.gestureRecognizers.first(where: { $0 is PhotoClick }) as? PhotoClick,
+      let tap = scroll.photoClick,
       let child = tap.child
     else { continue }
     let size = zoomSize(child)
@@ -21,24 +21,38 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
 }
 
 @MainActor func applyScrollZoom(
-  _ host: SessionView, _ revision: Revision, _ scene: Snapshot, _ changed: Set<UInt32>
+  _ host: SessionView, _ revision: Revision, _ scene: Snapshot, _ changed: Set<UInt32>,
+  _ placed: [UInt32]
 ) {
-  for id in zoomChanges(revision, scene, changed) {
+  for id in zoomChanges(revision, scene, changed.union(placed)) {
     guard let scroll = host.views[id] as? SceneScrollView else { continue }
-    let key = scene.firstChild(id, only: true)
-    let child = key.flatMap { host.views[$0] }
+    let limit = zoomLimit(scene, id)
+    if limit == 0 && scroll.photoClick == nil { continue }
+    guard let key = scene.firstChild(id, only: true), let child = host.views[key],
+      let node = scene.node(key)
+    else {
+      resetPhotoZoom(scroll)
+      continue
+    }
+    if limit == 0 {
+      resetPhotoZoom(scroll)
+      child.setFrameOrigin(node.frame.origin)
+      scroll.updateExtent(scene.scrollExtent(id))
+      continue
+    }
     setPhotoZoom(
-      scroll, child, limit: zoomLimit(scene, id), source: child.flatMap { zoomSource($0) },
-      generation: key.flatMap { scene.node($0)?.generation } ?? 0, taps: zoomDoubleTap(scene, id),
-      layout: key.flatMap { scene.node($0)?.frame } ?? .zero, extent: scene.scrollExtent(id))
+      scroll, child, limit: limit, source: zoomSource(child), generation: node.generation,
+      taps: zoomDoubleTap(scene, id), layout: node.frame, extent: scene.scrollExtent(id))
   }
 }
 
 extension SceneScrollView {
+  var photoClick: PhotoClick? {
+    gestureRecognizers.first { $0 is PhotoClick } as? PhotoClick
+  }
+
   override func smartMagnify(with event: NSEvent) {
-    guard let tap = gestureRecognizers.first(where: { $0 is PhotoClick }) as? PhotoClick else {
-      return super.smartMagnify(with: event)
-    }
+    guard let tap = photoClick else { return super.smartMagnify(with: event) }
     if tap.gestureRecognizer(tap, shouldAttemptToRecognizeWith: event) {
       tap.toggle(
         at: contentView.convert(event.locationInWindow, from: nil),

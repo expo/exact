@@ -661,7 +661,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     landLabels?()
-    applyScrollZoom(self, revision, snapshot, touched)
+    applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
@@ -1407,4 +1407,5 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
 
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
-private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>) {}
+private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
+{}

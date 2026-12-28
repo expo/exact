@@ -12,7 +12,7 @@ private final class PhotoTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
   // Measure from the middle of the fitted image, including any letterboxing.
   func fitted(_ child: UIView) -> CGSize {
     let box = child.bounds.size
-    guard let image = child as? UIImageView, let size = image.image?.size,
+    guard let image = child as? UIImageView, let size = resolvedSceneImage(image)?.size,
       size.width > 0, size.height > 0,
       image.contentMode == .scaleAspectFit || image.contentMode == .scaleAspectFill
     else { return box }
@@ -50,7 +50,11 @@ class ZoomScroll: ZoomScrollBase {
   }
 
   override var accessibilityLabel: String? {
-    get { super.accessibilityLabel ?? spokenPhoto?.accessibilityLabel }
+    get {
+      let label = super.accessibilityLabel
+      if let label, !label.isEmpty { return label }
+      return spokenPhoto?.accessibilityLabel ?? label
+    }
     set { super.accessibilityLabel = newValue }
   }
 
@@ -165,6 +169,7 @@ extension SessionView {
   }
 }
 
+@MainActor private func resolvedSceneImage(_ image: some UIImageView) -> UIImage? { image.image }
 private func zoomSource(_: some UIView) -> String? { nil }
 private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
 
@@ -174,10 +179,17 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
   for id in zoomChanges(revision, scene, changed) {
     guard let scroll = host.views[id] as? ZoomScroll else { continue }
     let limit = zoomLimit(scene, id)
-    guard limit >= 1, let key = scene.children(id).first, let child = host.views[key],
+    if limit == 0 && scroll.photo == nil { continue }
+    guard let key = scene.children(id).first, let child = host.views[key],
       child.superview === scroll, let node = scene.node(key), let (_, frame) = host.placement(key)
     else {
       resetScrollZoom(scroll)
+      continue
+    }
+    if limit == 0 {
+      resetScrollZoom(scroll)
+      child.frame = frame
+      scroll.contentSize = scene.scrollExtent(id)
       continue
     }
     let tap = scroll.photo ?? PhotoTap(target: scroll, action: #selector(ZoomScroll.togglePhoto))
