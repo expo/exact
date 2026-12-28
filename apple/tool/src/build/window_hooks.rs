@@ -585,10 +585,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         bar_guide: exact_core_plan::geometry_bar_guide(plan),
         vertical_bar,
         sidebar,
-        size_classes: plan
-            .resources
-            .iter()
-            .any(|row| exact_core_plan::geometry_size_classes(plan, row)),
+        size_classes: selection::size_classes(plan),
         view_geometry: exact_core_plan::geometry_view(plan)
             || selection::view_region_styles(plan)
             || selection::readable_rows(plan),

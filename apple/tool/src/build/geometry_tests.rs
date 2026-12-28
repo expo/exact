@@ -1031,12 +1031,18 @@ fn size_class_observers_link_only_for_local_traits() {
             "type Box = {{ {field} }}\ncomponent App\n  resource box = exactGeometry(\"card\") as shape Box\n  view\n    column id=\"card\"\n      text \"Review\"\n"
         )).unwrap();
         let mut out = String::new();
-        SwiftHooks {
+        let hooks = SwiftHooks {
+            row_recycle: true,
+            text_styles: true,
             owner: owner_policy(&plan),
             ..Default::default()
-        }
-        .emit(&mut out);
+        };
+        hooks.emit(&mut out);
         let reads = field.contains("SizeClass");
+        assert_eq!(
+            hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false),
+            !reads
+        );
         assert_eq!(out.contains("class SizeClassReader"), reads);
         assert_eq!(out.contains("exact_session_next_view_geometry("), reads);
     }

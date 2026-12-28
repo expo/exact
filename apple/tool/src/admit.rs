@@ -380,6 +380,7 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
     ]
     .into_iter()
     .filter_map(|(used, name)| used.then(|| canvas_conflict(name)))
+    .chain(selection::canvas_size_classes(plan).map(|(_, message)| message.to_owned()))
 }
 
 /// Use the same provider rows as `Selected::select_app_providers`, including
@@ -753,6 +754,7 @@ pub fn check_ios_product(
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if canvas || has_world {
+        check(selection::canvas_size_classes(plan).filter(|_| canvas));
         check(exact_apple_stamp::classify::unlinked_list_selection(plan));
         check(exact_apple_stamp::classify::unlinked_geometry(plan));
     }
