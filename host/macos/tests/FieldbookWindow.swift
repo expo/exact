@@ -970,6 +970,9 @@ extension ExactMacAppDelegate {
     copyEditor.setMarkedText(
       "うみ", selectedRange: NSRange(location: 2, length: 0), replacementRange: end)
     precondition(copyEditor.hasMarkedText() && host.snapshot?.text(copyID) == annotated)
+    let export = NSMenuItem(
+      title: "", action: #selector(SessionView.copySelectionToDocument(_:)), keyEquivalent: "")
+    precondition(!host.validateMenuItem(export) && host.documentSelection() == nil)
     let suffix = "海🌊 Cafe\u{301}"
     copyEditor.insertText(suffix, replacementRange: copyEditor.markedRange())
     let typedCopy = annotated + suffix
@@ -1023,11 +1026,24 @@ extension ExactMacAppDelegate {
     until { find("editor-body") != nil }
     precondition(checkGlass(false) === regular)
     print("Native toolbar glass passed")
+    // Keep the edit in AppKit until the File command commits it, as with change=.
+    let bodyID = find("editor-body")!
+    let draftEditor = (host.views[bodyID] as! SceneTextAreaScroll).textArea
+    precondition(window.makeFirstResponder(draftEditor))
+    until { macDraftReady(host) }
+    draftEditor.changeOnly = true
+    draftEditor.insertText(
+      suffix, replacementRange: NSRange(location: draftEditor.string.utf16.count, length: 0))
+    precondition(host.validateMenuItem(export) && host.snapshot?.text(bodyID) == annotated)
+    precondition(host.documentSelection() == nil, "copied before the edit settled")
+    precondition(!macDraftReady(host) && !host.validateMenuItem(export))
+    until { macDraftReady(host) }
+    guard host.validateMenuItem(export), let selection = host.documentSelection() else {
+      fatalError("the settled draft could not be copied")
+    }
+    precondition(selection.title == "Cove at sunrise" && macSameUTF8(selection.body, typedCopy))
+    draftEditor.changeOnly = false
     // Exercise the destructive acknowledgement with an isolated, real recovery file.
-    until { macDraftReady(host) }
-    host.deliverFieldText(nodeId: find("editor-body")!, value: "A draft to discard")
-    precondition(!macDraftReady(host), "close review while a write is pending")
-    until { macDraftReady(host) }
     let journal = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first!.appendingPathComponent(Bundle.main.bundleIdentifier!)
       .appendingPathComponent("library/drafts/0/draft")
