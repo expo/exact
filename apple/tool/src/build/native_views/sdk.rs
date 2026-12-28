@@ -18,6 +18,7 @@ pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Graph {
     extension: bool,
+    pub(super) plugins: Vec<String>,
     packages: BTreeMap<String, PathBuf>,
     frameworks: BTreeMap<String, PathBuf>,
     bundles: BTreeMap<String, PathBuf>,
@@ -390,6 +391,42 @@ struct Properties {
     build_settings: BTreeMap<String, serde_json::Value>,
 }
 
+impl Configuration {
+    // A host tool can implement macros or do unrelated build work. Only Swift Build's
+    // macro setting identifies a plugin. Its dependencies stay on the build Mac.
+    fn macro_plugin(&self, bin: &Path, plugins: &mut Vec<String>) -> Result<(), String> {
+        let Some(names) = self
+            .build_settings
+            .get("SWIFT_IMPLEMENTS_MACROS_FOR_MODULE_NAMES")
+        else {
+            return Ok(());
+        };
+        let modules = Vec::<&str>::deserialize(names).map_err(|e| e.to_string())?;
+        let name = self
+            .build_settings
+            .get("TARGET_NAME")
+            .and_then(|v| v.as_str())
+            .ok_or("missing SwiftPM macro target name")?;
+        reject_if!(Path::new(name).file_name() != Some(OsStr::new(name)) || name.contains('#') =>
+            "invalid SwiftPM macro target {name:?}");
+        let path = bin.with_file_name("Release").join(name);
+        reject_if!(path.is_symlink() || !path.is_file() =>
+            "missing SwiftPM host macro {}. Rebuild the package with Swift Build.",path.display());
+        for module in modules {
+            reject_if!(module.is_empty() || !module.chars().all(|c| c.is_alphanumeric() || c == '_') =>
+                "invalid SwiftPM macro module {module:?}");
+            append_once(
+                plugins,
+                &[
+                    "-load-plugin-executable",
+                    &format!("{}#{module}", path.display()),
+                ],
+            );
+        }
+        Ok(())
+    }
+}
+
 fn imports(
     graph: &mut Graph,
     build: &Path,
@@ -446,6 +483,13 @@ fn imports(
         if target.product_type_identifier.as_deref()
             == Some("com.apple.product-type.tool.host-build")
         {
+            if let Some(config) = target
+                .build_configurations
+                .iter()
+                .find(|c| c.name == "Release")
+            {
+                config.macro_plugin(bin, &mut graph.plugins)?;
+            }
             continue;
         }
         for dep in target.dependencies.iter().rev() {
@@ -567,7 +611,8 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     let pif = br#"[
       {"type":"target","contents":{
         "guid":"PACKAGE-TARGET:ExactAppSDK",
-        "dependencies":[{"guid":"macro","platformFilters":[]}],
+        "dependencies":[{"guid":"tool","platformFilters":[]},
+          {"guid":"macro","platformFilters":[{"platform":"ios"}]}],
         "buildConfigurations":[{"name":"Release","impartedBuildProperties":{"buildSettings":{
           "HEADER_SEARCH_PATHS":["$(inherited)", "/package/C API", "/package/C API"],
           "OTHER_SWIFT_FLAGS":["-I/host/include","-I/host/include","-Xcc","-DPRIVATE","-load-plugin-executable","tool"],
@@ -581,23 +626,42 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
       }},
       {"type":"target","contents":{
         "buildPhases":[{"type":"com.apple.buildphase.shellScript"}],
-        "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
+        "guid":"tool","productTypeIdentifier":"com.apple.product-type.tool.host-build",
         "dependencies":[{"guid":"host-only","platformFilters":[]}],"buildConfigurations":[]
+      }},
+      {"type":"target","contents":{
+        "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
+        "dependencies":[{"guid":"host-only","platformFilters":[]}],
+        "buildConfigurations":[{"name":"Release","impartedBuildProperties":{"buildSettings":{}},
+          "buildSettings":{"TARGET_NAME":"WordMacro","SWIFT_IMPLEMENTS_MACROS_FOR_MODULE_NAMES":["WordMacro"]}}]
       }}
     ]"#;
-    let bin = Path::new("out/Products/Release-iphoneos");
+    let out = tempfile::tempdir().unwrap();
+    let host = out.path().join("Products/Release");
+    fs::create_dir_all(&host).unwrap();
+    let plugin = host.join("WordMacro");
+    fs::write(&plugin, []).unwrap();
+    let bin = out.path().join("Products/Release-iphoneos");
+    let mut graph = Graph::default();
     let (mut search, mut links) = (vec![], vec![]);
     imports(
-        &mut Graph::default(),
-        Path::new("out"),
+        &mut graph,
+        out.path(),
         "arm64",
         pif,
         "iphoneos",
-        bin,
+        &bin,
         &mut search,
         &mut links,
     )
     .unwrap();
+    assert_eq!(
+        graph.plugins,
+        [
+            "-load-plugin-executable",
+            &format!("{}#WordMacro", plugin.display())
+        ]
+    );
     assert_eq!(search, ["-Xcc", "-I/package/C API"]);
     assert_eq!(
         links,

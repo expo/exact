@@ -406,7 +406,8 @@ than the beta still needs that reason answered.
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or
   with pinned dependencies (LLP 1199 D3). The owner also released shared
-  Swift packages under `apple/SDK/` for iOS and macOS under that waiver.
+  Swift packages under `apple/SDK/` and their macros in Swift providers
+  for iOS and macOS under that waiver.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.

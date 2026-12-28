@@ -1032,7 +1032,15 @@ impl Packages {
                 .flatten()
                 .cloned(),
         );
-        let inputs = self.provider_inputs(ctx, mode, &search)?;
+        // The provider and its editor need the Mac executables only during compilation.
+        let plugin_inputs = if flags.iter().any(|arg| arg == "-cache-compile-job") {
+            super::reuse::plugin_inputs(&graph.plugins)?
+        } else {
+            String::new()
+        };
+        let imports = search.len();
+        search.extend(graph.plugins);
+        let inputs = self.provider_inputs(ctx, mode, &search, &plugin_inputs)?;
         let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
             let options = provider.compiler_flags(ctx, flags)?;
             ctx.compile(&provider.module, files, &search, product, &options)
@@ -1069,6 +1077,7 @@ impl Packages {
         }
         args.extend(libs);
         args.extend(frameworks);
+        search.truncate(imports);
         Ok((args, search))
     }
 

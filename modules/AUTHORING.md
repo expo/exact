@@ -3491,6 +3491,11 @@ an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 `--build-system`. Exact reads the module maps and header paths from
 Swift Build’s `manifest.pif` and passes them to Swift.
 Use the same provider in `modules/words/apple/Words.swift` on both hosts.
+With Swift Build, the provider can also use macros from selected
+dependencies. For example, if `Lexicon` depends on the `SQLiteData`
+product, write `import SQLiteData` and use `#sql` directly in
+`Words.swift`. Swift runs the macro on the build Mac. The executable
+stays out of the app bundle.
 
 ```swift
 import ExactAppModules

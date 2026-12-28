@@ -401,3 +401,131 @@ fn editor_commands(out: &Path) -> Vec<serde_json::Value> {
     serde_json::from_slice(&fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
         .unwrap()
 }
+
+#[test]
+#[ignore = "builds a SwiftPM host macro for Mac and iOS providers"]
+fn shared_provider_expands_a_package_macro() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let package = app.join("apple/SDK/Lexicon");
+    let plugin = package.join("Sources/WordMacro/main.swift");
+    fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+    fs::create_dir_all(package.join("Sources/Lexicon")).unwrap();
+    fs::write(
+        package.join("Package.swift"),
+        r#"// swift-tools-version: 6.0
+import PackageDescription
+import CompilerPluginSupport
+let package = Package(name: "Lexicon",
+  platforms: [.macOS(.v14), .iOS(.v16)],
+  products: [.library(name: "Lexicon", targets: ["Lexicon"])],
+  targets: [.macro(name: "WordMacro"), .target(name: "Lexicon", dependencies: ["WordMacro"])])
+"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("Sources/Lexicon/Word.swift"),
+        r#"@freestanding(expression)
+public macro word() -> Int = #externalMacro(module: "WordMacro", type: "Word")
+"#,
+    )
+    .unwrap();
+    // Speak Swift's length-prefixed plugin protocol so the fixture needs no network checkout.
+    let implementation = r##"import Foundation
+let input = FileHandle.standardInput
+let output = FileHandle.standardOutput
+while let header = try input.read(upToCount: 8), header.count == 8 {
+  let size = header.withUnsafeBytes { $0.loadUnaligned(as: Int.self) }
+  let request = try JSONSerialization.jsonObject(with: input.readData(ofLength: size)) as! [String: Any]
+  let reply = request["getCapability"] != nil
+    ? #"{"getCapabilityResult":{"capability":{"protocolVersion":5}}}"#
+    : #"{"expandFreestandingMacroResult":{"expandedSource":"42","diagnostics":[]}}"#
+  let data = Data(reply.utf8)
+  withUnsafeBytes(of: data.count) { output.write(Data($0)) }
+  output.write(data)
+}
+"##;
+    let source = app.join("apple/Words.swift");
+    fs::write(
+        &source,
+        "import Lexicon\npublic func query() -> Int { #word() }",
+    )
+    .unwrap();
+    for (sdk_name, triple, folder) in [
+        ("macosx", "arm64-apple-macos14.0", "macos"),
+        ("iphonesimulator", "arm64-apple-ios26.0-simulator", "ios"),
+    ] {
+        let out = app.join(folder);
+        let bundle = out.join("Words.app");
+        fs::create_dir_all(&bundle).unwrap();
+        let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
+        let ctx = Build {
+            out: &out,
+            resources: &bundle,
+            cache: app,
+            sdk: &sdk,
+            sdk_name,
+            triple,
+            has_exact_modules: false,
+        };
+        let make_packages = || {
+            let mut packages = Packages {
+                providers: vec![Provider {
+                    directory: app.join(folder),
+                    module: "LocalWords".into(),
+                    sources: vec![source.clone()],
+                    library: None,
+                    bindings: String::new(),
+                    package: "local/words".into(),
+                }],
+                lock: app.join("Package.resolved"),
+                ..Default::default()
+            };
+            packages.graph.select(&app.join(folder)).unwrap();
+            packages
+        };
+        let packages = make_packages();
+        fs::write(&plugin, implementation).unwrap();
+        let key = || {
+            let work = tempfile::tempdir().unwrap();
+            make_packages()
+                .simulator_inputs(app, work.path())
+                .unwrap()
+                .unwrap()
+        };
+        let before = (folder == "ios").then(key);
+        let mut sources = vec![];
+        let links = packages.attach(&ctx, &mut sources).unwrap();
+        assert!(!links.iter().any(|a| a.contains("WordMacro")));
+        let main = app.join("main.swift");
+        fs::write(&main, "import LocalWords\nprecondition(query() == 42)").unwrap();
+        sources.push(main);
+        let exe = bundle.join("Words");
+        let mut args = strings(&[
+            "swiftc",
+            "-sdk",
+            &sdk,
+            "-target",
+            triple,
+            "-I",
+            out.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ]);
+        args.extend(sources.iter().map(|p| p.display().to_string()));
+        args.extend(links);
+        crate::run_swift(&args, app).unwrap();
+        assert!(exe.is_file());
+        assert_eq!(fs::read_dir(&bundle).unwrap().count(), 1);
+        if folder == "macos" {
+            crate::run(exe.to_str().unwrap(), &[]).unwrap();
+        }
+        packages.attach_development(&ctx, &mut vec![]).unwrap();
+        fs::write(&plugin, implementation.replace("42", "missingWord")).unwrap();
+        if let Some(before) = before {
+            assert_ne!(before, key());
+        }
+        let err = packages.attach_development(&ctx, &mut vec![]).unwrap_err();
+        assert!(err.contains("missingWord"), "{err}");
+    }
+}
