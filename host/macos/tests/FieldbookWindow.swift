@@ -402,7 +402,7 @@ extension ExactMacAppDelegate {
     }
     precondition(host.performKeyEquivalent(with: key("s", 1)), "⌘S")
 
-    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    until { macDraftReady(host) && !window.isDocumentEdited }
     capture("saved")
     precondition(host.views[id] === scroll && window.firstResponder === editor, "lost focus")
     precondition(host.window?.isDocumentEdited == false, "dirty after save")
@@ -970,8 +970,10 @@ extension ExactMacAppDelegate {
     copyEditor.setMarkedText(
       "うみ", selectedRange: NSRange(location: 2, length: 0), replacementRange: end)
     precondition(copyEditor.hasMarkedText() && host.snapshot?.text(copyID) == annotated)
-    let export = NSMenuItem(
-      title: "", action: #selector(SessionView.copySelectionToDocument(_:)), keyEquivalent: "")
+    let commands = NSApp.mainMenu!.items.flatMap { $0.submenu?.items ?? [] }
+    let export = commands.first { $0.action == #selector(SessionView.copySelectionToDocument(_:)) }!
+    let focus = commands.first { $0.action == #selector(SessionView.focusWorkspaceEditor(_:)) }!
+    precondition(host.validateMenuItem(focus))
     precondition(!host.validateMenuItem(export) && host.documentSelection() == nil)
     let suffix = "海🌊 Cafe\u{301}"
     copyEditor.insertText(suffix, replacementRange: copyEditor.markedRange())
@@ -1037,6 +1039,7 @@ extension ExactMacAppDelegate {
     precondition(host.validateMenuItem(export) && host.snapshot?.text(bodyID) == annotated)
     precondition(host.documentSelection() == nil, "copied before the edit settled")
     precondition(!macDraftReady(host) && !host.validateMenuItem(export))
+    precondition(host.validateMenuItem(focus) && host.documentSelection() == nil)
     until { macDraftReady(host) }
     guard host.validateMenuItem(export), let selection = host.documentSelection() else {
       fatalError("the settled draft could not be copied")
