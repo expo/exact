@@ -728,6 +728,7 @@ fn ios_inset_clip_preserves_activation() -> exact_apple_tool::Result<()> {
         &extract_production_button_hooks(&root),
     );
     source.push_str(r#"
+class SceneControl: UIControl {}
 struct ExactInsetClip {
   var top, right, bottom, left: Float
   var percent: UInt32

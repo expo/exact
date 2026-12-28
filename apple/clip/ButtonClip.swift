@@ -11,8 +11,6 @@ extension SceneButton {
 
   override func accessibilityActivate() -> Bool {
     guard hasLeafClip(self) else { return super.accessibilityActivate() }
-    guard isEnabled && isUserInteractionEnabled else { return false }
-    sendActions(for: .touchUpInside)
-    return true
+    return activateClippedButton(self)
   }
 }

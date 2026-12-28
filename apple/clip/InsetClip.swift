@@ -56,3 +56,17 @@ extension ExactInsetClip {
 @MainActor func hasLeafClip(_ view: UIView) -> Bool {
   view.layer.mask is LeafMask
 }
+
+// Default accessibility activation can synthesize a tap outside the visible rectangle.
+@MainActor func activateClippedButton(_ control: UIControl) -> Bool {
+  guard control.isEnabled && control.isUserInteractionEnabled else { return false }
+  control.sendActions(for: .touchUpInside)
+  return true
+}
+
+extension SceneControl {
+  override func accessibilityActivate() -> Bool {
+    guard hasLeafClip(self) else { return super.accessibilityActivate() }
+    return activateClippedButton(self)
+  }
+}

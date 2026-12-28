@@ -176,7 +176,7 @@ class SceneControl: SceneControlBase {
     menuHitHook(self, sceneHit(self, point, event))
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    bounds.inset(by: slop).contains(point)
+    bounds.inset(by: slop).contains(point) && leafClipContains(self, point)
   }
 }
 private let boxCorners: [CACornerMask] = [

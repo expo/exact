@@ -1016,7 +1016,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
         #[cfg(exact_inset_clip)]
-        if matches!(kind, Kind::Text | Kind::Button)
+        if matches!(kind, Kind::Text | Kind::Button | Kind::Pressable)
             && site.declaration != exact_core_plan::lists::VIEW
         {
             let declaration = self.plan.node(exact_plan::NodesId(site.declaration));

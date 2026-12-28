@@ -190,7 +190,7 @@ pub(super) fn style_refusal<const SELECT: u32>(
         && !(cfg!(any(not(exact_core_product), exact_inset_clip))
             && host == crate::AdmissionHost::UIKit
             && b.is_style(StyleId::ClipPath)
-            && (n.node_type == NodeType::Text as u8 || sites::button(p, n))
+            && crate::inset::leaf(p, n)
             && b.direct_text(p).is_some_and(crate::inset::supported))
     {
         return Some(if b.is_style(StyleId::ClipPath) {

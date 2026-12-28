@@ -1,7 +1,7 @@
 //! Rectangular clips on UIKit controls share the Contract shape grammar.
 use crate::sites::{node_bindings, BindingKey};
 use exact_plan::{NodesRow, Plan};
-use exact_schema::StyleId;
+use exact_schema::{NodeType, PropId, StyleId};
 
 #[allow(dead_code)]
 #[path = "../../../kernel/style/src/shape.rs"]
@@ -21,12 +21,22 @@ fn edges(css: &str) -> Option<[ShapeLength; 4]> {
     }
 }
 
+pub(crate) fn leaf(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Text as u8
+        || crate::sites::button(plan, node)
+        || (crate::sites::button_box(plan, node)
+            && crate::sites::literal_text(plan, node, PropId::AccessibilityRole) == Some("button"))
+}
+
 pub(crate) fn supported(css: &str) -> bool {
     css.trim().eq_ignore_ascii_case("none") || edges(css).is_some()
 }
 
 /// Top, right, bottom and left, with one bit per percentage.
 pub fn clip(plan: &Plan, node: &NodesRow) -> Option<([f32; 4], u32)> {
+    if !leaf(plan, node) {
+        return None;
+    }
     let binding = node_bindings(plan, node)
         .filter(|b| b.is_style(StyleId::ClipPath))
         .last()?;
@@ -45,7 +55,6 @@ pub fn clip(plan: &Plan, node: &NodesRow) -> Option<([f32; 4], u32)> {
 /// Select the admission row even when every clip is explicitly cleared.
 pub fn inset_clip(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
-        !crate::sites::svg_part(&node)
-            && node_bindings(plan, &node).any(|b| b.is_style(StyleId::ClipPath))
+        leaf(plan, &node) && node_bindings(plan, &node).any(|b| b.is_style(StyleId::ClipPath))
     })
 }
