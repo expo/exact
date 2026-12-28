@@ -33,16 +33,42 @@ fn the_first_play_selects_the_session_for_a_chapter() {
     set(1)
     precondition(shared.category == .soloAmbient)
     set(0)
-    precondition(shared.category == .playback && shared.routeSharingPolicy == .longFormAudio)
+    precondition(shared.category == expected && shared.routeSharingPolicy == route)
+    set(1)
+    try shared.setCategory(.soloAmbient)
+    set(4)
+    precondition(shared.category == .soloAmbient, "muted playback changed the session")
+    set(0)
+    precondition(shared.category == expected, "unmuting did not select the category")
+    precondition(shared.categoryOptions.contains(.mixWithOthers) == mixes)
+    precondition(shared.routeSharingPolicy == route)
+    set(1)
+    set(0)
+    precondition(shared.category == expected && shared.routeSharingPolicy == route)
     view.stop()
     print("audio session passed")
   }
 }
 "#;
-    check_simulator_probe(
-        &format!("{policy}{files}\n{}\n{probe}", player(Some("playback"))),
-        "audio session passed",
-    );
+    for (choice, category, mixes, route) in [
+        ("ambient", "ambient", false, "default"),
+        ("playback", "playback", false, "longFormAudio"),
+        ("playback-mix", "playback", true, "default"),
+    ] {
+        // Only the two transitions out of soloAmbient need a category write.
+        let view = player(Some(choice));
+        let (start, end) = view.split_once("try session.setCategory").unwrap();
+        let view = format!(
+            "{start}precondition(session.category == .soloAmbient, \"Play rewrote the session category\")\n    try session.setCategory{end}"
+        );
+        let expected = format!(
+            "let expected = AVAudioSession.Category.{category}\nlet mixes = {mixes}\nlet route = AVAudioSession.RouteSharingPolicy.{route}"
+        );
+        check_simulator_probe(
+            &format!("{policy}{files}\n{view}\n{expected}\n{probe}"),
+            "audio session passed",
+        );
+    }
 }
 
 #[test]

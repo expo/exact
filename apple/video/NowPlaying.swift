@@ -174,7 +174,9 @@ final class StoryPlayback: NSObject {
       guard !(item.currentTime().seconds >= item.duration.seconds) else { return .noSuchContent }
       do {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback)
+        let policy: AVAudioSession.RouteSharingPolicy =
+          player is AVQueuePlayer ? .default : .longFormAudio
+        try session.setCategory(.playback, mode: .default, policy: policy)
         try session.setActive(true)
       } catch { return .commandFailed }
       player.play()

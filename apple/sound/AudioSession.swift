@@ -4,11 +4,14 @@ import AVFAudio
 func activateSoundSession(longForm: Bool) throws {
   let session = AVAudioSession.sharedInstance()
   let category: AVAudioSession.Category = soundSession.playback ? .playback : .ambient
-  let ambient = [.ambient, .soloAmbient].contains(session.category)
-  if longForm && category == .playback && !soundSession.mixes {
-    try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-  } else if longForm || (ambient && session.category != category) {
-    try session.setCategory(category, options: soundSession.mixes ? [.mixWithOthers] : [])
+  let options: AVAudioSession.CategoryOptions = soundSession.mixes ? .mixWithOthers : []
+  let policy: AVAudioSession.RouteSharingPolicy =
+    longForm && category == .playback && !soundSession.mixes ? .longFormAudio : .default
+  if longForm || [.ambient, .soloAmbient].contains(session.category),
+    session.category != category || session.categoryOptions != options
+      || session.routeSharingPolicy != policy || session.mode != .default
+  {
+    try session.setCategory(category, mode: .default, policy: policy, options: options)
   }
   try session.setActive(true)
 }
