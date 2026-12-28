@@ -22,7 +22,6 @@ extension ExactMacAppDelegate {
     let list = view("words") as! SceneScrollView
     let word = view("w-42")!
     func top(_ row: NSView) -> CGFloat { row.convert(row.bounds, to: list.flippedDoc).minY }
-    func move() { precondition(host.performAccessiblePress(id("move")!)) }
     guard top(word) == 40 else { fatalError("word started at \(top(word))") }
     // The background window has no screen compositor. Attach the real
     // AppKit layer tree to an offscreen Core Animation destination.
@@ -59,24 +58,70 @@ extension ExactMacAppDelegate {
       renderer.endFrame()
     }
     present()
-    move()
+    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    func shown(_ name: String) -> CGFloat {
+      let row = view(name)!
+      return top(row) + (row.layer!.presentation() ?? row.layer!).position.y
+        - row.layer!.position.y
+    }
+    func press(_ name: String) { precondition(host.performAccessiblePress(id(name)!)) }
+    func advance(_ time: Double) {
+      root.timeOffset += time
+      present()
+    }
+    func moves(_ name: String, from start: CGFloat, to end: CGFloat) {
+      let y = shown(name)
+      guard reduced ? y == end : y > min(start, end) + 1 && y < max(start, end) - 1 else {
+        fatalError("\(name) presented at \(y) between \(start) and \(end)")
+      }
+    }
+    func rests(_ names: String...) {
+      for name in names where shown(name) != top(view(name)!) {
+        fatalError("\(name) slides at \(shown(name)) to \(top(view(name)!))")
+      }
+    }
+    press("move")
     wait("new position") { top(word) == 200 }
     guard view("w-42") === word else { fatalError("word replaced") }
-    root.timeOffset += 0.15
-    present()
-    let layer = word.layer!
-    let y = top(word) + layer.presentation()!.position.y - layer.position.y
-    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-      precondition(y == 200)
-    } else {
-      precondition(y > 41 && y < 199, "word presented at \(y)")
-    }
-    root.timeOffset += 1
-    present()
-    move()
+    advance(0.15)
+    moves("w-42", from: 40, to: 200)
+    advance(1)
+    press("move")
     wait("original order") { top(word) == 40 }
-    root.timeOffset += 1
+    advance(1)
+
+    // word-0 stands just below the visible part and trades places with a visible word.
+    guard let entering = view("word-0"), top(entering) == 280 else { fatalError("no next word") }
+    press("swap")
+    wait("swapped words") { top(word) == 280 && top(entering) == 40 }
+    guard view("word-0") === entering else { fatalError("entering word replaced") }
+    advance(0.15)
+    moves("word-0", from: 280, to: 40)
+    moves("w-42", from: 40, to: 280)
+    rests("word-1", "word-2")
+
+    // A height above the words changes while they slide. They take the same way to the new places.
+    let before = shown("word-0")
+    press("correct")
+    wait("corrected heights") { top(entering) != 40 }
     present()
+    let correction = top(entering) - 40
+    guard reduced || abs(shown("word-0") - before - correction) < 1 else {
+      fatalError("the correction moved word-0 from \(before) to \(shown("word-0"))")
+    }
+    rests("word-1", "word-2")
+    advance(1)
+    for name in ["word-0", "w-42"] where shown(name) != top(view(name)!) {
+      fatalError("\(name) ended at \(shown(name)), not \(top(view(name)!))")
+    }
+    press("correct")
+    wait("first heights") { top(entering) == 40 }
+    present()
+    rests("word-0", "さ", "sa", "た", "w-42", "word-1")
+    press("swap")
+    wait("first order") { top(word) == 40 }
+    advance(1)
+
     let words = id("words")!
     guard scriptAppScroll(host, words, 129), scriptAppScrollSettle(host, words) else {
       fatalError("could not scroll the list")
@@ -84,18 +129,16 @@ extension ExactMacAppDelegate {
     host.flushMacScrollReports()
     func clipped() -> Bool { top(view("sa")!) - list.contentView.bounds.minY == -9 }
     wait("clipped first word") { clipped() }
-    move()
+    present()
+    rests("sa", "shi", "word-1")
+    press("move")
     wait("restored clip at \(list.contentView.bounds.minY), sa at \(top(view("sa")!))") {
       top(view("sa")!) == 40 && clipped()
     }
-    root.timeOffset += 0.15
-    present()
-    let first = view("sa")!.layer!
-    guard let shown = first.presentation(), shown.position == first.position else {
-      fatalError(
-        "anchor slid from \(String(describing: first.presentation()?.position)) to \(first.position)"
-      )
-    }
+    advance(0.15)
+    rests("sa", "shi", "su")
+    // The word started 89 points above the visible part, which itself moved by 80.
+    moves("w-42", from: -40, to: 200)
     let detail = id("detail").flatMap { host.snapshot?.text($0) }
     guard detail == "Selected w-42" else {
       fatalError("lost selection \(String(describing: detail))")

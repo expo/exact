@@ -16,21 +16,61 @@ private func stopGradientEnds(_: some Sequence<CALayer>) {}
   false
 }
 
-@MainActor func captureRowMoves(
-  _ host: SessionView, _ old: [UInt32], _ next: some Sequence<UInt32>, _ isRow: (UInt32) -> Bool
-) {
-  guard let transforms = TransformHost.attached(to: host), let scene = host.snapshot else { return }
-  let moved = crossingRows(old, next) { id in
-    guard isRow(id), let wrapper = host.views[id], let parent = wrapper.superview else {
-      return false
+/// A row that trades places in one revision, and where its list showed the wrapper before.
+struct RowMove {
+  let row: UInt32
+  let wrapper: UIView
+  let list: UIView
+  let frame: CGRect
+  let visible: Bool
+}
+
+/// Where the visible part of a list shows a row.
+@MainActor private func shownFrame(_ wrapper: UIView, in list: UIView) -> CGRect {
+  wrapper.convert(wrapper.bounds, to: list).offsetBy(
+    dx: -list.bounds.minX, dy: -list.bounds.minY)
+}
+
+@MainActor private func shows(_ frame: CGRect, in list: UIView) -> Bool {
+  frame.intersects(CGRect(origin: .zero, size: list.bounds.size))
+}
+
+/// The caller holds the moves, so a refused revision leaves nothing behind.
+@MainActor func captureRowMoves(_ host: SessionView, _ revision: SceneRevision, whole: Bool)
+  -> [RowMove]
+{
+  guard !whole, let scene = host.snapshot,
+    let transforms = TransformHost.attached(to: host), transforms.placesBoxes
+  else { return [] }
+  var moves: [RowMove] = []
+  for node in revision.nodes where node.flags & SceneFlag.scrolls != 0 {
+    guard let list = host.views[node.node] else { continue }
+    let next = revision.children.dropFirst(Int(node.children_offset)).prefix(
+      Int(node.children_count))
+    let crossed = crossingRows(scene.children(node.node), next) { scene.role($0) == .listitem }
+    for id in crossed {
+      guard let wrapper = host.views[id] else { continue }
+      let frame = shownFrame(wrapper, in: list)
+      moves += scene.children(id).map {
+        RowMove(
+          row: $0, wrapper: wrapper, list: list, frame: frame, visible: shows(frame, in: list))
+      }
     }
-    return parent.bounds.intersects(wrapper.frame)
   }
-  for id in moved {
-    guard let wrapper = host.views[id] else { continue }
-    for child in scene.children(id) {
-      transforms.capture(child, in: wrapper)
-    }
+  return moves
+}
+
+/// Runs once the list has staged the shift that keeps its rows in place on screen.
+@MainActor func slideRows(_ host: SessionView, _ moves: [RowMove]) {
+  guard !moves.isEmpty, let transforms = TransformHost.attached(to: host) else { return }
+  let pixel = 1 / max(1, host.traitCollection.displayScale)
+  for move in moves {
+    let now = shownFrame(move.wrapper, in: move.list)
+    let shift = CGPoint(x: move.frame.minX - now.minX, y: move.frame.minY - now.minY)
+    // Rounding the rows and the shift apart can leave one pixel.
+    guard move.visible || shows(now, in: move.list), hypot(shift.x, shift.y) > pixel * 1.01
+    else { continue }
+    transforms.slide(move.row, in: move.wrapper, by: shift, on: host)
   }
 }
 
@@ -39,11 +79,15 @@ private func stopGradientEnds(_: some Sequence<CALayer>) {}
 final class TransformHost {
   private var active: Set<UInt32> = []
   private var policies: [UInt32: PresentationPolicy] = [:]
-  fileprivate func capture(_ child: UInt32, in wrapper: UIView) {
-    guard let policy = policies[child], policy.row.transitions & 16 != 0,
+  fileprivate var placesBoxes: Bool { policies.values.contains { $0.row.transitions & 16 != 0 } }
+
+  fileprivate func slide(
+    _ row: UInt32, in wrapper: UIView, by shift: CGPoint, on session: SessionView
+  ) {
+    guard let policy = policies[row], policy.row.transitions & 16 != 0,
       policy.view?.superview === wrapper
     else { return }
-    policy.wrapper = (wrapper, wrapper.frame.origin)
+    policy.finish(in: session, shift: shift)
   }
 
   fileprivate func detachPaint(_ id: UInt32) { policies[id]?.background?.detach() }
@@ -292,7 +336,6 @@ class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
 @MainActor
 private final class PresentationPolicy {
   weak var view: UIView?
-  var wrapper: (UIView, CGPoint)?
   var pan: ScrollPolicyPan?
   private var panGeneration: UInt32?
   var row: ExactSceneTransform
@@ -335,7 +378,6 @@ private final class PresentationPolicy {
     fills.removeAll()
     layers.removeAll()
     previous.removeAll()
-    wrapper = nil
   }
 
   func sync(_ next: ExactSceneTransform, in host: SessionView) {
@@ -376,7 +418,8 @@ private final class PresentationPolicy {
 
   // Commit model values first. Only changes to an existing model value animate.
   // A replacement takes its starting point from the displayed presentation.
-  func finish(in host: SessionView, transformsOnly: Bool = false) {
+  // `shift` is how far the wrapper of a row has moved from where the list showed it.
+  func finish(in host: SessionView, transformsOnly: Bool = false, shift: CGPoint = .zero) {
     var next: [CALayer] = []
     if let view { next.append(view.layer) }
     #if APPEARANCE
@@ -390,14 +433,6 @@ private final class PresentationPolicy {
       background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
     }
     if row.transitions == 64 { return }
-    var shift = CGPoint.zero
-    if !transformsOnly, let (parent, origin) = wrapper {
-      wrapper = nil
-      if view?.superview === parent {
-        shift.x = origin.x - parent.frame.minX
-        shift.y = origin.y - parent.frame.minY
-      }
-    }
     // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
     let face = faceLayer(layers)
     let outer = outerShadowLayers(host, row.node)

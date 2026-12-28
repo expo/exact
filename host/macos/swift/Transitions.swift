@@ -46,6 +46,8 @@
     let position: CGPoint
     let parent: NSView?
     var wrapperShift = CGPoint.zero
+    /// The content of the list around a row that trades places, and where it stood.
+    var content: (view: NSView, origin: CGPoint)?
     let correction: CGPoint
     let keyframe: MacScaleSample
   }
@@ -82,25 +84,17 @@
 
   private mutating func captureRows(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision)
   {
-    // An unclipped box can have a visibleRect entirely outside its bounds.
-    func visible(_ view: NSView) -> Bool { view.visibleRect.intersects(view.bounds) }
-    var moved = Set<UInt32>()
+    var crossed = Set<UInt32>()
     for list in revision.nodes where list.flags & SceneFlag.scrolls != 0 {
-      let old = snapshot.children(list.node)
       let next = revision.children.dropFirst(Int(list.children_offset)).prefix(
         Int(list.children_count))
-      guard !old.elementsEqual(next) else { continue }
-      moved.formUnion(
-        crossingRows(old, next) { id in
-          guard snapshot.role(id) == .listitem else { return false }
-          if let wrapper = host.views[id] { return visible(wrapper) }
-          return snapshot.children(id).contains { host.views[$0].map(visible) == true }
-        })
+      crossed.formUnion(
+        crossingRows(snapshot.children(list.node), next) { snapshot.role($0) == .listitem })
     }
 
     // A layout-only wrapper already contributes its movement to the child's
     // frame. Remove that part on a correction. A mounted wrapper needs the
-    // converse adjustment when two visible rows trade places.
+    // converse adjustment when two rows trade places.
     for row in revision.nodes where row.children_count > 0 {
       let id = row.node
       guard let old = snapshot.node(id), old.generation == row.generation,
@@ -108,14 +102,36 @@
         let owner = UInt32(exactly: snapshot.parent(id)), snapshot.role(owner) == .list
       else { continue }
       let mounted = host.views[id] != nil
-      guard mounted == moved.contains(id) else { continue }
+      guard mounted == crossed.contains(id) else { continue }
       let sign: CGFloat = mounted ? 1 : -1
       for child in snapshot.children(id) {
         capture(host, snapshot, child, layoutOnly: true)
+        guard prior[child] != nil else { continue }
+        // The child stands on the pixel grid, so its wrapper moved it by whole pixels.
+        let (_, _, origin, grid) = host.placement(child, in: snapshot)
+        let x = origin.x + CGFloat(row.x - old.x)
+        let y = origin.y + CGFloat(row.y - old.y)
         prior[child]?.wrapperShift = CGPoint(
-          x: sign * CGFloat(old.x - row.x), y: sign * CGFloat(old.y - row.y))
+          x: sign * (grid.snap(origin.x) - grid.snap(x)),
+          y: sign * (grid.snap(origin.y) - grid.snap(y)))
       }
     }
+
+    // The list can keep the rows on screen in place by moving its content.
+    for id in crossed {
+      for child in snapshot.children(id) {
+        capture(host, snapshot, child, layoutOnly: true)
+        guard let content = (host.views[id] ?? host.views[child])?.superview else { continue }
+        prior[child]?.content = (content, Self.scrolled(content))
+      }
+    }
+  }
+
+  /// Where the content of a scroll view starts in its visible part.
+  private static func scrolled(_ content: NSView) -> CGPoint {
+    guard let clip = content.enclosingScrollView?.contentView else { return .zero }
+    let start = content.convert(NSPoint.zero, to: clip)
+    return CGPoint(x: start.x - clip.bounds.minX, y: start.y - clip.bounds.minY)
   }
 
   // Placement includes descendants carried by a layout-only parent.
@@ -326,7 +342,12 @@
       // One pose holds an angle, a scale and a size that change together.
       let poses = row.transitions & 128 != 0 || row.transitions & 9 == 9
       let boxClock = MacLayoutViewport.enabled ? row.boxTiming : nil
-      let shift = row.transitions & 16 != 0 ? old.wrapperShift : .zero
+      var shift = row.transitions & 16 != 0 ? old.wrapperShift : .zero
+      if row.transitions & 16 != 0, let (content, origin) = old.content {
+        let now = Self.scrolled(content)
+        shift.x += origin.x - now.x
+        shift.y += origin.y - now.y
+      }
       let start = old.shown.offsetBy(dx: shift.x, dy: shift.y)
       let movingBox =
         boxClock.map { $0.duration + $0.delay > 0 } == true && !hidden && !viewportChanged

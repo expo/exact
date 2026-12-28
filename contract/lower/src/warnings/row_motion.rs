@@ -35,7 +35,7 @@ fn warn(node: &Node, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
     }
     out.push(LowerError {
         id: "lower-row-motion",
-        message: "in a `list virtualized=true`, iOS and macOS slide keyed rows that stay mounted and change order. On the web and Android the rows move immediately. For a short list that slides on all four platforms, put the `for` in a `column` inside a `scroll`".into(),
+        message: "in a `list virtualized=true`, iOS and macOS slide keyed rows of one loop that stay mounted and change order. On the web and Android the rows move immediately. For a short list that slides on all four platforms, put the `for` in a `column` inside a `scroll`".into(),
         span: *span,
     });
 }

@@ -34,6 +34,13 @@ final class SessionView: NSView {
   let textScale: CGFloat = 1
   var fades: SessionView { self }
   func scale(_ id: UInt32, at: Double = 0, resting: CGFloat) -> CGFloat? { nil }
+  var origin = CGPoint.zero
+  func placement(_ id: UInt32, in _: Snapshot) -> (NSView, CGRect, CGPoint, PixelGrid) {
+    (self, .zero, origin, PixelGrid())
+  }
+}
+struct PixelGrid {
+  func snap(_ value: CGFloat) -> CGFloat { floor(value + 0.5) }
 }
 struct MacHeights {
   static func drop(_ view: NSView) {}
@@ -275,4 +282,29 @@ MainActor.assumeIsolated {
   precondition(displacement([4, 2]) == nil, "scrolling slid a retained word")
   let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   precondition(displacement([3, 2]) == (reduced ? nil : -160))
+
+  // Without a view for the wrapper, the word itself moves in the list, by whole pixels.
+  host.views[2] = nil
+  let list = SceneLayerNode(frame: host.bounds)
+  list.wantsLayer = true
+  host.addSubview(list)
+  list.addSubview(word)
+  @MainActor func correction(_ offset: Float, from start: CGFloat, to end: CGFloat) -> CGFloat? {
+    word.layer!.removeAllAnimations()
+    word.setFrameOrigin(NSPoint(x: 0, y: start))
+    var revision = Revision()
+    var row = ExactSceneNode()
+    row.node = 2
+    row.children_count = 1
+    row.y = offset
+    revision.nodes = [row]
+    let changes = MacTransitions(host, snapshot, revision)
+    word.setFrameOrigin(NSPoint(x: 0, y: end))
+    changes.apply(host, snapshot)
+    let move = word.layer?.animation(forKey: "exact.layout.position.y") as? CABasicAnimation
+    return move?.fromValue as? CGFloat
+  }
+  host.origin.y = 0.25
+  let slid = correction(20.25, from: 0, to: 21)
+  precondition(slid == nil, "a rounded correction slid a word by \(slid ?? 0)")
 }

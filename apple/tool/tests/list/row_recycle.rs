@@ -1102,10 +1102,26 @@ fn kana_move() -> Result<()> {
     for check in ["kana", "discard-origin"] {
         let report = run_check(&mut device, &product, check)?;
         eprintln!("{check} {report}");
-        assert_eq!(report["selected"], true);
-        assert_eq!(report["start"], 40);
-        assert_eq!(report["end"], 200);
-        assert_eq!(report["intermediate"], check == "kana");
+        let slides = |part: &str, slides: bool| {
+            let part = &report[part];
+            assert_eq!(part["slides"], slides, "{part}");
+            assert_eq!(part["steady"], true, "{part}");
+            let gap = part["end"].as_f64().unwrap() - part["model"].as_f64().unwrap();
+            assert!(gap.abs() < 0.01, "{part}");
+        };
+        for part in ["move", "enter", "correctedSlide"] {
+            slides(part, check == "kana");
+        }
+        for part in ["correction", "afterRefusal", "anchor"] {
+            slides(part, false);
+        }
+        for fact in ["scroll", "scrollBack", "refused", "selected"] {
+            assert_eq!(report[fact], true, "{fact}");
+        }
+        assert_eq!(
+            (&report["start"], &report["clip"]),
+            (&40.into(), &(-9).into())
+        );
     }
     device.delete()?;
     Ok(())

@@ -8876,7 +8876,7 @@ component App:
 ```
 
 ```text
-6:29 warning [lower-row-motion] in a `list virtualized=true`, iOS and macOS slide keyed rows that stay mounted and change order. On the web and Android the rows move immediately. For a short list that slides on all four platforms, put the `for` in a `column` inside a `scroll`
+6:29 warning [lower-row-motion] in a `list virtualized=true`, iOS and macOS slide keyed rows of one loop that stay mounted and change order. On the web and Android the rows move immediately. For a short list that slides on all four platforms, put the `for` in a `column` inside a `scroll`
 ```
 
 ### `lower-row-own-list`

@@ -174,11 +174,12 @@ extension CAAnimation {
   }
 }
 
-/// A row moves only when it crosses another retained row. Changing the
-/// window, adding spacers and correcting estimates preserve that order.
+/// The rows that cross another retained row. A new window, spacers and
+/// corrected estimates preserve the order.
 func crossingRows(
-  _ old: [UInt32], _ next: some Sequence<UInt32>, isRow: (UInt32) -> Bool
+  _ old: [UInt32], _ next: some Collection<UInt32>, isRow: (UInt32) -> Bool
 ) -> Set<UInt32> {
+  guard !old.elementsEqual(next) else { return [] }
   var rank = [UInt32: Int]()
   for (index, id) in old.enumerated() where isRow(id) { rank[id] = index }
   let kept = next.compactMap { id in rank[id].map { (id, $0) } }

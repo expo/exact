@@ -199,9 +199,6 @@ extension SessionView {
         }
       #endif
       guard !sameChildren else { continue }
-      if !shape, n.flags & SceneFlag.scrolls != 0 {
-        captureRowMoves(self, oldKids, children) { snapshot.role($0) == .listitem }
-      }
       for child in children {
         let parent = snapshot.parent(child)
         guard parent != Int64(n.node) else { continue }
@@ -362,6 +359,7 @@ extension SessionView {
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
     captureListPlacementsHook(self, revision)
+    let rowMoves = captureRowMoves(self, revision, whole: whole)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -913,6 +911,7 @@ extension SessionView {
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
     settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    slideRows(self, rowMoves)
     #if SCROLL || NOTES
       joining(joins) { rests.restore(self, snapshot) }
     #endif
@@ -978,9 +977,10 @@ private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
-private func captureRowMoves<T: UIView, S: Sequence>(
-  _: T, _: [UInt32], _: S, _: (UInt32) -> Bool
-) {}
+@inline(__always) private func captureRowMoves<T: UIView, R>(_: T, _: R, whole _: Bool)
+  -> [Never]
+{ [] }
+@inline(__always) private func slideRows<T: UIView, M>(_: T, _: M) {}
 private func captureListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 @inline(__always) func reapplyMotionTransformsHook<T: UIView>(_: T, _: SceneRevision) {}

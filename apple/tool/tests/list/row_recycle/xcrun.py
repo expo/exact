@@ -64,9 +64,12 @@ else:
     sys.exit("Links.swift: expected one attachAcceptanceSuites declaration")
 
 if mode == "kana":
-    capture = "    policy.wrapper = (wrapper, wrapper.frame.origin)"
-    discard = '    if !CommandLine.arguments.contains("discard-origin") {\n' + capture + '\n    }'
-    edit("TransformHost.swift", [(capture, discard)])
+    slide = "    policy.finish(in: session, shift: shift)"
+    discard = '    if CommandLine.arguments.contains("discard-origin") { return }\n' + slide
+    edit("TransformHost.swift", [(slide, discard)])
+    capture = "    let rowMoves = captureRowMoves(self, revision, whole: whole)"
+    refuse = "\n    if kanaRefuses(self) { throw NSError(domain: \"refused by the probe\", code: 1) }"
+    edit("ApplierApply.swift", [(capture, capture + refuse)])
     args.append(str(fixtures / "Kana.swift"))
     run_xcrun()
 
