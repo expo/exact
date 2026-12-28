@@ -8,6 +8,8 @@ private func resizeShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALa
 @inline(__always)
 private func stopShadowPaths(_: some Sequence<CALayer>) {}
 @inline(__always)
+private func materialBackdropLayer(_: some UIView, _: UInt32) -> CALayer? { nil }
+@inline(__always)
 private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALayer] { [] }
 @inline(__always)
 private func stopGradientEnds(_: some Sequence<CALayer>) {}
@@ -652,6 +654,11 @@ private final class PresentationPolicy {
       fills =
         resizeNestedPaint(layers, with: face) + resizeGradient(host, row.node, with: face)
         + resizeShadows(host, row.node, with: face)
+      if let material = materialBackdropLayer(host, row.node) {
+        cancelFoldAnimations(host, material, verticalOnly: row.transitions & 16 == 0)
+        material.followSize(of: face)
+        fills.append(material)
+      }
     }
   }
 }

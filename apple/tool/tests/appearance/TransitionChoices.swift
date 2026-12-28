@@ -9,6 +9,7 @@ func exact_revision_still(_ raw: Bool) -> Bool { raw }
 extension SessionView {
   func checkTransitions(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
     checkVoice(snapshot, check)
+    checkBackdrop(snapshot, check)
     checkHeightPivot(snapshot, check)
   }
 
@@ -85,6 +86,124 @@ extension SessionView {
     sample(0, 80, "instant scale")
     sample(0.2, 120, "scaled halfway")
     sample(0.21, 160, "scaled at rest")
+  }
+
+  private func checkBackdrop(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
+    let id: UInt32 = 91
+    final class Editor: UITextView {
+      override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutTextMaterial(self)
+      }
+    }
+    let editor = Editor(frame: CGRect(x: 10, y: 20, width: 160, height: 40))
+    editor.text = String(repeating: "Line\n", count: 20)
+    let layer = editor.layer
+    layer.speed = 0
+    layer.timeOffset = 10
+    addSubview(editor)
+    views[id] = editor
+    snapshot.nodesMap[id] = ExactSceneNode()
+    snapshot.nodesMap[id]?.node = id
+    defer {
+      retireTransform(id)
+      retireMaterialView(id, editor)
+      views[id] = nil
+      snapshot.nodesMap[id] = nil
+      snapshot.transform = nil
+      snapshot.material = nil
+      editor.removeFromSuperview()
+    }
+    var material = ExactSceneMaterial()
+    material.node = id
+    material.material = 16
+    snapshot.material = material
+    var row = ExactSceneTransform()
+    row.node = id
+    row.transitions = 1 | 2 | 16
+    row.layout_timing.duration = 1
+    row.height_timing.duration = 1
+    row.scale_timing.duration = 1
+    row.opacity_timing.duration = 1
+    let presenter = TransformHost.ensure(on: self)
+    func resize(_ width: CGFloat, _ height: CGFloat, scale: Float = 1) {
+      (row.scale, row.scale_y) = (scale, scale)
+      editor.bounds.size = CGSize(width: width, height: height)
+      layer.opacity = scale
+      snapshot.transform = row
+      syncMaterialFace(id)
+      presenter.sync(id, on: self)
+      presenter.finish(in: self)
+      CATransaction.flush()
+    }
+    var backdrop: CALayer? {
+      editor.subviews.first { ($0 as? UIVisualEffectView)?.contentView.tag == Int(id) }?.layer
+    }
+    func sample(_ elapsed: Double, _ width: CGFloat, _ height: CGFloat, _ label: String) {
+      layer.timeOffset += elapsed
+      CATransaction.flush()
+      guard let face = layer.presentation(), let effect = backdrop?.presentation() else {
+        return check(false, "\(label) lost the material")
+      }
+      check(
+        abs(face.bounds.width - width) < 1 && abs(face.bounds.height - height) < 1
+          && abs(effect.bounds.width - width) < 1 && abs(effect.bounds.height - height) < 1
+          && abs(effect.frame.minX - face.bounds.minX) < 1
+          && abs(effect.frame.minY - face.bounds.minY) < 1,
+        "\(label) material \(effect.frame) over \(face.bounds)")
+    }
+    resize(160, 40)
+    editor.contentOffset.y = 42
+    resize(160, 40)
+    sample(0, 160, 40, "after scrolling")
+    resize(240, 80, scale: 0.8)
+    sample(0.5, 200, 60, "halfway")
+    let origin = editor.bounds.minY
+    editor.contentOffset.y = 68
+    editor.layoutIfNeeded()
+    check(editor.bounds.minY > origin, "the editor did not scroll during the resize")
+    sample(0, 200, 60, "scroll during resize")
+    check(
+      backdrop?.animation(forKey: "exact.opacity") == nil
+        && backdrop?.animation(forKey: "exact.transform.scale.x") == nil,
+      "the material repeated its parent's fade or scale")
+    resize(160, 40)
+    sample(0.5, 180, 50, "reversal")
+    let retired = backdrop
+    snapshot.material = nil
+    resize(160, 40)
+    check(retired?.animation(forKey: "exact.bounds.size.width") == nil, "retired material grew")
+
+    snapshot.material = material
+    row.transitions = 8
+    resize(160, 40)
+    resize(160, 60)
+    sample(0.5, 160, 50, "height")
+    row.height_timing.curve = .max
+    resize(160, 60)
+    sample(0, 160, 60, "height disabled")
+
+    row.transitions = 16
+    snapshot.material = nil
+    resize(160, 60)
+    snapshot.material = material
+    resize(240, 80)
+    sample(0.25, 180, 65, "new")
+    let outgoing = backdrop
+    retireMaterialView(id, editor)
+    snapshot.material?.material = 20
+    resize(240, 80)
+    check(outgoing !== backdrop, "the material was not replaced")
+    sample(0, 180, 65, "replacement")
+    sample(0.25, 200, 70, "halfway through replacement")
+    check(outgoing?.animation(forKey: "exact.position.y") == nil, "old material kept moving")
+    sample(0.6, 240, 80, "end")
+
+    row.layout_timing.duration = 0
+    row.layout_timing.delay = 1
+    resize(160, 40)
+    sample(0.5, 240, 80, "during delay")
+    sample(0.6, 160, 40, "delayed step")
   }
 
   private func checkVoice(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
