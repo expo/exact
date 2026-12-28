@@ -68,6 +68,8 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
+        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` without insets to follow the animated view, or give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
@@ -831,7 +833,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
-    let drags = contract::drags::refusals(plan);
+    let drags = contract::drags::uikit_refusals(plan);
     let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
