@@ -1167,6 +1167,10 @@ impl Display {
                 return self.field(engine, t, FieldAction::Focus(other));
             }
             Action::Change(t, value) => return self.field(engine, t, FieldAction::Change(value)),
+            #[cfg(feature = "commands")]
+            Action::Formats(t, selection) => {
+                return self.field(engine, t, FieldAction::Formats(selection));
+            }
             Action::Editor(t, n, false, other)
                 if n == self.focus_serial
                     && self.editor.as_ref().is_some_and(|e| e.target == t) =>

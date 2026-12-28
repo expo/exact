@@ -714,6 +714,20 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
 }
 
 #[test]
+fn an_embedded_scroll_links_zoom_and_its_cleanup_together() {
+    for (attr, zoom) in [(" -exact-max-zoom=4", true), ("", false)] {
+        let plan = plan(&format!(
+            "scroll height=200{attr}:\n      column height=200:\n        text \"Label\""
+        ));
+        let bindings = Host::default().appearance().scroll().emit(&plan).unwrap();
+        assert_eq!(bindings.required_cfgs.contains(&"exact_scroll_zoom"), zoom);
+        for call in ["applyScrollZoom(", "resetScrollZoom(", "retireScrollZoom("] {
+            assert_eq!(bindings.swift.contains(call), zoom, "{call}");
+        }
+    }
+}
+
+#[test]
 fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
     let apple = crate::root().join("apple");
     let scroll = plan("scroll height=80:\n      text \"A\"");

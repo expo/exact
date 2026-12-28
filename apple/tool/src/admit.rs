@@ -638,13 +638,12 @@ pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
 }
 
 /// Run UIKit presentation checks even when shared engine admission already refused the plan.
-/// Return the keys in `apple.permissions` that no selected provider writes to `Info.plist`.
 pub fn check_ios_plan(
     plan: &Plan,
     app_dir: &Path,
     is_origin: bool,
     check_links: bool,
-) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
+) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
     check_ios_product(plan, app_dir, is_origin, false, check_links, false)
 }
 
@@ -1107,6 +1106,7 @@ pub(crate) fn check_product(
     }
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
+            packages.warn_short_purposes();
             return Ok((scene.bar_menus, packages));
         }
         Ok(_) => {}
