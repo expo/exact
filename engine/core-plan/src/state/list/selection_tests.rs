@@ -1144,3 +1144,136 @@ fn a_dropped_selection_leaves_the_held_row_where_it_was_dropped() {
         .unwrap();
     assert_eq!(place(&s), (52, 80.));
 }
+
+#[test]
+fn list_menu_freezes_keys_and_refuses_a_missing_member() {
+    let mut s = selection_session(
+        r#"component App:
+  state cards = ["A", "B", "C", "D"]
+  state selected: string[] = ["C", "A", "B"]
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.join(",")
+  action remove:
+    cards = ["A", "C", "D"]
+  view:
+    column:
+      column id="actions" role="menu" popover="auto":
+        button "Archive" id="archive" press=archive -exact-menu="edit" testId="save"
+      list id="words" virtualized=true bind=selected contextPopover="actions" height=100 estimated-item-height=20 testId="words":
+        for card in cards key=card:
+          row testId=card height=20:
+            text card
+"#,
+    );
+    let open = |s: &mut Session, name| {
+        s.dispatch_at_args(s.target(name).unwrap(), EventKind::Contextmenu, &[], None)
+            .unwrap();
+    };
+    open(&mut s, "D");
+    press(&mut s, "save");
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("D")));
+    open(&mut s, "B");
+    select_row(&mut s, "D", 0);
+    press(&mut s, "save");
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("A,B,C")));
+    open(&mut s, "words");
+    select_row(&mut s, "B", 0);
+    press(&mut s, "save");
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("D")));
+    open(&mut s, "words");
+    s.action(ActionsId(1), &[]).unwrap();
+    assert!(s
+        .dispatch(s.target("save").unwrap(), EventKind::Press, None)
+        .is_err());
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("D")));
+}
+
+const LIST_MENU: &str = r#"component App:
+  state cards = ["A", "B", "C", "D"]
+  state selected: string[] = []
+  state saved = ""
+  state shown = true
+  state locked = ""
+  action archive(e: ListActionEvent):
+    saved = `${saved} ${e.keys.join(",")}`
+  action hide:
+    shown = false
+  action show:
+    shown = true
+  action lock:
+    locked = "B"
+  action shuffle:
+    selected = ["D", "gone", "B"]
+  view:
+    column:
+      column id="actions" role="menu" popover="auto":
+        button "Archive" press=archive testId="archive"
+      if shown:
+        list id="words" virtualized=true bind=selected contextPopover="actions" height=100 estimated-item-height=20 testId="words":
+          for card in cards key=card:
+            row testId=card height=20 disabled=(card == locked):
+              text card
+"#;
+
+fn open_menu(s: &mut Session, name: &str) {
+    s.dispatch_at_args(s.target(name).unwrap(), EventKind::Contextmenu, &[], None)
+        .unwrap();
+}
+
+/// What the menu's press saved, or `None` for a refused one.
+fn press_menu(s: &mut Session) -> Option<String> {
+    let button = s.target("archive").unwrap();
+    match s.dispatch(button, EventKind::Press, None) {
+        Err(ActionError::Event(EventError::UnknownTarget(_))) => return None,
+        pressed => pressed.unwrap(),
+    };
+    Some(s.slot(SlotsId(2))?.as_str()?.to_owned())
+}
+
+#[test]
+fn a_list_menu_refuses_the_keys_of_a_replaced_list() {
+    let mut s = selection_session(LIST_MENU);
+    select_row(&mut s, "A", 0);
+    open_menu(&mut s, "words");
+    let old = s.target("words").unwrap();
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(press_menu(&mut s), None);
+    // Replace the list until one takes the slot of the first.
+    let new = (0..100).find_map(|_| {
+        s.action(ActionsId(1), &[]).unwrap();
+        s.action(ActionsId(2), &[]).unwrap();
+        s.target("words").filter(|id| id.slot == old.slot)
+    });
+    assert_ne!(new.unwrap().generation, old.generation);
+    assert_eq!(press_menu(&mut s), None);
+    open_menu(&mut s, "words");
+    assert_eq!(press_menu(&mut s).as_deref(), Some(" A"));
+}
+
+#[test]
+fn a_list_menu_refuses_a_row_that_became_disabled() {
+    let mut s = selection_session(LIST_MENU);
+    select_row(&mut s, "A", 0);
+    select_row(&mut s, "B", 1);
+    open_menu(&mut s, "words");
+    s.action(ActionsId(3), &[]).unwrap();
+    assert_eq!(press_menu(&mut s), None);
+    open_menu(&mut s, "C");
+    assert_eq!(press_menu(&mut s).as_deref(), Some(" C"));
+}
+
+#[test]
+fn a_list_menu_without_a_selection_drops_the_keys_of_the_last_one() {
+    let mut s = selection_session(LIST_MENU);
+    assert_eq!(press_menu(&mut s), None);
+    open_menu(&mut s, "C");
+    open_menu(&mut s, "words");
+    assert_eq!(press_menu(&mut s), None);
+    // The list and its rows give the same keys in the same order.
+    s.action(ActionsId(4), &[]).unwrap();
+    open_menu(&mut s, "words");
+    assert_eq!(press_menu(&mut s).as_deref(), Some(" B,D"));
+    open_menu(&mut s, "D");
+    assert_eq!(press_menu(&mut s).as_deref(), Some(" B,D B,D"));
+}

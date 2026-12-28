@@ -615,3 +615,29 @@ fn a_field_edits_each_atom_as_one_character() -> Result<()> {
     let card = include_bytes!("list/row_recycle/assets/card.png");
     run_checks("field-atoms", "field-atoms", source, &[("card.png", card)]).map(drop)
 }
+
+#[test]
+#[ignore = "submits a wrapping input on an iOS simulator"]
+fn vertical_input_submits_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.contract");
+    fs::write(&path, include_str!("fields/vertical_input.contract"))?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "vertical-input",
+        &path,
+    )?;
+    let device = Simulator::named("vertical-input")?;
+    device.install(&product)?;
+    run_field_xctest(&device, "testVerticalInput")
+}
+
+#[test]
+fn the_submit_ratchet_uses_only_a_line_field() {
+    let plan = contract::compile(include_str!("fields/field_submit.contract")).unwrap();
+    assert!(!exact_apple_tool::selection::textarea(&plan));
+}

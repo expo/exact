@@ -70,6 +70,45 @@ fn refusals(host: Host, plan: &exact_plan::Plan) -> Vec<(String, String)> {
 }
 
 #[test]
+fn only_wrapping_inputs_request_the_axis_from_the_embedded_archive() {
+    for (field, vertical) in [
+        (
+            r#"input -exact-text-axis="vertical" field-sizing="content""#,
+            true,
+        ),
+        (r#"textarea field-sizing="content""#, false),
+    ] {
+        let plan = plan(&format!(r#"{field} bind=text aria-label="Address""#));
+        let bindings = host_without("").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_vertical_input"),
+            vertical
+        );
+    }
+}
+
+#[test]
+fn a_wrapping_input_needs_no_single_line_editor() {
+    use crate::selection::{appkit::uses_shared_editor, bare_field, spaced_field};
+    let metrics = |view: &str| {
+        let plan = plan(view);
+        (
+            spaced_field(&plan),
+            bare_field(&plan),
+            uses_shared_editor(&plan),
+        )
+    };
+    let input = r#"input aria-label="Address" letter-spacing=2 appearance="none" outline="none""#;
+    assert_eq!(metrics(input), (true, true, true));
+    assert_eq!(
+        metrics(&format!(
+            r#"{input} -exact-text-axis="vertical" field-sizing="content""#
+        )),
+        (false, false, false)
+    );
+}
+
+#[test]
 fn letter_spacing_links_only_the_editor_that_draws_it() {
     use crate::selection::{growing_textarea, spaced_field};
     for (view, editors) in [

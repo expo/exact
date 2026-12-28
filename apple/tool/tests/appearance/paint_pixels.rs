@@ -51,6 +51,70 @@ impl Pixels {
     }
 }
 
+// Without any styled views the product omits APPEARANCE. That must leave
+// the clear half of a Metal surface showing the page behind it.
+#[test]
+#[ignore = "compares both halves of a GPU canvas against the Simulator window"]
+fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
+    let fixture = root().join("apps/surface-meter");
+    let app = tempfile::tempdir()?;
+    let dir = app.path();
+    fs::copy(fixture.join("app.json"), dir.join("app.json"))?;
+    let surface = root().join("gpu/surface");
+    fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"meter-view\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             [dependencies]\nexact-gpu-surface = {{ path = {surface:?} }}\n"
+        ),
+    )?;
+    fs::create_dir(dir.join("src"))?;
+    fs::copy(fixture.join("src/bar.wgsl"), dir.join("src/bar.wgsl"))?;
+    let meter = fs::read_to_string(fixture.join("src/lib.rs"))?;
+    fs::write(
+        dir.join("src/lib.rs"),
+        meter.replace("gpu.pass([0.8, 0.8, 0.8, 1.0]", "gpu.pass([0.0; 4]"),
+    )?;
+    let source = dir.join("app.contract");
+    fs::write(
+        &source,
+        r#"component App:
+  view:
+    column padding=24:
+      canvas surface=meter(level=0.5) width="100%" height=80
+"#,
+    )?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let product = build::build_app_from(options, "surface-alpha", &source)?;
+    let mut device = Simulator::named(&format!("surface-alpha-{}", std::process::id()))?;
+    simctl(&["ui", &device.id, "appearance", "light"])?;
+    device.install(&product)?;
+    let capture = dir.join("surface-alpha.png");
+    let file = capture.to_str().ok_or("screenshot path is not UTF-8")?;
+    let pid = device.start(&product, &[])?;
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", file])?;
+        let screen = Pixels::read(&capture)?;
+        let w = screen.width;
+        // Wait for a row through the green bar, clear half and white padding.
+        for y in screen.height / 10..screen.height / 3 {
+            let bar = screen.rgb(w / 4, y);
+            let padding = screen.rgb(w / 32, y);
+            if bar[1] > 150 && bar[0] < 80 && bar[2] < 130 && padding == [255; 3] {
+                let clear = screen.rgb(w * 3 / 4, y);
+                assert_eq!(clear, padding, "solid {bar:?}, clear {clear:?}");
+                device.stop(pid)?;
+                return device.delete();
+            }
+        }
+    }
+    Err("The Simulator never presented the green half of the meter".into())
+}
+
 fn capture(
     simulator: &mut Simulator,
     product: &Product,
