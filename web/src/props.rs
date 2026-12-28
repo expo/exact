@@ -530,10 +530,9 @@ fn unprinted(id: PropId, tag: &str) -> bool {
     inert(id) || id == PropId::Rows && tag == "option"
 }
 
-/// HTML has no `rel` on the element of a tab, unless it is a link. The compiler accepts one there
-/// only with `role="tab"`.
+/// HTML has no `rel` on a button. The compiler accepts one there only with `role="tab"`.
 fn search_tab(id: PropId, tag: &str, rel: &str) -> bool {
-    id == PropId::Rel && !matches!(tag, "a" | "form") && exact_core_plan::rel_search(rel)
+    id == PropId::Rel && tag == "button" && exact_core_plan::rel_search(rel)
 }
 
 pub(crate) fn attribute(
