@@ -593,8 +593,13 @@ fn full_strip_height(
 
 /// Whether an expression spells a percentage. A computed number does not.
 pub fn names_share(p: &Plan, b: &BindingsRow) -> bool {
+    spells(p, b, "%")
+}
+
+/// Whether a text in an expression contains `part`.
+pub fn spells(p: &Plan, b: &BindingsRow, part: &str) -> bool {
     Scan::instructions(&p.code_at(b.expr)).any(|i| {
-        i.op == exact_plan::Opcode::Str && p.str(exact_plan::StrId(i.args[0] as u32)).contains('%')
+        i.op == exact_plan::Opcode::Str && p.str(exact_plan::StrId(i.args[0] as u32)).contains(part)
     })
 }
 

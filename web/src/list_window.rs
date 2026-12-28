@@ -46,6 +46,8 @@ pub(crate) struct Window {
     patch_items: bool,
     /// A command can scroll smoothly to a row across rows of unknown height.
     glides: bool,
+    /// A command can build an item before the strip scrolls to it.
+    goals: bool,
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
@@ -482,6 +484,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         glides: fixed.is_none()
             && (crate::commands::selected(plan).smooth_seek
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
+        goals: across && crate::commands::selected(plan).seek,
         padded,
         keep,
         estimate,
@@ -518,14 +521,13 @@ fn fits_across(plan: &Plan, list: &NodesRow, item: &NodesRow) -> bool {
         literal_string(plan, b.expr).is_some_and(|side| !side.contains("baseline"))
     };
     let points = |b: &BindingsRow| !lists::names_share(plan, b);
-    let shares = [
+    // An automatic margin takes the space that the items leave.
+    let held = |b: &BindingsRow| !lists::spells(plan, b, "auto");
+    let margins = [MarginLeft, MarginRight, MarginInlineStart, MarginInlineEnd];
+    let sizes = [
         Width,
         MinWidth,
         MaxWidth,
-        MarginLeft,
-        MarginRight,
-        MarginInlineStart,
-        MarginInlineEnd,
         PaddingLeft,
         PaddingRight,
         PaddingInlineStart,
@@ -533,7 +535,8 @@ fn fits_across(plan: &Plan, list: &NodesRow, item: &NodesRow) -> bool {
     ];
     all(list, &[AlignItems], &side)
         && all(item, &[AlignSelf], &side)
-        && all(item, &shares, &points)
+        && all(item, &sizes, &points)
+        && all(item, &margins, &|b| points(b) && held(b))
         && all(item, &[FlexGrow, FlexBasis], &|_| false)
 }
 
@@ -646,10 +649,9 @@ const ACROSS: &[(&str, &str)] = &[
     // The width of a vertical list decides the heights of its rows, and the height of a strip the
     // widths of its items.
     ("contentRect:{width:next,height}} of entries){", "contentRect:box} of entries){const next=box[state.across?'height':'width'],height=box[state.size];"),
-    // Every displayed item brings the gap after it. A section that sheds its footer is in a vertical
-    // list, and has no slot there.
+    // A section that sheds its footer is in a vertical list, and has no slot there.
     ("pending.set(key,height-shed", "pending.set(key,-shed+height"),
-    ("pending.set(key,height", "pending.set(key,height+(state.gap&&slot.firstElementChild.getClientRects().length?state.gap:0)"),
+    ("pending.set(key,height", "pending.set(key,!height&&state.across&&!slot.firstElementChild.getClientRects().length?null:height"),
     ("state.offsetAt=i=>i*pitch", "state.offsetAt=i=>i*pitch-(i&&i>=rows.length?state.gap:0)"),
     ("useVisit();state.reuse", "useVisit();if(heights.gap)pitch=state.pitch+=state.gap=heights.gap;state.reuse"),
     ("if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;", "const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0,wide=state.nextPitch+gap;let spaced=false;if(gap!==state.gap||pitch!==wide){spaced=!invalid&&pitch===state.nextPitch+state.gap;state.gap=gap;pitch=state.pitch=wide;"),
@@ -661,28 +663,11 @@ const ACROSS: &[(&str, &str)] = &[
     ("within=top-rect.top", "within=top-rect[state.edge]"),
 ];
 
-/// What a keyed reveal needs beyond that. `block` holds the edge along the list.
-const REVEAL_ACROSS: &[(&str, &str)] = &[
-    ("const {port,rail,offsetAt}=state;", "const {port,rail,offsetAt}=state,after=i=>offsetAt(i+1)-(i+1<state.next.length?state.gap:0);\n    if(state.across)block=inline??'nearest';"),
-    ("offsetAt(at+1)", "after(at)"),
-    ("end=offsetAt(i+1)", "end=after(i)"),
-    ("const aims=[[port,port.scrollLeft,", "const aim="),
-    ("+top-y))]];", "+top-y)),aims=[state.across?[port,aim,port.scrollTop]:[port,port.scrollLeft,aim]];"),
-    ("{height:parseFloat(getComputedStyle(target).height)}", "{[state.size]:parseFloat(getComputedStyle(target)[state.size])}"),
-];
-
-fn turned(source: String, table: &[(&str, &str)]) -> String {
+/// The script for a page with a strip, which can hold vertical lists too.
+pub(crate) fn turned(source: String, across: bool) -> String {
     let turn = |source: String, (from, to): &(&str, &str)| source.replace(from, to);
+    let table = if across { ACROSS } else { &[] };
     table.iter().fold(source, turn)
-}
-
-/// The script of `reveal-row.js` for the lists of this page.
-pub(crate) fn reveal(plan: &Plan, source: String) -> String {
-    if windows(plan).values().any(|w| w.across) {
-        turned(turned(source, ACROSS), REVEAL_ACROSS)
-    } else {
-        source
-    }
 }
 
 fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
@@ -827,6 +812,10 @@ fn scrolls_smoothly(plan: &Plan) -> bool {
 
 pub(crate) fn glides(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.glides)
+}
+
+pub(crate) fn across(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.across)
 }
 
 pub(crate) fn padded(plan: &Plan) -> bool {
@@ -1001,6 +990,7 @@ window_flags! {
     literal_items => !window.patch_items,
     row_content => window.row_content(),
     glides => window.glides,
+    goals => window.goals,
     fragment_children => window.fragment_children,
     images => window.images,
     covered => window.covered,
@@ -1175,7 +1165,7 @@ pub(crate) fn runtime(
     let staged = publication.is_some_and(|a| a.window);
     let either_port = selection.document && selection.element;
     let either_extent = selection.proven && selection.estimated;
-    let pinned = selection.pins || selection.edge_margin;
+    let pinned = selection.pins || selection.edge_margin || selection.goals;
     let images = selection.images && selection.lazy;
     let mut source = String::from(include_str!("list-window.js"));
     // A slot that the first script made or adopted has a key. Its published item can be stale.
@@ -1297,11 +1287,15 @@ pub(crate) fn runtime(
             ("margin", selection.edge_margin),
             ("pins", selection.pins),
             ("pinned", pinned),
-            ("enters", selection.edge_margin || selection.keep),
+            (
+                "enters",
+                selection.edge_margin || selection.keep || selection.goals,
+            ),
             (
                 "leads",
-                selection.keep || selection.start && selection.edge_margin,
+                selection.keep || selection.goals || selection.start && selection.edge_margin,
             ),
+            ("goals", selection.goals),
             ("start", selection.start),
             // A retained key must move inside the last index unless the list grows.
             // Remember the transition here; two accepted turns can precede one band.
@@ -1314,6 +1308,7 @@ pub(crate) fn runtime(
             ("recorded", record_scroll),
             ("window-kept", kept),
             ("across", selection.across),
+            ("sized", selection.sections || selection.across),
             ("reuses", kept || selection.across),
             // A measured end distinguishes retreat from forward travel. The rail's
             // gesture owner only reads whether scrolling is active.
@@ -1324,11 +1319,7 @@ pub(crate) fn runtime(
             ("scroll-events", selection.estimated || selection.scroll),
         ],
     );
-    let source = if selection.across {
-        turned(source, ACROSS)
-    } else {
-        source
-    };
+    let source = turned(source, selection.across);
     if development {
         return Ok(source);
     }

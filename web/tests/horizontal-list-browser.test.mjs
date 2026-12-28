@@ -7,6 +7,7 @@ const {published} = publishedPages(engine);
 
 const reveals = [[1500, 'start'], [700, 'center'], [900, 'end'], [903, 'nearest']];
 const strip = (list, item, body = '') => `component App:
+  state first = 0
   state count = 2000
   state gap = 8
   state guess = 120
@@ -20,6 +21,10 @@ const strip = (list, item, body = '') => `component App:
     gap = 20
   action refine:
     guess = 84
+  action both(from: number, to: number):
+    gap = 20
+    first = from
+    count = to
   action hide(i: number):
     hidden = i
   action append:
@@ -37,6 +42,8 @@ ${reveals.map(([i, edge]) => `  action show${i}:
         button "Refine" press=refine
         button "Hide 1501" press=hide(1501)
         button "Append" press=append
+        button "Spread and append" press=both(0, 8)
+        button "Spread and drop" press=both(2, 9)
 ${reveals.map(([i]) => `        button "Show ${i}" press=show${i}\n`).join('')}      text edges testId="edges"
 ${body}`;
 const fixed = 'height=96 gap=8 estimated-item-width=96', square = 'view width=96 height=96';
@@ -145,6 +152,33 @@ published('a new gap keeps the widths of the items passed', 'strip-gap-measured'
     near((await read(page)).end, after.end);
   }, [], {}, engine);
 
+for (const [name, first, end] of [['Spread and append', 0, 8], ['Spread and drop', 2, 9]])
+  published(`${name} counts each width once`, `strip-${end}`,
+    strip('height=96 gap=gap estimated-item-width=96', unequal).replace('count = 2000', 'count = 7').replace('range(count)', 'range(count).slice(first)'), '/', async page => {
+      await frames(page);
+      await scroll(page, 1e6);
+      await press(page, name);
+      await frames(page);
+      await scroll(page, 1e6);
+      const {at, items} = await read(page);
+      let left = 0;
+      for (let i = first; i < end; i++) {
+        if (items[i]) near(items[i].left + at, left);
+        left += 40 + (i * 37) % 160 + 20;
+      }
+      near(at, Math.max(0, left - 20 - 390));
+    }, [], {}, engine);
+
+published('a new gap follows an item without width out of view', 'strip-gap-empty',
+  strip('height=96 gap=(gap - 8) estimated-item-width=96', 'view width=(i == 1 ? 0 : 96) height=96 '),
+  '/', async page => {
+    await frames(page);
+    await scroll(page, 5000);
+    await press(page, 'Spread');
+    await frames(page);
+    near((await read(page)).end, 1999 * 96 + 1999 * 12 - 390);
+  }, [], {}, engine);
+
 published('a new estimate keeps the item at the edge in its place', 'strip-estimate',
   strip('height=96 gap=8 estimated-item-width=guess', 'view width=(i == 1 ? 90 : 80) height=96'), '/', async page => {
     await press(page, 'Show 1500');
@@ -212,4 +246,57 @@ published('a strip and a vertical list on one page keep their own axis', 'strip-
   expect(boxes[0].left).toBeLessThanOrEqual(0);
   expect(boxes.at(-1).right).toBeGreaterThanOrEqual(390);
   expect(boxes.every(box => box.top === 0 && box.height === 96)).toBe(true);
+}, [], {}, engine);
+
+// Where the item's own `scrollIntoView` puts it: its edges in the port, which keeps 24 px clear on the
+// left and 39 on the right, less its scroll margins, and its top in a page 600 px high.
+const starts = {left: 34}, ends = {right: 347}, middle = {center: 190.5};
+const calls = [
+  [1060, 'inline="start"', starts, 0], [20, 'inline="center"', middle, 0], [1090, 'inline="end"', ends, 0],
+  [40, '', starts, 0], [1075, 'inline="nearest", block="center"', ends, 252],
+  [12, 'inline="start", block="nearest"', starts, 504], [99, 'inline="start", behavior="smooth"', starts, 0],
+  [1400, 'behavior="smooth", block="end"', ends, 504],
+];
+published('a reveal in a strip moves the scrollers around it and keeps its clearances', 'strip-clear', `component App:
+  state said = ""
+${calls.map(([item, call], i) => `  action show${i}:
+    scrollIntoView("strip", ${item}${call && ', ' + call}, then=ended)
+`).join('')}  action ended(outcome: string):
+    said = \`\${said}\${outcome} \`
+  view:
+    column width=390:
+      row flex-wrap="wrap":
+${calls.map((_, i) => `        button "Show ${i}" press=show${i}\n`).join('')}      view height=1500
+      list virtualized=true id="strip" testId="strip" display="flex" listStyle="none" height=96 gap=8 estimated-item-width=96 scroll-padding-left=24 scroll-padding-right=39:
+        for i in range(2000) key=i:
+          view width=(40 + (i * 37) % 160) height=96 margin-left=6 scroll-margin-left=10 scroll-margin-right=4 testId=\`item-\${i}\`:
+            text \`\${i}\`
+      text said testId="said"
+      view height=1500
+`, '/', async page => {
+  await page.setViewportSize({width: 800, height: 600});
+  await frames(page);
+  for (const [i, [item, call, side, top]] of calls.entries()) {
+    // A pointer would scroll the page to the button.
+    await page.evaluate(i => {
+      scrollTo(0, 0);
+      [...document.querySelectorAll('button')].find(button => button.textContent === `Show ${i}`).click();
+    }, i);
+    await page.evaluate(async () => {
+      const strip = document.querySelector('#strip');
+      for (let last, still = 0; still < 20;) {
+        await new Promise(requestAnimationFrame);
+        const now = `${strip.scrollLeft} ${scrollY}`;
+        still = now === last ? still + 1 : 0;
+        last = now;
+      }
+    });
+    const seen = await read(page), box = seen.items[item];
+    const strip = await page.getByTestId('strip').evaluate(node => node.getBoundingClientRect().top);
+    const place = {...box, center: box && (box.left + box.right) / 2, top: strip};
+    for (const [key, value] of Object.entries({...side, top}))
+      expect(Math.abs(place[key] - value), `${item} ${call}: ${key} ${place[key]}, not ${value}`).toBeLessThanOrEqual(1);
+    expect(Object.keys(seen.items).length).toBeLessThan(20);
+  }
+  expect(await text(page, 'said')).toBe('arrived '.repeat(calls.length));
 }, [], {}, engine);

@@ -1243,8 +1243,10 @@ pub(crate) fn wire(
             let holds = crate::list_window::holds_end(plan);
             let mut row =
                 select_template(include_str!("reveal-row.js"), "development", development);
+            let across = crate::list_window::across(plan);
             // `glides` contains the others.
             for (choice, taken) in [
+                ("across", across),
                 ("windows", windows),
                 ("holds-end", holds),
                 ("padded", crate::list_window::padded(plan)),
@@ -1253,7 +1255,7 @@ pub(crate) fn wire(
             ] {
                 row = select_template(&row, choice, taken);
             }
-            script.push_str(&crate::list_window::reveal(plan, row));
+            script.push_str(&crate::list_window::turned(row, across));
             script.push_str("return seek;})();\n");
         }
         if selection.reveal_end {

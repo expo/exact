@@ -23,8 +23,8 @@ use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, Reg
 mod margin;
 use margin::Margin;
 mod geometry;
-pub use geometry::names_share;
 use geometry::{box_shape, row_geometry, single_row_template};
+pub use geometry::{names_share, spells};
 
 // Check even the arms that have not mounted. A component can supply
 // another photo outside the row declarations, so leave those rows alone.
@@ -304,7 +304,8 @@ fn windows_across(links: &crate::Links) -> bool {
     ACROSS && links.regions.is_some_and(|r| r.hostless_lists())
 }
 
-/// Whether a windowed list is one row of items that starts at the left (LLP 1070).
+/// Whether a windowed list is one row of items that starts at the left and keeps the order of
+/// its keys (LLP 1070).
 pub fn runs_across(p: &Plan, id: NodesId) -> bool {
     let word = |key, word: &str| {
         style(p, id, key)
@@ -315,7 +316,13 @@ pub fn runs_across(p: &Plan, id: NodesId) -> bool {
         && word(StyleId::FlexWrap, "nowrap") != Some(false)
         && !scrolls_left(p)
         && !has_style(p, id)
+        && !(ACROSS && orders_rows(p, id))
         && !crate::handles(p, &p.node(id), EventKind::Reorderdrop)
+}
+
+/// Whether a flex row places an item apart from its neighbours in the collection.
+fn orders_rows(p: &Plan, id: NodesId) -> bool {
+    single_row_template(p, id).is_ok_and(|(_, row)| style(p, row, StyleId::Order).is_some())
 }
 
 /// What a windowed list declares that its host does not window. A host without horizontal

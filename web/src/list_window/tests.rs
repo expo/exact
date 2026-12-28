@@ -173,6 +173,11 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         ("height=96", r#"width=96 padding-inline-start="5%""#, None),
         ("height=96", r#"width=96 margin-inline-end="5%""#, None),
         ("height=96", "width=96 flex-grow=1", None),
+        // Each of these moves the siblings of an item.
+        ("height=96", "width=96 order=(i == size ? -1 : 0)", None),
+        ("height=96", "width=96 flex-basis=40", None),
+        ("height=96", r#"width=96 margin-left="auto""#, None),
+        ("height=96", r#"width=96 margin-inline-end="auto""#, None),
     ] {
         assert_eq!(window(list, item), pitch, "{list} {item}");
     }
@@ -215,15 +220,6 @@ fn the_script_of_a_strip_replaces_every_vertical_word() {
     ] {
         assert!(!turned.contains(word), "{word}");
     }
-    let reveal = turned_reveal();
-    for (from, _) in REVEAL_ACROSS {
-        assert!(reveal.contains(from), "{from}");
-    }
-}
-
-/// The reveal script after the words for either axis have replaced the vertical ones.
-fn turned_reveal() -> String {
-    turned(include_str!("../reveal-row.js").into(), ACROSS)
 }
 
 #[test]

@@ -1234,7 +1234,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let size = section.unwrap_or(f64::from(size));
                     let token = index.measurement_token_at(i).expect("mounted position");
                     // As in CSS, an item without width keeps its gap unless it is not displayed.
-                    let hidden = size == 0. && (gap == 0. || self.hides(slot));
+                    let hidden = crate::lists::ACROSS && size == 0. && self.hides(slot);
+                    let empty = size == 0. && (hidden || gap == 0.);
                     if hidden {
                         index.set_hidden_at(i, token)?;
                     } else {
@@ -1243,9 +1244,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     next.measured_reads.record(i, m.facts.reads());
                     let key = &old.row(i).identity;
                     let mut zeroes = zeroes.borrow_mut();
-                    if hidden && !zeroes.contains(key) {
+                    if empty && !zeroes.contains(key) {
                         zeroes.insert(key);
-                    } else if !hidden && zeroes.contains(key) {
+                    } else if !empty && zeroes.contains(key) {
                         zeroes.remove(key);
                     }
                 }

@@ -40,13 +40,17 @@ that the index records. The window, the anchor, both reached edges, pinned rows,
 reveals and the placement at the end have no second path.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
-names the edge of a vertical list.
+names the edge of a vertical list. On the web, a reveal first builds the item and
+puts it in its measured place. Then it calls the item's own `scrollIntoView` with
+the arguments that the app gave, so scroll padding, scroll margins and the
+scrollers around the strip count as for any element.
 
 ## H4. The gap belongs to the index
 
 Every extent in the index includes the gap that follows it, and the length of the
 list leaves out the last one. As in CSS, an item without width keeps its gap, and
-one with `display="none"` takes none. A change of the gap keeps the measured
+one with `display="none"` takes none. The index records which items have no box,
+since a width of zero does not tell. A change of the gap keeps the measured
 widths and the item under the finger.
 
 A product build has no horizontal windows, so its index has no field for the gap.
@@ -64,6 +68,8 @@ those out of view:
 - a list with `scroll-snap-type`, because a browser stops only at an element that exists
 - an item whose width, margin or padding is a percentage
 - an item that grows, has a `flex-basis` or aligns to a shared baseline
+- an item with an `order` or an automatic margin, which moves its siblings. The
+  test runner builds every item of a strip with an `order` too.
 
 ## H6. The hosts
 

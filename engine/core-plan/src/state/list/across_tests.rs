@@ -147,6 +147,45 @@ fn the_gap_follows_its_value_and_leaves_out_hidden_items() {
 }
 
 #[test]
+fn a_new_gap_follows_an_item_without_width_out_of_view() {
+    let item = r#"view width=(i == 1 ? 0 : 96) height=96 display=(i == 2 ? "none" : "flex")"#;
+    let attributes = "height=96 gap=(gap - 8) estimated-item-width=96";
+    let mut s = boot(&strip(60, attributes, item));
+    let id = s.target("strip").unwrap();
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 3000.);
+    s.action(exact_plan::ActionsId(0), &[Value::Number(28.)])
+        .unwrap();
+    let at = s.window_position(id).unwrap().0;
+    settle(&mut s, id, at);
+    assert!(items(&s, id)[0].0 > 3);
+    // 58 items of 96 and the gap after each displayed item but the last.
+    let end = 58. * 96. + 58. * 20. - 390.;
+    assert_eq!(s.window_position(id).unwrap().1, end);
+}
+
+#[test]
+fn a_strip_whose_items_set_their_order_builds_them_all() {
+    for (item, windowed) in [
+        (
+            "view width=96 height=96 order=(i == hidden ? -1 : 0)",
+            false,
+        ),
+        (SQUARE, true),
+    ] {
+        // `exact test` boots with these links.
+        let (plan, mut links) = admit(&strip(40, FIXED, item));
+        links.theme.as_mut().unwrap().contextual = true;
+        let space = Constraints::new(390 * 64, 800 * 64);
+        let s = crate::boot_selected(&plan, 1, space, "/", 0., links).unwrap();
+        let id = s.target("strip").unwrap();
+        assert_eq!(s.list(id).is_some(), windowed, "{item}");
+        let built = s.core.reader().child_order(id).len();
+        assert_eq!(built == 40, !windowed, "{built} for {item}");
+    }
+}
+
+#[test]
 fn an_item_stands_across_the_strip_as_in_a_flex_row() {
     let height = |attributes: &str, item: &str| {
         let mut s = boot(&strip(40, attributes, item));

@@ -73,7 +73,17 @@ pub struct Anchor {
 #[derive(Debug, Clone)]
 struct Row {
     key: Rc<str>,
+    /// With `HIDDEN` where the row was measured without a box.
     generation: u64,
+}
+
+/// No gap follows a row without a box. A size of zero does not tell it from a row with one.
+const HIDDEN: u64 = 1 << 63;
+
+impl Row {
+    fn hidden(&self) -> bool {
+        GAPS && self.generation & HIDDEN != 0
+    }
 }
 
 /// The middle stays in place across end edits. The prefix grows in reverse order.
@@ -117,6 +127,13 @@ impl Membership {
             &mut self.rows[i - p].generation
         } else {
             &mut self.suffix[i - p - self.rows.len()].generation
+        }
+    }
+
+    fn set_hidden(&mut self, i: usize, hidden: bool) {
+        if GAPS {
+            let generation = self.generation_mut(i);
+            *generation = *generation & !HIDDEN | u64::from(hidden) << 63;
         }
     }
 }
@@ -441,10 +458,12 @@ impl SizeIndex {
         }
         let mut tree = self.tree.clone();
         let first = tree.base + tree.head;
-        for size in &mut tree.sums[first..first + tree.len] {
-            if *size > 0. {
+        tree.zeros = 0;
+        for (i, size) in tree.sums[first..first + tree.len].iter_mut().enumerate() {
+            if !self.members.get(i).unwrap().hidden() {
                 *size = self.unspaced(*size) + gap;
             }
+            tree.zeros += usize::from(*size == 0.);
         }
         tree.rebuild();
         if !tree.total().is_finite() {
@@ -464,6 +483,7 @@ impl SizeIndex {
             self.note_row(i, self.tree.leaf(i));
             self.tree.set(i, self.spaced(self.estimate))?;
             self.tree.set_epoch(i, 0);
+            self.members.set_hidden(i, false);
         }
         Ok(())
     }
@@ -515,7 +535,7 @@ impl SizeIndex {
     pub fn measurement_token_at(&self, index: usize) -> Option<MeasurementToken> {
         self.members.get(index).map(|row| MeasurementToken {
             epoch: self.epoch,
-            generation: row.generation,
+            generation: row.generation & !HIDDEN,
         })
     }
 
@@ -551,7 +571,8 @@ impl SizeIndex {
         self.next_generation = generation;
         let row = self.tree.leaf(i);
         self.note_row(i, row);
-        *self.members.generation_mut(i) = generation;
+        let kept = self.members.generation_mut(i);
+        *kept = *kept & HIDDEN | generation;
         self.tree
             .set_epoch_raw(self.tree.head + i, row.epoch.min(RETAINED));
         Ok(MeasurementToken {
@@ -568,12 +589,12 @@ impl SizeIndex {
         height: f64,
     ) -> Result<bool, IndexError> {
         let height = self.spaced(valid_height(height)?);
-        self.store_at(i, token, height)
+        self.store_at(i, token, height, false)
     }
 
     /// Record that a row takes no room, and no gap after it.
     pub fn set_hidden_at(&mut self, i: usize, token: MeasurementToken) -> Result<bool, IndexError> {
-        self.store_at(i, token, 0.)
+        self.store_at(i, token, 0., true)
     }
 
     fn store_at(
@@ -581,13 +602,17 @@ impl SizeIndex {
         i: usize,
         token: MeasurementToken,
         height: f64,
+        hidden: bool,
     ) -> Result<bool, IndexError> {
         if self.measurement_token_at(i) != Some(token) {
             return Ok(false);
         }
         let previous = self.tree.leaf(i);
         let same = previous.height.to_bits() == height.to_bits();
-        if same && previous.epoch == self.tree.pack_epoch(self.epoch) {
+        if same
+            && previous.epoch == self.tree.pack_epoch(self.epoch)
+            && self.members.get(i).unwrap().hidden() == (GAPS && hidden)
+        {
             return Ok(true);
         }
         self.note_row(i, previous);
@@ -595,6 +620,7 @@ impl SizeIndex {
             self.tree.set(i, height)?;
         }
         self.tree.set_epoch(i, self.epoch);
+        self.members.set_hidden(i, hidden);
         Ok(true)
     }
 
