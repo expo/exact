@@ -954,7 +954,7 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
     column:
       button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : picked == "date" ? "priority" : "automatic") testId="open"
       column id="m" role="menu" popover="auto" aria-label=`Sorting by ${picked}` testId="menu":
-        column role="group" aria-label="Library" testId="library":
+        row role="group" aria-label="Library" testId="library":
           button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide" testId="title"
           hr testId="rule"
           button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date"
@@ -983,6 +983,11 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
         let group = h.node(group);
         assert_eq!(h.scene.role(group), Some(Role::Group));
         assert_eq!(h.scene.parent(group), Some(menu));
+        let state = h.scene.row::<exact_scene::Authored>(group).unwrap().0.state;
+        assert_eq!(
+            state & exact_scene::state::HORIZONTALGROUP != 0,
+            group == h.node("library")
+        );
         assert_eq!(
             h.scene
                 .row::<exact_scene::Label>(group)

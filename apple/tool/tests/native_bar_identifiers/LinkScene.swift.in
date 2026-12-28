@@ -10,7 +10,7 @@ func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDr
 }
 
 enum SceneTable { case invocation, authored, dialogpart, contextmenu, label, href, site }
-enum SceneRole { case menu, separator, group, list, none }
+enum SceneRole { case menuitemradio, menu, separator, group, list, none }
 struct ExactSceneSite { var grouped_edges: UInt32 }
 final class SceneButton: UIButton {
   weak var host: SessionView?
@@ -20,7 +20,7 @@ final class SceneButton: UIButton {
   }
 }
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2, nativeContextMenu: UInt32 = 4 }
-enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
+enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2, horizontalGroup: UInt32 = 4 }
 enum Event { case activate, contextmenu }
 struct ExactSceneLabel {}
 struct ExactSceneHref {}
@@ -67,6 +67,8 @@ final class Snapshot {
   var decorated = false
   var title: String?
   var order: UInt32 = 0
+  var palette = false
+  var center = false
   var persistent = false
   var grouped = false
   var sectionInert = false
@@ -74,6 +76,7 @@ final class Snapshot {
   var swipe: UInt32 = 0
   var parents: [UInt32: Int64] = [:]
   func role(_ id: UInt32) -> SceneRole {
+    if palette && [5, 8, 9].contains(id) { return .menuitemradio }
     if id == 14 { return .list }
     if id == 11 { return .separator }
     if id == 20 { return .group }
@@ -89,6 +92,11 @@ final class Snapshot {
   func children(_ id: UInt32) -> [UInt32] {
     if id == 2 { return [3, 4] }
     if id == 3 { return decorated ? [14, 12, 13] : [12] }
+    if palette {
+      if id == 4 { return [20, 6] }
+      if id == 20 { return [5, 8, 9] }
+      if role(id) == .menuitemradio { return [14] }
+    }
     if grouped && id == 4 { return [6, 20, 6] }
     if id == 20 { return heading == nil ? [5] : [15, 5] }
     if id == 4 { return detail == nil ? [5] : [11, 5, 11, 11, 6, 11] }
@@ -104,6 +112,9 @@ final class Snapshot {
     return id == 5 ? (grouped ? 20 : 4) : id == 20 ? 4 : 2
   }
   func explicitLabel(_ id: UInt32) -> String? {
+    if palette {
+      return [5: "Left", 8: "Center", 9: "Right", 20: "Alignment", 6: "Reset"][id]
+    }
     switch id {
     case 2, 4: return title
     case 3: return "Collections"
@@ -136,6 +147,8 @@ final class Snapshot {
     case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4, part: persistent && id == 5 ? 6 : 4) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
+      if palette && id == 20 { return ExactSceneAuthored(state: SceneState.horizontalGroup) as? T }
+      if palette && id == (center ? 8 : 5) { return ExactSceneAuthored(state: SceneState.checked) as? T }
       let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
       return ExactSceneAuthored(state: state) as? T
     }

@@ -419,6 +419,27 @@ pub(super) fn link_menu() -> Probe {
     check(host.presses.isEmpty, "a removed label dispatched its old choice")
     scene.authored = "Trip"
     scene.detail = nil
+    if #available(iOS 17, *) {
+      scene.palette = true
+      for center in [false, true] {
+        scene.center = center
+        let sections = buttonMenuElements(host, button) as! [UIMenu]
+        check(sections.count == 2 && sections[0].options.contains([.displayAsPalette, .singleSelection])
+                && !sections[1].options.contains(.displayAsPalette)
+                && sections[1].children.first?.title == "Reset", "misplaced alignment palette")
+        let choices = sections[0].children as! [UIAction]
+        check(choices.map { $0.accessibilityLabel ?? $0.title } == ["Left", "Center", "Right"],
+              "the palette lost its names")
+        check(choices.filter { $0.state == .on }.map(\.title) == [center ? "Center" : "Left"],
+              "the palette lost the selected choice")
+      }
+      scene.hidden = [14]
+      let fallback = buttonMenuElements(host, button).first as! UIMenu
+      check(!fallback.options.contains(.displayAsPalette) && fallback.children.count == 3,
+            "a missing symbol lost the choices")
+      scene.hidden = []
+      scene.palette = false
+    }
     scene.persistent = true
     let filter = pageChoice()
     check(filter.attributes.contains(.keepsMenuPresented), "a filter closed its menu")

@@ -36,12 +36,25 @@ extension ExactMacAppDelegate {
       )
     }
     guard let initial = tools.menu,
-      initial.items.map(\.title) == ["Mute", "", "Pin message", "Show window"],
+      initial.items.prefix(3).map(\.title) == ["Mute", "", "Pin message"],
+      initial.items.suffix(2).map(\.title) == ["Reset formatting", "Show window"],
       initial.items[1].isSeparatorItem, initial.items[0].state == .off, initial.items[2].isEnabled
     else {
       fatalError(
         "status menu \(String(describing:tools.menu?.items)) rows \(collectAppContextMenuItems(scene,find("tools")))"
       )
+    }
+    if #available(macOS 14, *) {
+      guard initial.presentationStyle == .regular, let palette = initial.items[3].submenu,
+        palette.presentationStyle == .palette,
+        palette.items.map(\.title) == ["Left", "Center", "Right"],
+        palette.items.allSatisfy({ $0.image != nil && $0.accessibilityLabel() == $0.title }),
+        initial.items[4].submenu == nil
+      else { fatalError("alignment palette \(initial.items)") }
+      send(palette.items[1])
+      guard let selected = tools.menu?.items[3].submenu,
+        selected.items.map(\.state) == [.off, .on, .off]
+      else { fatalError("Center did not become the only selected choice") }
     }
     window.performClose(nil)
     guard !applicationShouldTerminateAfterLastWindowClosed(NSApp), !host.retired, !window.isVisible,

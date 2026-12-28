@@ -1098,6 +1098,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
         let placed = false;
         if authored.is_some() || state.0 != 0 || placed {
+            #[cfg(exact_native)]
+            if (cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+                && role == exact_scene::Role::Group as u32
+            {
+                use exact_core::style_ir::{Display, FlexDirection};
+                if computed_style.as_ref().is_some_and(|style| {
+                    style.display == Display::Flex && style.flex_direction == FlexDirection::Row
+                }) {
+                    state.0 |= exact_scene::state::HORIZONTALGROUP;
+                }
+            }
             if helpers::custom_segments::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }

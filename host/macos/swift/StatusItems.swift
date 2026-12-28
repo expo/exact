@@ -127,6 +127,7 @@ final class MacStatusItems: NSObject {
       item.state = row.checked ? .on : .off
       item.isEnabled = row.enabled
     }
+    macMenuPalettes(snapshot, target, menu, rows.map(\.nodeId))
     if let quitTitle {
       if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
       let item = menu.addItem(
@@ -152,7 +153,8 @@ final class MacStatusItems: NSObject {
       let (id, row, generation) = sender.representedObject as? (UInt32, UInt32, UInt32)
     else { return }
     host.flushPendingFocusOut()
-    guard !host.retired, let item = items[id], let menu = item.menu, sender.menu === menu,
+    guard !host.retired, let item = items[id], let menu = item.menu,
+      sender.menu === menu || sender.menu?.supermenu === menu,
       item.button?.isEnabled == true, sender.isEnabled,
       host.snapshot?.acceptsTarget(row, generation: generation) == true
     else { return }

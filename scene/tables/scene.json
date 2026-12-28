@@ -1062,6 +1062,11 @@
       "word": "escape",
       "uikit": "",
       "source": "The button that handles accessibilityPerformEscape or AppKit accessibilityPerformCancel."
+    },
+    {
+      "name": "horizontalGroup",
+      "uikit": "",
+      "source": "A horizontal menu group can present its radio actions in a symbol palette."
     }
   ],
   "relations": [

@@ -1135,6 +1135,17 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
+    if selected.collects_menu_rows() && selected.archive_plan.images {
+        writeln!(
+            swift,
+            "let macHorizontalGroup: UInt32 = {}",
+            exact_scene::state::HORIZONTALGROUP
+        )
+        .unwrap();
+        swift.push_str(include_str!("../swift/MenuPalettes.swift"));
+    } else if selected.has_menu_host() {
+        swift.push_str("@inline(__always) func macMenuPalettes(_ scene: Snapshot, _ owner: UInt32, _ menu: NSMenu, _ ids: @autoclosure () -> [UInt32]) {}\n");
+    }
     hooks! { swift, selected.collects_menu_rows();
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
