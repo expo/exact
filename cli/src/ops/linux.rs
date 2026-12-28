@@ -569,6 +569,7 @@ fn stamp(
         || api::field_groups(plan)
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()
+        || api::reads_formats(plan)
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
