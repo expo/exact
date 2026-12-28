@@ -1472,3 +1472,39 @@ fun main() {
         &[activity_types(dir.path())],
     );
 }
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn bluetooth_virtual_sensor() {
+    run_generated_calls(
+        "bluetooth",
+        "strap",
+        "exact.modules.exact_bluetooth.SensorKt",
+    );
+}
+
+#[test]
+fn bluetooth_only_requests_location_on_old_android() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (app, used) in [
+        ("modules/packages/bluetooth/tests/strap", true),
+        ("apps/hello", false),
+    ] {
+        let out = dir.path().join(if used { "strap" } else { "hello" });
+        stage_package(&root.join(app), &out);
+        assert_eq!(out.join("Bluetooth.kt").is_file(), used);
+        assert_eq!(out.join("Central.kt").is_file(), used);
+        if used {
+            let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+            assert!(xml.contains(r#"android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation""#),"{xml}");
+            assert!(xml.contains("android.permission.BLUETOOTH_CONNECT"));
+            for name in exact_module_schema::local::bluetooth::LEGACY {
+                assert!(
+                    xml.contains(&format!(r#"{name}" android:maxSdkVersion="30""#)),
+                    "{xml}"
+                );
+            }
+        }
+    }
+}

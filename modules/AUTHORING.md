@@ -715,6 +715,106 @@ On Windows:
 On Linux `exact check linux` refuses the module, since Wayland does not let
 an app place its window.
 
+## Read a heart rate strap
+
+Let the person choose a strap advertising the Heart Rate service (`180D`).
+Keep its Heart Rate Measurement characteristic (`2A37`) open while recording.
+The phone must be in the foreground. Use a standalone iOS or Android app
+without collections.
+
+Put the following in `app.json`. Use this package only if your app never derives
+location from scans. On Android 12 and later the scan permission declares
+[`neverForLocation`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions#assert-never-for-location),
+which can filter out some beacons. Android 10 and 11 require location access
+for discovery.
+
+```json
+{
+  "app": {"id":"dev.exact.strap","name":"Strap"},
+  "packages": ["@exact/bluetooth"],
+  "grants": ["device.bluetooth"],
+  "apple": {"launchLink":false,"permissions":{"NSBluetoothAlwaysUsageDescription":"Connect to the heart rate strap you choose."}},
+  "permissions": {
+    "android.permission.BLUETOOTH_SCAN": "Find nearby heart rate straps.",
+    "android.permission.BLUETOOTH_CONNECT": "Read your chosen strap.",
+    "android.permission.ACCESS_FINE_LOCATION": "Android 10 and 11 require location access to find nearby straps."
+  }
+}
+```
+
+In `app.contract`, ask for permission from a press. The radio reports `on`,
+`off`, `unauthorized` or `unsupported`. The scan shows up to 128 matching
+devices with a session ID, advertised name (possibly empty) and signal
+strength in dBm. Selecting one stops the scan. Stop releases the reader.
+
+```contract
+use state as bluetoothState, requestBluetooth, scan, notifications, BluetoothState, ScanResult, Packet from "@exact/bluetooth"
+
+component App:
+  resource radio = bluetoothState() as shape BluetoothState
+  mutation access as shape bool
+  state chosen = ""
+  state looking = false
+  state last = ""
+  derive granted = match access { case some(ok) => ok, case none => false }
+  resource nearby = scan(services=["180D"]) when looking && granted && radio.status == "on" as shape ScanResult else empty()
+  resource packet = notifications(device=chosen, service="180D", characteristic="2A37") when chosen != "" as shape Packet else empty()
+  task collect when current(packet) key=packet.sequence:
+    change(record)
+  action record:
+    last = packet.value
+  action search:
+    send access = requestBluetooth()
+    looking = true
+  action pick(id: string):
+    looking = false
+    chosen = id
+    last = ""
+  action leave:
+    looking = false
+    chosen = ""
+  view:
+    scroll width="100%" height="100%":
+      text radio.status
+      button "Find a strap" press=search testId="find"
+      for strap in nearby.devices key=strap.id:
+        button `${strap.name} ${strap.rssi}` press=pick(strap.id) testId=strap.id
+      text last testId="last"
+      text (failed(packet) ? "Disconnected" : current(packet) ? "Receiving" : "Waiting") testId="status"
+      button "Stop" press=leave testId="stop"
+```
+
+Each subscription starts at sequence 1. Two successive `0048` packets are
+two readings. Key the task by sequence and save each packet in `record` with
+the video time. The example displays just the last packet. Values are
+hexadecimal in wire order. For a strap reporting an 8-bit heart rate with no
+extra fields, `0048` means 72 beats per minute.
+
+Read the cause with
+`match failure(packet) { case some(e) => e.code, case none => "" }`.
+On `Disconnected`, reconnect by choosing the strap again. On
+`PermissionDenied`, check the app's Bluetooth access. On `OverflowError`,
+discard an incomplete batch and request it again. Each reader can hold 32
+pending notifications. Readers of the same characteristic share a radio
+subscription.
+
+For stored readings, use the service and control UUIDs and command bytes
+from the device manual. Both short UUIDs and full UUIDs with hyphens work.
+Import `write` too. Declare `mutation acknowledged as shape bool` and send
+the command from an action, for example:
+
+```contract
+  action history(serviceId: string, control: string, command: string):
+    send acknowledged = write(device=chosen, service=serviceId, characteristic=control, value=command)
+```
+
+Write one to 512 bytes as pairs of hex digits. The device can impose a
+smaller limit. Writes on a connection run one at a time. A successful answer
+means the peripheral acknowledged the write. The readings arrive separately
+on its notification characteristic. A disconnect fails pending writes.
+A command still pending after ten seconds fails with `Timeout` and closes
+that connection.
+
 ## Run a command-line tool
 
 Run `exact module install process` for a Linux app. In the `grants` of

@@ -5,6 +5,7 @@ pub(crate) mod activities;
 pub(crate) mod car;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
+use exact_module_schema::local::bluetooth;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
 use exact_pkg_clipboard as clipboard;
 use exact_pkg_contacts as contacts;
@@ -334,6 +335,7 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         local_network::PACKAGE_ID => {
             local::local_network_provider(plan, id, local_network::schema())
         }
+        bluetooth::PACKAGE_ID => bluetooth::linked(plan, id),
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
@@ -352,7 +354,10 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         if let BundleContribution::AndroidPermission { name } = entry {
             // The location provider asks only for the first of its two.
             if permissions.is_empty()
-                || schema.package_id == local::media::PACKAGE_ID && !permissions.contains(name)
+                || matches!(
+                    schema.package_id.as_str(),
+                    local::media::PACKAGE_ID | bluetooth::PACKAGE_ID
+                ) && !permissions.contains(name)
             {
                 permissions.push(name.clone());
             }
@@ -449,6 +454,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | device::PACKAGE_ID
         | local_auth::PACKAGE_ID
         | local_network::PACKAGE_ID
+        | bluetooth::PACKAGE_ID
         | location::PACKAGE_ID
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID
@@ -603,6 +609,7 @@ pub(crate) fn stage_or_check(
     let mut held = String::new();
     let mut closes = Vec::new();
     let mut camera = false;
+    let mut bluetooth_manifest = None;
     let mut starts = String::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root, &routes, car.is_some())?
@@ -826,6 +833,25 @@ pub(crate) fn stage_or_check(
             write(dir, "LocalNetwork.kt", local_network::ANDROID_SOURCE)?;
             sources += 1;
             (schema, local_network::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == bluetooth::PACKAGE_ID {
+            let (schema, asked) = granted(plan, id, &root)?;
+            write(
+                dir,
+                "Bluetooth.kt",
+                include_str!("../../../modules/packages/bluetooth/android/Bluetooth.kt"),
+            )?;
+            write(
+                dir,
+                "Central.kt",
+                include_str!("../../../modules/packages/bluetooth/android/Central.kt"),
+            )?;
+            sources += 2;
+            bluetooth_manifest = schema.slices[0]
+                .contributions
+                .iter()
+                .find(|c| matches!(c, BundleContribution::AndroidBluetoothScanNeverForLocation))
+                .cloned();
+            (schema, "exact.modules.exact_bluetooth".into(), asked)
         } else if local::provider_interface(id) == location::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             write(dir, "Location.kt", location::ANDROID_SOURCE)?;
@@ -919,7 +945,10 @@ pub(crate) fn stage_or_check(
                 ));
             }
         }
-        permissions.extend(approved);
+        permissions.extend(approved.into_iter().filter(|name| {
+            schema.package_id != bluetooth::PACKAGE_ID
+                || !bluetooth::LEGACY.contains(&name.as_str())
+        }));
         for view in &schema.views {
             let tag = local::view_tag(id, &view.name);
             views.push_str(&format!(
@@ -1062,8 +1091,17 @@ pub(crate) fn stage_or_check(
     if offline {
         network::omit_permissions(&mut base, &contributions)?;
     }
-    let mut manifest =
-        exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    let legacy: &[&str] = if bluetooth_manifest.is_some() && min_sdk <= 30 {
+        &bluetooth::LEGACY
+    } else {
+        &[]
+    };
+    contributions.extend(bluetooth_manifest);
+    let mut manifest = exact_module_schema::android::assemble_with_legacy_permissions(
+        &base,
+        &contributions,
+        legacy,
+    )?;
     if let Some(package) = &package {
         manifest = manifest.replace("${applicationId}", package);
     }
