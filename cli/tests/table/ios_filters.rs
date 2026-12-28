@@ -587,21 +587,23 @@ component Panel(query: string):
 fn a_filter_and_a_missing_module_keep_their_own_declarations() {
     use exact_apple_tool::{build, Failure};
 
-    let source = r#"use PhotoAsset, pickMedia as attach from "@exact/photos"
+    let source = r#"use PhotoAsset, queryLibrary as browse from "@exact/photos"
 component App:
   state query = "none"
   mutation saved as shape PhotoAsset[]
   action record:
-    send saved = attach()
+    send saved = browse()
   action repeatRecord:
-    send saved = attach()
+    send saved = browse()
   view:
     column:
       text "Lake" filter=(query.trim())
       button "Record" press=record
       button "Again" press=repeatRecord
 "#;
-    let manifest = br#"{"app":{"id":"org.exact.test","name":"Test"},"packages":["@exact/photos"]}"#;
+    let manifest = br#"{"app":{"id":"org.exact.test","name":"Test"},
+        "packages":["@exact/photos"],"grants":["photos.library"],
+        "apple":{"permissions":{"NSPhotoLibraryUsageDescription":"Show photos."}}}"#;
     let app = super::Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
     let options = build::Options {
         simulator: true,
@@ -615,9 +617,9 @@ component App:
     };
     for (key, name) in [
         ("style-binding.computed", "filter"),
-        ("modules.send", "attach"),
-        ("send.modules", "attach"),
-        ("completion.modules", "attach"),
+        ("modules.send", "browse"),
+        ("send.modules", "browse"),
+        ("completion.modules", "browse"),
     ] {
         let mut matching = findings.iter().filter(|f| f.actual.as_deref() == Some(key));
         let first = matching

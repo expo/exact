@@ -345,10 +345,10 @@ impl PreparedList {
     ) -> Result<Realized, Trap> {
         loop {
             let (window, enclosing) = (self.next.children()?, self.enclosing_changed);
-            let realized = self.next.realize(
+            let mut realized = self.next.realize(
                 window, old, program, p, scope, changed, previous, writes, enclosing, limit,
             )?;
-            if !self.follow_section(old, &realized).map_err(corrupt)? {
+            if !self.follow_section(old, &mut realized).map_err(corrupt)? {
                 return Ok(realized);
             }
         }

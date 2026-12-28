@@ -508,10 +508,27 @@ pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
     )
 }
 
-/// The region of the list and the card around `region`, when it repeats the rows of a section.
+/// The region of the list and the card around `region`, when it repeats rows of a section,
+/// directly in the card or under conditions there. A component whose view is a loop is expanded
+/// where it is used, so no call stands between the two.
 pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
-    let region = &p.regions[region as usize];
-    let card = region.parent.filter(|_| region.kind == RegionKind::Each)?;
+    let mut region = &p.regions[region as usize];
+    if region.kind != RegionKind::Each {
+        return None;
+    }
+    let card = loop {
+        if let Some(card) = region.parent {
+            break card;
+        }
+        region = p.region(p.arm(region.arm?).region);
+        if region.kind == RegionKind::Each {
+            return None;
+        }
+    };
+    let label = crate::literal_text(p, &p.node(card), PropId::SemanticTag);
+    if matches!(label, Some("header" | "footer")) {
+        return None;
+    }
     let root = p.node(p.node(card).parent?);
     let arm = root.arm.filter(|_| root.parent.is_none())?;
     Some((p.arm(arm).region.0, card.0))

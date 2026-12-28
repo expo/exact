@@ -61,6 +61,7 @@ fn button_metrics_match_independent_controls_before_mount() {
         .args(sources)
         .arg(apple.join("glass/ButtonConfiguration.swift"))
         .arg(apple.join("glass/ButtonEnvironment.swift"))
+        .arg(apple.join("text-size/TextSizeCategory.swift"))
         .arg(apple.join("tool/tests/buttons/Startup.swift"))
         .arg(instrumented)
         .arg(apple.join("tool/tests/buttons/Probe.swift"))
