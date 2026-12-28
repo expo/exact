@@ -238,7 +238,7 @@ fn try_answer_cold_block_inner(
     let mut metrics = Metrics::new(s, sp, calc).ok()?;
     let mut shrink_intrinsics = [None; 8];
     if metrics.size[0].is_none() || metrics.grows[0] {
-        if !shrink_to_fit || metrics.grows[0] || prev.is_some() {
+        if !shrink_to_fit || metrics.grows[0] {
             return None;
         }
         if !cold.recording_obs() {
@@ -496,9 +496,10 @@ fn try_answer_cold_block_inner(
                 && super::resume::child_fits(&child, m, flow_offset.x, inner_w, metrics.start.x);
         }
         let stands = keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot);
-        if rec_obs && !(stands && fitted.is_none()) {
+        let widths = shrink_intrinsics.get(child_idx).copied().flatten();
+        if rec_obs && !(stands && fitted.is_none() && widths.is_none()) {
             let obs = ColdObs {
-                intrinsic_sizes: shrink_intrinsics.get(child_idx).copied().flatten(),
+                intrinsic_sizes: widths,
                 ..ColdObs::layout(
                     (node, Solver::Block, my_serial),
                     (ch, cs.display.child_solver(), child_run),

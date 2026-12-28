@@ -17,6 +17,28 @@ use exact_scene::Role;
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
+impl crate::admit::Playback {
+    /// Both Apple hosts use the same audio player and optional observers.
+    pub fn foreground_audio(plan: &Plan, seeks: bool) -> Self {
+        use exact_core_plan::native_tables::{buffer_event, is_audio, media_parts};
+        let mut selected = Self::default();
+        for node in plan.nodes.iter().filter(|node| is_audio(plan, node)) {
+            selected.audio = true;
+            selected.audio_reports |= seeks
+                || !node.handlers.is_empty()
+                || crate::admit::last_prop(plan, &node, PropId::CurrentTime).is_some();
+            for id in node.handlers.iter() {
+                let event = plan.handler(id).event;
+                selected.audio_ticks |= event == EventKind::Timeupdate;
+                selected.audio_buffering |= buffer_event(event) || event == EventKind::Playing;
+            }
+        }
+        selected.audio_part = selected.audio && media_parts(plan, true).next().is_some();
+        selected.audio_reports |= selected.audio_part;
+        selected
+    }
+}
+
 /// A signed update may supply a computed delay absent from the bundled app.
 pub fn timer_delays(plan: &Plan, any_expression: bool) -> bool {
     plan.has_timer_delays() || any_expression
@@ -574,6 +596,20 @@ pub fn box_edges(plan: &Plan) -> bool {
 
 pub fn image_edges(plan: &Plan) -> bool {
     extends(plan, true)
+}
+
+pub fn sized_control(plan: &Plan, kind: exact_schema::text::ControlSample) -> bool {
+    use exact_schema::text::ControlSample::*;
+    plan.nodes.iter().any(|node| {
+        let matches = match kind {
+            Button => exact_core_plan::button(plan, &node),
+            Field => node.node_type == NodeType::TextInput as u8,
+            Select => control_kind(plan, &node) == Some(exact_schema::ControlKind::Select),
+        };
+        matches
+            && exact_core_plan::node_bindings(plan, &node)
+                .any(|b| exact_core_plan::button_size_binding(&b))
+    })
 }
 
 /// Whether this UIKit product links `Select.swift`.

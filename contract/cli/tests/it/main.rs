@@ -252,6 +252,7 @@ mod undescribed;
 mod unheard_failure;
 mod unmatched_address;
 mod unsaved;
+mod unshown_app;
 mod unused_components;
 mod r#use;
 mod visible_fields;

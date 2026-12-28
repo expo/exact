@@ -101,11 +101,11 @@ impl BoxGeometry {
             && unit(rows) > inner
     }
 
-    /// Whether a flex container gives the grid a height that is not definite, below the grid's own
-    /// maximum. The rows are stretched to it only after they have given ratios their widths.
+    /// Whether a flex container gives the grid a height that is not definite. The rows are stretched
+    /// to it only after rows in the grid's own limits have given ratios their widths.
     pub(super) fn stretches_rows_late(&self) -> bool {
         let [min, max] = self.limits[1];
-        self.basis[1].is_none() && min == max && max < self.repeat_limits[1][1]
+        self.basis[1].is_none() && min == max && self.limits[1] != self.repeat_limits[1]
     }
 
     /// Whether nothing keeps the block size below the content's.
@@ -1385,6 +1385,13 @@ pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, known_row: 
                         known_row
                     })
         })
+}
+
+/// Whether an item is a column that wraps, so that its height decides how many columns it has.
+pub(super) fn wraps_columns(style: &BoxStyle) -> bool {
+    matches!(style.display, Display::Flex | Display::InlineFlex)
+        && style.flex_direction.is_column()
+        && style.flex_wrap != FlexWrap::Nowrap
 }
 
 /// Whether an item's height, and with it a width its ratio gives, depends on its rows.

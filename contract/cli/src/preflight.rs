@@ -347,6 +347,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                         local::media::PACKAGE_ID,
                         local::media::LEVEL | local::media::PLAYBACK_LEVEL
                     )
+                    | (local::calls::PACKAGE_ID, "callEvents")
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }
@@ -808,6 +809,7 @@ impl ModuleRequirements {
                         name,
                         package.operations.keys().copied(),
                         reason,
+                        target,
                     );
                     let reason = reason.trim_end_matches('.');
                     format!("Remove {usage} for `{target}` or choose a supported target. {reason}.")

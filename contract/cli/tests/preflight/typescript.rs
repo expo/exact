@@ -104,7 +104,7 @@ fn a_whole_module_import_is_refused_only_for_a_call_that_it_reads() {
 }
 
 /// The refusal of a build for `host`.
-fn refusal(app: &App, host: &str) -> Option<String> {
+pub(super) fn refusal(app: &App, host: &str) -> Option<String> {
     let entry = app.0.join("app.contract");
     match contract::compile_path_for_build(&entry, Default::default(), Some(host)) {
         Ok(built) => built.compiled.0.err().map(|error| format!("{error:?}")),

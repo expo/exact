@@ -119,6 +119,40 @@ its own links even when the initial view is a single label.
 
 #### App-owned Swift code and resources
 
+On macOS the desktop window provider can call
+`try context.setRoute(path, in: container)` with an empty view it owns.
+The host validates the destination and opens a rooted session under the
+owning window's `ExactApp`. Route guards apply on every open.
+The host compares each request with the last requested path because
+the worker may still be publishing an earlier one. The child inherits
+the app's appearance and follows scheme changes. Passing `nil`, closing
+the module, changing accounts or calling `close()` inside the child
+retires the session and removes its view. A child cannot embed another
+route. The module owns presentation and the host never registers the
+container as a document window.
+`native_panel_sessions` checks the session identity, guard redirect,
+recursive mount refusal and a reply after unmount.
+
+The desktop window provider in `host/macos/tests/package/modules/desktop-window`
+owns one nonactivating panel per name in a session. Copy the folder to
+`modules/desktop-window`, list `local/desktop-window` in the app's
+`packages` and import `use route-panel from "local/desktop-window"`.
+A conditional mount shows the panel and leaving the branch dismisses it.
+The provider hides the panel when AppKit removes the child view.
+A later route update can show it again. Origin apps lack the shared
+`ExactApp` this provider requires.
+
+```contract
+if held:
+  route-panel panelName="meter" route=path("hud", phase) chrome="clear" level="statusBar"
+```
+
+Omit both options for a floating utility panel. Clear chrome leaves the
+route at full opacity. The status bar level requests AppKit's ordering.
+Protected system windows can still cover the panel. The `route_panels`
+check sends a key press and release with the main window hidden, samples
+the capsule and its corners, then dismisses a second panel on a timer.
+
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
@@ -2690,7 +2724,15 @@ Standalone AppKit apps link AVKit's inline player only when a video
 requests `controls=true` or binds `controls` to an expression that can
 enable them. A change to the controls or loop setting keeps the player
 and playhead. An Origin app reports each request at its binding.
-Both products refuse audio elements, which share the video node type.
+
+An `AudioPlayback` row distinguishes a sound from a film on the same
+scene node kind. A standalone Mac app links the shared audio player
+only for a sound. Its view has no controls or drawing. A covered,
+minimized or hidden window keeps playing. Removing the view or closing
+its window releases the item. A pause by the system holds until Play
+(LLP 1172.023.000). The AppKit test
+`mail::video::audio_follows_its_controls_and_outlives_focus` checks a
+bundled and a saved chapter. Origin and account collections refuse audio.
 
 A video in a virtualized list uses the same engine owner as the list.
 AppKit reads the source, fit and playback flags from the displayed

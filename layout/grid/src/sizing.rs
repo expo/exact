@@ -533,6 +533,19 @@ impl AxisSizing {
             .then_some(self.fit.inner)
     }
 
+    /// The height that these rows are sized in again once they have been used by the columns: the
+    /// one that a flex container gives, if they were sized in the grid's own limits before.
+    pub fn basis_after_review(
+        &self,
+        geometry: &crate::geometry::BoxGeometry,
+    ) -> Option<LayoutUnit> {
+        let given = geometry
+            .stretches_rows_late()
+            .then(|| geometry.limits[1][0]);
+        self.reviewed_basis()
+            .map(|content| given.unwrap_or(content))
+    }
+
     /// Whether the tracks change once the container's size is known. A flex factor below
     /// one takes only its share of that size (CSS Grid 2 §12.7.1). Shares that lost a part of a
     /// layout unit leave less to divide.
@@ -543,6 +556,12 @@ impl AxisSizing {
                 || unit(self.fit.total()) != self.fit.inner
                 || !self.fit.fr_remainder.is_spent()
                 || self.tracks.iter().any(shrinks))
+    }
+
+    /// Whether these rows tell the columns nothing new: browsers size the columns first as if rows
+    /// had their fixed maximum (CSS Grid 2 §12.1).
+    pub fn assumed_by_columns(&self, rows: &Range<usize>) -> bool {
+        self.fixed_maximum(rows) == Some(self.area(rows.clone()).1)
     }
 
     pub fn area(&self, range: Range<usize>) -> (i64, LayoutUnit) {

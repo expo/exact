@@ -144,7 +144,7 @@ pub use game::{
 };
 pub use hybrid_verify::{
     android_abis, assets::check_videos, check_hybrid_entries, check_play_input, check_secret_owner,
-    draws_canonically, hybrid_settings, minimum_sdk, parse_verify_hybrid_args, record_icons,
+    draws_uniformly, hybrid_settings, minimum_sdk, parse_verify_hybrid_args, record_icons,
     stage_icon, validate_abis, verify_hybrid_apk, HybridSizes, HybridVerifyOptions, SECRET_OWNER,
 };
 #[cfg(windows)]

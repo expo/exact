@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 fn panel(app: &Path) -> exact_plan::Plan {
     fs::write(
         app.join("app.json"),
-        r#"{"name":"Panel","app":{"id":"test.native.panel","name":"Panel"},"modules":["sample-panel","later-panel"]}"#,
+        r#"{"name":"Panel","app":{"id":"test.native.panel","name":"Panel"},"modules":["sample-panel","route-panel"]}"#,
     )
     .unwrap();
     fs::write(
@@ -63,6 +63,13 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
         [source.canonicalize().unwrap()]
     );
     admit_plan(&plan, app, false).unwrap();
+    let origin = admit_plan(&plan, app, true).unwrap_err();
+    let panel = origin
+        .iter()
+        .find(|r| r.key.as_deref() == Some("host.macos.route-panel"))
+        .unwrap();
+    assert_eq!(panel.sites.len(), 1);
+    assert!(panel.guidance.as_deref().unwrap().contains("route-panel"));
     // Registration is generated separately from the host's scene hooks.
     let out = tempfile::tempdir().unwrap();
     let build = exact_apple_tool::build::native_views::local::Build {
@@ -83,13 +90,21 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
     assert!(fs::read_to_string(out.path().join("AppModules.swift"))
         .unwrap()
         .contains("exactModule"));
+    let contract_source = include_str!("package/Panel.contract")
+        .replace("        route-panel width=24 height=24", "");
+    fs::write(app.join("app.contract"), contract_source).unwrap();
+    let unrelated = exact_macos::build::compile_app_plan(app).unwrap().0;
     let cfg = MacosAppConfig::load(app).unwrap();
     for release in [false, true] {
         let selected = select_for_plan(&plan, &cfg, release);
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("SceneNativeViewContainer"));
+        assert!(selected.multi_window && swift.contains("extension SessionView: ExactRouteHost"));
+        let (_, unrelated_swift) = emit_links(&select_for_plan(&unrelated, &cfg, release));
+        assert!(!unrelated_swift.contains("extension SessionView: ExactRouteHost"));
         let (_, plain_swift) = emit_links(&select_for_plan(&plain, &cfg, release));
+        assert!(!plain_swift.contains("ExactRouteHost"));
         assert!(!plain_swift.contains("exactModule") && !plain_swift.contains("NativeViewHost"));
     }
 }
