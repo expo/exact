@@ -43,6 +43,9 @@ async fn scroll_from_actions() {
     };
     press("Across");
     settles("rail", "50,0 1200x40 300x40").await;
+    // This one can move both ways, but its content overflows only across.
+    press("Wide");
+    settles("wide", "50,0 320x20 200x20").await;
     // The engine keeps the way down of a scroller that moves both ways.
     press("Both");
     settles("both", "0,70 300x400 200x50").await;
