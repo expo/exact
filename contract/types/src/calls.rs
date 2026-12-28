@@ -1066,6 +1066,7 @@ pub(super) fn unknown_function(
             | "exactTransport"
             | "exactMIDI"
             | "exactActivities"
+            | exact_plan::FRAMES
     ) {
         let call = if matches!(name, "exactSurface" | "exactCanvasPerformance") {
             format!("{name}(\"world\")")

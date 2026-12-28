@@ -10,6 +10,22 @@ pub(super) fn dsym_path(executable: &Path) -> PathBuf {
 /// A development build of any app keeps the empty `syncListSelection`.
 pub(super) const SELECTION_GESTURE: &str = "SelectionPan";
 
+pub(super) fn check_image_roots(
+    hooks: &swift_hooks::SwiftHooks,
+    index: &selection::SymbolIndex<'_>,
+) -> Result<()> {
+    if hooks.images || hooks.vectors {
+        return Ok(());
+    }
+    let mut image_roots = index.image_roots();
+    if hooks.source_pictures {
+        image_roots.retain(|root| *root != "ImagePixels");
+    }
+    reject_if!(!image_roots.is_empty() =>
+        "an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use");
+    Ok(())
+}
+
 pub(super) fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
     package_build: &native_views::local::Build<'_>,
@@ -184,9 +200,7 @@ pub(super) fn link_and_finalize(
     fs::write(ctx.out.join("symbols.txt"), &symbols)?;
     let binary = fs::read(ctx.executable)?;
     let index = selection::SymbolIndex::parse(&symbols)?;
-    let image_roots = index.image_roots();
-    reject_if!(!ctx.hooks.images && !ctx.hooks.vectors && !image_roots.is_empty() =>
-        "an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use");
+    check_image_roots(&ctx.hooks, &index)?;
     let hooks = &ctx.hooks;
     macro_rules! check_hosts {
         ($($selected:expr, $feature:literal, $source:literal => [$($root:expr),+];)+) => {
@@ -216,7 +230,7 @@ pub(super) fn link_and_finalize(
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
         hooks.color_well, "color inputs", "ColorWell.swift" => ["SceneColorWell"];
-        hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
+        hooks.field_decorations, "field decorations", "DecoratedTextArea.swift, DecoratedField.swift and FieldSpans.swift" => ["DecoratedTextArea", "fieldSpans", "applyDecorations", "FieldPaintCompletion", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         !ctx.own.config.event_streams.is_empty(), "event_streams", "EventStreams.swift" => ["EventStreams"];
         super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];

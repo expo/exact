@@ -11,6 +11,7 @@ use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
 
+mod car_tests;
 mod provider_dex_tests;
 
 fn compile_app(
@@ -867,6 +868,13 @@ fn recording_level_through_generated_calls() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn network_changes_through_generated_calls() {
     run_generated_calls("device", "reconnect", "exact.android.DeviceTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn exit_reasons_through_generated_calls() {
+    let main = "exact.android.exits.ExitTestKt";
+    run_with_doubles("device", "exits", main, &["exits-android"]);
 }
 
 #[test]

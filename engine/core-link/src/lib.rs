@@ -593,6 +593,7 @@ fn link_product<const EMIT: bool>(
             || has("resource.exactDelivery")
             || has("resource.exactActivities")
             || has("resource.placedWidgets")
+            || has("resource.exactFrames")
             || (!terminal_surface && has("resource.exactSurface"))
             || activity
         {
@@ -667,7 +668,7 @@ fn link_product<const EMIT: bool>(
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
     let canvas = host == AdmissionHost::AndroidCanvas;
-    if (canvas || host == AdmissionHost::UIKit) && plan::field_decorations(p) {
+    if plan::field_decorations(p) {
         own += &decorations::field(p, host)?;
     }
     if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))

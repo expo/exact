@@ -17,6 +17,7 @@ nothing.
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
+| [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
@@ -237,9 +238,12 @@ cases:
 - The main window is closed, or hidden with `hideWindow()`, and the app keeps
   running.
 
-A window that only loses focus stays `"visible"`. In a Mac app that declares
-an origin collection, `visibilityState` stays `"visible"` and `hasFocus`
-stays `true`.
+A window that only loses focus to another window or app stays `"visible"`, with
+`hasFocus` `false`. `hasFocus` stays `true` while an alert, a sheet or a save
+panel of the window is open, so an app that covers private content while
+`hasFocus` is `false` keeps its own alerts. In a Mac app that declares an
+origin collection, `visibilityState` stays `"visible"` and `hasFocus` stays
+`true`.
 
 On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
 window is minimized, or while the app [keeps running without
@@ -289,6 +293,59 @@ component App:
   view:
     text latest
 ```
+
+## Count late screen updates
+
+An Android app can count how many updates its window drew and how many
+finished late. This works in distribution builds.
+
+```contract
+type Frames = { updates: number, late: number }
+
+component App:
+  state updates = 0
+  state late = 0
+  resource frames = exactFrames() as shape Frames
+  action start:
+    updates = frames.updates
+    late = frames.late
+  action read:
+    refresh frames
+  view:
+    column:
+      text `Late: ${frames.late - late} of ${frames.updates - updates}`
+      button "Start here" press=start
+      button "Read" press=read
+```
+
+- `updates` counts what the window drew since the app opened it, and `late`
+  counts those that finished after Android's deadline. Several changes can
+  appear in one update. To measure part of a visit, tap **Read** and then
+  **Start here** at the start. Tap **Read** again at the end.
+- The app gets new counts when an action runs `refresh frames`, when the person
+  leaves the app and when they come back. Counting never updates the screen by
+  itself. Showing a new count does, and that update counts too.
+- Exact sends the counts nowhere. To collect them, send them with a
+  [mutation](../docs/site/pages/contract.md#send-a-mutation) of your own. A
+  task that runs when [`visibilityState`](#page-fields) changes to `"hidden"`
+  reads the new counts. They hold no content, screen names or times.
+
+An update is late when its
+[total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
+exceeds its
+[deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
+Each platform sets its own deadline, so do not compare these counts with the
+[report of an iOS app](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios).
+
+- Both counts stay 0 before Android 12 (API 31), which has no deadline to read.
+- App actions run on a separate thread. A slow action can delay its result
+  without making a screen update late.
+- When the phone is too busy to report every update, Android gives the number
+  that it left out. They count in `updates`, never in `late`.
+- A sheet, a popover or a picker with a window of its own is not counted.
+
+Declare the resource in the app's root component. `exact check` refuses it for
+the other hosts. An app without it has no counter.
 
 ## Read the app's release
 

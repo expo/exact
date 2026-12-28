@@ -2594,10 +2594,11 @@
       "default": "horizontal-tb"
     },
     "TextWrapStyle": {
-      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, auto or balance; balance is bounded to six lines by the native breakers.",
+      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, auto, balance, or pretty; balance is bounded to six lines by the native breakers and pretty falls back to auto on native hosts.",
       "values": [
         "auto",
-        "balance"
+        "balance",
+        "pretty"
       ],
       "default": "auto"
     },
@@ -4872,7 +4873,7 @@
       "inherited": true,
       "text": true,
       "layout": true,
-      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style: balance, also the admitted text-wrap shorthand. Every host balances the lines before the first forced break, up to six, as Chromium does: the web's browser, Apple's and Linux's breakers over their own opportunities (exact_textflow::balanced_width)."
+      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, also written with the text-wrap shorthand. For balance, every host balances the lines before the first forced break, up to six, as Chromium does: the web's browser, Apple's and Linux's breakers over their own opportunities (exact_textflow::balanced_width). For pretty, the browser chooses the breaks and native hosts break as for auto."
     },
     {
       "bit": 205,
