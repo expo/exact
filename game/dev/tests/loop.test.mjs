@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { cargoArtifact } from '../../scripts/artifact.mjs';
@@ -1186,14 +1186,31 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   }, 15_000);
 
-  test('web dev publishes an edit to a declared page file in an output directory', async () => {
+  test('web dev publishes each edit to a page file in an output directory once, whatever name the page gives it', async () => {
     const game = makeFakeGame();
-    mkdirSync(join(game.dir, 'dist'));
-    const file = join(game.dir, 'dist/app.js');
-    writeFileSync(file, 'initial');
-    writeFileSync(join(game.dir, 'page.mjs'), "export default { files: ['./dist/app.js'] };");
+    const dist = join(game.dir, 'dist');
+    mkdirSync(dist);
+    // The declared entry is this file only on a volume that ignores case.
+    writeFileSync(join(dist, 'index.html'), 'other');
+    const entry = join(dist, existsSync(join(dist, 'Index.html')) ? 'index.html' : 'Index.html');
+    const app = join(dist, 'app.js');
+    writeFileSync(entry, 'entry');
+    writeFileSync(app, 'initial');
+    symlinkSync('dist', join(game.dir, 'public'));
+    writeFileSync(join(game.dir, 'page.mjs'), "export default { html: 'dist/Index.html', files: ['./public/app.js'] };");
+    const replace = (file, text) => {
+      writeFileSync(file + '.next', text);
+      renameSync(file + '.next', file);
+    };
+    // Bun reports two changes to one file within a millisecond as one, so no edit follows one of the same file.
+    const edits = [
+      () => writeFileSync(entry, 'edited entry'),
+      () => writeFileSync(app, 'edited'),
+      () => replace(entry, 'replaced entry'),
+      () => replace(app, 'replaced'),
+    ];
     const stopped = Promise.withResolvers();
-    const timeout = setTimeout(() => stopped.reject(new Error('missed the page edit')), 10_000);
+    const timeout = setTimeout(() => stopped.reject(new Error(`missed a page edit after ${JSON.stringify(served)}`)), 10_000);
     let url, probe;
     const served = [];
     try {
@@ -1207,19 +1224,24 @@ for await (const chunk of Bun.stdin.stream()) {
           async log(line) {
             url ??= line.match(/serving (.+)/)?.[1];
             if (!line.includes(' ready ')) return;
-            served.push(await (await fetch(url + '/dist/app.js')).text());
+            const text = async path => (await (await fetch(url + path)).text()).split('\n')[0];
+            served.push([await text('/'), await text('/public/app.js')]);
             // A recursive watch has no ready event. Confirm it sees this file
-            // before making the single edit whose publication we check.
-            if (served.at(-1) === 'initial') {
-              probe = setInterval(() => writeFileSync(file, 'first'), 50);
-            } else if (served.at(-1) === 'first') {
+            // before making the single edits whose publication we check.
+            if (served.length === 1) probe = setInterval(() => writeFileSync(app, 'first'), 50);
+            else {
               clearInterval(probe);
-              writeFileSync(file, 'second');
-            } else stopped.resolve();
+              const edit = edits.shift();
+              if (edit) edit();
+              else stopped.resolve();
+            }
           },
         },
       });
-      expect(served).toEqual(['initial', 'first', 'second']);
+      expect(served).toEqual([
+        ['entry', 'initial'], ['entry', 'first'], ['edited entry', 'first'], ['edited entry', 'edited'],
+        ['replaced entry', 'edited'], ['replaced entry', 'replaced'],
+      ]);
     } finally {
       clearInterval(probe);
       clearTimeout(timeout);

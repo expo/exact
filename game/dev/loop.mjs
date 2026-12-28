@@ -10,13 +10,21 @@ import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
 import { parseDevArgs, Refusal } from './line.mjs';
 import { presentationPath, presentationSource, presentationWorker } from './presentation.mjs';
-import { assetName, pageHeaders } from './place.mjs';
+import { assetName, pageFile, pageHeaders } from './place.mjs';
 import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
 function watchGame(game, snapshotDir, edit, pageFiles = []) {
+  // An edit arrives under the file's name on the disk. The page may name it through a linked directory, or in
+  // another case on a volume that ignores case. The last place found still names a file that was deleted.
+  const places = new Map();
+  const served = name => pageFiles.some(declared => {
+    try { places.set(declared, pageFile(game.dir, declared) ?? places.get(declared)); } catch {}
+    return name === declared || name === places.get(declared);
+  });
+  served();
   return fsWatch(game.dir, { recursive: true }, (_, filename) => {
     const name = filename && String(filename).replace(/\\/g, '/');
-    if (!name || pageFiles.includes(name) || !ignoredPreview(name, game.dir, snapshotDir)) edit();
+    if (!name || !ignoredPreview(name, game.dir, snapshotDir) || served(name)) edit();
   });
 }
 export { parseDevArgs };
@@ -1078,7 +1086,7 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
   let watcher;
   try {
     if (opts.once || signal.aborted) return await buildLoop.trigger();
-    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger, [page.htmlFile, ...page.files ?? []]);
+    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger, [page.htmlFile ?? 'web/index.html', ...page.files ?? []]);
     output.log(`game dev: serving ${webServer.url}`);
     const first = buildLoop.trigger();
     if (opts.stdin) {
