@@ -4,6 +4,7 @@ import ExactModules
 
 final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader {
   private var text = ""
+  private let book = Book()
   private var document: NSDocument?
   private var changes: AsyncStream<Reload>.Continuation?
 
@@ -17,7 +18,16 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
       try await Task.sleep(for: .milliseconds(5))
     }
     let path = ProcessInfo.processInfo.environment[document == nil ? "LESSON" : "LESSON_NEXT"]
-    document = try self.context.openDocument(self, at: path.map(URL.init(fileURLWithPath:)))
+    if ProcessInfo.processInfo.environment["LESSON_CHECK"] == "commands" {
+      if document != nil {
+        document = try self.context.openDocument(book, ofType: "test.lesson.book")
+        return "Book"
+      }
+      let type = self.context.requestedDocumentType ?? "test.lesson.document"
+      document = try self.context.openDocument(self, ofType: type)
+    } else {
+      document = try self.context.openDocument(self, at: path.map(URL.init(fileURLWithPath:)))
+    }
     return text
   }
 
@@ -71,4 +81,12 @@ private func keepLinks(_ package: ExactDocumentPackage) throws {
   let written = try FileManager.default.contentsOfDirectory(atPath: package.url.path)
   try check(written.isEmpty, "wrote \(written)")
   try check(try package.keep("in.txt"), "lost in.txt")
+}
+
+private final class Book: ExactDocumentWriter {
+  func snapshot() throws -> String { "Book" }
+
+  nonisolated func write(_ title: String, to package: ExactDocumentPackage) async throws {
+    try Data(title.utf8).write(to: package.url.appendingPathComponent("title.txt"))
+  }
 }

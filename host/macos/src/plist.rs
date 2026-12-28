@@ -206,8 +206,12 @@ fn render(
         }
         xml.push_str("  </array>\n");
     }
-    if let Some(document) = &config.document {
-        document.declare(&mut xml);
+    if !config.documents.is_empty() {
+        xml.push_str("  <key>UTExportedTypeDeclarations</key>\n  <array>\n");
+        for document in &config.documents {
+            document.declare(&mut xml);
+        }
+        xml.push_str("  </array>\n");
     }
     if !config.url_schemes.is_empty() {
         xml.push_str("  <key>CFBundleURLTypes</key>\n  <array>\n    <dict>\n      <key>CFBundleURLName</key>\n      <string>");

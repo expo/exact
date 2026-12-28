@@ -153,13 +153,30 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       await until("the edits in the copy") { second.string == "AB" }
       require(document.isDocumentEdited && copy.isDocumentEdited && copy.fileURL == nil)
       require(saved(url) == "A" && audio(url)[0] != audio(copy.autosavedContentsFileURL!)[0])
-      try! document.revert(toContentsOf: url, ofType: document.fileType!)
+      let file = NSApp.mainMenu!.items.first { $0.submenu?.title == "File" }!.submenu!
+      let revert = file.item(withTitle: "Revert to Saved…")!
+      require(document.validateMenuItem(revert))
+      require(NSApp.sendAction(revert.action!, to: document, from: revert))
+      await until("confirmation before reverting") { window.attachedSheet != nil }
+      window.endSheet(window.attachedSheet!, returnCode: .alertFirstButtonReturn)
       await until("the saved text after Revert") { editor.string == "A" }
       require(!document.isDocumentEdited && second.string == "AB")
       let (new, third) = await open("New")
       require(third.string.isEmpty && !new.isDocumentEdited && new.fileURL == nil)
       require(
         new.autosavedContentsFileURL == nil && NSDocumentController.shared.documents.count == 3)
+      let host = window.sessionView!
+      require(host.performAccessiblePress(host.testIds.first { $0.value == "open" }!.key))
+      await until("a different writer") { editor.string == "Book" }
+      let book = window.windowController!.document as! NSDocument
+      require(book.fileType == "test.lesson.book" && copy.fileType == "test.lesson.document")
+      let target = home.appendingPathComponent("Two.book")
+      await withCheckedContinuation { done in
+        book.save(to: target, ofType: book.fileType!, for: .saveAsOperation) { error in
+          require(error == nil, String(describing: error))
+          done.resume()
+        }
+      }
       copy.close()
       exit(0)
     case "save":

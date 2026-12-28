@@ -1419,7 +1419,7 @@ final class ExportModule: ExactModule {
 
 A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document. A lesson that has no name yet comes back if the app stops.
 
-Name one document type in `app.json`. `type` is a reverse-DNS name that your app owns.
+Declare the document type in `app.json`. `type` is a reverse-DNS name that your app owns.
 
 ```json app.json
 {
@@ -1568,6 +1568,8 @@ AppKit also autosaves a document that was never saved, media included, to a draf
 With a reader, **File → New** starts a fresh window on the same route with the module’s initial values. **Duplicate** opens the current edits and a separate copy of the media as an unsaved draft. Both commands expect the new window to call `openDocument` on mount. They leave recovered drafts for later.
 
 **Revert to Saved** calls `read(from:)` again. Read into a temporary value so that an error leaves the edits intact. The example sends the new text to the page through `restored`. Each revision has a different ID so that reverting twice to the same text updates the field both times.
+
+For several package types, set `host.macos.document` to an array of those objects. Give each a distinct `type` and `extension`. Pass the matching writer and identifier together, for example `try self.context.openDocument(book, ofType: "org.example.book")`. The window uses that writer for every save. On mount, check `self.context.requestedDocumentType` to choose the same type as the window that requested New or Duplicate. Draft recovery takes the latest draft with that type’s extension.
 
 Opening a package from Finder is not supported.
 

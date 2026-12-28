@@ -70,10 +70,19 @@ public protocol ExactDocumentEditor: NSView {
 }
 
 extension ExactModuleContext {
+  /// The type requested by New or Duplicate, until the new window takes it.
+  public var requestedDocumentType: String? {
+    guard let window = displayView?.window else { return nil }
+    return (NSDocumentController.shared as? ExactDocumentController)?.openings.object(
+      forKey: window)?.type
+  }
+
   /// Give this window a document, saved at `url` or not saved yet. A reader reads the package at
   /// `url`, or without one the draft that came back. Call `updateChangeCount(.changeDone)` on the
   /// result after each edit.
-  public func openDocument(_ writer: some ExactDocumentWriter, at url: URL? = nil) throws
+  public func openDocument(
+    _ writer: some ExactDocumentWriter, ofType type: String? = nil, at url: URL? = nil
+  ) throws
     -> NSDocument
   {
     guard let editor = displayView as? any ExactDocumentEditor, let window = editor.window else {
@@ -86,12 +95,20 @@ extension ExactModuleContext {
     let host = controller as? ExactDocumentController
     let opening = host?.openings.object(forKey: window)
     let saved = opening == nil ? url : nil
+    let format = try ExactPackageDocument.Kind(type, saved: saved)
+    guard opening == nil || opening?.type == format.type else {
+      throw ModuleCallError.declaredRefusal(reason: "Use the writer for requestedDocumentType")
+    }
     var draft = opening?.copyURL
-    if opening == nil, saved == nil, reader != nil { draft = host?.drafts.popLast() }
+    if opening == nil, saved == nil, reader != nil, let host,
+      let index = host.drafts.lastIndex(where: { format.matches($0) })
+    {
+      draft = host.drafts.remove(at: index)
+    }
     if opening != nil, reader == nil { throw CocoaError(.featureUnsupported) }
     if let package = saved ?? draft { try reader?.read(from: package) }
     let kind = reader == nil ? ExactPackageDocument.self : ExactDraftDocument.self
-    let document = try kind.init(editor, reader: reader, saved: saved, draft: draft) {
+    let document = try kind.init(editor, kind: format, reader: reader, saved: saved, draft: draft) {
       [weak writer] in
       guard let writer else { throw CocoaError(.userCancelled) }
       let snapshot = try writer.snapshot()
@@ -110,18 +127,32 @@ extension ExactModuleContext {
 private class ExactPackageDocument: NSDocument {
   typealias Write = @Sendable (ExactDocumentPackage) async throws -> Void
 
-  private struct Kind {
-    let type: String, name: String, suffix: String
+  fileprivate struct Kind {
+    let type: String, suffix: String
 
-    init() throws {
-      let types = Bundle.main.object(forInfoDictionaryKey: "UTExportedTypeDeclarations")
-      guard let row = (types as? [[String: Any]])?.first,
-        let type = row["UTTypeIdentifier"] as? String,
-        let name = row["UTTypeDescription"] as? String,
-        let tags = row["UTTypeTagSpecification"] as? [String: [String]],
-        let suffix = tags["public.filename-extension"]?.first
-      else { throw ModuleCallError.declaredRefusal(reason: "Set host.macos.document in app.json") }
-      (self.type, self.name, self.suffix) = (type, name, suffix)
+    func matches(_ url: URL) -> Bool {
+      url.pathExtension.caseInsensitiveCompare(suffix) == .orderedSame
+    }
+
+    init(_ identifier: String?, saved: URL?) throws {
+      let types =
+        Bundle.main.object(forInfoDictionaryKey: "UTExportedTypeDeclarations") as? [[String: Any]]
+        ?? []
+      for row in types {
+        guard let type = row["UTTypeIdentifier"] as? String,
+          let tags = row["UTTypeTagSpecification"] as? [String: [String]],
+          let suffix = tags["public.filename-extension"]?.first,
+          identifier == type || (identifier == nil && types.count == 1)
+        else { continue }
+        (self.type, self.suffix) = (type, suffix)
+        if let saved, !matches(saved) {
+          throw ModuleCallError.declaredRefusal(
+            reason: "Open a .\(suffix) package with the writer for \(type)")
+        }
+        return
+      }
+      throw ModuleCallError.declaredRefusal(
+        reason: "Pass a type declared in host.macos.document to openDocument(_:ofType:at:)")
     }
   }
 
@@ -170,11 +201,12 @@ private class ExactPackageDocument: NSDocument {
   private var timer: Timer?
 
   required init(
-    _ editor: any ExactDocumentEditor, reader: (any ExactDocumentReader)?, saved url: URL?,
+    _ editor: any ExactDocumentEditor, kind: Kind, reader: (any ExactDocumentReader)?,
+    saved url: URL?,
     draft: URL?,
     take: @escaping () throws -> Write
   ) throws {
-    kind = try Kind()
+    self.kind = kind
     self.editor = editor
     self.reader = reader
     self.take = take
@@ -315,6 +347,7 @@ private class ExactPackageDocument: NSDocument {
     to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType,
     completionHandler: @escaping (Error?) -> Void
   ) {
+    guard type == kind.type else { return completionHandler(CocoaError(.fileWriteInvalidFileName)) }
     let autosaves: [NSDocument.SaveOperationType] = [
       .autosaveInPlaceOperation, .autosaveElsewhereOperation,
     ]
@@ -377,13 +410,13 @@ private final class ExactDraftDocument: ExactPackageDocument {
   @objc func newPackage(_ sender: Any?) { openWindow(copy: nil) }
 
   private func openWindow(copy: URL?) {
-    guard let host = NSDocumentController.shared as? ExactDocumentController,
+    guard let host = NSDocumentController.shared as? ExactDocumentController, let fileType,
       let window = editor?.newDocumentWindow()
     else {
       presentError(CocoaError(.featureUnsupported))
       return
     }
-    host.openings.setObject(ExactDocumentController.Opening(copy), forKey: window)
+    host.openings.setObject(ExactDocumentController.Opening(fileType, copy), forKey: window)
   }
 
   @objc func duplicatePackage(_ sender: Any?) {
@@ -437,8 +470,12 @@ public final class ExactDocumentController: NSDocumentController {
   }
 
   fileprivate final class Opening {
+    let type: String
     let copyURL: URL?
-    init(_ url: URL?) { copyURL = url }
+    init(_ type: String, _ url: URL?) {
+      self.type = type
+      copyURL = url
+    }
   }
   fileprivate let openings = NSMapTable<NSWindow, Opening>.weakToStrongObjects()
 
