@@ -262,12 +262,15 @@ Use either binding or both. `Globe` means `Fn` and `Fn+Control` means
 `Control+Fn`. After `ready`, each `pressed` names the binding in `keys`.
 Adding Control releases Fn before pressing Control+Fn. With Control
 already down, Fn starts Control+Fn directly. Lifting either key sends
-one `released`. Press Fn again to start another hold.
+one `released`. Press Fn again to start another hold. Holding Shift,
+Option or Command prevents either binding from starting.
 
 Omit `cancelOnEscape` to listen only for modifier changes. With it set
-to true, the first Escape during a hold goes only to this app. Discard
-the take on `cancelled` or stream failure. Releasing the keys after
-cancellation sends no further event. Escape works normally outside the hold.
+to true, the first Escape with just the held keys cancels the take.
+Even if the stream is full, the front app does not receive that Escape.
+Discard the take on `cancelled` or stream failure. Releasing the keys
+after cancellation sends no further event. Escape works normally outside
+the hold.
 
 For `unavailable` or a cancellation with a `reason`, stop the stream before
 retrying. For `input-monitoring` or `accessibility`, allow the app under

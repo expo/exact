@@ -36,6 +36,7 @@ final class ShortcutHoldsModule: ExactModule {
 }
 
 @MainActor private final class Holds {
+  private static let extraModifiers: CGEventFlags = [.maskShift, .maskCommand, .maskAlternate]
   let retired = OSAllocatedUnfairLock(initialState: false)
   let output: AsyncThrowingStream<ShortcutHold, Error>.Continuation
   let exclusive: Bool
@@ -136,13 +137,15 @@ final class ShortcutHoldsModule: ExactModule {
       change(code, flags)
     case .keyDown:
       guard escape != nil, flags.contains(.maskSecondaryFn),
-        flags.intersection([.maskShift, .maskCommand, .maskAlternate]).isEmpty,
+        flags.intersection(Self.extraModifiers).isEmpty,
         flags.contains(.maskControl) == (position == .chord)
       else { return false }
       let keys = active
       position = .waitForUp
       disarm()
-      return send("cancelled", keys)
+      // This hold owns Escape even if reporting the cancellation overflows the stream.
+      send("cancelled", keys)
+      return true
     default:
       fail("unsupported")
     }
@@ -156,8 +159,8 @@ final class ShortcutHoldsModule: ExactModule {
     let previous = active
     if !flags.contains(.maskSecondaryFn) {
       position = .up
-    } else if position == .waitForUp {
-      return
+    } else if position == .waitForUp || !flags.intersection(Self.extraModifiers).isEmpty {
+      position = .waitForUp
     } else if flags.contains(.maskControl) {
       position = .chord
     } else {

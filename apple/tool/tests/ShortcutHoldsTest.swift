@@ -16,12 +16,19 @@ enum ModuleCallError: Error { case declaredRefusal(reason: String) }
 @MainActor private final class Keyboard {
   var listen = true
   var trusted = true
-  var refuseFilter = false
+  var refuse: CGEventType?
   var secure = false
   var taps = [CGEventType: (CFMachPort, CGEventTapCallBack, UnsafeMutableRawPointer?)]()
 
   func live(_ type: CGEventType) -> Bool {
     taps[type].map { CFMachPortIsValid($0.0) } ?? false
+  }
+
+  func waitForWatchdog() {
+    let deadline = Date(timeIntervalSinceNow: 5)
+    while live(.keyDown) && Date() < deadline {
+      CFRunLoopRunInMode(.defaultMode, 0.05, true)
+    }
   }
 
   func send(
@@ -56,7 +63,7 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
     let type: CGEventType = options == .listenOnly ? .flagsChanged : .keyDown
     precondition(tap == .cgSessionEventTap && !board.live(type))
     precondition(eventsOfInterest == 1 << type.rawValue)
-    if type == .keyDown && board.refuseFilter { return nil }
+    if type == board.refuse { return nil }
     var context = CFMachPortContext()
     let port = CFMachPortCreate(nil, { _, _, _, _ in }, &context, nil)!
     board.taps[type] = (port, callback, userInfo)
@@ -92,9 +99,13 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
       }
 
       board.listen = false
+      try await check(open([]), ["unavailable unsupported"])
       try await check(open(["Escape"]), ["unavailable unsupported"])
       try await check(open(keys), ["unavailable input-monitoring"])
       board.listen = true
+      board.refuse = .flagsChanged
+      try await check(open(keys), ["unavailable unsupported"])
+      board.refuse = nil
       board.trusted = false
       try await check(open(keys, true), ["unavailable accessibility"])
       let passive = open(keys)
@@ -117,6 +128,7 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
       let exclusive = open(["Fn", "Control+Fn"], true)
       precondition(!board.live(.keyDown))
       board.send(kVK_Function, fn)
+      let second = open(keys)
       board.send(kVK_RightControl, both)
       board.send(kVK_Space, both, .keyDown)
       board.send(kVK_Escape, [both, .maskCommand], .keyDown)
@@ -129,12 +141,28 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
       board.send(kVK_Function, [])
       precondition(!board.live(.keyDown))
       try await check(exclusive, transfer + ["cancelled Control+Fn", "pressed Fn", "released Fn"])
+      try await check(second, ["unavailable busy"])
 
-      board.refuseFilter = true
+      let modified = open(keys, true)
+      for extra: CGEventFlags in [.maskCommand, .maskAlternate, .maskShift] {
+        for binding in [fn, both] {
+          board.send(kVK_Function, [binding, extra])
+          precondition(!board.live(.keyDown))
+          board.send(kVK_Function, extra)
+        }
+      }
+      board.send(kVK_Function, fn)
+      board.send(kVK_Control, [both, .maskShift])
+      precondition(!board.live(.keyDown))
+      board.send(kVK_Control, fn)
+      board.send(kVK_Function, [])
+      try await check(modified, ["ready", "pressed Fn", "released Fn"])
+
+      board.refuse = .keyDown
       let failed = open(keys, true)
       board.send(kVK_Function, fn)
       try await check(failed, ["ready", "unavailable unsupported"])
-      board.refuseFilter = false
+      board.refuse = nil
       for loss in [false, true] {
         let lost = open(["Fn"], true)
         board.send(kVK_Function, fn)
@@ -145,13 +173,21 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
           lost, ["ready", "pressed Fn", "cancelled Fn " + (loss ? "accessibility" : "unsupported")])
       }
       board.trusted = true
-      let secure = open(keys, true)
-      board.send(kVK_Function, fn)
-      board.secure = true
-      NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-      precondition(!board.live(.keyDown))
-      try await check(secure, ["ready", "pressed Fn", "cancelled Fn secure-input"])
-      board.secure = false
+      for activate in [true, false] {
+        let secure = open(keys, true)
+        board.send(kVK_Function, fn)
+        board.secure = true
+        if activate {
+          NotificationCenter.default.post(
+            name: NSApplication.didBecomeActiveNotification, object: nil)
+        } else {
+          // Secure input can hide the release without an activation or another key event.
+          board.waitForWatchdog()
+        }
+        precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
+        try await check(secure, ["ready", "pressed Fn", "cancelled Fn secure-input"])
+        board.secure = false
+      }
 
       // Retirement takes effect before the main actor gets to detach the old tap.
       let lastFilter = board.taps[.keyDown]?.0
@@ -167,16 +203,25 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
       precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
       try await check(next, ["ready", "pressed Fn"])
 
-      let full = open(keys, true)
-      for _ in 0..<8 {
+      for cancel in [false, true] {
+        let full = open(keys, true)
+        // Ready, seven completed holds and one press fill all 16 slots.
+        for _ in 0..<7 {
+          board.send(kVK_Function, fn)
+          board.send(kVK_Function, [])
+        }
         board.send(kVK_Function, fn)
-        board.send(kVK_Function, [])
+        if cancel {
+          board.send(kVK_Escape, fn, .keyDown, consumed: true)
+        } else {
+          board.send(kVK_Function, [])
+        }
+        precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
+        do {
+          for try await _ in full {}
+          preconditionFailure("Lost an edge without reporting overflow")
+        } catch ModuleCallError.declaredRefusal {}
       }
-      precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
-      do {
-        for try await _ in full {}
-        preconditionFailure("Lost an edge without reporting overflow")
-      } catch ModuleCallError.declaredRefusal {}
     }
   }
 }
