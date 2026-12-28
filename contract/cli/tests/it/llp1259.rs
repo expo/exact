@@ -1093,3 +1093,15 @@ fn a_list_menu_takes_its_button_or_refuses_it_by_name() {
         assert!(error.message.contains(expected), "{source}\n{error:?}");
     }
 }
+
+#[test]
+fn a_bound_dialog_lasts_for_one_opening() {
+    for marker in ["restore", "persist"] {
+        let source = BOUND_DIALOG.replace("= none", &format!("= none {marker}"));
+        let error = contract::compile(&source).err().unwrap();
+        assert!(
+            error.message.contains(&format!("Remove `{marker}`")),
+            "{error}"
+        );
+    }
+}

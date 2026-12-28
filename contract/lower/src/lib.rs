@@ -90,6 +90,7 @@ mod headings;
 mod icon_svg;
 pub mod icons;
 mod identity;
+mod image_fade;
 mod images;
 mod intersect;
 mod keyframes;
@@ -117,6 +118,7 @@ mod popover_surface;
 mod region_nodes;
 mod resource_args;
 mod roles;
+pub use roles::applied as applied_role;
 mod root_names;
 mod route_parts;
 mod routes;
@@ -724,6 +726,9 @@ fn lower_body<'a>(
         let ty = l.ty_id(&root_types.slots[i])?;
         let id = l.b.slot(&s.name, ty, placeholder);
         l.b.set_slot_persist(id, root.persists(&s.name));
+        if root.persist.iter().any(|p| p.restore && p.name == s.name) {
+            l.b.restore_slot(id);
+        }
         l.slots.push(id);
     }
     l.declare_routes(file);

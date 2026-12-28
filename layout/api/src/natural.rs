@@ -724,7 +724,7 @@ pub fn stretches_a_ratio(
         let ratio = || cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced();
         let reads = || own_reads_block_basis(cs, column, tree.calc_table());
         let gets = if column || s.writing.mode.is_vertical() {
-            !block && cs.size[1].is_auto()
+            !block && cs.size[1].is_auto_or_intrinsic()
         } else {
             gives_items_height(s) && cs.cross_alignment(s, 1).1
         };
