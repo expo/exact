@@ -1091,6 +1091,153 @@ component App:
           text (chosen == i ? "•" : "")
 ```
 
+**Pick a line from the live camera on iOS.** For a reader that needs
+only the tapped text, use this app-owned module instead of installing
+the photo scanner. VisionKit keeps the frames, recognition and highlights
+on the device. In `app.json`, give the camera grant a purpose.
+
+```json
+{
+  "app": {"name": "Reader", "id": "dev.exact.reader"},
+  "packages": ["local/scanner"],
+  "grants": ["media.camera"],
+  "apple": {"permissions": {"NSCameraUsageDescription": "Pick a sentence to translate."}}
+}
+```
+
+Declare the presentation in `modules/scanner/module.contract`.
+
+```text
+type ScannedLine = { outcome: string, text: string }
+
+module:
+  requires media.camera
+  present scanLine(languages: string[]) -> ScannedLine
+```
+
+In `app.contract`, keep the last sentence if the reader swipes the
+scanner away (`cancelled`). Only `picked` carries text.
+
+```contract
+use scanLine, ScannedLine from "local/scanner"
+
+component App:
+  state sentence = ""
+  state notice = ""
+  mutation picked as shape ScannedLine then landed
+  action scan:
+    notice = ""
+    send picked = scanLine(languages=["ja-JP"])
+  action landed:
+    match picked:
+      some(line):
+        if line.outcome == "picked":
+          sentence = line.text
+        elif line.outcome == "denied":
+          notice = "Allow camera access in Settings."
+        elif line.outcome == "unavailable":
+          notice = "This device cannot scan text."
+      none:
+        notice = ""
+  view:
+    column:
+      button "Scan a sentence" press=scan disabled=pending(picked)
+      text notice
+      text sentence
+```
+
+Put this provider in `modules/scanner/ios/Provider.swift`. Check
+[device support](https://developer.apple.com/documentation/visionkit/datascannerviewcontroller)
+before asking for camera access. The closure returned to `context.present`
+keeps the delegate alive for one scan and dismisses it if the call ends
+early. The first tap clears the delegate’s scanner before stopping
+recognition, so a second tap cannot change the result. Send the text
+when dismissal finishes.
+
+```swift
+import AVFoundation
+import ExactAppModules
+import ExactModules
+import UIKit
+import VisionKit
+
+final class ScannerModule: ExactModule {
+  func scanLine(context call: CallContext, args: LocalScanner_ScanLineArgs) async throws
+    -> ScannedLine
+  {
+    let unavailable = ScannedLine(outcome: "unavailable", text: "")
+    guard DataScannerViewController.isSupported else { return unavailable }
+    let allowed: Bool
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized: allowed = true
+    case .notDetermined: allowed = try await context.request(.camera, for: call)
+    default: allowed = false
+    }
+    guard allowed else { return ScannedLine(outcome: "denied", text: "") }
+    guard DataScannerViewController.isAvailable else { return unavailable }
+
+    return try await context.present(call) { presenter, reply in
+      let scanner = DataScannerViewController(
+        recognizedDataTypes: [.text(languages: args.languages)],
+        recognizesMultipleItems: true, isHighlightingEnabled: true)
+      let owner = LineScan(scanner, reply)
+      scanner.modalPresentationStyle = .pageSheet
+      scanner.delegate = owner
+      presenter.present(scanner, animated: true) {
+        guard owner.scanner === scanner else {
+          scanner.dismiss(animated: false)
+          return
+        }
+        do { try scanner.startScanning() } catch { owner.finish(scanner, unavailable) }
+      }
+      scanner.presentationController?.delegate = owner
+      return { owner.finish(scanner, nil) }
+    }
+  }
+}
+
+@MainActor
+final class LineScan: NSObject, DataScannerViewControllerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
+  private(set) var scanner: DataScannerViewController?
+  private let reply: ExactSDKReply<ScannedLine>
+
+  init(_ scanner: DataScannerViewController, _ reply: ExactSDKReply<ScannedLine>) {
+    self.scanner = scanner
+    self.reply = reply
+  }
+
+  func dataScanner(_ sender: DataScannerViewController, didTapOn item: RecognizedItem) {
+    guard case .text(let line) = item else { return }
+    finish(sender, ScannedLine(outcome: "picked", text: line.transcript))
+  }
+
+  func dataScanner(
+    _ sender: DataScannerViewController,
+    becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+  ) {
+    finish(sender, ScannedLine(outcome: "unavailable", text: ""))
+  }
+
+  func presentationControllerDidDismiss(_ sheet: UIPresentationController) {
+    guard let scanner, sheet.presentedViewController === scanner else { return }
+    self.scanner = nil
+    scanner.stopScanning()
+    reply.send(ScannedLine(outcome: "cancelled", text: ""))
+  }
+
+  func finish(_ sender: DataScannerViewController, _ result: ScannedLine?) {
+    guard scanner === sender else { return }
+    scanner = nil
+    sender.stopScanning()
+    sender.dismiss(animated: result != nil) { [reply] in
+      if let result { reply.send(result) }
+    }
+  }
+}
+```
+
 ## Keep files between launches
 
 For named TypeScript sources on iOS, macOS and Android, run

@@ -394,7 +394,8 @@ than the beta still needs that reason answered.
   edits, including providers that import one Swift library, alone or
   with pinned dependencies (LLP 1199 D3).
   Under the same waiver the owner released line bounds and language hints
-  in the editable scanner on iOS and macOS.
+  in the editable scanner on iOS and macOS, and a separate example of
+  choosing a line with the live iOS camera.
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

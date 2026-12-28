@@ -89,3 +89,36 @@ fn scanner_lines_follow_the_upright_photo() {
             .success());
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scanner_picks_only_the_first_live_line() {
+    let app = tempfile::tempdir().unwrap();
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let (_, example) = guide
+        .split_once("**Pick a line from the live camera on iOS.**")
+        .unwrap();
+    for (lang, file) in [
+        ("json", "app.json"),
+        ("text", "modules/scanner/module.contract"),
+        ("contract", "app.contract"),
+        ("swift", "modules/scanner/ios/Provider.swift"),
+    ] {
+        let path = app.path().join(file);
+        let (_, source) = example.split_once(&format!("```{lang}\n")).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source.split_once("```").unwrap().0).unwrap();
+    }
+    compile("ios", &packages_for(app.path(), "ios"));
+    let source = fs::read_to_string(app.path().join("modules/scanner/ios/Provider.swift")).unwrap();
+    let (_, provider) = source.split_once("import VisionKit\n").unwrap();
+    let (_dir, program) =
+        build_provider(include_str!("../../../tests/ScanLineTest.swift"), provider);
+    for mode in ["unsupported", "denied", "unavailable", "picked"] {
+        let result = std::process::Command::new(program.get_program())
+            .arg(mode)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{mode}: {result:?}");
+    }
+}
