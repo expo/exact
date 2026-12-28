@@ -798,6 +798,44 @@ component Page(rows: number[], start: number):
     assert!(!bound("performanceNow()"));
 }
 
+/// The components are lowered in the order of their names, not in the order of their uses.
+#[test]
+fn a_page_read_from_a_prop_is_bounded_through_every_component_that_hands_it_on() {
+    let bound = |outer: &str, inner: &str, start: &str| {
+        let source = format!(
+            r#"component App:
+  state page = 0
+  state rows: number[] = []
+  view:
+    column:
+      {outer}(rows=rows, start={start})
+      {outer}(rows=rows, start=page)
+component {outer}(rows: number[], start: number):
+  view:
+    column:
+      {inner}(rows=rows, start=start)
+      {inner}(rows=rows, start=start + 1)
+component {inner}(rows: number[], start: number):
+  view:
+    text `${{rows.slice(start, start + 20).length}}`
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let tier = crate::ComponentTier::Frames;
+        let plan = crate::lower_at_tier(&checked, &analysis, None, tier).unwrap();
+        assert_eq!(plan.derives.iter().filter(|d| d.unsettled).count(), 4);
+        termination_bounds(&plan)
+            .iter()
+            .all(|site| site.holds_for_all_admitted_values())
+    };
+    for (outer, inner) in [("Page", "Rows"), ("Rows", "Page")] {
+        assert!(bound(outer, inner, "page * 20"), "{outer} uses {inner}");
+        assert!(!bound(outer, inner, "performanceNow()"), "{outer}");
+    }
+}
+
 #[test]
 fn optional_branches_distinguish_text_search_from_list_search() {
     let plan = compile(

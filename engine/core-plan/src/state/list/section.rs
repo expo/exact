@@ -89,6 +89,11 @@ impl Kept for Standing<'_> {
     }
 }
 
+/// A render can read every row again without an edit.
+fn same_keys(a: &[Keyed], b: &[Keyed]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.identity == b.identity)
+}
+
 impl Loop {
     fn new(path: &str) -> Self {
         Self {
@@ -123,8 +128,10 @@ impl Loop {
                 None => (self.rows[i].clone(), self.extents[i]),
             })
             .unzip();
+        if !same_keys(&self.rows, &rows) {
+            self.held = None;
+        }
         (self.rows, self.extents) = (Rc::new(rows), Rc::new(extents));
-        self.held = None;
     }
 
     fn shown(&self) -> &[Keyed] {
@@ -403,7 +410,9 @@ impl Section {
 
     /// Whether the loops have the rows that they had, wherever these stand now.
     fn same_rows(&self, after: &Self) -> bool {
-        let same = |(a, b): (&Loop, &Loop)| a.path == b.path && Rc::ptr_eq(&a.rows, &b.rows);
+        let same = |(a, b): (&Loop, &Loop)| {
+            a.path == b.path && (Rc::ptr_eq(&a.rows, &b.rows) || same_keys(&a.rows, &b.rows))
+        };
         self.loops.len() == after.loops.len() && self.loops.iter().zip(&after.loops).all(same)
     }
 
@@ -421,10 +430,11 @@ impl Section {
         if let Some(held) = held.filter(|held| (first..=last).contains(held)) {
             return Some((held, by(held, held)));
         }
-        if at < self.loops[0].lead {
+        let mut rows = self.places().peekable();
+        if rows.peek().is_some_and(|row| at < self.top(row.0)) {
             return None;
         }
-        let mut rows = self.places().skip_while(|place| *place < first);
+        let mut rows = rows.skip_while(|place| *place < first);
         if measured {
             let row = rows.find(|(at, row)| self.loops[*at].extents[*row].seen);
             return row.map(|row| (row, by(row, row)));

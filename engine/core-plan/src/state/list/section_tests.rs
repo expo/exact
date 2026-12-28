@@ -309,6 +309,14 @@ fn random_moves_and_edits_show_the_same_rows_when_a_card_has_several_loops() {
     random_moves(24, &joined(), 16);
 }
 
+/// A key that reads the section too is worked out again in every render.
+#[test]
+fn random_moves_and_edits_show_the_same_rows_when_every_render_reads_the_keys_again() {
+    let again = |card: &str| card.replace("key=(r % 10000)", "key=(r % 10000 + g.id * 0)");
+    random_moves(24, &again(ROWS), 14);
+    random_moves(24, &again(&joined()), 16);
+}
+
 /// The last two of sixteen edits turn the conditions of a card with several loops.
 fn random_moves(seeds: u64, card: &str, edits: usize) {
     const THREADS: u64 = 6;
@@ -715,6 +723,35 @@ fn a_move_past_the_built_rows_keeps_them_in_place_below_the_new_ones() {
         let (now, _) = s.window_position(id).unwrap();
         assert_eq!(boxes(&s, id)[&name][0] - now, 100., "{name}");
     }
+}
+
+#[test]
+fn what_stands_above_the_first_row_stays_in_view_when_rows_come_in_below_it() {
+    let source = r#"component App
+  state first: number[] = []
+  state above = 0
+  action lift
+    above = 5
+  view
+    list id="list" listStyle="grouped" virtualized=true height=300 width=240 testId="list"
+      for g in ["a"] key=g
+        section
+          for f in first key=f
+            view height=40
+          view height=200 testId="note"
+          for r in range(60 + above) key=(r - above)
+            view height=40 testId=`r${r - above}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut s = crate::boot(&plan, 1, Constraints::new(240 * 64, 300 * 64)).unwrap();
+    let id = s.target("list").unwrap();
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 100.);
+    let note = |s: &Session| boxes(s, id)["note"][0] - s.window_position(id).unwrap().0;
+    let before = note(&s);
+    s.action(ActionsId(0), &[]).unwrap();
+    refresh(&mut s, id);
+    assert_eq!(note(&s), before);
 }
 
 #[test]

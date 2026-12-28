@@ -143,21 +143,29 @@ pub(super) fn repeats(f: Stdlib) -> bool {
 /// one. Any other is worked out at each reading, so what it calls and reads has to repeat.
 pub(super) fn steady(plan: &Plan) -> Vec<bool> {
     let mut derives: Vec<bool> = plan.derives.iter().map(|row| !row.unsettled).collect();
-    if derives.iter().all(|steady| *steady) {
-        return derives;
-    }
     let mut functions = vec![false; plan.functions.len()];
-    for (i, row) in plan.functions.iter().enumerate() {
-        functions[i] = body_repeats(plan, row.body, &functions, &derives);
-    }
-    for (i, row) in plan.derives.iter().enumerate().filter(|(_, d)| d.unsettled) {
-        derives[i] = match plan.component_prop(i as u32) {
-            Some((def, prop)) => plan.component_uses.iter().all(|u| {
-                let arg = exact_plan::ArgsId(u.args.start + prop);
-                u.def != def || body_repeats(plan, plan.arg(arg).expr, &functions, &derives)
-            }),
-            None => body_repeats(plan, row.body, &functions, &derives),
-        };
+    let mut found = derives.contains(&false);
+    // A component's props can stand before those of the component that uses it.
+    while found {
+        found = false;
+        for (i, row) in plan.functions.iter().enumerate() {
+            if !functions[i] && body_repeats(plan, row.body, &functions, &derives) {
+                (functions[i], found) = (true, true);
+            }
+        }
+        for (i, row) in plan.derives.iter().enumerate() {
+            if derives[i] {
+                continue;
+            }
+            derives[i] = match plan.component_prop(i as u32) {
+                Some((def, prop)) => plan.component_uses.iter().all(|u| {
+                    let arg = exact_plan::ArgsId(u.args.start + prop);
+                    u.def != def || body_repeats(plan, plan.arg(arg).expr, &functions, &derives)
+                }),
+                None => body_repeats(plan, row.body, &functions, &derives),
+            };
+            found |= derives[i];
+        }
     }
     derives
 }
