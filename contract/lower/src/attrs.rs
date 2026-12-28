@@ -429,20 +429,7 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "delete" if tag == "list" => {
-                if let Some(own) = siblings.iter().find(|a| a.name == "aria-selected") {
-                    return err(
-                        "lower-attr-tag",
-                        "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
-                        own.span,
-                    );
-                }
-                let held = self.holds_selection(a, siblings, scope)?;
-                let (held, _) = self.typed_code(&held, scope, locals)?;
-                bindings.push(prop_row(
-                    exact_kernel_style::PropId::AccessibilitySelected,
-                    held,
-                    crate::IMPLIED,
-                ));
+                bindings.push(self.selection_binding(a, siblings, scope, locals)?);
                 return self.handler(tag, "delete", None, a, scope, locals, handlers);
             }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),

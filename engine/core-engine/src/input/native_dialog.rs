@@ -36,8 +36,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(not(exact_core_no_std))]
         self.collect_before_cancel(event);
+        #[cfg(not(exact_core_no_std))]
+        let unheard = event == EventKind::Cancel && self.is_open_popover(target.node);
+        #[cfg(exact_core_no_std)]
+        let unheard = false;
         let session = self.session.as_mut().expect("displayed document");
-        let has = session.handler(id, event).is_some();
+        let has = !unheard && session.handler(id, event).is_some();
         // The host cannot see which record a selection action takes, so the range follows the mouse.
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
         let (value, range) = match value.split_once(' ').filter(|_| event == EventKind::Press) {

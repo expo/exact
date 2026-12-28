@@ -106,6 +106,8 @@ import UIKit
       return true
     }
     private func clearContainerElements(_ object: NSObject) {
+      // This scroller gives its list on request, so nothing in it is stale.
+      if #available(iOS 17.0, *), object is UIScrollView { return }
       guard containerAccess.remove(ObjectIdentifier(object)) != nil else { return }
       object.accessibilityElements = nil
       setAutomationElements(object, nil)
@@ -246,7 +248,8 @@ import UIKit
       return NumberFormatter.localizedString(
         from: NSNumber(value: accessValue(id)), number: .percent)
     }
-    func accessibleTree(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
+    func accessibleTree(_ root: UInt32?, forAutomation: Bool = false, inside: Bool = false) -> [Any]
+    {
       guard let snapshot = snapshot else { return [] }
       defer {
         refreshAccessActions(self)
@@ -299,6 +302,13 @@ import UIKit
             && snapshot.name(id).isEmpty
           {
             return children()
+          }
+          if !forAutomation, let port = scroller(id), role.access?.element != true,
+            !passiveGroup(id, in: snapshot)
+          {
+            listScroller(port, id)
+            if port.accessibilityViewIsModal { modal = port }
+            return children().isEmpty ? [] : [port]
           }
           if role == .none {
             if let view = views[id],
@@ -386,6 +396,10 @@ import UIKit
           return [element] + (role.hidesChildren ? [] : children())
         }
       }
+      if inside, let root {
+        let content = accessContent(snapshot.children(root))
+        return modal.map { [$0] } ?? content
+      }
       let content = accessContent(
         root.map { [$0] } ?? snapshot.all.filter { snapshot.parent($0) < 0 })
       if let modal = modal { return [modal] }
@@ -432,6 +446,7 @@ import UIKit
       let list = sequence(first: parent, next: \.superview).first {
         $0 === self || $0.isAccessibilityElement || $0.accessibilityContainerType != .none
           || $0.next is UIViewController
+          || $0 is UIScrollView && containerAccess.contains(ObjectIdentifier($0))
       }
       (element as? ListedElement)?.list = list ?? parent
       element.accessibilityContainer = parent

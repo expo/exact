@@ -323,12 +323,18 @@ impl Shim {
         } else {
             &["canvas-draw"]
         };
+        // Only the resident listener inspects Contract sources. A standalone app needs
+        // the input and clock exports without the listener's compiler dependency.
+        let support = match host {
+            Host::Resident(_) => ("exact-apple-development", "apple/development", features),
+            Host::Standalone { .. } => ("exact-apple-inputs", "apple/inputs", &[][..]),
+        };
         let generated = Generated {
             head: "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
                    [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n",
             crates: &[
                 ("exact-apple-session", "apple", session_features),
-                ("exact-apple-development", "apple/development", features),
+                support,
                 ("exact-engine-api", "engine/api", &[]),
                 ("exact-engine-carrier", "engine/carrier", &[]),
             ],
@@ -339,7 +345,7 @@ impl Shim {
             shim.join("link.rs"),
             format!(
                 r#"
-extern crate exact_apple_development;
+extern crate {};
 use std::ffi::c_void;
 use exact_apple_session::StyledMeasure;
 use exact_engine_api::Viewport;
@@ -355,6 +361,7 @@ pub unsafe extern "C" fn exact_host_canvas_session(
     )
 }}
 {}"#,
+                support.0.replace('-', "_"),
                 exact_engine_carrier::construct(&source),
                 queries.map(queries::open).unwrap_or_default()
             ),

@@ -47,6 +47,10 @@ mod sliders {
 mod keyboard_context {
     include!(concat!(env!("OUT_DIR"), "/keyboard_context.rs"));
 }
+#[cfg(exact_motion_transaction)]
+mod motion_transaction {
+    include!(concat!(env!("OUT_DIR"), "/motion_transaction.rs"));
+}
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions {
     include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));

@@ -194,6 +194,26 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
 }
 
+/// Whether a button of this app's menus takes the keys of a list.
+pub fn uses_menu(p: &Plan) -> bool {
+    p.params.iter().any(|row| p.str(row.name) == "@listMenu")
+}
+
+/// Whether this button takes the keys that its list captured. A button of a row carries the arm
+/// of the row, and a button of a menu a negative number.
+pub fn takes_menu_keys(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.handlers.iter().map(|h| p.handler(h)).any(|h| {
+        let list = p.action(h.action).params.iter().last();
+        h.event == EventKind::Press
+            && list.is_some_and(|id| p.str(p.param(id).name) == "@list")
+            && h.args.iter().last().is_some_and(|arg| {
+                let code = p.code_at(p.arg(arg).expr);
+                code.first() == Some(&(exact_plan::Opcode::Number as u8))
+                    && code.get(8).is_some_and(|high| high & 0x80 != 0)
+            })
+    })
+}
+
 /// Whether the state of this list's `selection` holds one optional key and not a list of keys.
 pub fn selects_one(p: &Plan, selection: exact_plan::ActionsId) -> bool {
     use exact_plan::TypeKind::{List, Option};
@@ -995,7 +1015,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.screenbrightness", "Only Android sets the brightness of its window so far. Put the element with `screenbrightness` under `if page.platform == \"android\":`, and on this host show the code large, dark on white."),
         #[cfg(not(exact_core_product))]
-        ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
+        ("prop.textAxis", "Only Android, iOS and macOS wrap the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]
         ("handlers.event.pointercancel", "The web, iOS, macOS, Android, Linux and Windows report `pointercancel`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]
