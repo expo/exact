@@ -854,6 +854,18 @@ impl Lowerer<'_> {
                         };
                         Some(vec![Attr { value, ..a.clone() }])
                     }
+                    _ if *rows == [StyleId::LineHeight] => {
+                        let mut attr = a.clone();
+                        result_arms(&mut attr.value, false, &mut |value| {
+                            if let Expr::Str(word, _) = value {
+                                if let Some(room) = line_room(word) {
+                                    *word = format!("-exact-gap({room})");
+                                }
+                            }
+                            Ok(())
+                        })?;
+                        Some(vec![attr])
+                    }
                     _ if *rows == [StyleId::ControlSize] => Some(vec![control_size(a)?]),
                     _ => None,
                 };
@@ -1433,4 +1445,19 @@ pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
         }
     }
     Ok(())
+}
+
+/// Only a natural line plus a pixel length denotes space between lines.
+/// Other properties keep their usual interpretation of `lh`.
+fn line_room(word: &str) -> Option<&str> {
+    let (name, terms) = word.trim().strip_suffix(')')?.split_once('(')?;
+    let mut parts = terms.split_ascii_whitespace();
+    if !name.eq_ignore_ascii_case("calc")
+        || !parts.next()?.eq_ignore_ascii_case("1lh")
+        || parts.next()? != "+"
+    {
+        return None;
+    }
+    let room = parts.next()?;
+    (parts.next().is_none() && room.to_ascii_lowercase().ends_with("px")).then_some(room)
 }

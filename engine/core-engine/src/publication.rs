@@ -1171,10 +1171,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(text) = advice {
             insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
-        #[cfg(any(
-            exact_scroll_zoom,
-            exact_image_fade,
-            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        #[cfg(all(
+            any(exact_native, not(exact_core_no_std)),
+            any(
+                exact_scroll_zoom,
+                exact_image_fade,
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            )
         ))]
         if let Some(set) = carried_ref {
             carried::publish_optional(sides, node, kind, set).map_err(fault)?;

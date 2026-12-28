@@ -146,6 +146,27 @@ fn forma_accent_tints_native_controls() -> Result<()> {
     device.delete()
 }
 
+// LLP 1172.020 E3
+#[test]
+#[ignore = "drags a slider and samples the controls that it recolours on a simulator"]
+fn an_accent_that_follows_a_dial_tints_native_controls() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = root().join("apple/tool/tests/accessibility/accent_dial/app.contract");
+    let product = build::build_app_core_from(options, "accent-dial", &source)?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("accent-dial-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/accent_dial/Observe.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "AccentDial")?;
+    device.delete()
+}
+
 #[test]
 #[ignore = "taps a grouped setting through its label and its UIKit control"]
 fn setting_labels_activate_native_controls() -> Result<()> {

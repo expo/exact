@@ -52,27 +52,71 @@ internal object UniformScenes {
 
 internal fun uniformPage() = UniformPage()
 
+/** A layer of tiles that the scroller [node] moves, or that none does, for 0. Or a box that moves, which is [node]. */
+private class Item(val at: Int, val node: Int, val moves: Boolean)
+
+/** A scroller. The layers that show it move with [mover]. [left] and [top] are its own, and [cut] says what shows. */
+private class Port(val node: Int, val mover: Int, val left: Float, val top: Float, val cut: Int)
+
 /** What the library says that a surface shows: whole numbers, and floats by their bits. */
 private class Shown(private val from: IntArray) {
     var at = 0
-    val left = Float.fromBits(from[at++])
-    val top = Float.fromBits(from[at++])
-    private val start = at
+    val left = float()
+    val top = float()
+    val ports = List(int()) {
+        Port(int(), int(), float(), float(), at).also { skipCut() }
+    }
+    /** The lowest first. */
+    val items = buildList<Item> {
+        val moving = List(int()) {
+            val start = at
+            Item(start, int(), true).also {
+                at += 2
+                skipCut()
+            }
+        }
+        var under = 0
+        while (at < from.size) {
+            val start = at
+            val over = int()
+            while (under < over) add(moving[under++])
+            val mover = int()
+            at += 2
+            skipCut()
+            val count = int()
+            at += count * 6
+            add(Item(start, mover, false))
+        }
+        addAll(moving.subList(under, moving.size))
+    }
 
-    fun rewind() { at = start }
-    fun more() = at < from.size
     fun int() = from[at++]
     fun float() = Float.fromBits(int())
 
     /** Cuts what is drawn next. */
     fun cut(canvas: Canvas, path: Path) {
         canvas.clipRect(int(), int(), int(), int())
-        if (int() == 0) return
+        if (round(path)) canvas.clipPath(path)
+    }
+
+    /** Keeps what is drawn next out of what the cut leaves. */
+    fun cutOut(canvas: Canvas, path: Path) {
+        val whole = Rect(int(), int(), int(), int())
+        if (round(path)) {
+            path.op(Path().apply { addRect(RectF(whole), Path.Direction.CW) }, Path.Op.INTERSECT)
+            canvas.clipOutPath(path)
+        } else {
+            canvas.clipOutRect(whole)
+        }
+    }
+
+    private fun round(path: Path): Boolean {
+        if (int() == 0) return false
         val (left, top, right) = Triple(float(), float(), float())
         val bottom = float()
         path.rewind()
         path.addRoundRect(left, top, right, bottom, FloatArray(8) { float() }, Path.Direction.CW)
-        canvas.clipPath(path)
+        return true
     }
 
     fun skipCut() {
@@ -122,7 +166,7 @@ internal class UniformPage {
         val scene = host.scene
         for (id in scene.scrollableIds) {
             val node = scene.nodeById(id) ?: continue
-            UniformNative.scroll(view, id, node.scrollX, node.scrollY)
+            UniformNative.scroll(view, id, node.scrollX, scene.shownScrollY(node))
         }
         if (!opened) {
             opened = true
@@ -158,12 +202,7 @@ internal class UniformPage {
     private fun collect(node: Int, into: HashMap<Int, Shown>) {
         val shown = Shown(UniformNative.shown(view, node))
         into[node] = shown
-        repeat(shown.int()) {
-            collect(shown.int(), into)
-            shown.int()
-            shown.int()
-            shown.skipCut()
-        }
+        for (item in shown.items) if (item.moves) collect(item.node, into)
     }
 
     /**
@@ -197,49 +236,131 @@ internal class UniformPage {
     private fun find(node: Int) = shows.values.firstNotNullOfOrNull { it[node] }
 
     private fun paint(host: ExactCanvasView, canvas: Canvas, shown: Shown) {
-        shown.rewind()
-        val parts = IntArray(shown.int()) {
-            val at = shown.at
-            shown.at += 3
-            shown.skipCut()
-            at
-        }
-        var under = 0
-        while (shown.more()) {
-            val over = shown.int()
-            while (under < over) part(host, canvas, shown, parts[under++])
-            val x = shown.int().toFloat()
-            val y = shown.int().toFloat()
-            val save = canvas.save()
-            shown.cut(canvas, round)
-            canvas.translate(x, y)
-            val count = shown.int()
-            // Off the pixels, the edges of two tiles share a pixel, and only their sum covers it.
-            val adds = count > 1 && !onPixels(canvas)
-            if (adds) canvas.saveLayer(null, null)
-            paint.blendMode = if (adds) BlendMode.PLUS else null
-            repeat(count) {
-                val left = shown.int()
-                val upper = shown.int()
-                val right = shown.int()
-                val bottom = shown.int()
-                val shows = shown.int()
-                // A colour is opaque, so its number is below zero.
-                if (shows < 0) {
-                    paint.color = shows
-                    canvas.drawRect(left.toFloat(), upper.toFloat(), right.toFloat(), bottom.toFloat(), paint)
-                } else {
-                    val tile = tiles.getOrPut(shows) { tile(shows) } ?: return@repeat
-                    // Only the system's GPU draws from this memory.
-                    val shown = if (canvas.isHardwareAccelerated) tile else tile.copy(Bitmap.Config.ARGB_8888, false)
-                    paint.alpha = 255
-                    canvas.drawBitmap(shown, left.toFloat(), upper.toFloat(), paint)
-                }
+        val all = shown.items.indices
+        val ends = shown.ports.groupBy { port -> all.lastOrNull { holds(host, shown.items[it], port.mover) } }
+        // The host stretches a scroller that is pulled past its end, until it has gone back.
+        val pulled = if (host.edges.active) shown.ports.find { it.node == host.activeScrollId } else null
+        val held = if (pulled == null) emptyList() else all.filter { holds(host, shown.items[it], pulled.mover) }
+        if (pulled == null || held.isEmpty()) {
+            items(host, canvas, shown, all, ends)
+        } else {
+            val span = held.first()..held.last()
+            items(host, canvas, shown, 0 until span.first, ends)
+            if (pulled.mover != pulled.node) {
+                // Its content is in the tiles of what is around it, which does not stretch.
+                val save = canvas.save()
+                shown.at = pulled.cut
+                shown.cutOut(canvas, round)
+                items(host, canvas, shown, span, ends)
+                canvas.restoreToCount(save)
             }
-            paint.blendMode = null
-            canvas.restoreToCount(save)
+            stretch(host, canvas, shown, pulled) { items(host, it, shown, span, ends, pulled.node) }
+            items(host, canvas, shown, span.last + 1..all.last, ends)
         }
-        while (under < parts.size) part(host, canvas, shown, parts[under++])
+        // A scroller can have nothing but fields.
+        ends[null]?.forEach { over(host, canvas, shown, it) }
+    }
+
+    /** Whether [item] is in the layers that move with a scroller, or in those of what does not scroll, for 0. */
+    private fun holds(host: ExactCanvasView, item: Item, mover: Int) =
+        if (item.moves) host.scene.isWithin(item.node, mover) else item.node == mover
+
+    /** Draws some of the items, each scroller with what the host has over its content. [pulled] is not cut here. */
+    private fun items(
+        host: ExactCanvasView, canvas: Canvas, shown: Shown, span: IntRange, ends: Map<Int?, List<Port>>, pulled: Int = -1,
+    ) {
+        for (index in span) {
+            val item = shown.items[index]
+            if (item.moves) part(host, canvas, shown, item.at) else layer(canvas, shown, item, item.node != pulled)
+            ends[index]?.forEach { over(host, canvas, shown, it, it.node != pulled) }
+        }
+    }
+
+    /** Draws a scroller as the host stretches it. Its corners stay where they are. */
+    private inline fun stretch(
+        host: ExactCanvasView, canvas: Canvas, shown: Shown, port: Port, content: (Canvas) -> Unit,
+    ) {
+        val node = host.scene.nodeById(port.node) ?: return
+        val density = host.resources.displayMetrics.density
+        val (x, y) = port.left.roundToInt().toFloat() to port.top.roundToInt().toFloat()
+        val before = direct
+        val save = canvas.save()
+        shown.at = port.cut
+        shown.cut(canvas, round)
+        canvas.translate(x, y)
+        val more = host.edges.draw(
+            canvas, port.node, node.shownWidth * density, node.shownHeight * density,
+            node.clipPastX * density, node.clipPastY * density,
+        ) { target ->
+            // A recording has the pixels of the screen, and is stretched as one picture.
+            if (target !== canvas) direct = target
+            val inner = target.save()
+            target.translate(-x, -y)
+            content(target)
+            target.restoreToCount(inner)
+        }
+        direct = before
+        canvas.restoreToCount(save)
+        if (more) host.postInvalidateOnAnimation()
+    }
+
+    /** Has the host draw the text fields in a scroller, which are views, and what shows that it is refreshed. */
+    private fun over(host: ExactCanvasView, canvas: Canvas, shown: Shown, port: Port, cuts: Boolean = true) {
+        val scene = host.scene
+        val node = scene.nodeById(port.node) ?: return
+        val density = host.resources.displayMetrics.density
+        val save = canvas.save()
+        shown.at = port.cut
+        if (cuts) shown.cut(canvas, round)
+        canvas.translate(port.left.roundToInt().toFloat(), port.top.roundToInt().toFloat())
+        if (host.drawsFields(canvas)) {
+            val x = (node.scrollX * density).roundToInt().toFloat()
+            val y = (scene.shownScrollY(node) * density).roundToInt().toFloat()
+            canvas.translate(-x, -y)
+            (host.parent as? FieldScrollLayout)?.drawFields(canvas, node.id)
+            canvas.translate(x, y)
+        }
+        if (PULL_REFRESH && scene.drawRefresh(host, canvas, node, node.shownWidth * density, node.shownHeight * density)) {
+            host.postInvalidateOnAnimation()
+        }
+        canvas.restoreToCount(save)
+    }
+
+    private fun layer(canvas: Canvas, shown: Shown, item: Item, cuts: Boolean) {
+        shown.at = item.at + 2
+        val x = shown.int().toFloat()
+        val y = shown.int().toFloat()
+        val save = canvas.save()
+        if (cuts) shown.cut(canvas, round) else shown.skipCut()
+        canvas.translate(x, y)
+        val count = shown.int()
+        // Off the pixels, the edges of two tiles share a pixel, and only their sum covers it.
+        val adds = count > 1 && !onPixels(canvas)
+        if (adds) canvas.saveLayer(null, null)
+        paint.blendMode = if (adds) BlendMode.PLUS else null
+        repeat(count) {
+            val left = shown.int()
+            val upper = shown.int()
+            val right = shown.int()
+            val bottom = shown.int()
+            val shows = shown.int()
+            val opaque = shown.int() == 1
+            // A colour is opaque, so its number is below zero.
+            if (shows < 0) {
+                paint.color = shows
+                canvas.drawRect(left.toFloat(), upper.toFloat(), right.toFloat(), bottom.toFloat(), paint)
+            } else {
+                val tile = tiles.getOrPut(shows) { tile(shows) } ?: return@repeat
+                // The GPU blends a picture that can be translucent, which takes it longer.
+                if (tile.hasAlpha() == opaque) tile.setHasAlpha(!opaque)
+                // Only the system's GPU draws from this memory.
+                val drawn = if (canvas.isHardwareAccelerated) tile else tile.copy(Bitmap.Config.ARGB_8888, false)
+                paint.alpha = 255
+                canvas.drawBitmap(drawn, left.toFloat(), upper.toFloat(), paint)
+            }
+        }
+        paint.blendMode = null
+        canvas.restoreToCount(save)
     }
 
     /** Whether a canvas is drawn as it is and only moved, by whole pixels. */
@@ -254,7 +375,6 @@ internal class UniformPage {
 
     /** Has the host draw the box that moves which `within` names at `at`. */
     private fun part(host: ExactCanvasView, canvas: Canvas, within: Shown, at: Int) {
-        val next = within.at
         within.at = at
         val scene = host.scene
         val node = scene.nodeById(within.int())
@@ -274,7 +394,6 @@ internal class UniformPage {
             }
             canvas.restoreToCount(save)
         }
-        within.at = next
     }
 
     /**
