@@ -302,6 +302,7 @@ pub(super) struct DevState {
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
+    regions: BTreeMap<Mount, Rc<[exact_core_plan::ReservedRegion]>>,
     /// What this test ignores and a layout step cannot measure around.
     unlaid: Rc<[unlaid::Unlaid]>,
     #[cfg(debug_assertions)]
@@ -332,6 +333,7 @@ impl DevState {
             list_error: None,
             offline_images: None,
             sizes: None,
+            regions: BTreeMap::new(),
             unlaid: Rc::default(),
             #[cfg(debug_assertions)]
             visits: Default::default(),

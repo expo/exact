@@ -119,13 +119,18 @@ pub(super) fn resize(
 }
 
 pub(super) fn configure(client: &Client, step: &Step) -> Result<(), String> {
+    configure_page(client, step, false).map(|_| ())
+}
+
+/// On reload only, discard samples whose page did not mount again.
+pub(super) fn configure_page(client: &Client, step: &Step, reload: bool) -> Result<bool, String> {
     let (word, name, value, span) = match step {
         Step::Prefer { name, value, span } => ("prefer", name, value, span),
         Step::AnswerCall { source, body, span } => ("answer source", source, body, span),
         _ => unreachable!(),
     };
     let local = name.starts_with("reserved-regions.");
-    // A controller report needs the shown mount and publishes its reading on the next revision.
+    // Resolve the page on the presented mount and present the resulting geometry.
     let present = || super::wait(client, super::Until::Presented(None), 30_000);
     if local {
         present()?;
@@ -136,10 +141,15 @@ pub(super) fn configure(client: &Client, step: &Step) -> Result<(), String> {
     };
     let line = span.line;
     match call(client, op)? {
-        Answer::Verdict(Verdict::Accepted) if local => present(),
-        Answer::Verdict(Verdict::Accepted | Verdict::Idle) => Ok(()),
+        Answer::Verdict(Verdict::Accepted) if local => present().map(|_| true),
+        Answer::Verdict(Verdict::Accepted | Verdict::Idle) => Ok(true),
+        Answer::Verdict(Verdict::InvalidOwner) if local && reload => Ok(false),
+        Answer::Verdict(Verdict::InvalidOwner) if local => Err(format!(
+            r#"line {line}: `{}` is not a mounted page. Set `testId="owner"` on the page with `navigationKey` and use `prefer reserved-regions.owner empty` after it mounts"#,
+            &name["reserved-regions.".len()..]
+        )),
         Answer::Verdict(Verdict::AppRefused) if local => Err(format!(
-            r#"line {line}: use a mounted page's test ID and unique positive region IDs, as in `prefer reserved-regions.owner "2 occlusion active 867 0 84 124"`, or supply `empty` or `absent`"#
+            r#"line {line}: invalid reserved regions. Use unique positive region IDs, kind, activity, x, y, width and height, as in `prefer {name} "2 occlusion active 867 0 84 124"`, or supply `empty` or `absent`"#
         )),
         Answer::Verdict(Verdict::AppRefused) => Err(format!(
             "line {line}: unsupported test preference `{word} {name} {value}`"

@@ -15,6 +15,33 @@ pub(super) struct Sizes {
     cut: BTreeMap<Mount, bool>,
 }
 
+impl DevState {
+    pub(crate) fn page_regions<const DATA: bool, const SELECT: u32>(
+        &self,
+        session: &Session<DATA, SELECT>,
+        mut slot: SlotId,
+    ) -> Option<Rc<[exact_core_plan::ReservedRegion]>> {
+        if self.regions.is_empty() {
+            return None;
+        }
+        let reader = session.reader();
+        loop {
+            let row = reader.get(slot)?;
+            if row
+                .properties
+                .string(StringProperty::NavigationKey)
+                .is_some()
+            {
+                return self
+                    .regions
+                    .get(&mount(&row, &session.style_reader()))
+                    .cloned();
+            }
+            slot = row.layout?.parent?;
+        }
+    }
+}
+
 fn reserved_region(row: &str) -> Option<exact_core_plan::ReservedRegion> {
     let mut words = row.split_whitespace();
     let id = words.next()?.parse().ok()?;
@@ -79,9 +106,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     pub(super) fn test_reserved_regions(&mut self, target: &str, value: &str) -> Verdict {
-        use exact_core_plan::{NativeBand, NativeReport};
-        use exact_engine_api::{ContentOwnerId, OwnerSample};
-
+        let page = || {
+            let slot = self.test_target(target)?;
+            let session = self.session.as_ref()?;
+            let reader = session.reader();
+            let row = reader.get(slot)?;
+            row.layout?.parent?;
+            row.properties.string(StringProperty::NavigationKey)?;
+            Some(mount(&row, &session.style_reader()))
+        };
+        let Some(key) = page() else {
+            return Verdict::InvalidOwner;
+        };
         let regions = match value {
             "absent" => None,
             "empty" => Some(Vec::new()),
@@ -96,40 +132,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Some(rows)
             }
         };
-        let mounted = || {
-            let slot = self.test_target(target)?;
-            let node = self.session.as_ref()?.reader().number(slot)?;
-            let snapshot = self.view.scene.snapshot();
-            let (x, y, width, height) = snapshot.window_frame(node)?;
-            let owner = ContentOwnerId {
-                node,
-                generation: snapshot.item(node)?.node.generation,
-            };
-            let allocation = OwnerSample {
-                width,
-                height,
-                safe_area: self
-                    .local_safe_area(owner)
-                    .unwrap_or_else(|| self.viewport_sample().safe_area),
-                cover: 1,
-            };
-            Some((owner, allocation, [x, y, width, height]))
-        };
-        let Some((owner, allocation, frame)) = mounted() else {
+        if !regions
+            .as_deref()
+            .is_none_or(exact_core_plan::ReservedRegion::valid_list)
+        {
+            return Verdict::AppRefused;
+        }
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(Session::reads_native_chain)
+        {
+            return Verdict::Idle;
+        }
+        let Some(dev) = self.inspect.dev.as_mut() else {
             return Verdict::AppRefused;
         };
-        let area = allocation.safe_area;
-        let bands = [NativeBand {
-            available: 1,
-            frame,
-            insets: [area.top, area.right, area.bottom, area.left],
-            ..Default::default()
-        }];
-        let report = NativeReport {
-            reserved: regions.as_deref(),
-            ..NativeReport::chain(&bands)
-        };
-        self.update_controller_native(owner, allocation, None, [0.; 2], Default::default(), report)
+        if dev.regions.get(&key).map(Rc::as_ref) == regions.as_deref() {
+            return Verdict::Idle;
+        }
+        if let Some(rows) = regions {
+            dev.regions.insert(key, rows.into());
+        } else {
+            dev.regions.remove(&key);
+        }
+        self.view.status.changed(false);
+        Verdict::Accepted
     }
 
     /// An authored engine leaves editor and window focus requests in action
