@@ -15,8 +15,11 @@ pub(super) const PENDING: &str = "@listPending";
 
 #[derive(Default)]
 pub(super) struct ListActions {
-    pub captures: BTreeMap<Span, ActionsId>,
-    pub buttons: BTreeMap<Span, SlotsId>,
+    /// Two copies of a component share their spans, so an element's copy is part of its key.
+    pub captures: BTreeMap<(Span, u32), ActionsId>,
+    pub buttons: BTreeMap<(Span, u32), SlotsId>,
+    /// The copy of the element that is being lowered.
+    pub instance: u32,
     pub row: Option<(ArmsId, Expr)>,
     pub actions: BTreeMap<ActionsId, Invocation>,
 }
@@ -137,7 +140,11 @@ impl Lowerer<'_> {
         scope: &Scope,
         mut locals: u16,
     ) -> Result<Vec<Code>, LowerError> {
-        if let Some(&slot) = self.list_actions.buttons.get(&span) {
+        if let Some(&slot) = self
+            .list_actions
+            .buttons
+            .get(&(span, self.list_actions.instance))
+        {
             let mut event = Asm::new();
             event.load_slot(slot).field(0);
             // Row presses carry a nonnegative arm. A menu carries the complement
@@ -150,7 +157,7 @@ impl Lowerer<'_> {
         let Some((list, key)) = self.list_actions.row.clone().filter(|_| {
             tag == "button" && self.list_actions.actions.contains_key(&self.actions[ai])
         }) else {
-            return err("lower-handler-type", "Use a `ListActionEvent` on a button in a keyed list row. Outside the row, pass the key explicitly to an action taking a string.", span);
+            return err("lower-handler-type", "Use a `ListActionEvent` on a button in a keyed list row, or in the `role=\"menu\"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.", span);
         };
         let mut asm = Asm::new();
         let ty = expr::compile(self, &mut asm, &key, scope, &mut locals)?;
@@ -196,7 +203,8 @@ impl Lowerer<'_> {
     // Fold the same predicate into both input acceptance and :disabled.
     pub(super) fn list_disabled(&self, attrs: &[Attr]) -> Option<Vec<Attr>> {
         let (press, invocation) = self.invocation(attrs)?;
-        if self.list_actions.row.is_none() && !self.list_actions.buttons.contains_key(&press.span) {
+        let button = (press.span, self.list_actions.instance);
+        if self.list_actions.row.is_none() && !self.list_actions.buttons.contains_key(&button) {
             return None;
         }
         let mutation = invocation.mutation?;
@@ -328,6 +336,7 @@ impl Lowerer<'_> {
                 attrs,
                 children,
                 span,
+                instance,
                 ..
             } = node
             else {
@@ -336,7 +345,7 @@ impl Lowerer<'_> {
             let literal = |name| crate::menus::literal(attrs, name);
             if tag == "list" && attrs.iter().any(|a| a.name == "bind") {
                 if let Some(menu) = literal("contextPopover") {
-                    lists.push((menu, attrs, children, *span));
+                    lists.push((menu, attrs, children, (*span, *instance)));
                 }
             } else if literal("role") == Some("menu") {
                 if let Some(id) = literal("id") {
@@ -344,22 +353,32 @@ impl Lowerer<'_> {
                 }
             }
         }
-        for (name, attrs, children, span) in lists {
+        for (name, attrs, children, site) in lists {
+            let span = site.0;
             let Some(menu) = menus.get(name) else {
                 continue;
             };
-            let buttons: Vec<_> = menu
-                .iter()
-                .filter_map(|node| {
-                    let Node::Element { tag, attrs, .. } = node else {
-                        return None;
-                    };
-                    (tag == "button")
-                        .then(|| self.invocation(attrs))
-                        .flatten()
-                        .map(|(press, _)| press.span)
-                })
-                .collect();
+            let mut buttons = Vec::new();
+            let mut items: Vec<_> = menu.iter().collect();
+            while let Some(node) = items.pop() {
+                if let Node::Element {
+                    tag,
+                    attrs,
+                    instance,
+                    ..
+                } = node
+                {
+                    if tag == "button" {
+                        let press = self.invocation(attrs);
+                        buttons.extend(press.map(|(press, _)| (press.span, *instance)));
+                        continue;
+                    }
+                    if tag == "list" {
+                        continue;
+                    }
+                }
+                items.extend(node.children());
+            }
             if buttons.is_empty() {
                 continue;
             }
@@ -367,7 +386,7 @@ impl Lowerer<'_> {
                 .row_key(children, scope)
                 .is_some_and(|key| key.is_string())
             {
-                return err("lower-handler-type","A ListActionEvent menu needs string keys. Use a string key and bind the list to its string selection.",span);
+                return err("lower-handler-type","A `ListActionEvent` in a menu needs string keys. Use a string key and bind the list to its string selection.",span);
             }
             let [Node::Each { body, .. }] = children.as_slice() else {
                 continue;
@@ -375,6 +394,7 @@ impl Lowerer<'_> {
             let [Node::Element {
                 attrs: row,
                 span: row_span,
+                instance: row_instance,
                 ..
             }] = body.as_slice()
             else {
@@ -383,7 +403,7 @@ impl Lowerer<'_> {
             if attrs.iter().chain(row).any(|a| a.name == "contextmenu")
                 || row.iter().any(|a| a.name == "contextPopover")
             {
-                return err("lower-handler-type","The list menu captures its own keys. Remove contextmenu and put contextPopover on the list alone.",span);
+                return err("lower-handler-type","A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.",span);
             }
             let event = self.ty_ids["ListActionEvent"];
             let number = self.ty_id(&Ty::Number)?;
@@ -414,15 +434,16 @@ impl Lowerer<'_> {
                 };
                 sites.slots.push(site());
                 sites.actions.push(site());
+                sites.list_menu.get_or_insert(span);
             }
-            for site in [span, *row_span] {
+            for site in [site, (*row_span, *row_instance)] {
                 self.list_actions.captures.insert(site, action);
             }
             for button in buttons {
                 if self.list_actions.buttons.insert(button, slot).is_some() {
                     return err(
                         "lower-handler-type",
-                        "Give each bound list its own menu ID.",
+                        "Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.",
                         span,
                     );
                 }

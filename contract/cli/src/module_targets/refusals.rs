@@ -506,6 +506,15 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     }.into()
 }
 
+/// `list_selection_refusal` already answers for a host whose lists have no selection.
+pub(crate) fn list_menu_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (can_select_rows(target) && target != "macos").then(|| name_error(
+        "lower-handler-type",
+        format!("On `{target}`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly."),
+        span,
+    ))
+}
+
 /// Only the Apple hosts hide a split's pane and hear the system hide it.
 pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Option<CompileError> {
     let read = if can_read_split(target) {

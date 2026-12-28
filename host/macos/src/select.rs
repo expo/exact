@@ -621,6 +621,7 @@ selection_flags! {
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         list_delete: true from handles(plan, &[Delete]),
+        list_menus: false from exact_core_plan::lists::uses_menu(plan),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         audio: false [hint] from exact_core_plan::native_tables::uses_audio(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),

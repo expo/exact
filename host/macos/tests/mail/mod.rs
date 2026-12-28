@@ -865,6 +865,19 @@ fn a_focused_list_answers_the_delete_command() {
 }
 
 #[test]
+#[ignore = "presses the menu commands of three lists in an offscreen AppKit window"]
+fn list_menus_take_the_keys_of_their_moment() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Menus",
+            include_str!("list-menus.contract"),
+            include_str!("ListMenusWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "swipes cards in a scrolling page to their Delete in an offscreen AppKit window"]
 fn cards_swipe_to_delete_on_appkit() {
     exercise_list_fixture(

@@ -17,6 +17,26 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
     let menus = selected.native_hints && selected.has_menu_host();
+    swift_sources!(swift; selected.list_menus => [
+        &format!("let macListSelectedMask: UInt32 = {}\n", exact_scene::state::SELECTED),
+        include_str!("../swift/ListMenus.swift")
+    ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: UInt32) -> Bool { true }
+"#);
+    // `Menus.swift` is linked with each menu host.
+    swift_sources!(swift; !selected.list_menus && selected.has_menu_host() => [r#"struct MacListMenus {
+  @inline(__always) var onList: Bool {
+    get { false }
+    set {}
+  }
+}
+@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32) -> Bool { true }
+@inline(__always) func macListMenuEmpty(_: Snapshot, _: UInt32?, _: UInt32) -> Bool { false }
+@inline(__always) func pressMacMenuItem(_ menus: MacMenuHost, _ id: UInt32) { _ = menus.host?.performAccessiblePress(id) }
+@inline(__always) func pressMacBarItem(_: MacMenuHost, _: UInt32) -> Bool { false }
+@inline(__always) func watchMacListMenu(_: MacMenuHost, _: NSMenu, _: UInt32) {}
+@inline(__always) func unwatchMacListMenu(_: MacMenuHost, _: NSMenu?) {}
+extension MacMenuHost { @inline(__always) func listMenuClosed(_: NSMenu) {} }
+"#]);
     swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let delegate = NSApp.delegate as? ExactMacAppDelegate

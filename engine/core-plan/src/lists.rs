@@ -194,6 +194,26 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
 }
 
+/// Whether a button of this app's menus takes the keys of a list.
+pub fn uses_menu(p: &Plan) -> bool {
+    p.params.iter().any(|row| p.str(row.name) == "@listMenu")
+}
+
+/// Whether this button takes the keys that its list captured. A button of a row carries the arm
+/// of the row, and a button of a menu a negative number.
+pub fn takes_menu_keys(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.handlers.iter().map(|h| p.handler(h)).any(|h| {
+        let list = p.action(h.action).params.iter().last();
+        h.event == EventKind::Press
+            && list.is_some_and(|id| p.str(p.param(id).name) == "@list")
+            && h.args.iter().last().is_some_and(|arg| {
+                let code = p.code_at(p.arg(arg).expr);
+                code.first() == Some(&(exact_plan::Opcode::Number as u8))
+                    && code.get(8).is_some_and(|high| high & 0x80 != 0)
+            })
+    })
+}
+
 /// Whether the state of this list's `selection` holds one optional key and not a list of keys.
 pub fn selects_one(p: &Plan, selection: exact_plan::ActionsId) -> bool {
     use exact_plan::TypeKind::{List, Option};
