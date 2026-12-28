@@ -1151,3 +1151,43 @@ fn the_scroll_paint_mask_links_only_for_a_margin() {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_draws_a_ring_in_the_system_tint() {
+    let plan = contract::compile_path_source(
+        Path::new("app.contract"),
+        r#"use RingProgress from "exact:content"
+
+component App:
+  state progress = 0.3
+  action advance:
+    progress = 0.7
+  view:
+    column:
+      RingProgress(label="Focus", value="17:30", fraction=progress, tint=none)
+      button "Advance" press=advance
+"#,
+    )
+    .unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Ring"), true);
+    assert!(selected.vector_colours && selected.vector_dashes);
+    let (_, links) = emit_links(&selected);
+    let colours = links
+        .split_once("func systemColour(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let bytes = exact_vector::bake_appkit(&plan).unwrap();
+    let source = [
+        &vector_sources(false),
+        include_str!("../../../apple/vectors/swift/VectorDashes.swift"),
+        "protocol MacAccessibilityLeaf: AnyObject { var axHidden: Bool { get set } }",
+        &format!("func systemColour({colours}\n}}\nlet ring = Data({bytes:?})"),
+        include_str!("Ring.swift"),
+    ]
+    .join("\n");
+    run_swift_flags(&source, None, &exact_macos::build::swift_defines(&selected));
+}

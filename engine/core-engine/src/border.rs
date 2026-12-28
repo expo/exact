@@ -253,7 +253,7 @@ pub(super) fn resolve_vector_paint(
         Some(l) if l.text.role_ink() => {
             if is_label((l.color - 1) as u8) {
                 (0, 0, 0)
-            } else if cfg!(feature = "vector-roles") {
+            } else if cfg!(any(feature = "vector-roles", exact_host_appkit)) {
                 (2, l.color, l.color)
             } else {
                 return Err(

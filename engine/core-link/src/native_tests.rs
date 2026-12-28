@@ -1374,7 +1374,7 @@ component App:
     }
 }
 
-/// Of the native hosts only iOS draws the ring and the system colours of `RingProgress`.
+/// Both Apple hosts draw the track and the bound arc of a ring.
 #[test]
 fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
@@ -1382,15 +1382,16 @@ fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     let cards = r#"      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
       DoneMark(caption="Monday", done=true)
 "#;
-    let ring = "      RingProgress(label=\"Focus\", value=\"17:30\", fraction=0.3, tint=none)\n";
+    let ring =
+        "      RingProgress(label=\"Focus\", value=\"17:30\", fraction=progress, tint=none)\n";
     for (parts, hosts) in [
         (
             cards,
             &[UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk][..],
         ),
-        (ring, &[UIKit]),
+        (ring, &[UIKit, AppKit]),
     ] {
-        let source = format!("use SummaryCard, DoneMark, RingProgress from \"exact:content\"\n\ncomponent Week:\n  view:\n    column:\n{parts}");
+        let source = format!("use SummaryCard, DoneMark, RingProgress from \"exact:content\"\n\ncomponent Week:\n  state progress = 0.3\n  action advance:\n    progress = 0.7\n  view:\n    column:\n{parts}      button \"Advance\" press=advance\n");
         let plan =
             contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
         for &host in hosts {
@@ -1400,7 +1401,10 @@ fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
                 scene_admission: apple.then_some(true),
             };
             let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
-            assert!(linked.is_ok(), "{:?}", linked.err());
+            let (linked, _) = linked.unwrap();
+            if parts == ring && host == AppKit {
+                assert!(linked.contains("ColorRole(7)"), "{linked}");
+            }
         }
     }
 }

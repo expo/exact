@@ -211,15 +211,15 @@ func configureMacVectorView(
         r#"  vecView.axHidden = snapshot.isAccessibilityHidden(id)
   vecView.configure(
     site: row.site, store: macVectorStore(host),
-    currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0,
+    currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0, currentKind: row.current,
     label: snapshot.name(id)
   ) { source, what, node in
     let row = subValues[source]
     let val = row ?? ExactSceneVectorPaint()
     switch (what, node) {
-    case (0, _): return val.fill != 0 ? (val.fill_light, val.fill_dark) : nil
-    case (1, _): return val.stroke != 0 ? (val.stroke_light, val.stroke_dark) : nil
-    case (2, _): return val.current != 0 ? (val.light, val.dark) : nil
+    case (0, _): return MacVectorInk.read(val.fill, val.fill_light, val.fill_dark)
+    case (1, _): return MacVectorInk.read(val.stroke, val.stroke_light, val.stroke_dark)
+    case (2, _): return MacVectorInk.read(val.current, val.light, val.dark)
 "#,
         optional(selected.archive_plan.bound_path, r#"    case (3, let node?):
       vecView.setPath(node, row == nil ? "" : stringBytes {

@@ -852,7 +852,22 @@ fn set(
             Some(c) => StyleValue::ColorPair(literal_pair(platform_fallback(c)?)?),
         },
         K::TextColor => match patch.text_color {
-            ColorValue::Role(id) if allow_roles.keeps(plan, id) => StyleValue::ColorRole(id + 1),
+            ColorValue::Role(id)
+                if allow_roles.keeps(plan, id)
+                    || (allow_roles == (Roles::Accent { macos: true })
+                        && binding.direct_text(plan).is_none()
+                        && roles::role_of(id)
+                            .is_some_and(|r| fixed_role_pair(plan, r.name).is_none())
+                        && plan.nodes.iter().any(|node| {
+                            node.node_type == exact_kernel_style::generated::NodeType::Svg as u8
+                                && node.bindings.iter().any(|key| {
+                                    let b = plan.binding(key);
+                                    b.is_style(K::TextColor) && b.expr == binding.expr
+                                })
+                        })) =>
+            {
+                StyleValue::ColorRole(id + 1)
+            }
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
             c => fixed_or_pair(
                 platform_fallback(c)?,

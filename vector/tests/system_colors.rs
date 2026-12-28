@@ -56,7 +56,7 @@ fn a_role_that_follows_the_accent_is_a_bound_paint() {
     for name in ["AccentColor", "Highlight", "-exact-link", "-exact-symbol"] {
         assert_eq!(bake_uikit(&role(name)).unwrap(), bake_uikit(&bound).unwrap(), "{name}");
     }
-    assert_eq!(bake_appkit(&role("AccentColor")).unwrap(), bake_appkit(&bound).unwrap());
+    assert_eq!(bake_appkit(&role("AccentColor")).unwrap()[12], 32);
     // AppKit draws a link in a colour of its own, and the other renderers know no accent.
     assert_eq!(bake_appkit(&role("-exact-link")).unwrap()[12], 32);
     for bake in [exact_vector::bake, exact_vector::bake_android] {

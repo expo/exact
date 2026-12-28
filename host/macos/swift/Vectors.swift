@@ -1,14 +1,44 @@
 import AppKit
 import QuartzCore
 
+enum MacVectorInk {
+  case pair(UInt32, UInt32)
+  #if VECTOR_SYSTEM_COLOURS
+    case role(UInt32)
+  #endif
+
+  fileprivate enum Visible: Hashable {
+    case rgba(UInt32)
+    #if VECTOR_SYSTEM_COLOURS
+      case role(UInt32)
+    #endif
+  }
+
+  fileprivate func visible(_ dark: Bool) -> Visible {
+    switch self {
+    case .pair(let day, let night): return .rgba(dark ? night : day)
+    #if VECTOR_SYSTEM_COLOURS
+      case .role(let role): return .role(role)
+    #endif
+    }
+  }
+
+  static func read(_ kind: UInt32, _ light: UInt32, _ dark: UInt32) -> Self? {
+    #if VECTOR_SYSTEM_COLOURS
+      if kind == 2 { return .role(light) }
+    #endif
+    return kind == 1 ? .pair(light, dark) : nil
+  }
+}
+
 private struct VectorDrawing: Hashable {
   let site: UInt32
   let size: CGSize
   let scale: CGFloat
   let dark: Bool
-  let tint: UInt32?
+  let tint: MacVectorInk.Visible?
   let system: CGColor?
-  let rows: [UInt32?]
+  let rows: [MacVectorInk.Visible?]
   #if VECTOR_SYSTEM_COLOURS
     var appearance: NSAppearance.Name?
   #endif
@@ -75,7 +105,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   private var drawing: VectorDrawing?
   private var rootLayer: CALayer?
   private var shapeLayers: [CALayer] = []
-  private var rowColors: [(UInt32, UInt32)?] = []
+  private var rowColors: [MacVectorInk?] = []
   private var bindings: [Int: BoundShape] = [:]
   #if VECTOR_LOOPS
     /// The elements of the drawing in the scene, which the app sets before `configure`.
@@ -86,7 +116,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   #else
     private var record: VectorRecord? { store?.records[site]?.record }
   #endif
-  private var current: (UInt32, UInt32)?
+  private var current: MacVectorInk?
   private var site: UInt32 = 0, label = ""
   var axHidden: Bool = false
 
@@ -117,7 +147,8 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
 
   func configure(
     site: UInt32, store: MacVectorStore, currentLight: UInt32, currentDark: UInt32,
-    hasCurrent: Bool, label: String, rowProvider: (UInt32, UInt8, Int?) -> (UInt32, UInt32)?
+    hasCurrent: Bool, currentKind: UInt32 = 1, label: String,
+    rowProvider: (UInt32, UInt8, Int?) -> MacVectorInk?
   ) {
     guard let (id, rec) = store.records[site] else { return }
     if self.store !== store || self.site != id {
@@ -128,7 +159,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
         (copies, record) = (VectorCopies(), rec)
       #endif
     }
-    current = hasCurrent ? (currentLight, currentDark) : nil
+    current = hasCurrent ? .read(currentKind, currentLight, currentDark) : nil
     rowColors.removeAll(keepingCapacity: true)
     #if VECTOR_LOOPS
       followLoops()
@@ -328,8 +359,8 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     guard !bounds.isEmpty else { return clearDisplay() }
     let appearance = macViewAppearance(self)
     let (dark, scale) = (macAppearanceIsDark(appearance), rasterScale)
-    let tint = current.map { dark ? $0.1 : $0.0 }
-    let rows = rowColors.isEmpty ? [] : rowColors.map { pair in pair.map { dark ? $0.1 : $0.0 } }
+    let tint = current?.visible(dark)
+    let rows = rowColors.map { $0?.visible(dark) }
     var key = VectorDrawing(
       site: site, size: bounds.size, scale: scale, dark: dark, tint: tint,
       system: tint == nil || rows.contains(nil) ? macLabelInk(appearance) : nil, rows: rows)
@@ -365,9 +396,19 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
           return opacity < 1 ? ink.copy(alpha: ink.alpha * opacity) : ink
       #endif
       case .none: return nil
-      case .current: rgba = key.tint
       case .color(let l, let d): rgba = dark ? d : l
-      case .row(let idx): rgba = key.rows[idx]
+      case .current, .row:
+        let ink: MacVectorInk.Visible?
+        if case .row(let index) = paint { ink = key.rows[index] } else { ink = key.tint }
+        switch ink {
+        case .none: rgba = nil
+        case .rgba(let value): rgba = value
+        #if VECTOR_SYSTEM_COLOURS
+          case .role(let id):
+            guard let colour = systemColour(id) else { return nil }
+            return resolve(.system(colour), opacity: opacity)
+        #endif
+        }
       }
       guard let base = rgba.map(packedCGColor) ?? key.system else { return nil }
       return opacity < 1 ? base.copy(alpha: base.alpha * opacity) : base
