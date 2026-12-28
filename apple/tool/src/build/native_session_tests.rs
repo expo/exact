@@ -1058,3 +1058,27 @@ fn title_sizing_is_opt_in() {
         }
     }
 }
+
+#[test]
+fn inset_clip_links_only_for_a_clipped_leaf() {
+    for (style, selected) in [("", false), (r#" clip-path="inset(50%)""#, true)] {
+        let plan = plan(&format!(r#"button "Previous day" press=go{style}"#));
+        let app = tempfile::tempdir().unwrap();
+        crate::admit::admit_ios_plan(&plan, app.path(), false).unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_inset_clip"),
+            selected
+        );
+        assert_eq!(bindings.header.contains("snapshot_inset_clip"), selected);
+        for source in ["clip/InsetClip.swift", "clip/ButtonClip.swift"] {
+            assert_eq!(
+                bindings
+                    .required_sources
+                    .iter()
+                    .any(|p| p.ends_with(source)),
+                selected
+            );
+        }
+    }
+}

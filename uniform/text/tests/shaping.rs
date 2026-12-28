@@ -90,7 +90,7 @@ const WITHIN: f32 = 0.05;
 #[test]
 fn texts_are_as_wide_as_in_a_browser() {
     let rows = rows(|weight| weight);
-    assert_eq!(rows.len(), 216);
+    assert_eq!(rows.len(), 234);
     for row in rows {
         let ([here, _], [there, _]) = (row.here, row.there);
         assert!(
@@ -105,7 +105,7 @@ fn texts_are_as_wide_as_in_a_browser() {
 fn seeded_text_in_another_weight_is_refused() {
     let rows = rows(|weight| weight + 150);
     // Exchequer Mono is as wide in both weights, and Extra has one.
-    for family in ["sans", "backup"] {
+    for family in ["sans", "italic", "backup"] {
         let mut its = rows.iter().filter(|row| row.family == family);
         assert!(its.any(|row| (row.here[0] - row.there[0]).abs() >= WITHIN));
     }
@@ -203,11 +203,9 @@ fn an_index_holds_its_whole_face() {
     let resolved = FontId(face(FontId(0), 600).index());
     assert_eq!(face(resolved, 400), face(FontId(0), 600));
     assert_eq!(face(FontId::generic(2, false), 600).absent(), None);
-    assert_eq!(face(FontId::generic(0, true), 500).absent(), None);
-    let italics = "in bold or monospaced italics";
+    assert_eq!(face(FontId::generic(0, true), 600).absent(), None);
     for (family, italic, absent) in [
-        (0, true, italics),
-        (2, true, italics),
+        (2, true, "in monospaced italics"),
         (1, false, "in a serif font"),
     ] {
         let face = face(FontId::generic(family, italic), 600);
@@ -313,20 +311,20 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         row(&[("to ", extra), ("Łódź ", bold), ("日", theirs)])
     );
     assert_ne!(extra, parts("a", &style)[0].1);
+    let mono = FontStyle {
+        font: FontId::generic(2, true),
+        ..style.clone()
+    };
+    assert_eq!(parts("slanted", &mono), row(&[("slanted", theirs)]));
+    // The platform has the only other italic, and a word is in one font there too.
     let italic = FontStyle {
         font: FontId::generic(0, true),
         ..style.clone()
     };
-    assert_eq!(parts("slanted", &italic), row(&[("slanted", theirs)]));
-    // The platform has the only other italic, and a word is in one font there too.
-    let light = FontStyle {
-        weight: 400,
-        ..italic.clone()
-    };
-    let slanted = parts("a", &light)[0].1;
+    let slanted = parts("a", &italic)[0].1;
     assert_eq!(slanted.platform(), None);
     assert_eq!(
-        parts("to Łódź, “by” 日", &light),
+        parts("to Łódź, “by” 日", &italic),
         row(&[
             ("to ", slanted),
             ("Łódź, ", theirs),
@@ -335,7 +333,7 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         ])
     );
     assert_eq!(
-        shaper.primary(&italic),
+        shaper.primary(&mono),
         FontId(Face::lent(3).index()).at_size(20.)
     );
 

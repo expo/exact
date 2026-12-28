@@ -177,7 +177,7 @@ class SceneControl: SceneControlBase {
     menuHitHook(self, sceneHit(self, point, event))
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    bounds.inset(by: slop).contains(point)
+    bounds.inset(by: slop).contains(point) && leafClipContains(self, point)
   }
 }
 private let boxCorners: [CACornerMask] = [
@@ -221,6 +221,7 @@ private func sceneHitChild(
   _ scrollSurface: inout UIView?
 ) -> UIView? {
   let p = child.convert(point, from: view)
+  guard leafClipContains(child, p) else { return nil }
   if !mayHit(child, p, event) { return nil }
   guard
     let target = contextLabel(child, p, event)
@@ -652,6 +653,8 @@ extension SessionView {
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    prepareLeafClip(self, id)
+    defer { applyLeafClip(self, id) }
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
     defer { refreshDirectPaint(id) }
@@ -1144,3 +1147,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func groupPaint(
   _: some UIView, _: CALayer, _: ExactSceneNode, _: ExactScenePaint
 ) -> Bool { false }
+
+@inline(__always) private func applyLeafClip(_: some UIView, _: UInt32) {}
+@inline(__always) private func leafClipContains(_: some UIView, _: CGPoint) -> Bool { true }
+@inline(__always) private func prepareLeafClip(_: some UIView, _: UInt32) {}

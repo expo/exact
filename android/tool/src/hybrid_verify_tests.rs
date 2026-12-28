@@ -840,7 +840,7 @@ fn seeded_check_cleartext_fails_closed_on_bool_ref_raw_aapt2_and_duplicate_appli
 
 #[path = "hybrid_verify_dynamic_tests.rs"]
 mod dynamic_colour_tests;
-#[path = "hybrid_verify_path_tests.rs"]
+#[path = "hybrid_verify/options_tests.rs"]
 mod project_path_tests;
 
 #[test]
