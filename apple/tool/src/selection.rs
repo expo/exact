@@ -496,6 +496,13 @@ fn authored_native_hints(plan: &Plan) -> bool {
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &Plan) -> bool {
     view_region_styles(plan)
+        // Scroll ports also carry an implied relative position for layout.
+        || plan.bindings.iter().any(|b| {
+            b.written
+                && b.is_style(StyleId::PositionType)
+                && !exact_core_plan::visibility::declaration(&b)
+                && literal_string(plan, b.expr) != Some("static")
+        })
         || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
         || selects_style(plan, |style| {
             let field = style.name();
@@ -1272,8 +1279,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, clear_bars, late_bar, leading_titles, prominent_header_button, tab_menu_actions,
-    tab_targets, uikit_navigation_chrome,
+    back_title, clear_bars, large_titles, late_bar, leading_titles, prominent_header_button,
+    tab_menu_actions, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,

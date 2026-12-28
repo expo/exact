@@ -694,7 +694,7 @@ fn spanning_contribution_and_intrinsic_min_max() {
     let answer = run_frame(
         &tree,
         root,
-        QuestionKind::Intrinsic(IntrinsicInput::default()),
+        QuestionKind::Intrinsic(IntrinsicInput::new(HeightKnown::First)),
         &arena,
     );
     assert_eq!(

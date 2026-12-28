@@ -248,7 +248,7 @@ fn try_answer_cold_block_inner(
                 env: sp.env,
                 percent_basis: sp.percent_basis,
                 max_content_only: true,
-                ..Default::default()
+                ..IntrinsicInput::new(HeightKnown::First)
             };
             let sz = intrinsic::try_answer_cold_block_intrinsic(
                 node,
@@ -304,7 +304,7 @@ fn try_answer_cold_block_inner(
                 } else if !cinfo.children.is_empty() || cs.display != Display::Block {
                     let input = IntrinsicInput {
                         max_content_only: true,
-                        ..intrinsic_sp.intrinsic_input(cinfo.epoch)
+                        ..intrinsic_sp.intrinsic_input(cinfo.epoch, HeightKnown::First)
                     };
                     let child = ctx.cold_child(ch);
                     let sizes = cold.kept_widths(ch, U::MAX, true, |cold| {
@@ -723,7 +723,7 @@ fn fit_width(
     };
     let input = IntrinsicInput {
         max_content_only: widest,
-        ..space.intrinsic_input(info.epoch)
+        ..space.intrinsic_input(info.epoch, HeightKnown::First)
     };
     let mut find = |cold: &mut ColdContext<'_>| {
         let child = ctx.cold_child(ch);

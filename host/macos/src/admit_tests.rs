@@ -426,3 +426,14 @@ fn only_native_menus_require_checkable_actions_to_dismiss() {
     ))
     .unwrap();
 }
+
+#[test]
+fn spotlight_needs_a_standalone_mac_app() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apple/tool/tests/fixtures/spotlight");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let errors = check_macos_plan(&plan, &app, None, true, false).unwrap_err();
+    assert!(errors.iter().any(|e| e
+        .message
+        .contains("app.spotlight needs a standalone Mac app")));
+}
