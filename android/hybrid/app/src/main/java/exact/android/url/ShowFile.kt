@@ -7,6 +7,7 @@ import android.util.Log
 import exact.android.images.AppFiles
 import java.io.File
 import java.nio.channels.FileChannel
+import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -18,30 +19,31 @@ internal const val SHOW_FILES = true
 
 private const val LIMIT = 16L shl 20
 private const val DAY_MS = 86_400_000L
+private const val NAME_BYTES = 255
 
 /** The name that the viewer shows. It keeps the file's extension, which decides the viewer. */
 internal fun shownName(title: String, file: String): String {
     val plain = title.filter { !it.isISOControl() && it != '/' && it != '\\' }
-    val name = plain.trim { it == ' ' || it == '.' }.take(80).dropLastWhile(Char::isHighSurrogate)
+    val ends = { it: Char -> it == ' ' || it == '.' }
+    val name = plain.trim(ends).take(80).dropLastWhile(Char::isHighSurrogate).trimEnd(ends)
     if (name.isEmpty()) return file
     val extension = file.substringAfterLast('.', "")
-    return if (extension.isEmpty() || name.endsWith(".$extension", ignoreCase = true)) name else "$name.$extension"
+    val shown = if (extension.isEmpty() || name.endsWith(".$extension", ignoreCase = true)) name else "$name.$extension"
+    return if (shown.toByteArray().size > NAME_BYTES) file else shown
 }
 
 /** Copies a whole file of the app. A file that another writer changes meanwhile is refused. */
-private fun copy(source: Path, target: File) {
+internal fun copyWhole(source: Path, to: WritableByteChannel) {
     FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { from ->
         val changed = { Files.getLastModifiedTime(source, LinkOption.NOFOLLOW_LINKS) }
         val before = changed()
         val size = from.size()
         check(size <= LIMIT)
-        target.outputStream().channel.use { to ->
-            var copied = 0L
-            while (copied < size) {
-                val count = from.transferTo(copied, size - copied, to)
-                check(count > 0)
-                copied += count
-            }
+        var copied = 0L
+        while (copied < size) {
+            val count = from.transferTo(copied, size - copied, to)
+            check(count > 0)
+            copied += count
         }
         check(from.size() == size && changed() == before)
     }
@@ -58,7 +60,9 @@ private fun ExactActivity.copyToShow(path: String, title: String): File {
     val folder = File(root, UUID.randomUUID().toString())
     check(folder.mkdirs())
     try {
-        return File(folder, shownName(title, source.fileName.toString())).also { copy(source, it) }
+        val copy = File(folder, shownName(title, source.fileName.toString()))
+        copy.outputStream().use { copyWhole(source, it.channel) }
+        return copy
     } catch (failure: Throwable) {
         folder.deleteRecursively()
         throw failure
@@ -87,6 +91,7 @@ internal fun ExactActivity.showFile(entry: String, current: () -> Boolean) {
         val copied = runCatching { copyToShow(path, title) }
         postOwnerResult {
             val file = copied.getOrNull()
+            var opened = false
             if (file == null) {
                 Log.w(
                     "Exact",
@@ -95,10 +100,12 @@ internal fun ExactActivity.showFile(entry: String, current: () -> Boolean) {
             } else if (current()) {
                 try {
                     openViewer(file)
+                    opened = true
                 } catch (_: RuntimeException) {
                     Log.w("Exact", "Android refused to show the file.")
                 }
-            } else {
+            }
+            if (file != null && !opened) {
                 thread(name = "ExactShowFileCleanup") { file.parentFile?.deleteRecursively() }
             }
             finishLaunch()

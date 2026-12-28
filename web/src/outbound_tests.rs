@@ -364,8 +364,8 @@ Object.defineProperty(globalThis,'navigator',{{configurable:true,value:{{userAct
 console.warn=line=>said.push(line);
 URL.createObjectURL=blob=>{{made.push(blob);return 'blob:'+made.length}};URL.revokeObjectURL=url=>gone.push(url);
 globalThis.setTimeout=(run,ms)=>ms===60000&&run();
-let went;
-globalThis.window={{open:(...args)=>{{went=['tab',...args.slice(1)]}}}};
+let went,blocks=false;
+globalThis.window={{open:(...args)=>{{if(blocks)return null;const tab={{opener:'page'}};went=['tab',args[1],{{toString:()=>tab.opener}}];return tab}}}};
 globalThis.document={{createElement:()=>({{click(){{went=['save',this.download]}}}})}};
 const turns=async()=>{{for(let i=0;i<20;i++)await 0}};
 const show=async(type,name='plan.pdf',title=null,path='app:/data/plan')=>{{
@@ -377,6 +377,7 @@ for(const type of ['application/pdf','text/plain','TEXT/PLAIN;charset=latin1','i
   'text/html','image/svg+xml','application/xhtml+xml','text/xml','application/xml','application/zip',''])out.push(type+' > '+await show(type));
 out.push(gone.length);
 out.push(await show('text/html','page.html','Report'),await show('text/html','page.HTML','Report.html'),await show('text/html','page','Report'));
+blocks=true;out.push(await show('application/pdf'));blocks=false;
 active=false;out.push(await show('application/pdf'));active=true;
 const late=show('application/pdf');active=false;out.push(await late);active=true;
 out.push(await show('application/pdf','a.pdf',null,'/data/plan'));
@@ -387,17 +388,17 @@ console.log([...out,...said].map(String).join('\n'));"#,
     let shown = String::from_utf8(shown).unwrap();
     assert_eq!(
         shown,
-        r#"application/pdf > tab _blank noopener application/pdf
-text/plain > tab _blank noopener text/plain;charset=utf-8
-TEXT/PLAIN;charset=latin1 > tab _blank noopener text/plain;charset=utf-8
-image/png > tab _blank noopener image/png
-image/jpeg > tab _blank noopener image/jpeg
-image/gif > tab _blank noopener image/gif
-image/webp > tab _blank noopener image/webp
-image/avif > tab _blank noopener image/avif
-image/bmp > tab _blank noopener image/bmp
-audio/mpeg > tab _blank noopener audio/mpeg
-video/mp4 > tab _blank noopener video/mp4
+        r#"application/pdf > tab _blank null application/pdf
+text/plain > tab _blank null text/plain;charset=utf-8
+TEXT/PLAIN;charset=latin1 > tab _blank null text/plain;charset=utf-8
+image/png > tab _blank null image/png
+image/jpeg > tab _blank null image/jpeg
+image/gif > tab _blank null image/gif
+image/webp > tab _blank null image/webp
+image/avif > tab _blank null image/avif
+image/bmp > tab _blank null image/bmp
+audio/mpeg > tab _blank null audio/mpeg
+video/mp4 > tab _blank null video/mp4
 text/html > save plan.pdf application/octet-stream
 image/svg+xml > save plan.pdf application/octet-stream
 application/xhtml+xml > save plan.pdf application/octet-stream
@@ -409,6 +410,7 @@ application/zip > save plan.pdf application/octet-stream
 save Report.html application/octet-stream
 save Report.html application/octet-stream
 save Report application/octet-stream
+save plan.pdf application/octet-stream
 null
 save plan.pdf application/octet-stream
 null

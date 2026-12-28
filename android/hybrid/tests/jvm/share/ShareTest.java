@@ -56,8 +56,10 @@ final class ExactActivity extends LaunchQueueActivity {
     void postOwnerResult$main(Runnable run) { ui.add(run); }
     ContentProvider files;
     boolean hasViewer = true;
+    boolean mayStart = true;
     ContentResolver getContentResolver() { return new ContentResolver(files); }
     void startActivity(Intent intent) {
+        if (!mayStart) throw new SecurityException();
         if (!hasViewer && !intent.chooser) throw new ActivityNotFoundException();
         launches.add(intent);
     }

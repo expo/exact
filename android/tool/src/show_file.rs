@@ -18,6 +18,12 @@ pub fn show_file(plan: &Plan, app: &Path) -> Result<Option<Vec<String>>, String>
     )?;
     let folders = folders(&app_config(app)?, "fs.read")?;
     let mut paths = calls.iter().filter_map(|[path, _]| *path);
+    if let Some(path) = paths.clone().find(|path| !readable(path)) {
+        return Err(format!(
+            "`showFile` cannot read {path}. Name a file under app:/data, app:/cache or app:/tmp, \
+             without `%`, `\\` or an empty, `.` or `..` part."
+        ));
+    }
     if let Some((path, grant)) = paths.find_map(|p| ungranted(p, &folders, "fs.read")) {
         return Err(format!(
             "No grant in app.json lets `showFile` read {path}. Add {grant} to `grants`."
@@ -27,4 +33,15 @@ pub fn show_file(plan: &Plan, app: &Path) -> Result<Option<Vec<String>>, String>
         return Err("`showFile` needs a grant for the folder of the file. Add \"fs.read app:/data\" to `grants` in app.json.".into());
     }
     Ok(Some(staged(&folders)))
+}
+
+/// Whether the running app can read a path of this form. `AppFiles.kt` has the same rule.
+fn readable(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    let ["app:", "data" | "cache" | "tmp", names @ ..] = &parts[..] else {
+        return false;
+    };
+    !names.is_empty()
+        && !path.contains(['\0', '\\', '%'])
+        && !names.iter().any(|name| matches!(*name, "" | "." | ".."))
 }

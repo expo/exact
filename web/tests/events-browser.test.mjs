@@ -628,6 +628,17 @@ test('a file of the app opens in a tab without an opener, and a document with sc
       expect(saved.suggestedFilename()).toBe(`Plan.${name.split('.')[1]}`);
       expect(page.context().pages()).toHaveLength(1);
     }
+    // This frame allows no tab, so the file is saved.
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-scripts allow-same-origin allow-downloads';
+      frame.src = '/?frame';
+      document.body.append(frame);
+    });
+    const [saved] = await Promise.all([
+      page.waitForEvent('download'), page.frameLocator('iframe').getByRole('button', {name: 'app:/data/plan.txt'}).click()]);
+    expect(saved.suggestedFilename()).toBe('Plan.txt');
+    expect(page.context().pages()).toHaveLength(1);
   }, `const script = "<script>ran</script>"
 const dot = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), c => c.charCodeAt(0))
 const types: Record<string, string> = { txt: "text/plain", png: "image/png", html: "text/html", svg: "image/svg+xml" }

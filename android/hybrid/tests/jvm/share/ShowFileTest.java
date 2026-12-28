@@ -7,8 +7,11 @@ import exact.modules.exact_share.ShownFiles;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.WritableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
 
 public final class ShowFileTest {
@@ -55,6 +58,7 @@ public final class ShowFileTest {
         var test = new ShowFileTest(args[0]);
         test.showsACopy();
         test.refuses();
+        test.refusesAFileThatChanges();
         test.keepsTheOrder();
         test.names();
     }
@@ -125,6 +129,44 @@ public final class ShowFileTest {
         assert provider.openFile(whole.data, "r").file().length() == 16 << 20;
     }
 
+    private interface Change {
+        void run(Path file) throws Exception;
+    }
+
+    private void refusesAFileThatChanges() throws Exception {
+        assert copies(file -> {});
+        assert !copies(file -> Files.writeString(file, "longer than before")) : "copied a file that grew";
+        assert !copies(file -> {
+            Files.writeString(file, "after!");
+            Files.setLastModifiedTime(file, FileTime.fromMillis(2_000));
+        }) : "copied a file that was written again";
+    }
+
+    /** Whether the host accepts a file that another writer changes between the read and the end of the copy. */
+    private boolean copies(Change change) throws Exception {
+        Path file = Files.writeString(papers.resolve("changing.txt"), "before");
+        Files.setLastModifiedTime(file, FileTime.fromMillis(1_000));
+        try (var copy = new WritableByteChannel() {
+            @Override public int write(ByteBuffer bytes) {
+                int count = bytes.remaining();
+                bytes.position(bytes.limit());
+                try {
+                    change.run(file);
+                } catch (Exception failure) {
+                    throw new AssertionError(failure);
+                }
+                return count;
+            }
+            @Override public boolean isOpen() { return true; }
+            @Override public void close() {}
+        }) {
+            ShowFileKt.copyWhole(file, copy);
+            return true;
+        } catch (IllegalStateException refused) {
+            return false;
+        }
+    }
+
     private void keepsTheOrder() throws Exception {
         int before = app.launches.size();
         OpenUrlNative.launches = new String[] {"\u0001app:/data/papers/floor plan.pdf\0", "https://example.com"};
@@ -139,9 +181,18 @@ public final class ShowFileTest {
         ShowFileKt.showFile(app, "\u0001app:/data/papers/floor plan.pdf\0", () -> false);
         app.runNext();
         assert app.launches.size() == before + 2;
-        for (int wait = 0; copied() != kept; wait++) {
-            assert wait < 2000 : "a retired call left its copy";
-            Thread.sleep(10);
+        leaves(kept, "a retired call");
+
+        app.mayStart = false;
+        assert show("app:/data/papers/floor plan.pdf", "") == null;
+        app.mayStart = true;
+        leaves(kept, "a call that Android refused");
+    }
+
+    private void leaves(int copies, String call) throws Exception {
+        for (int wait = 0; copied() != copies; wait++) {
+            assert wait < 400 : call + " left its copy";
+            Thread.sleep(50);
         }
     }
 
@@ -155,5 +206,10 @@ public final class ShowFileTest {
             assert name.equals(row.get(2)) : row + " gave " + name;
         }
         assert ShowFileKt.shownName("x".repeat(300), "a.pdf").length() == 84;
+        assert ShowFileKt.shownName("x".repeat(79) + ". y", "a.pdf").equals("x".repeat(79) + ".pdf");
+        // A name has at most 255 bytes. 80 of these characters have 240.
+        String long3 = "\u56f3".repeat(80);
+        assert ShowFileKt.shownName(long3, "a.pdf").equals(long3 + ".pdf");
+        assert ShowFileKt.shownName(long3, "a.confidential-draft").equals("a.confidential-draft");
     }
 }

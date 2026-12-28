@@ -393,6 +393,26 @@ fn a_shown_file_needs_a_grant_that_covers_its_folder() {
     }
 }
 
+/// The folder is granted, but the running app reads no path of these forms.
+#[test]
+fn a_shown_file_has_a_path_that_the_app_can_read() {
+    for path in [
+        "app:/data",
+        "app:/data//plan.pdf",
+        "app:/data/../plan.pdf",
+        "app:/data/floor%20plan.pdf",
+        "app:/data/floor\\\\plan.pdf",
+    ] {
+        let (_dir, staged) =
+            stage_shown_file(&format!("showFile(\"{path}\")"), r#""fs.read app:/data""#);
+        let error = staged.unwrap_err();
+        assert!(
+            error.contains("`showFile` cannot read app:/data"),
+            "{path}: {error}"
+        );
+    }
+}
+
 #[test]
 fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
     use std::fs;

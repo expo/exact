@@ -209,7 +209,7 @@ A browser opens its share sheet only [shortly after a press](https://developer.m
 
 `title=` names a download. Exact adds the extension of the `File` if the title lacks it. Without a title, the download has the `name` of the `File`.
 
-Call `showFile` directly from a press and have the file ready, as above. If the press has expired when the file arrives, the browser would block a tab, so the file is saved instead.
+Call `showFile` directly from a press and have the file ready, as above. If the press has expired when the file arrives, or the browser blocks the tab, the file is saved instead.
 
 ### Offline data on the web
 

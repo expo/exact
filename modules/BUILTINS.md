@@ -686,9 +686,10 @@ Android says so and your app stays open. Add a grant to `app.json` for the folde
 }
 ```
 
-`exact check android` refuses a path in the source that no grant covers. At run time, Exact
-also refuses a computed path that no grant covers, a missing file, a symbolic link, a file that
-is still being written and a file over 16 MiB. Nothing opens then, and the log says why.
+`exact check android` refuses a path in the source that no grant covers, and one with `%`, `\` or
+an empty, `.` or `..` part. At run time, Exact also refuses such a computed path, a missing file,
+a symbolic link, a file that is still being written and a file over 16 MiB. Nothing opens then,
+and the log says why.
 `showFile` needs a standalone app, as `openURL` does. A copy stays in the app's private cache
 for at least a day, because Android does not report when the other app is done with it.
 

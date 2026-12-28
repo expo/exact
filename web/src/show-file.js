@@ -8,7 +8,13 @@ function showFile([path,title]){
     const type=file.type.split(';')[0].trim().toLowerCase();
     // The browser blocks a tab once the press has expired. A player and a PDF viewer read the
     // address again, so it lasts as long as this page.
-    if(shownTypes.test(type)&&!idle())return void window.open(URL.createObjectURL(new Blob([file],{type:type+(type==='text/plain'?';charset=utf-8':'')})),'_blank','noopener');
+    if(shownTypes.test(type)&&!idle()){
+      const url=URL.createObjectURL(new Blob([file],{type:type+(type==='text/plain'?';charset=utf-8':'')}));
+      // `noopener` would answer null for an open tab too, and hide that the browser blocked one.
+      const tab=window.open(url,'_blank');
+      if(tab)return void(tab.opener=null);
+      URL.revokeObjectURL(url);
+    }
     const link=document.createElement('a'),end=file.name.match(/\.[^.]+$/)?.[0]??'';
     link.href=URL.createObjectURL(new Blob([file],{type:'application/octet-stream'}));
     link.download=title?title.toLowerCase().endsWith(end.toLowerCase())?title:title+end:file.name;
