@@ -216,6 +216,7 @@ impl InputWatch {
     }
 
     pub fn watch_data(&mut self, find: Find) {
+        self.captured = SystemTime::now();
         let (paths, seen) = Default::default();
         let mut data = Data { find, paths, seen };
         data.find(&self.root);
