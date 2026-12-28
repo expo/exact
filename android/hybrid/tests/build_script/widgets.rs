@@ -1,4 +1,5 @@
-/// The tool decides from app.json, and does not check the widgets that it has a reason to leave out.
+/// The tool decides from app.json, or from its absence, and does not check the widgets that it has a
+/// reason to leave out.
 #[test]
 fn a_build_without_a_widget_library_gives_the_tool_its_reason() {
     let app = tempfile::tempdir().unwrap();
@@ -19,9 +20,6 @@ echo \"$has_widgets$widget_pictures\""
         let text = |bytes| String::from_utf8(bytes).unwrap();
         (text(output.stdout), text(output.stderr))
     };
-    // The options can name the app instead of an app.json.
-    assert_eq!(build(""), ("00\n".into(), String::new()));
-    std::fs::write(app.path().join("app.json"), "{}").unwrap();
     for (set, why) in [
         ("", ""),
         ("installed=1", "no widget library"),

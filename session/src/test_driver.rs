@@ -789,7 +789,11 @@ fn run_lines(
                   settings: &mut BTreeMap<&String, &Step>,
                   reload: bool|
      -> Result<(), String> {
-        if viewport != DEFAULT_VIEWPORT || edges.is_some() || fold.active {
+        if viewport != DEFAULT_VIEWPORT
+            || edges.is_some()
+            || fold.active
+            || fold.orientation != TestOrientation::Portrait
+        {
             resize(client, viewport, edges, fold)?;
         }
         let local = |name: &str| name.starts_with("reserved-regions.");
@@ -900,9 +904,7 @@ fn run_lines(
                     "landscapeRight" => TestOrientation::LandscapeRight,
                     _ => return Err(format!("unsupported orientation {orientation}")),
                 };
-                let split =
-                    |f: Fold, size| f.active.then(|| (f.orientation.columns(size), f.hinge));
-                let before = (viewport, edges, split(fold, viewport));
+                let before = (viewport, edges, fold.orientation);
                 let turns = (next as usize + 4 - fold.orientation as usize) % 4;
                 // From portrait the top edge becomes the left, bottom, then right.
                 let leading = if fold.orientation.columns(viewport) {
@@ -923,7 +925,7 @@ fn run_lines(
                 if (viewport.width > viewport.height) != next.landscape() {
                     std::mem::swap(&mut viewport.width, &mut viewport.height);
                 }
-                if before != (viewport, edges, split(fold, viewport)) {
+                if before != (viewport, edges, next) {
                     resize(client, viewport, edges, fold)?;
                     settle(client)?;
                 }

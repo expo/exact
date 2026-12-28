@@ -11,7 +11,7 @@ use exact_plan::Plan;
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
 mod drawn;
-pub use drawn::compile_drawn;
+pub use drawn::{compile_drawn, compile_with_queries};
 
 /// The elements the driver draws: the snapshot driver's, and what a live
 /// session adds (a scroller, a button, a text field).

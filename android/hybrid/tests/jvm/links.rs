@@ -36,6 +36,7 @@ fn open_url_and_haptics_across_jni() {
                 .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
                 .arg(host.join("haptics/Haptics.kt"))
                 .arg(host.join("SoundsStub.kt"))
+                .arg(host.join("SharePicturesStub.kt"))
                 .args(readers.iter().map(|reader| host.join(reader)))
                 .args(only_shares.then_some(&share_grants))
                 .args(sources.iter().filter(|source| {

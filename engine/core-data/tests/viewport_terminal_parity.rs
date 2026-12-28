@@ -2,6 +2,7 @@
 use exact_core::layout_seam::{SegmentRect, ViewportFold};
 use exact_core_data::{terminal_surface, viewport};
 use exact_plan::builder::PlanBuilder;
+use exact_plan::orientation::screen;
 use exact_plan::{TypeKind, Value};
 
 #[test]
@@ -63,6 +64,8 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             ("visualViewport", seen_ty),
             ("differentiateWithoutColor", bool_ty),
             ("showBorders", bool_ty),
+            ("orientationType", str_ty),
+            ("orientationAngle", num),
         ],
     );
     let bad_seen = b.record("BadSeen", &[("pageTop", num)]);
@@ -87,14 +90,23 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             points: [800.0, 600.0],
             safe_area: [10.0, 20.0, 30.0, 40.0],
             keyboard_height: 250.0,
-            preferences: 1 | 2 | (1 << 2) | 16 | (3 << 17) | (1 << 19) | (1 << 31),
+            preferences: 1
+                | 2
+                | (1 << 2)
+                | 16
+                | (3 << 17)
+                | (1 << 19)
+                | screen(3, false)
+                | (1 << 31),
             fold,
             ios_accessibility_text_size: Some(true),
         };
         let Value::Record(fields) = viewport::project(&plan, full_ty, &sample).unwrap() else {
             panic!("expected record");
         };
-        assert_eq!(fields.len(), 32);
+        assert_eq!(fields.len(), 34);
+        assert_eq!(fields[32], Value::str("landscape-secondary"));
+        assert_eq!(fields[33], Value::Number(270.));
         assert_eq!(fields[30], Value::Bool(true));
         assert_eq!(fields[31], Value::Bool(false));
         // The tests run on a host with a mouse. A phone has only a finger.

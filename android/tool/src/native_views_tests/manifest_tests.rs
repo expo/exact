@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn only_picture_shares_link_the_private_png_provider() {
+    if crate::link_fixture::ran_apart(
+        "native_views_tests::manifest_tests::only_picture_shares_link_the_private_png_provider",
+        "dev.exact.cards",
+    ) {
+        return;
+    }
+    for (arguments, pictures) in [
+        (r#"text="Hi""#, false),
+        (r#"text="Hi", html="<b>Hi</b>""#, false),
+        (r##"files=["#card"]"##, true),
+        (r#"files=cards, text="Hi", html="<b>Hi</b>""#, true),
+    ] {
+        let source = format!(
+            r##"component App:
+  state cards = ["#card"]
+  action send:
+    share({arguments})
+  view:
+    button("Share", id="card", press=send)
+"##
+        );
+        let (dir, plan, _) = compile_app(
+            r#"{"app":{"id":"dev.exact.cards","name":"Cards"}}"#,
+            &source,
+        );
+        let out = dir.path().join("staged");
+        stage_android_native_views(&plan, &dir.path().join("app"), &out).unwrap();
+        let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+        assert_eq!(manifest.contains("SharedPngs"), pictures, "{arguments}");
+        for file in ["SharedPngs.kt", "ExactModules.json", "component-digest"] {
+            assert_eq!(out.join(file).is_file(), pictures, "{arguments}: {file}");
+        }
+        if pictures {
+            assert!(manifest.contains(r#"android:authorities="dev.exact.cards.exact-share""#));
+            assert!(manifest.contains(r#"android:exported="false""#));
+            assert!(manifest.contains(r#"android:grantUriPermissions="true""#));
+            assert!(!manifest.contains("EXTERNAL_STORAGE"));
+        }
+    }
+}
+
+#[test]
 fn seeded_window_extensions_are_optional_and_only_staged_for_fold_consumers() {
     let split = r#"routes nav:
   inbox "/" split Inbox width=240 minWidth=600:

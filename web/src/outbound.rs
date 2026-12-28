@@ -12,26 +12,7 @@ pub(crate) fn sent(plan: &Plan, op: &Instruction) -> bool {
 pub(crate) fn shares_files(plan: &Plan) -> bool {
     let mut shares = false;
     crate::active::visit(plan, crate::commands::command_roots(plan), |ops, _| {
-        // For each value on the stack, whether it is an argument that the call leaves out.
-        let join = |omitted: &mut Vec<bool>, other: Vec<bool>| {
-            (omitted.len() == other.len()).then_some(())?;
-            omitted.iter_mut().zip(other).for_each(|(a, b)| *a &= b);
-            Some(())
-        };
-        crate::routes::forward(ops.iter().copied().map(Some), join, |omitted, op| {
-            let (taken, left) = plan.stack_effect(op)?;
-            let first = omitted.len().checked_sub(taken)?;
-            let shares_here = sent(plan, op)
-                || op.op == Opcode::Command
-                    && plan.str(exact_plan::StrId(op.args[0] as u32)) == "share";
-            if shares_here && omitted.get(first + 3) == Some(&false) {
-                let at = ops.partition_point(|other| other.pc < op.pc);
-                shares |= !exact_plan_analysis::page::skips_command(plan, ops, at, "web");
-            }
-            omitted.truncate(first);
-            omitted.extend(left.then_some(op.op == Opcode::None));
-            Some(())
-        });
+        shares |= exact_plan_analysis::arguments::shares_files(plan, ops, "web");
     });
     shares
 }

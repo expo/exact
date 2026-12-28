@@ -226,7 +226,7 @@ no gap between them.
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
 | Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse hover and physical keys after a press. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). It has no text composition. An app has `surfaces` or `worlds`, not both. |
-| Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. GDI draws glyphs from installed fonts. The accessibility tree uses the canvas label. |
+| Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. DirectWrite selects glyphs from installed fonts. The accessibility tree uses the canvas label. |
 
 On Windows the build writes `surface.dll` beside the app and links its digest into the app's
 program (LLP 1271.008). The program verifies the library before opening the window. Each mounted
@@ -237,8 +237,10 @@ canvases links neither the worker nor the library.
 A press focuses the canvas. The drawer hears physical keys, including Tab. Ctrl+Tab and
 Ctrl+Shift+Tab leave the canvas in either direction. A failed canvas takes no input or focus.
 The page's pointer and `keydown` handlers still run. A wheel step goes only to the drawer unless
-`touch-action` leaves that axis to the page. GDI keeps the last font selected on the surface
-thread and supplies coverage masks. If a font or bitmap cannot be created, the glyph stays blank.
+`touch-action` leaves that axis to the page. DirectWrite shapes each cluster on the surface thread.
+Direct2D draws its colour layers on transparent black. A white glyph gives the drawer an alpha
+mask to tint. A coloured glyph gives it premultiplied RGBA. If the font or bitmap cannot be
+created, the glyph stays blank.
 
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the
 toolchain and cannot link the app's crate. `exact build linux` therefore compiles the crate and its

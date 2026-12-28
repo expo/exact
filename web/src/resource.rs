@@ -143,6 +143,8 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::keyed(plan)
         || plan.has_pictures()
         || sources::tracks_inputs(plan)
+        // Only a turn stores an answer and starts from the stored one.
+        || plan.resources.iter().any(|row| row.keep)
         // Two reads with fixed arguments trade an answer when a gate opens.
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
@@ -617,8 +619,9 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
-                        if split::asks_over_loops(plan, node_site)
-                            && (!split || plan.route_splits.is_empty())
+                        if crate::routes::slide::names_page(plan, node_site)
+                            || split::asks_over_loops(plan, node_site)
+                                && (!split || plan.route_splits.is_empty())
                         {
                             // The key can be another text than the visit's id, such as its URL.
                             let entry = split::visit_entry(plan, scope, node.arm);
