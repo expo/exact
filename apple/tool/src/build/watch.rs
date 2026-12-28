@@ -1,5 +1,7 @@
 //! The watch app inside the iPhone app (LLP 1126.002 D7, D10).
 use super::*;
+#[path = "watch_modules.rs"]
+mod modules;
 use exact_apple_stamp::plist::PlistOptions;
 use serde_json::{json, Value};
 
@@ -57,11 +59,31 @@ fn info(phone: &PlistOptions, platform: &Platform) -> Value {
     info
 }
 
-/// What a built iPhone app gives its watch app: the names, the versions and the ID.
-pub(crate) fn given(phone: &Path) -> Result<PlistOptions> {
+fn bundle_info(phone: &Path) -> Result<Value> {
     let path = phone.join("Info.plist").display().to_string();
     let read = strings(&["-convert", "json", "-o", "-", &path]);
     let plist: Value = serde_json::from_str(&run("/usr/bin/plutil", &read)?)?;
+    Ok(plist)
+}
+
+pub(super) fn sign_health(
+    bundle: &Path,
+    entitlements: &mut exact_apple_stamp::plist::Entitlements,
+) -> Result<()> {
+    if bundle.join("watch.plan").is_file() {
+        let info = bundle_info(bundle)?;
+        if info.get("NSHealthShareUsageDescription").is_some()
+            || info.get("NSHealthUpdateUsageDescription").is_some()
+        {
+            entitlements.enable_device("device.health-read", None, false);
+        }
+    }
+    Ok(())
+}
+
+/// What a built iPhone app gives its watch app: the names, the versions and the ID.
+pub(crate) fn given(phone: &Path) -> Result<PlistOptions> {
+    let plist = bundle_info(phone)?;
     let text = |key: &str| plist[key].as_str().map(str::to_owned);
     let need = |key: &str| text(key).ok_or_else(|| format!("the iPhone app has no {key}"));
     let mut given = PlistOptions::minimal(need("CFBundleIdentifier")?, need("CFBundleName")?);
@@ -89,11 +111,12 @@ pub(super) fn require_target(simulator: bool) -> Result<()> {
     Ok(())
 }
 
-fn session(platform: &Platform, settings: bool) -> Result<PathBuf> {
+fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
     let target = platform.target;
     let base = Path::new("target/skelios");
     let mut args = rust_archive_in(target, "target/skelios/rust-watch", "exact-apple-session");
-    if settings {
+    product.modules.features(&mut args, &product.plan);
+    if product.plan.root_settings_required() {
         push_rustflags(&mut args, &["--cfg", "exact_root_settings"]);
     }
     args.push("--message-format=json-render-diagnostics".into());
@@ -104,7 +127,7 @@ fn session(platform: &Platform, settings: bool) -> Result<PathBuf> {
 
 fn query_archive(
     platform: &Platform,
-    settings: bool,
+    product: &Product,
     work: &Path,
     selected: &queries::Selection,
 ) -> Result<PathBuf> {
@@ -124,7 +147,8 @@ fn query_archive(
         directory.to_str().ok_or("watch path is not UTF-8")?,
     );
     push_rustflags(&mut args, &["--cfg", "exact_live_queries"]);
-    if settings {
+    product.modules.features(&mut args, &product.plan);
+    if product.plan.root_settings_required() {
         push_rustflags(&mut args, &["--cfg", "exact_root_settings"]);
     }
     let mut cargo = queries::command(
@@ -160,22 +184,28 @@ pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOption
 }
 
 pub struct Product {
+    modules: modules::Modules,
     pub(crate) plan: exact_plan::Plan,
     pub(crate) queries: Option<queries::Selection>,
 }
 
 impl Product {
+    pub(crate) fn provider_inputs(&self) -> impl Iterator<Item = &PathBuf> {
+        self.modules.inputs()
+    }
+
+    pub(crate) fn simulator_info(&self, phone: &PlistOptions) -> Value {
+        let mut properties = simulator_info(phone);
+        self.modules.properties(&mut properties);
+        properties
+    }
+
     pub(crate) fn query_archive(&self, simulator: bool, work: &Path) -> Result<Option<PathBuf>> {
         self.queries
             .as_ref()
             .map(|selected| {
                 require_target(simulator)?;
-                query_archive(
-                    &platform(simulator),
-                    self.plan.root_settings_required(),
-                    work,
-                    selected,
-                )
+                query_archive(&platform(simulator), self, work, selected)
             })
             .transpose()
     }
@@ -186,16 +216,27 @@ pub fn compile(
     app: &Path,
     entry: &contract::WatchEntry,
 ) -> std::result::Result<Product, Vec<contract::CompileError>> {
-    contract::watch::compile_with_queries(app, entry, |plan| {
-        let manifest = contract::Manifest::read(app).map_err(|why| why.to_string())?;
-        let package = queries::package(app, &manifest)
-            .ok_or("To answer locally, declare a live Rust data crate in rust.module.package.")?;
-        if !manifest.data_actor().is_empty() {
-            return Err("Remove dataActor to use Rust queries.".into());
-        }
-        exact_engine_carrier::live::resource_queries(app, package, plan, false)
+    let mut modules = modules::Modules::default();
+    contract::watch::compile_with_providers(
+        app,
+        entry,
+        |plan| {
+            let manifest = contract::Manifest::read(app).map_err(|why| why.to_string())?;
+            let package = queries::package(app, &manifest).ok_or(
+                "To answer locally, declare a live Rust data crate in rust.module.package.",
+            )?;
+            if !manifest.data_actor().is_empty() {
+                return Err("Remove dataActor to use Rust queries.".into());
+            }
+            exact_engine_carrier::live::resource_queries(app, package, plan, false)
+        },
+        |plan, id| modules.select(app, plan, id),
+    )
+    .map(|(plan, queries)| Product {
+        plan,
+        queries,
+        modules,
     })
-    .map(|(plan, queries)| Product { plan, queries })
 }
 
 pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<Product> {
@@ -250,13 +291,17 @@ impl Watch<'_> {
             ..
         } = self;
         let platform = platform(self.simulator);
-        let Product { plan, queries } = product;
-        let settings = plan.root_settings_required();
+        let Product {
+            plan,
+            queries,
+            modules,
+        } = product;
         let archive = match archive {
             Some(path) => path,
-            None => session(&platform, settings)?,
+            None => session(&platform, product)?,
         };
         let mut properties = info(phone, &platform);
+        modules.properties(&mut properties);
         if entry.syncs() {
             properties["ExactSend"] = json!(entry.watch_state);
             properties["ExactReceive"] = json!(entry.sync);
@@ -282,6 +327,11 @@ impl Watch<'_> {
             &sdk,
             &triple,
         ));
+        modules.link(work, swift_cache_root, &sdk, &triple, &mut args)?;
+        let header = work.join("Watch.h");
+        let mut declarations = fs::read_to_string(root().join("apple/include/Session.h"))?;
+        declarations.push_str(native_views::calls::HEADER);
+        fs::write(&header, declarations)?;
         let mut sources = vec!["WatchApp", "WatchDriver"];
         if queries.is_some() {
             args.extend(strings(&["-D", "WATCH_QUERIES"]));
@@ -294,7 +344,7 @@ impl Watch<'_> {
             "-I".into(),
             work.display().to_string(),
             "-import-objc-header".into(),
-            root().join("apple/include/Session.h").display().to_string(),
+            header.display().to_string(),
             scene.display().to_string(),
         ]);
         args.extend(sources.iter().map(|name| {
@@ -308,6 +358,21 @@ impl Watch<'_> {
             "-o".into(),
             executable.display().to_string(),
         ]);
+        if self.simulator && properties.get("WKBackgroundModes").is_some() {
+            let manifest = contract::Manifest::default();
+            let mut watch = exact_apple_stamp::plist::Entitlements::new(
+                &manifest,
+                &phone.bundle_id,
+                exact_apple_stamp::SdkTarget::Simulator,
+                false,
+                false,
+                false,
+            )
+            .watch_app(&manifest);
+            sign_health(bundle, &mut watch)?;
+            // Keep the linker's input files outside the signed phone bundle.
+            account_origin::entitle(&mut args, &work.join("Watch.app"), &watch)?;
+        }
         run_swift(&args, swift_cache_root)?;
         publication::finish_extension(bundle, &executable, self.simulator)
     }

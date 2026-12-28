@@ -6,6 +6,9 @@ struct WatchSize: Equatable, Sendable {
 }
 
 enum WatchEvent: Sendable {
+  #if WATCH_MODULES
+    case reply(WatchReply)
+  #endif
   case size(WatchSize)
   case press(ExactSceneTarget)
   case shown(ExactSceneAcknowledgement)
@@ -23,6 +26,9 @@ struct WatchDue: Sendable {
   var haptics: [UInt8] = []
   /// Milliseconds until the next timer. Infinite when none is set.
   var wait = Double.infinity
+  #if WATCH_MODULES
+    var requests: [WatchRequest] = []
+  #endif
 }
 
 /// What the watch plays. It has no impact strengths: each kind but an outcome is a click.
@@ -132,6 +138,9 @@ private final class Session {
   #if WATCH_QUERIES
     private let queries: UnsafeMutableRawPointer?
   #endif
+  #if WATCH_MODULES
+    private var requests: [WatchRequest] = []
+  #endif
   private let raw: UnsafeMutableRawPointer
   private let snapshot: UnsafeMutableRawPointer
   private let date: () -> Date
@@ -183,7 +192,12 @@ private final class Session {
         context?.assumingMemoryBound(to: [UInt8].self).pointee.append(kind)
       }
     }
-    return WatchDue(haptics: haptics, wait: exact_watch_wait(raw))
+    #if WATCH_MODULES
+      defer { requests.removeAll() }
+      return WatchDue(haptics: haptics, wait: exact_watch_wait(raw), requests: requests)
+    #else
+      return WatchDue(haptics: haptics, wait: exact_watch_wait(raw))
+    #endif
   }
 
   func send(_ event: WatchEvent) throws -> WatchFrame? {
@@ -210,6 +224,11 @@ private final class Session {
           NSLog("%@", string { exact_session_error(raw, $0) })
         }
     #endif
+    #if WATCH_MODULES
+      case .reply(let reply):
+        accepted = setTime()
+        if accepted { reply.deliver(raw) }
+    #endif
     case .wake:
       accepted = setTime() && exact_watch_wake(raw)
     }
@@ -217,12 +236,27 @@ private final class Session {
       let error = string { exact_session_error(raw, $0) }
       throw WatchRefusal(error.isEmpty ? "Watch turn refused. Reopen the app." : error)
     }
+    if case .press = event { return try take(activated: true) }
     return try take()
   }
 
-  func take() throws -> WatchFrame? {
+  func take(activated: Bool = false) throws -> WatchFrame? {
+    #if WATCH_MODULES
+      requests += watchRequests(raw, activated: activated)
+    #endif
     #if WATCH_QUERIES
-      guard exact_watch_queries_run(queries, raw) else {
+      #if WATCH_MODULES
+        let answered = withUnsafeMutablePointer(to: &requests) { out in
+          exact_watch_queries_run(queries, raw, out) { context, handle in
+            guard let context, let handle else { return }
+            context.assumingMemoryBound(to: [WatchRequest].self).pointee +=
+              watchRequests(handle, activated: false)
+          }
+        }
+      #else
+        let answered = exact_watch_queries_run(queries, raw, nil, nil)
+      #endif
+      guard answered else {
         throw WatchRefusal(string { exact_session_error(raw, $0) })
       }
     #endif

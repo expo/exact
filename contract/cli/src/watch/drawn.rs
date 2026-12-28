@@ -104,9 +104,20 @@ pub fn compile_with_queries<T>(
     entry: &WatchEntry,
     select: impl FnOnce(&Plan) -> Result<T, String>,
 ) -> Result<(Plan, Option<T>), Vec<CompileError>> {
+    compile_with_providers(app, entry, select, |_, _| Err(String::new()))
+}
+
+/// The watch build supplies the module providers that it can link.
+pub fn compile_with_providers<T>(
+    app: &Path,
+    entry: &WatchEntry,
+    select: impl FnOnce(&Plan) -> Result<T, String>,
+    mut module: impl FnMut(&Plan, &str) -> Result<(), String>,
+) -> Result<(Plan, Option<T>), Vec<CompileError>> {
     let (file, sources) = load(app, entry)?;
+    let drawn = sources.selected.as_deref().unwrap_or(&file);
     let mut errors = Vec::new();
-    let nodes = file.components.iter().flat_map(|c| Node::walk(&c.view));
+    let nodes = drawn.components.iter().flat_map(|c| Node::walk(&c.view));
     for node in nodes {
         let Node::Element {
             tag,
@@ -138,7 +149,7 @@ pub fn compile_with_queries<T>(
         let classes = attrs.iter().filter(|a| a.name == "class");
         // The general admission reports a class that it cannot read.
         let names = classes.filter_map(|a| contract_syntax::class::alternatives(&a.value).ok());
-        let styles = names.flat_map(|names| class_rows(&file, attrs, names));
+        let styles = names.flat_map(|names| class_rows(drawn, attrs, names));
         for a in attrs.iter().chain(styles.flat_map(|(_, rows)| rows)) {
             if let Some(edit) = edit(tag, &a.name, &a.value) {
                 errors.push(refusal(
@@ -171,7 +182,13 @@ pub fn compile_with_queries<T>(
     let provider = exact_core_plan::has_app_sources(&plan).then(|| select(&plan));
     for name in sources.filter(|name| !exact_plan::host_owned_source(name)) {
         let mut reason = String::new();
-        if plan.fetch_named(name).is_none() && plan.module_named(name).is_none() {
+        if let Some(row) = plan.module_named(name) {
+            match module(&plan, plan.str(row.package)) {
+                Ok(()) => continue,
+                Err(why) if !why.is_empty() => reason = format!(" {why}"),
+                _ => {}
+            }
+        } else if plan.fetch_named(name).is_none() {
             match &provider {
                 Some(Ok(_)) => continue,
                 Some(Err(why)) if !why.is_empty() => reason = format!(" {why}"),
@@ -188,7 +205,11 @@ pub fn compile_with_queries<T>(
         let (file, span) = place.unwrap_or((&entry, Span::default()));
         errors.push(CompileError {
             file: Some(file.into()),
-            ..refusal("watch-unanswered", unanswered(name, &reason), span)
+            ..refusal(
+                "watch-unanswered",
+                unanswered(name, &reason, plan.module_named(name).is_some()),
+                span,
+            )
         });
     }
     if errors.is_empty() {
@@ -199,7 +220,10 @@ pub fn compile_with_queries<T>(
 }
 
 /// Why the watch app cannot ask for `name`.
-fn unanswered(name: &str, reason: &str) -> String {
+fn unanswered(name: &str, reason: &str, module: bool) -> String {
+    if module && !reason.is_empty() {
+        return format!("nothing answers `{name}` on the watch.{reason}");
+    }
     format!("nothing answers `{name}` on the watch. Keep the value in a `state` and name it in `watch.sync` to send it from the iPhone.{reason}")
 }
 
@@ -245,6 +269,30 @@ mod tests {
         ] {
             assert_eq!(refusals(view), [], "{view}");
         }
+    }
+
+    #[test]
+    fn watch_draws_only_its_platform_arm() {
+        let source = r#"type Page = { platform: string }
+component A:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "watchos":
+        text "Wrist"
+      else:
+        image "symbol:heart"
+"#;
+        let app = App::new(&[("watch.contract", source)]);
+        let entry = WatchEntry {
+            source: "watch.contract".into(),
+            component: "A".into(),
+            sync: vec![],
+            watch_state: vec![],
+        };
+        let plan = compile_drawn(&app.0, &entry).unwrap();
+        assert!(plan.strings.iter().any(|s| s == "Wrist"));
+        assert!(!plan.strings.iter().any(|s| s == "symbol:heart"));
     }
 
     #[test]

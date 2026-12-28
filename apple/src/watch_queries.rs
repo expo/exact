@@ -23,21 +23,36 @@ pub unsafe extern "C" fn exact_watch_queries_close(raw: *mut c_void) {
 }
 
 /// # Safety
-/// The driver owns both handles exclusively for this turn.
+/// The driver owns both handles exclusively for this turn. The optional callback
+/// drains module requests synchronously and retains neither pointer.
 #[no_mangle]
-pub unsafe extern "C" fn exact_watch_queries_run(raw: *mut c_void, session: *mut c_void) -> bool {
+pub unsafe extern "C" fn exact_watch_queries_run(
+    raw: *mut c_void,
+    session: *mut c_void,
+    context: *mut c_void,
+    pump: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+) -> bool {
     let (Some(session), Some(runtime)) = (
         session.cast::<Session>().as_mut(),
         raw.cast::<Queries>().as_mut(),
     ) else {
         return false;
     };
-    let result = answer(session, runtime);
+    let result = answer(
+        session,
+        |session| {
+            if let Some(pump) = pump {
+                pump(context, std::ptr::from_mut(session).cast());
+            }
+        },
+        runtime,
+    );
     session.record(result)
 }
 
 fn answer(
     session: &mut Session,
+    mut pump: impl FnMut(&mut Session),
     mut query: impl FnMut(&str, &[u8]) -> Reply,
 ) -> Result<(), String> {
     // Delivering one resource can issue a dependent query. Bound a cyclic plan.
@@ -56,6 +71,9 @@ fn answer(
                 settle(loaded);
             }
         }
+        // Each answer can issue both kinds of calls. Separate them before
+        // taking the next batch of Rust queries.
+        pump(session);
         Ok(true)
     })
 }
@@ -90,18 +108,24 @@ fn watch_dependent_queries() {
         Box::new(crate::tests::Measured),
     )
     .unwrap();
-    answer(&mut session, |name, args| {
-        let Value::List(values) = Value::from_bytes(args).unwrap() else {
-            panic!()
-        };
-        let result = match (name, values.as_ref()) {
-            ("start", []) => 7.,
-            ("next", [Value::Number(n)]) => n + 1.,
-            _ => panic!("unexpected query {name}({values:?})"),
-        };
-        Reply::Called(Ok(Value::Number(result).to_bytes()))
-    })
+    let mut batches = 0;
+    answer(
+        &mut session,
+        |_| batches += 1,
+        |name, args| {
+            let Value::List(values) = Value::from_bytes(args).unwrap() else {
+                panic!()
+            };
+            let result = match (name, values.as_ref()) {
+                ("start", []) => 7.,
+                ("next", [Value::Number(n)]) => n + 1.,
+                _ => panic!("unexpected query {name}({values:?})"),
+            };
+            Reply::Called(Ok(Value::Number(result).to_bytes()))
+        },
+    )
     .unwrap();
+    assert_eq!(batches, 2);
     assert_eq!(
         session.engine().unwrap().engine.resource_by_name("second"),
         Some(&Value::Number(8.))
@@ -124,7 +148,7 @@ fn watch_cycle() {
 fn watch_null_handles() {
     let null = std::ptr::null_mut();
     unsafe {
-        assert!(!exact_watch_queries_run(null, null));
+        assert!(!exact_watch_queries_run(null, null, null, None));
         exact_watch_queries_close(null);
     }
 }

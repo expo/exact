@@ -26,6 +26,9 @@ private final class WatchModel: ObservableObject {
   @Published private(set) var failure: String?
   private let driver = WatchDriver(
     plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText)
+  #if WATCH_MODULES
+    private let modules = WatchModules()
+  #endif
   private var turn: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var cues = WatchCues { cue in
@@ -64,6 +67,9 @@ private final class WatchModel: ObservableObject {
 
   /// The continuous clock counts the time that the watch sleeps, so an overdue wake comes at once.
   private func follow(_ due: WatchDue) {
+    #if WATCH_MODULES
+      modules.run(due.requests) { [weak self] in self?.post($0) }
+    #endif
     cues.add(due.haptics)
     wake?.cancel()
     wake = nil

@@ -11,7 +11,7 @@ use exact_plan::Plan;
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
 mod drawn;
-pub use drawn::{compile_drawn, compile_with_queries};
+pub use drawn::{compile_drawn, compile_with_providers, compile_with_queries};
 
 /// The elements the driver draws: the snapshot driver's, and what a live
 /// session adds (a scroller, a button, a text field).
@@ -314,7 +314,9 @@ fn load(app: &Path, entry: &WatchEntry) -> Result<(File, Sources), Vec<CompileEr
     let src = crate::read_source(&path).map_err(|e| vec![e])?;
     // The app directory's manifest and packages, wherever the source sits.
     let root = crate::app_root(&app.join("app.json"))?;
-    crate::sources::load(&path, &src, &root)
+    let mut cx = crate::cx::CompileCx::empty();
+    cx.page_target = Some("watchos".into());
+    crate::sources::load_in(&mut cx, &path, &src, &root)
 }
 
 pub(crate) fn compile_loaded_watch(
@@ -325,7 +327,7 @@ pub(crate) fn compile_loaded_watch(
     mut sources: Sources,
 ) -> Result<(Plan, Option<crate::SourceMap>), Vec<CompileError>> {
     let path = app.join(&entry.source);
-    check(&file).map_err(|all| {
+    check(sources.selected.as_deref().unwrap_or(&file)).map_err(|all| {
         all.into_iter()
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()

@@ -79,3 +79,108 @@ fn only_an_app_query_selects_the_data_crate() {
     fs::write(source, STATIONS_TITLE).unwrap();
     assert!(plan(dir, &entry).unwrap().queries.is_none());
 }
+
+#[test]
+fn watch_provider_is_opt_in() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    let module = app.join("modules/pulse");
+    fs::create_dir_all(module.join("ios")).unwrap();
+    fs::write(module.join("ios/Pulse.swift"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires device.health-read\n  read sampleBpm() -> number\n",
+    )
+    .unwrap();
+    let mut manifest: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/watch-pulse/app.json")).unwrap();
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let entry = contract::Manifest::read(app)
+        .unwrap()
+        .watch()
+        .unwrap()
+        .unwrap();
+    let file = app.join(&entry.source);
+    fs::write(&file, "component Workout:\n  view:\n    text \"Ready\"\n").unwrap();
+    let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
+    let plain = plan(app, &entry).unwrap().simulator_info(&phone);
+    assert!(plain.get("WKBackgroundModes").is_none());
+    assert!(plain.get("NSHealthShareUsageDescription").is_none());
+    fs::write(
+        &file,
+        r#"use sampleBpm from "local/pulse"
+component Workout:
+  resource bpm = sampleBpm() as shape number
+  view:
+    text(`${bpm}`)
+"#,
+    )
+    .unwrap();
+    let errors = compile(app, &entry).err().unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "watch-unanswered" && e.message.contains("modules/pulse/watchos")),
+        "{errors:?}"
+    );
+    fs::create_dir(module.join("watchos")).unwrap();
+    fs::write(
+        module.join("watchos/Pulse.swift"),
+        "final class PulseModule: ExactModule {}",
+    )
+    .unwrap();
+    let linked = plan(app, &entry).unwrap().simulator_info(&phone);
+    assert_eq!(linked["WKBackgroundModes"], json!(["workout-processing"]));
+    assert_eq!(
+        linked["NSHealthShareUsageDescription"],
+        "Show your heart rate."
+    );
+    manifest["grants"] = json!([]);
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    assert!(compile(app, &entry).err().unwrap()[0]
+        .message
+        .contains("device.health-read"));
+    manifest["grants"] = json!(["device.health-read"]);
+    manifest["apple"]["permissions"] = json!({});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    assert!(compile(app, &entry).err().unwrap()[0]
+        .message
+        .contains("NSHealthShareUsageDescription"));
+}
+
+#[test]
+#[ignore = "links and signs the watch simulator product with Xcode"]
+fn watch_swift_product() {
+    let app = root().join("apple/tool/tests/fixtures/watch-pulse");
+    let entry = contract::Manifest::read(&app)
+        .unwrap()
+        .watch()
+        .unwrap()
+        .unwrap();
+    let product = plan(&app, &entry).unwrap();
+    let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
+    let out = root().join("target/watch-pulse");
+    let bundle = for_host(&entry, &product, &phone, &out, None).unwrap();
+    let props = bundle_info(&bundle).unwrap();
+    assert_eq!(
+        props["NSHealthShareUsageDescription"],
+        "Show your heart rate."
+    );
+    assert_eq!(props["WKBackgroundModes"], json!(["workout-processing"]));
+    let health = "com.apple.developer.healthkit";
+    let binary = fs::read(bundle.join(&phone.executable_name)).unwrap();
+    assert!(binary.windows(health.len()).any(|s| s == health.as_bytes()));
+    let manifest = contract::Manifest::read(&app).unwrap();
+    let mut device = exact_apple_stamp::plist::Entitlements::new(
+        &manifest,
+        &phone.bundle_id,
+        exact_apple_stamp::SdkTarget::Device,
+        false,
+        false,
+        false,
+    )
+    .watch_app(&manifest);
+    assert!(!device.devices.contains_key(health));
+    sign_health(&bundle, &mut device).unwrap();
+    assert_eq!(device.devices[health], json!(true));
+}

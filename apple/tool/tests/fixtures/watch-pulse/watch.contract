@@ -1,0 +1,15 @@
+use sampleBpm, beginWorkout, readings from "local/pulse"
+component Workout:
+  resource bpm = sampleBpm() as shape number
+  resource live = readings() as shape number
+  mutation started as shape bool
+  action begin:
+    send started = beginWorkout()
+  view:
+    column gap=16:
+      text `Initial ${bpm}`
+      text `Live ${live}`
+      if started is Ok:
+        text "Started"
+      else:
+        button "Start" press=begin

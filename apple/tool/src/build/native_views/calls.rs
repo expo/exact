@@ -137,7 +137,12 @@ fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
     out.push_str("  }\n}\n");
 }
 
-pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, out: &mut String) {
+pub(in crate::build) fn adapter(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    out: &mut String,
+) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let types = codegen::reachable_types(schema, &slices);
     for shape in types.shapes {

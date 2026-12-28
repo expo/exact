@@ -126,8 +126,8 @@ than the beta still needs that reason answered.
 - **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
   value, and the images and packages that only those arms use: a named target leaves
-  out what it never shows or runs. A comparison passed as a prop, a widget, a live
-  activity and a watch app keep both arms.
+  out what it never shows or runs. The same waiver covers the watch entry.
+  A comparison passed as a prop, a widget and a live activity keep both arms.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
