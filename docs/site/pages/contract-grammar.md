@@ -1792,15 +1792,31 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android, Windows |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
-| `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
+| `select` | A Markdown editor | `selection: MarkdownSelection` | | Web, Linux |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
-| `selectionchange` | A `text`. On macOS and Android it also needs `user-select="text"` | | `Selection` | Web, macOS, Android |
+| `selectionchange` | A `text`. On macOS, Android and Linux it also needs `user-select="text"` | | `Selection` | Web, macOS, Android, Linux |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 
 `select` on a text field always passes its record, so its action must take it.
+
+In a Markdown editor, `select` tells a toolbar which formats are active. It runs when the editor gets the focus and whenever the formats at the caret or across the selection change. The web also runs it for other moves of the selection. On Linux a `readonly` editor shows a preview and does not run it. `formats` holds the formats that the whole selection has, separated by spaces: `bold`, `italic`, `code`, `strike`, `link`, `heading1` to `heading6`, `bullet`, `ordered`, `task`, `quote` and `codeblock`. `mixed` is `true` when parts of the selection differ. `link` is the address of the link. `unavailable` names the `format` commands that cannot run there, as in a code block.
+
+```contract
+component App:
+  state body = "Some **bold** text."
+  state formats = ""
+  action remember(s: MarkdownSelection):
+    formats = s.formats
+  action bold:
+    format("draft", "bold")
+  view:
+    column:
+      button "Bold" press=bold retainFocus=true aria-pressed=(` ${formats} `.includes(" bold "))
+      textarea id="draft" aria-label="Draft" bind=body markup="markdown" select=remember
+```
 
 An input method, such as a Japanese keyboard, writes provisional text and confirms it later. `compositionstart` runs once as this begins, with the field as it was. Windows reports the start only and refuses `compositionstart` on password fields. On the web, iOS, macOS and Android, `compositionend` follows every start, also when the person cancels, the field loses the focus or the app disables it. So a flag that hides suggestions in the meantime is always cleared:
 
@@ -1960,7 +1976,7 @@ These events end a drag that resizes or moves an element:
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
-| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
+| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
 | `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer, `surfaces` or `worlds`, Android. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
 | `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer, `surfaces` or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
@@ -2489,7 +2505,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
-| `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. | Web, macOS |
+| `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. | Web, macOS, Linux |
 
 When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
 

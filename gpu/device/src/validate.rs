@@ -937,6 +937,13 @@ impl<'a> Validator<'a> {
             pass.depth.is_some() == d.depth.is_some(),
             "pipeline depth mismatch; fix: match depth attachment",
         )?;
+        if let (Some(attachment), Some(depth)) = (&pass.depth, &d.depth) {
+            let (.., texture) = self.table.view_info(&attachment.view)?;
+            require(
+                texture.format == depth.format && texture.samples == d.samples,
+                "pipeline depth attachment mismatch; fix: match depth format and samples",
+            )?;
+        }
         Ok(())
     }
 }

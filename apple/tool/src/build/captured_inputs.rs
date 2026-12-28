@@ -53,7 +53,7 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
-                Accessibilityfocuschange | ExactDetentChange => true,
+                Accessibilityfocuschange | ExactDetentChange | Selectionchange => true,
                 Intersect | Resize | Truncationchange | Scrolldragstart | Scrolldragend | Load
                 | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),

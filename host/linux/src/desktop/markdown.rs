@@ -1,8 +1,15 @@
 //! Apply source ranges to one native buffer. Edits, selection and undo all
 //! operate on the original Markdown, including characters hidden by a tag.
+use exact_engine_api::MarkdownSelection;
 use exact_markdown::{self as md, ParagraphKind, Range};
 use gtk4::{glib, pango, prelude::*, TextBuffer, TextTag, TextView};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+/// Hears the formats at the selection.
+pub(super) type Tell = Box<dyn Fn(MarkdownSelection)>;
 
 pub(super) struct Editor {
     tags: Rc<Tags>,
@@ -15,9 +22,47 @@ struct Tags {
     pending: Cell<bool>,
     // GTK character offsets, including the caret at the end of the paragraph.
     revealed: Cell<Option<(i32, i32)>>,
+    /// Present on a field with a `select` action.
+    formats: Option<Formats>,
+}
+
+struct Formats {
+    tell: Tell,
+    /// What the app heard last while the field has the focus.
+    told: RefCell<Option<md::Selection>>,
+}
+
+impl Formats {
+    fn update(&self, buffer: &TextBuffer, (a, b): (i32, i32)) {
+        let (first, last) = buffer.bounds();
+        let source = buffer.text(&first, &last, true);
+        // GTK counts scalars, the shared parser counts UTF-16 code units.
+        let units = |end: i32| {
+            let before = source.chars().take(end as usize);
+            before.map(|c| c.len_utf16() as u32).sum()
+        };
+        let now = md::selection(&source, Range::new(units(a), units(b)));
+        if self.told.borrow().as_ref() == Some(&now) {
+            return;
+        }
+        self.told.replace(Some(now.clone()));
+        (self.tell)(MarkdownSelection {
+            formats: now.formats,
+            mixed: now.mixed,
+            link: now.link,
+            unavailable: now.unavailable,
+        });
+    }
 }
 
 impl Tags {
+    /// Tell the formats again at the next update, also if they are the same.
+    fn forget(&self) {
+        if let Some(formats) = &self.formats {
+            formats.told.take();
+        }
+    }
+
     fn refresh(self: &Rc<Self>) {
         if !self.enabled.get() || self.pending.replace(true) {
             return;
@@ -41,6 +86,9 @@ impl Tags {
                 |(a, b)| (a.offset(), b.offset()),
             )
         });
+        if let (Some(formats), Some(ends)) = (&self.formats, selection) {
+            formats.update(&buffer, ends);
+        }
         if let (Some((a, b)), Some((start, end))) = (selection, self.revealed.get()) {
             if start <= a && b <= end {
                 return;
@@ -51,12 +99,16 @@ impl Tags {
 }
 
 impl Editor {
-    pub fn new(view: &TextView) -> Self {
+    pub fn new(view: &TextView, tell: Option<Tell>) -> Self {
         let tags = Rc::new(Tags {
             view: view.downgrade(),
             enabled: Cell::new(false),
             pending: Cell::new(false),
             revealed: Cell::new(None),
+            formats: tell.map(|tell| Formats {
+                tell,
+                told: RefCell::default(),
+            }),
         });
         let changed = tags.clone();
         view.buffer().connect_changed(move |_| {
@@ -70,7 +122,13 @@ impl Editor {
             }
         });
         let focus = tags.clone();
-        view.connect_has_focus_notify(move |_| focus.refresh());
+        view.connect_has_focus_notify(move |view| {
+            // Two fields can share a toolbar, so each tells its formats when it gets the focus.
+            if !view.has_focus() {
+                focus.forget();
+            }
+            focus.refresh();
+        });
         Self {
             tags,
             preview: None,
@@ -88,6 +146,7 @@ impl Editor {
         let changed = self.tags.enabled.replace(enabled) != enabled;
         if changed {
             self.tags.revealed.set(None);
+            self.tags.forget();
         }
         if markup && !enabled {
             if self.preview.as_deref() != Some(source) {
@@ -262,7 +321,7 @@ fn seeded_markdown_keeps_tags_within_the_revealed_paragraph() {
         assert!(Instant::now() < deadline, "editor did not receive focus");
     }
     wake.remove();
-    let mut editor = Editor::new(&view);
+    let mut editor = Editor::new(&view, None);
     let buffer = view.buffer();
     // On X11 a late loss of the primary selection collapses the next one.
     let primary = view.primary_clipboard();

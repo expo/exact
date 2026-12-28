@@ -1,4 +1,4 @@
-check = "VK_LAYER_PATH=/dev/null cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-vulkan --features corpus --lib --test admission -- --include-ignored --skip validated_ --nocapture --test-threads=1"
+check = "VK_LAYER_PATH=/dev/null cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-vulkan --features corpus --lib --test admission --test sparse_depth -- --include-ignored --skip validated_ --nocapture --test-threads=1"
 
 builds = "Cargo builds the standalone GPU workspace and bakes the embedded parity shaders."
 exclusive = ["build-directory"]
