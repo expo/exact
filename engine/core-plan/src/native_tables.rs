@@ -414,8 +414,27 @@ pub fn uikit_popover_anchor(plan: &Plan) -> bool {
 
 /// The presenter of a named anchor is built on the one of a side.
 pub fn uikit_popover_side(plan: &Plan) -> bool {
+    let side = |b: &BindingsRow| b.is_style(exact_schema::StyleId::PositionArea);
     uikit_popover_anchor(plan)
-        || uikit_panel_has(plan, |b| b.is_style(exact_schema::StyleId::PositionArea))
+        || uikit_panel_has(plan, side)
+        || plan.bindings.iter().any(|b| side(&b)) && button_opens_anchored(plan)
+}
+
+/// Whether a button can open a menu at a named box. Such an app links the code for sides, and the
+/// engine refuses a plan that writes a side which its links lack.
+fn button_opens_anchored(plan: &Plan) -> bool {
+    let word = |node: &NodesRow, prop| crate::literal_text(plan, node, prop);
+    let has = |node: &NodesRow, prop| node_bindings(plan, node).any(|b| b.is_prop(prop));
+    plan.nodes.iter().any(|menu| {
+        has(&menu, PropId::PositionAnchor)
+            && plan.nodes.iter().any(|button| {
+                has(&button, PropId::Popovertarget)
+                    && !word(&button, PropId::Popovertargetaction)
+                        .is_some_and(is_popover_hide_action)
+                    && word(&button, PropId::Popovertarget)
+                        .is_none_or(|target| word(&menu, PropId::Id) == Some(target))
+            })
+    })
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {
@@ -834,7 +853,7 @@ impl NativeTables {
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
             #[cfg(feature = "intersections")]
-            "handlers.event.intersect" => self.intersections,
+            "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -948,7 +967,7 @@ impl NativeTables {
         self
     }
 
-    /// A portable presenter that tells an element when it enters or leaves its viewport.
+    /// A portable presenter that tells an element its size, and when it enters or leaves its viewport.
     #[cfg(feature = "intersections")]
     pub const fn with_intersections(mut self) -> Self {
         self.intersections = true;

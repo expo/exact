@@ -610,6 +610,18 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
 }
 
 fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    if selected.scroll && selected.archive_plan.scroll_zoom {
+        exact_apple_tool::build::scroll_zoom::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/ScrollZoom.swift"));
+        if selected.native_hints {
+            *swift += exact_apple_tool::build::scroll_zoom::DOUBLE_TAP;
+        }
+        if selected.archive_plan.images {
+            *swift += "@MainActor func zoomSource(_ child: NSView) -> String? { (child as? SceneImageView)?.photoSource }\n";
+            *swift += "@MainActor func zoomSize(_ child: NSView) -> CGSize { (child as? SceneImageView)?.photoSize ?? child.bounds.size }\n";
+        }
+        swift.push_str(include_str!("../swift/ScrollZoomApply.swift"));
+    }
     let paint_margin = selected.scroll && selected.archive_plan.scroll_clip;
     if paint_margin {
         exact_apple_tool::build::scroll_clip::emit(false, header, swift);

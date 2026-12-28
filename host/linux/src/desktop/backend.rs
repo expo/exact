@@ -401,6 +401,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 (self.engine).terminal_intersect(t.node, seen.inside, seen.ratio)?;
                 self.settle()
             }
+            Action::Resize(t) => {
+                self.engine.terminal_resize(t.node)?;
+                self.settle()
+            }
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
             Action::Dismiss(_, _, depth) => {
                 self.dismiss_menu(depth);
@@ -448,6 +452,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Selected(ticket, outcome) => {
                 self.engine.terminal_selected(ticket, &outcome);
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
+            Action::Formats(t, selection) => {
+                self.engine.terminal_select(t.node, &selection)?;
                 self.settle()
             }
             Action::Submit(t, _) => self.submit(t.node),

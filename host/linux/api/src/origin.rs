@@ -111,7 +111,7 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
         }
         for event in node.handlers.iter().map(|i| p.handler(i).event) {
             match event {
-                Press | Input | Change | Scroll | Focusin | Focusout | Intersect => {}
+                Press | Input | Change | Scroll | Focusin | Focusout | Intersect | Resize => {}
                 Contextmenu if presenter::COLLECTION_MENUS => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
@@ -123,6 +123,7 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Cancel | Error
                     if cfg!(feature = "commands") && exact_core_plan::file_input(p, &node) => {}
                 Focus | Blur if field => {}
+                Select if cfg!(feature = "commands") && field => {}
                 Submit if field && !tag("textarea") => {}
                 _ => return Err(format!("unsupported Linux collection event {event:?}")),
             }
@@ -189,6 +190,7 @@ pub fn field_actions(plan: &Plan) -> bool {
                 || handles(Blur)
                 || handles(Submit)
                 || handles(Intersect)
+                || handles(Resize)
                 || (handles(Input) && handles(Change))
         })
 }

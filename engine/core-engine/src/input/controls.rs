@@ -595,6 +595,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             drop(reader);
             return self.deliver_action_args(id, kind, &[entry], writes);
         }
+        #[cfg(feature = "intersections")]
+        if matches!(action, exact_engine_api::FieldAction::Resize) {
+            let kind = exact_plan::EventKind::Resize;
+            let content = self.content_box(node);
+            let Some(content) = content.filter(|_| session.handler(id, kind).is_some()) else {
+                return Verdict::Dropped;
+            };
+            drop(reader);
+            let args = crate::content_box::arguments(content);
+            return self.deliver_action_args(id, kind, &args, writes);
+        }
         if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
@@ -602,6 +613,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_engine_api::FieldAction::*;
         match action {
             Focus(_) | Change(_) | Blur(_) | Submit => {}
+            #[cfg(feature = "contact-input")]
+            Formats(selection) => {
+                let kind = exact_plan::EventKind::Select;
+                if session.handler(id, kind).is_none() || self.locked_field(id) {
+                    return Verdict::Dropped;
+                }
+                let record = super::markdown_selection(selection);
+                return self.deliver_action_args(id, kind, &[record], writes);
+            }
             #[cfg(feature = "form-controls")]
             Hover(bounds) => {
                 let kind = exact_plan::EventKind::Hover;

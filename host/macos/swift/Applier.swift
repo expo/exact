@@ -460,7 +460,8 @@ extension SessionView {
       let tier: SceneTier =
         projected || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
-        : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 ? .view : snapshot.tier(node)
+        : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
+          ? .view : snapshot.tier(node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
         !(node.kind == SceneKind.box.rawValue && snapshot.firstChild(id) != nil
@@ -566,6 +567,7 @@ extension SessionView {
         CGPoint(x: CGFloat(node.x) + abs.x, y: CGFloat(node.y) + abs.y), grid
       )
     }
+    rememberPhotoZoom(self, placementIds)
     var placedCount = 0
     for id in placementIds {
       guard let view = views[id], let node = snapshot.node(id) else { continue }
@@ -659,6 +661,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     landLabels?()
+    applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
@@ -757,6 +760,7 @@ extension SessionView {
     retireMacNativeView(view)
     retireMacAudio(view)
     retireMacVideo(view)
+    retirePhotoZoom(view)
     if detach {
       detachView(view, recycle: recycle)
       return nil
@@ -1404,3 +1408,9 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
   {}
 }
 @inline(__always) func skipsTransitions(_: some NSView) -> Bool { false }
+
+private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
+private func retirePhotoZoom(_: some NSView) {}
+private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
+private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
+{}

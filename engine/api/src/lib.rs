@@ -306,6 +306,9 @@ pub enum FieldAction {
     /// The node and generation of the element that takes the focus, if there is one.
     Blur(Option<(Node, u32)>),
     Submit,
+    /// The formats at the caret or across the selection of a Markdown field.
+    #[cfg(feature = "contact-input")]
+    Formats(Box<MarkdownSelection>),
     Control(ControlEdit),
     /// The pointer over a shown element.
     #[cfg(feature = "contact-input")]
@@ -330,6 +333,9 @@ pub enum FieldAction {
         inside: bool,
         ratio: f64,
     },
+    /// An element has another size, which the engine reads from its layout.
+    #[cfg(feature = "intersect-input")]
+    Resize,
 }
 
 /// The part of a paragraph that is selected. An empty one has no text and no lines.
@@ -341,6 +347,16 @@ pub struct TextSelection {
     pub start: u32,
     /// Its box in each line, in layout pixels from the corner of the viewport.
     pub lines: Vec<[f32; 4]>,
+}
+
+/// What a Markdown field says of its selection. Its editor keeps the offsets.
+#[cfg(feature = "contact-input")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkdownSelection {
+    pub formats: String,
+    pub mixed: bool,
+    pub link: String,
+    pub unavailable: String,
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.

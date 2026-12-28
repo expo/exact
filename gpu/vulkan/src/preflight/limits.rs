@@ -47,6 +47,7 @@ pub(crate) fn formats(cx: &ffi::Context) -> Formats {
         Format::Bgra8Unorm,
         Format::Bgra8UnormSrgb,
         Format::Depth32Float,
+        Format::Depth16Unorm,
         Format::R8Unorm,
         Format::Rgba16Float,
         Format::Rg16Float,

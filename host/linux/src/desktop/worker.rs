@@ -11,6 +11,7 @@ mod input;
 mod intersect;
 pub(super) mod lines;
 mod project;
+pub(super) mod sizes;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
@@ -322,6 +323,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
         let mut watch = intersect::Watch::default();
+        let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
         let mut drawn_lines = None;
         let mut resume_input = false;
@@ -408,6 +410,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     pending = None;
                     shown = None;
                     watch = Default::default();
+                    sizes = Default::default();
                     displayed = paint::Palette::default();
                     #[cfg(feature = "commands")]
                     {
@@ -453,7 +456,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             // What shows is known once the display has the last frame.
             if receipt.id > 0 && pending.is_none() && !host.stale() {
-                watch.report(host, visits.active, seen.page)?;
+                // As in a browser, an element hears its size before what is in view.
+                sizes.report(host, visits.active)?;
+                if !host.stale() {
+                    watch.report(host, visits.active, seen.page)?;
+                }
             }
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
@@ -477,6 +484,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     grouped = None;
                     shown = None;
                     watch = Default::default();
+                    sizes = Default::default();
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -1149,6 +1157,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Selected(..) => {}
+                #[cfg(feature = "commands")]
+                Action::Formats(t, _) if shown(*t) == Some(Kind::Field) => {}
                 #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
                     changed = true;

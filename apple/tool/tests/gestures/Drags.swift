@@ -677,6 +677,50 @@ final class Observe: XCTestCase {
     XCTAssertEqual(numbers(app.staticTexts["at"].label), [40])
   }
 
+  func testScrollZoom() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    continueAfterFailure = false
+    let photo = app.descendants(matching: .any)["label"]
+    XCTAssertTrue(photo.waitForExistence(timeout: 10), app.debugDescription)
+    let port = photo.frame
+    XCTAssertEqual(port.size, CGSize(width: 300, height: 200))
+    let corner = app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: port.minX + 30, dy: port.minY + 20))
+    photo.pinch(withScale: 2.2, velocity: 1)
+    XCTAssertEqual(photo.frame.width, 660, accuracy: 75, app.debugDescription)
+    XCTAssertEqual(photo.frame.height / photo.frame.width, 2 / 3, accuracy: 0.01)
+    corner.doubleTap()
+    XCTAssertEqual(photo.frame, port)
+    corner.doubleTap()
+    let enlarged = photo.frame
+    XCTAssertEqual(enlarged.width, 600, accuracy: 1)
+    XCTAssertEqual(enlarged.minX, port.minX - 30, accuracy: 2)
+    XCTAssertEqual(enlarged.minY, port.minY - 20, accuracy: 2)
+    app.buttons["Change"].tap()
+    XCTAssertEqual(photo.frame, port)
+    let start = corner.withOffset(CGVector(dx: 230, dy: 80))
+    func turn() {
+      start.press(
+        forDuration: 0.05, thenDragTo: corner.withOffset(CGVector(dx: 0, dy: 80)),
+        withVelocity: .fast, thenHoldForDuration: 0)
+    }
+    corner.doubleTap()
+    turn()
+    XCTAssertEqual(photo.frame.maxX, port.maxX, accuracy: 2)
+    turn()
+    let small = app.descendants(matching: .any)["small"]
+    XCTAssertEqual(small.frame, port.insetBy(dx: 90, dy: 60))
+    small.doubleTap()
+    XCTAssertEqual(small.frame, port.insetBy(dx: 90, dy: 60))
+    small.swipeRight()
+    XCTAssertEqual(photo.frame.maxX, port.maxX, accuracy: 2)
+    corner.doubleTap()
+    turn()
+    XCTAssertEqual(small.frame, port.insetBy(dx: 90, dy: 60))
+  }
+
   func testPhotoContacts() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
