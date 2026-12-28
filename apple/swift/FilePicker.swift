@@ -21,7 +21,7 @@ final class DocumentRequest {
 }
 
 final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
-  private var request: DocumentRequest?
+  fileprivate var request: DocumentRequest?
   private var types: [UTType] = []
   private var flags: UInt32 = 0
 
@@ -84,6 +84,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
     guard let request, request.picker === controller, let input = finish(request) else { return }
+    restorePickerFocus(controller)
     if linksFileCancel() && flags & 64 != 0 { deliver(input, "", events: [.filecancel]) }
   }
 
@@ -91,6 +92,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
   ) {
     guard let request, request.beginImport(controller) else { return }
+    restorePickerFocus(controller)
     // The input can turn single while the picker is open.
     guard !urls.isEmpty, controller.allowsMultipleSelection || urls.count == 1 else {
       self.request = nil
@@ -122,3 +124,11 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     }
   }
 }
+
+@MainActor func openFilePicker(_ button: UIButton) -> UIViewController? {
+  guard let file = button as? SceneFilePicker, file.request?.active != true else { return nil }
+  file.sendActions(for: .primaryActionTriggered)
+  return file.request?.picker
+}
+
+@inline(__always) private func restorePickerFocus<T>(_: T) {}

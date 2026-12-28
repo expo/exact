@@ -150,13 +150,58 @@ mod modal_blur {
     fn a_timer_cannot_use_a_press_to_open_another_picker() {
         let mut host = open("showPicker(\"clock\")\n    showPicker(\"clock\")\n    blur()");
         let target = host.node("clock");
+        let opener = host.node("open");
+        let generation = host.scene.item(opener).unwrap().node.generation;
         host.apply(&Op::Press("open"));
-        assert_eq!(host.engine.take_host_commands(), [ShowPicker(target), Blur]);
+        assert_eq!(
+            host.engine.take_host_commands(),
+            [
+                ShowPicker {
+                    id: target,
+                    opener: [opener, generation],
+                    file_only: false
+                },
+                Blur
+            ]
+        );
         assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
         assert_eq!(host.engine.take_host_commands(), [Blur]);
     }
 
+    #[test]
+    fn a_file_picker_needs_an_unspent_activation_within_five_seconds() {
+        for delay in [4999, 10000] {
+            let mut host = open_after(r#"showPicker("files")"#, delay);
+            let target = host.node("files");
+            let opener = host.node("prime");
+            let generation = host.scene.item(opener).unwrap().node.generation;
+            host.apply(&Op::Press("prime"));
+            assert_eq!(host.engine.take_host_commands(), [Blur]);
+            assert_eq!(
+                host.engine.clock_due(Some(delay as f64)),
+                Some(Verdict::Accepted)
+            );
+            let commands = host.engine.take_host_commands();
+            if delay < 5000 {
+                assert_eq!(
+                    commands,
+                    [ShowPicker {
+                        id: target,
+                        opener: [opener, generation],
+                        file_only: true
+                    }]
+                );
+            } else {
+                assert!(commands.is_empty());
+            }
+        }
+    }
+
     fn open(action: &str) -> Host {
+        open_after(action, 16)
+    }
+
+    fn open_after(action: &str, delay: u32) -> Host {
         let plan = contract::compile(&format!(
             r#"source fetch() -> number:
   url "https://data.example/value"
@@ -173,10 +218,14 @@ component App:
     send result = fetch()
   action pick:
     {action}
+  action prime:
+    blur()
   task later mount:
-    after(16, pick)
+    after({delay}, pick)
   view:
     column:
+      button "Prime" testId="prime" press=prime
+      input id="files" type="file" display="none" aria-label="Documents" testId="files"
       input id="query" aria-label="Query" testId="query"
       input type="time" id="clock" testId="clock" aria-label="Time"
       button "Open" testId="open" press=pick

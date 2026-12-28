@@ -17,7 +17,7 @@ enum SceneFlag {
   static let layoutRtl: UInt32 = 4
 }
 func languageTag(_ scene: Snapshot, _ id: UInt32) -> String? { scene.language }
-enum SceneKind: UInt32 { case box }
+enum SceneKind: UInt32 { case box, select, file }
 func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {
   scene.history != nil && (id == 7 || id == 11) ? "days" : ""
 }
@@ -47,7 +47,8 @@ final class Snapshot {
   var limits: ExactSceneFormControl?
   var history: [String]?
   var listInert = false
-  var kind: UInt32 { SceneKind.box.rawValue }
+  var kind = SceneKind.box.rawValue
+  func displayNone(_ id: UInt32) -> Bool { id == 8 }
   func node(_ id: UInt32) -> Snapshot? {
     (7...10).contains(id) || (history != nil && id >= 11) ? self : nil
   }
@@ -79,7 +80,8 @@ enum SceneNativeEvent { case controlinput, controlchange, filecancel, fileerror 
 func linksFileError() -> Bool { true }
 func linksFileCancel() -> Bool { true }
 func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [(String, String)]) {}
-final class SessionView {
+func isSystemPicker(_ host: SessionView, _ button: UIView) -> Bool { button is SceneFilePicker }
+@MainActor final class SessionView {
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
   var events = [String]()
@@ -88,7 +90,12 @@ final class SessionView {
   weak var fileAuthority: NSObject?
   var fileRevisions = [UInt64]()
   var announcements = [String]()
+  weak var focus: UIView?
   func post(notification: UIAccessibility.Notification, argument: Any?) {
+    if notification == .layoutChanged {
+      focus = argument as? UIView
+      return
+    }
     precondition(notification == .announcement)
     announcements.append(argument as! String)
   }
@@ -415,16 +422,25 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
   }
   func checkFiles() async throws {
     scene.day = ".zip"
+    let opener = UIButton()
+    owner.view.addSubview(opener)
+    host.views[7] = opener
+    scene.kind = SceneKind.file.rawValue
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file
     owner.view.addSubview(file)
     file.frame = picker.frame
     host.events.removeAll()
-    func openFile(from presenter: UIViewController) async -> UIDocumentPickerViewController {
+    func openFile(from presenter: UIViewController, custom: Bool = false) async
+      -> UIDocumentPickerViewController
+    {
       await wait { presenter.presentedViewController == nil }
       file.apply(host, 8)
-      if #available(iOS 17.4, *) {
+      host.focus = nil
+      if custom {
+        host.showPicker([(106, 8), (107, 7), (108, scene.generation)])
+      } else if #available(iOS 17.4, *) {
         file.performPrimaryAction()
       } else {
         file.sendActions(for: .primaryActionTriggered)
@@ -435,9 +451,10 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     }
     let before = host.turns
     scene.limits = .init(flags: 32, min: 0, max: 0)
-    let plain = await openFile(from: owner)
+    let plain = await openFile(from: owner, custom: true)
     plain.dismiss(animated: false)
     file.documentPickerWasCancelled(plain)
+    await wait { self.host.focus === opener }
     precondition(
       host.events.isEmpty && host.turns == before,
       "Engine turns without a cancel handler = \(host.turns - before)")
@@ -500,7 +517,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     try bytes.write(to: source)
     let directory = root.appendingPathComponent("picked")
     enum Outcome: CaseIterable {
-      case delivered, replaced, disabled, inert, refused, inputOnly
+      case delivered, removedDuringCopy, replaced, disabled, inert, refused, inputOnly
       case failed, retry, unhandled, removedDuringFailure, replacedDuringFailure
     }
     for outcome in Outcome.allCases {
@@ -516,7 +533,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
         outcome)
       scene.limits = .init(flags: outcome == .unhandled ? 32 : 32 | 64 | 256, min: 0, max: 0)
       host.announcements.removeAll()
-      let active = await openFile(from: sheet)
+      let active = await openFile(from: sheet, custom: outcome == .delivered)
       if outcome == .delivered {
         file.removeFromSuperview()
         sheet.view.addSubview(file)
@@ -536,7 +553,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       scene.header.revision += 3
       scene.authority = NSObject()
       if outcome == .replaced || outcome == .replacedDuringFailure { scene.generation += 1 }
-      if outcome == .removedDuringFailure { reuseBeforeApply() }
+      if outcome == .removedDuringFailure || outcome == .removedDuringCopy { reuseBeforeApply() }
       scene.blocked = outcome == .inert
       scene.flags = outcome == .disabled ? SceneFlag.disabled : 0
       // The request holds the opening authority until the copy finishes.
@@ -553,11 +570,12 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
         precondition(host.fileRevisions == (expected.isEmpty ? [] : [scene.header.revision]))
         let message = CocoaError(.fileReadUnknown).localizedDescription
         precondition(host.announcements == (outcome == .unhandled ? [message] : []))
-      } else if outcome == .replaced || outcome == .disabled || outcome == .inert {
+      } else if [.removedDuringCopy, .replaced, .disabled, .inert].contains(outcome) {
         precondition(host.events.isEmpty && host.turns == turns)
         scene.blocked = false
         scene.flags = 0
       } else {
+        if outcome == .delivered { await wait { self.host.focus === opener } }
         precondition(host.turns == turns + host.acceptedEvents)
         let payload = String(host.events[0].dropFirst("controlinput ".count))
         precondition(host.events == ["controlinput " + payload, "controlchange " + payload])
