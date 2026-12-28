@@ -15,6 +15,12 @@ pub fn check_decorations(plan: &Plan, host: AdmissionHost) -> Result<(), String>
 
 const COLOUR_REPAIR: &str = "Use a literal colour or a `light-dark` pair.";
 
+/// `owner` is a decoration or an atom, with or without its name.
+fn follows_a_dial(token: &str, owner: &str) -> String {
+    let kind = owner.split(' ').next().unwrap_or(owner);
+    format!("`{token}` follows a dial that changes while the app runs, and a native `{kind}` keeps one colour. Use a token that reads no such dial.")
+}
+
 /// The light and dark values of a colour that `owner` declares.
 pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32; 2], String> {
     match colour {
@@ -26,7 +32,14 @@ pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32;
                 profile.text
             ));
         }
-        ColorValue::Role(id) => style::resolve_role_pair(plan, id),
+        ColorValue::Role(id) => {
+            let (pair, read) = theme::recorded(|| style::resolve_role_pair(plan, id));
+            // A fixed colour of the design is no token that the read records.
+            if let Some(name) = read.first() {
+                return Err(follows_a_dial(name, owner));
+            }
+            pair
+        }
         ColorValue::Wide(_) | ColorValue::Platform(_) => style::literal_pair(colour.fallback()),
         other => style::literal_pair(other),
     }
@@ -86,9 +99,7 @@ pub(super) fn decode(plan: &Plan, kind: &str, table: &str) -> Result<StyleTable,
         let texts = slices.map(|at| plan.theme_slices[at].value);
         let mut texts = texts.chain([row.value]);
         if texts.any(|text| exact_color::dial::follows(plan.str(text))) {
-            return Err(format!(
-                "`{name}` follows a dial that changes while the app runs, and a native `{kind}` keeps one colour. Use a token that reads no such dial."
-            ));
+            return Err(follows_a_dial(&name, kind));
         }
         if row.slices.len != 0 {
             return Err(format!(

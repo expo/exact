@@ -186,7 +186,7 @@ impl Drop for ThemeScope {
 }
 
 /// Record that a parse read entry `name` ([`take_named`], [`recorded`]).
-fn note(name: &str) {
+pub fn note(name: &str) {
     NAMED.with(|n| n.set(n.get() | name_bit(name)));
     RECORD.with(|r| {
         if let Some(names) = r.borrow_mut().as_mut() {

@@ -66,6 +66,7 @@ fn seeded_an_app_cannot_replace_a_key_that_the_ios_build_writes() {
     most.orientations = vec![text()];
     most.user_interface_style = Some(text());
     most.app_accent = Some([1, 2]);
+    most.accent_follows_dial = true;
     most.category = Some(text());
     most.query_schemes = vec![text()];
     most.url_schemes = vec![text()];

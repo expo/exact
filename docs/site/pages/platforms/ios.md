@@ -2,7 +2,7 @@
 
 Exact builds a native UIKit app for iPhone and iPad. `exact dev ios` runs it in the iOS Simulator while you edit, and `exact build ios` writes an app bundle.
 
-A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours. Use fixed colours for widgets and Live Activities.
+A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours. If the design's `AccentColor` follows the dial, the controls open in the saved colour too, while the app icon, widgets, Live Activities and notifications have the accent at the dial's default. Use fixed colours for the other tokens of a widget or a Live Activity.
 
 ## Install the tools
 

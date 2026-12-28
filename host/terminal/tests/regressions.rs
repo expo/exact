@@ -1077,7 +1077,7 @@ component App
 fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
     use exact_terminal::{image::Protocol, ColorDepth, Rgb};
     let app = tempfile::tempdir().unwrap();
-    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n";
+    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n  AccentColor = oklch(0.55 0.2 hue)\n";
     std::fs::write(app.path().join("app.forma"), design).unwrap();
     let entry = app.path().join("app.contract");
     let source = r#"component App:
@@ -1086,6 +1086,7 @@ fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
   view:
     column width="100%":
       text "Hue" color="ink"
+      text "Accent" color="AccentColor"
       button "Pick" press=pick
 "#;
     std::fs::write(&entry, source).unwrap();
@@ -1093,7 +1094,9 @@ fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
     let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 4).unwrap();
     let ink = |host: &mut Host, colors| {
         host.set_capabilities(colors, Protocol::Blocks, (8, 16), false);
-        host.frame().grid.cell(0, 0).style.fg
+        let grid = &host.frame().grid;
+        assert_eq!(grid.cell(0, 0).style.fg, grid.cell(0, 1).style.fg);
+        grid.cell(0, 0).style.fg
     };
     let read = |host: &mut Host| {
         [

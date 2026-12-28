@@ -411,6 +411,7 @@ pub struct PlistOptions {
     pub user_interface_style: Option<String>,
     pub launch_colour: bool,
     pub app_accent: Option<[u32; 2]>,
+    pub accent_follows_dial: bool,
     pub category: Option<String>,
     pub query_schemes: Vec<String>,
     pub url_schemes: Vec<String>,
@@ -711,6 +712,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     w.str_array("ExactAuthenticationSchemes", &opts.authentication_schemes);
     if let Some([light, dark]) = opts.app_accent {
         let _ = writeln!(w.0, "<key>ExactAccentColor</key><array><integer>{light}</integer><integer>{dark}</integer></array>");
+    }
+    if opts.accent_follows_dial {
+        w.bool_entry("ExactAccentFollowsDial", true);
     }
     if !opts.url_schemes.is_empty() {
         w.0.push_str(

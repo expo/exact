@@ -1313,6 +1313,9 @@ impl Lowerer<'_> {
             &mut bindings,
             &mut origins,
         )?;
+        if first_root {
+            self.root_accent(&mut bindings, &mut origins);
+        }
         let group = if tag == "fieldset" {
             self.group_scope(children, scope, arm, *span, &mut bindings, &mut origins)?
         } else {

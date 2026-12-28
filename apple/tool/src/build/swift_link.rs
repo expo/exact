@@ -465,6 +465,7 @@ pub(super) fn select_opt_in_hosts(
         pane_choice: own.config.pane_choice,
         button,
         app_accent,
+        accent_follows_dial: link::accent_follows_dial(plan),
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),

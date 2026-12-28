@@ -340,7 +340,25 @@ pub fn app_accent(plan: &Plan) -> Option<[u32; 2]> {
     fixed_role_pair(plan, "AccentColor")
 }
 
+/// Whether the accent of the design changes while the app runs. [`app_accent`] is then its
+/// colour at the default.
+pub fn accent_follows_dial(plan: &Plan) -> bool {
+    #[cfg(exact_dials)]
+    return dials::accent(plan).is_some();
+    #[cfg(not(exact_dials))]
+    {
+        let _ = plan;
+        false
+    }
+}
+
 pub(crate) fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
+    #[cfg(exact_dials)]
+    if role.eq_ignore_ascii_case("AccentColor") {
+        if let Some(accent) = dials::accent(plan) {
+            return colour_pair(plan, &accent);
+        }
+    }
     plan.theme
         .iter()
         .find(|r| r.slices.len == 0 && plan.str(r.role).eq_ignore_ascii_case(role))
@@ -348,7 +366,10 @@ pub(crate) fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
 }
 
 fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
-    let lit = theme_colour_value(plan, name)?;
+    colour_pair(plan, theme_colour_value(plan, name)?)
+}
+
+fn colour_pair(plan: &Plan, lit: &str) -> Option<[u32; 2]> {
     let mut patch = StyleProps::default();
     let b = BindingsRow {
         kind: exact_plan::BindingKind::Style,
@@ -440,6 +461,11 @@ fn pack_grid_placement(text: &str) -> Option<[u32; 2]> {
     Some([pack_line(&parsed.start)?, pack_line(&parsed.end)?])
 }
 
+#[cfg(exact_dials)]
+fn is_auto(text: &str) -> bool {
+    text.trim().eq_ignore_ascii_case("auto")
+}
+
 /// The row setter's answer for one declaration, read in whatever column the process
 /// shows: only [`parse`] calls it, for a value no column decides.
 fn set(
@@ -457,6 +483,14 @@ fn set(
     if id == K::RotateAxis {
         return None;
     }
+    // A host reads the accent of the built app once, so `auto` is the design's accent here.
+    #[cfg(exact_dials)]
+    let accent = (id == K::AccentColor && value.as_str().is_some_and(is_auto))
+        .then(|| dials::accent(plan))
+        .flatten()
+        .map(|accent| Value::str(&accent));
+    #[cfg(exact_dials)]
+    let value = accent.as_ref().unwrap_or(value);
     if id == K::Rotate {
         let (axis, degrees) = super::paint::rotation(value)?;
         if unsets(binding.id, value) {
