@@ -44,10 +44,36 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         .iter()
         .map(|(name, members)| (name.as_str(), members.as_slice()))
         .collect();
+    let network = |grants: &Value| {
+        grants.as_array().is_some_and(|rows| {
+            rows.iter().any(|g| {
+                let name = g["name"]
+                    .as_str()
+                    .or_else(|| g["capability"].as_str())
+                    .unwrap_or_default();
+                name.starts_with("net.")
+                    || name == "device.local-network"
+                    || g["kind"] == "url-origin"
+            })
+        })
+    };
+    let local_provider = local
+        && !super::object(&json["slices"])
+            .iter()
+            .any(|(_, s)| network(&s["grants"]))
+        && !json["operations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|op| network(&op["grants"]));
     let mut add = |entry: &Value, slice: &str| -> Result<(), String> {
         let mut module = super::module(entry, package, json, span)?;
         if local {
             module.extension = package.to_owned();
+            module.local_read = local_provider
+                && module.kind == ModuleKind::Source
+                && !module.live
+                && entry["substitute"]["publishedValue"] != true;
         }
         module.request = format!("schema:{slice}:{digest}");
         let command = &entry["substitute"]["viewCommand"];
