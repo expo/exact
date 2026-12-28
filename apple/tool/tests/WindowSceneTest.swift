@@ -6,6 +6,13 @@ final class Page: UIView {
   override var window: UIWindow? { screen }
 }
 
+final class Scene: UIWindowScene {
+  var active = false
+  override var activationState: UIScene.ActivationState {
+    active ? .foregroundActive : .foregroundInactive
+  }
+}
+
 final class Window: UIWindow {
   var shown: UIWindowScene?
   override var windowScene: UIWindowScene? {
@@ -22,13 +29,13 @@ final class Screen: UIViewController {
 }
 
 @main struct Main {
-  @MainActor static func main() throws {
+  @MainActor static func main() async throws {
     // UIKit makes a window and its scene for a running app only. Leave both without an init.
     func bare<Value: UIResponder>(_ type: Value.Type) -> Value {
       let raw = class_createInstance(type, 0) as AnyObject
       return Unmanaged.passRetained(raw).takeUnretainedValue() as! Value
     }
-    let (window, scene) = (bare(Window.self), bare(UIWindowScene.self))
+    let (window, scene) = (bare(Window.self), bare(Scene.self))
     window.shown = scene
     let (screen, middle, top) = (Screen(), Screen(), Screen())
     let view = UIView()
@@ -46,6 +53,35 @@ final class Screen: UIViewController {
       preconditionFailure("A page without a window has a scene")
     } catch ModuleCallError.declaredRefusal {}
     screen.page.screen = window
+    scene.active = true
+    try module.withActiveScene(call) { _ in preconditionFailure("No scene at start") }
+    host.retire(call.requestId)
+    var live = true
+    host.begin(call) { live }
+    host.bind(module, call, grants: [])
+    let other = bare(Window.self)
+    let second = bare(Scene.self)
+    second.active = true
+    other.shown = second
+    var reviews: [UIWindowScene] = []
+    func save(_ change: @escaping @MainActor () -> Void) async throws {
+      await withCheckedContinuation { done in
+        Task { @MainActor in
+          change()
+          done.resume()
+        }
+      }
+      try module.withActiveScene(call) { reviews.append($0) }
+    }
+    try await save { screen.page.screen = other }
+    try await save { screen.page.screen = nil }
+    try await save {
+      screen.page.screen = window
+      scene.active = false
+    }
+    precondition(reviews.isEmpty)
+    try await save { scene.active = true }
+    precondition(reviews == [scene])
     let own = try module.windowScene(call)
     precondition(own === scene, "The scene of the page")
     // Two opaque full-screen routes cover the page, and only the upper one is in the window.
@@ -55,7 +91,16 @@ final class Screen: UIViewController {
     top.page.screen = window
     let covered = try module.windowScene(call)
     precondition(covered === scene, "The scene of a covered page")
-    host.retire(call.requestId)
+    do {
+      try await save { live = false }
+      preconditionFailure("The session ended during the save")
+    } catch ModuleCallError.cancelled {}
+    live = true
+    do {
+      try await save { host.retire(call.requestId) }
+      preconditionFailure("The request ended during the save")
+    } catch ModuleCallError.cancelled {}
+    precondition(reviews == [scene])
     do {
       _ = try module.windowScene(call)
       preconditionFailure("A call that ended has a scene")
