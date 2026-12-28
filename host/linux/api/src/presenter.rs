@@ -146,6 +146,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if editor_answers(plan) {
         protocol.push_str("-answers");
     }
+    if (plan.handlers.iter()).any(|h| h.event == exact_plan::EventKind::Select) {
+        protocol.push_str("-formats");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }

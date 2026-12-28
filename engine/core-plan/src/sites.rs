@@ -1114,6 +1114,17 @@ pub fn scroll_drags(p: &Plan) -> bool {
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
 }
 
+/// The `markup` of a field that shows Markdown, now or once a bound mode turns it on.
+pub fn markdown_field(p: &Plan, node: &NodesRow) -> Option<exact_plan::BindingsId> {
+    if node.node_type != NodeType::TextInput as u8 {
+        return None;
+    }
+    node.bindings.iter().find(|&id| {
+        let b = p.binding(id);
+        b.is_prop(PropId::Markup) && b.direct_text(p) != Some("none")
+    })
+}
+
 /// Whether an element hears its selection change.
 pub fn selection_events(p: &Plan) -> bool {
     p.handlers

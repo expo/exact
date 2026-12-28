@@ -43,6 +43,18 @@ pub(super) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
     [Value::Bool(bounds.is_some()), Value::record(record)]
 }
 
+/// The Contract record `MarkdownSelection`. A host without pills has no selected atom.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn markdown_selection(selection: &exact_engine_api::MarkdownSelection) -> Value {
+    Value::record(vec![
+        Value::str(&selection.formats),
+        Value::Bool(selection.mixed),
+        Value::str(&selection.link),
+        Value::str(&selection.unavailable),
+        Value::str(""),
+    ])
+}
+
 #[cfg(not(exact_core_no_std))]
 pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     use exact_engine_api::FieldAction::*;
@@ -70,6 +82,7 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
         Blur(_) => EventKind::Blur,
         Submit => EventKind::Submit,
+        Select(_) => EventKind::Select,
     }
 }
 
