@@ -70,6 +70,41 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
     }
 }
 
+#[test]
+fn local_origin_reads_markdown_runs_only_for_styled_labels() -> Result<()> {
+    let out = tempfile::tempdir()?;
+    let source = out.path().join("app.contract");
+    let editor = include_str!("../../tests/origin/outbox.contract");
+    for (label, runs) in [
+        ("text n.body", false),
+        (r#"text n.body markup="markdown""#, true),
+    ] {
+        fs::write(&source, editor.replace("text n.body", label))?;
+        let app = contract::compile_path_collection_mapped(&source).unwrap();
+        let archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
+        let (_, args) = origin_product::command(
+            out.path(),
+            (catalogue::target(true), false),
+            ("rust-native", "shown"),
+            (false, archive, &Default::default()),
+        )?;
+        let directory = &args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1];
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_apple_markdown")),
+            runs
+        );
+        assert_eq!(
+            Path::new(directory)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("-markdown"),
+            runs
+        );
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn local_origin_separates_development_and_optional_controls() -> Result<()> {
@@ -146,6 +181,7 @@ fn origin_archive_matches_the_swift_readers() {
         hooks.emit(&mut swift);
         let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
+            markdown_runs: false,
             list_selection: false,
             geometry: false,
             code: Default::default(),

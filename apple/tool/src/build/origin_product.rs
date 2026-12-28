@@ -260,6 +260,7 @@ pub(super) fn command(
     let images = selected.list_selection && hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
     let needs_native = selected.list_selection
+        || selected.markdown_runs
         || selected.slider_limits
         || selected.suggestions
         || hooks.gestures
@@ -294,6 +295,7 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (selected.markdown_runs, "-markdown", "exact_apple_markdown"),
         (hooks.select_control, "-select", "exact_select_control"),
         (hooks.live_options, "-live-options", "exact_live_options"),
         (hooks.press_detail, "-press-detail", "exact_press_detail"),

@@ -199,24 +199,7 @@ fn frame_health_requires_the_app_window_delegate() {
 #[test]
 fn standalone_ios_selects_local_rows_without_account_links() {
     use crate::selection::OriginCollection::{Flat, Projected};
-    let source = r#"type Note = { id: string, body: string }
-collection notes: Note key id origin:
-  order (id desc)
-component App:
-  state draft = ""
-  action edit(value: string):
-    draft = value
-  action add:
-    write added = notes.add(Note(body=draft))
-  view:
-    column:
-      input value=draft input=edit aria-label="Note" placeholder="Note"
-      button "Add" press=add
-      list virtualized=true height=384 estimated-item-height=48:
-        for n in notes:
-          row height=48:
-            text n.body
-"#;
+    let source = include_str!("../../tests/origin/outbox.contract");
     for (order, archive) in [("id desc", Projected), ("id", Flat)] {
         let app = App::new("outbox", &source.replace("id desc", order));
         fs::write(
@@ -265,10 +248,13 @@ fn sized(source: &str) -> String {
 #[test]
 fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
     let child = |node: &str| ORIGIN.replace("    column:", &format!("    column:\n      {node}"));
-    let command = child(r#"button "Show" press=show"#).replace(
-        "  view:",
-        "  action show:\n    showModal(\"review\")\n  view:",
-    );
+    let editor = |attributes: &str, call: &str| {
+        let field = format!(r#"input id="note" bind=draft aria-label="Note"{attributes}"#);
+        child(&format!("{field}\n      button \"Show\" press=show")).replace(
+            "  view:",
+            &format!("  state draft = \"\"\n  action show:\n    {call}\n  view:"),
+        )
+    };
     let routed = ORIGIN.replace(
         "component App:",
         "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:",
@@ -287,21 +273,41 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
             child(r#"view role="alertdialog" aria-label="Confirm""#),
             dialogs,
         ),
-        ("command", command, dialogs),
+        ("command", editor("", r#"showModal("review")"#), dialogs),
+        (
+            "focus",
+            editor("", r#"focus("note")"#),
+            "`focus` or `blur` commands",
+        ),
+        ("blur", editor("", "blur()"), "`focus` or `blur` commands"),
+        (
+            "autofocus",
+            editor(" autofocus=true", "draft = \"\""),
+            "`autofocus`",
+        ),
         (
             "submit",
-            child(r#"input value=draft input=edit submit=post aria-label="Note""#).replace(
-                "  view:",
-                "  state draft = \"\"\n  action edit(value: string):\n    draft = value\n  action post:\n    draft = \"\"\n  view:",
-            ),
+            editor(" submit=show", "draft = \"\""),
             "a field's `submit` handler",
         ),
         (
+            "switch",
+            child(r#"input type="checkbox" role="switch" aria-label="Done""#),
+            "a checkbox with `switch` or `role=\"switch\"`",
+        ),
+        (
+            "shortcut",
+            child(r#"button "Save" aria-keyshortcuts="Meta+S""#),
+            "`aria-keyshortcuts`",
+        ),
+        (
             "remote",
-            ORIGIN.replace(
-                "component App:",
-                "source remote() -> Note:\n  url \"https://example.org/note\"\ncomponent App:",
-            ).replace("  view:", "  resource item = remote()\n  view:"),
+            ORIGIN
+                .replace(
+                    "component App:",
+                    "source remote() -> Note:\n  url \"https://example.org/note\"\ncomponent App:",
+                )
+                .replace("  view:", "  resource item = remote()\n  view:"),
             "HTTP requests",
         ),
         (
@@ -311,10 +317,15 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
         ),
         (
             "page",
-            ORIGIN.replace("component App:", "type Page = { visibilityState: string }\ncomponent App:").replace(
-                "  view:",
-                "  resource page = exactPage() as shape Page\n  view:",
-            ),
+            ORIGIN
+                .replace(
+                    "component App:",
+                    "type Page = { visibilityState: string }\ncomponent App:",
+                )
+                .replace(
+                    "  view:",
+                    "  resource page = exactPage() as shape Page\n  view:",
+                ),
             "`exactPage()`",
         ),
         ("guard", guard, dialogs),
@@ -327,7 +338,9 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
         let app = App::new(name, &text);
         let source = app.source();
         let compiled = contract::compile_path_collection_mapped(&source).unwrap();
-        let error = origin::admit_ios_collection(&source, compiled).err().expect(name);
+        let error = origin::admit_ios_collection(&source, compiled)
+            .err()
+            .expect(name);
         let expected = format!("A local iOS collection does not support {lacks}. Remove the unsupported feature or build without the collection.");
         refuse(error, &source, (5, 1), &expected);
         refuse_publication(&source, &source, (5, 1), &expected);

@@ -220,6 +220,23 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     if unsupported_dialogs(plan, false) {
         return Some("alerts, dialogs or Back guards");
     }
+    if exact_core_plan::any_command(plan, |name, _| matches!(name, "focus" | "blur")) {
+        return Some("`focus` or `blur` commands");
+    }
+    if plan.bindings.iter().any(|binding| {
+        use exact_core_plan::BindingKey;
+        binding.is_prop(exact_schema::PropId::Autofocus)
+            && exact_core_plan::literal_value(plan, &binding)
+                != Some(exact_plan::Value::Bool(false))
+    }) {
+        return Some("`autofocus`");
+    }
+    if exact_core_plan::needs_switch(plan) {
+        return Some("a checkbox with `switch` or `role=\"switch\"`");
+    }
+    if crate::selection::shortcuts(plan) {
+        return Some("`aria-keyshortcuts`");
+    }
     if archive.geometry {
         return Some("`resize`, `intersect` or `truncationchange`");
     }

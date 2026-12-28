@@ -1079,6 +1079,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
         (
             false,
             crate::selection::OriginArchive {
+                markdown_runs: false,
                 list_selection: false,
                 geometry: false,
                 collection: crate::selection::OriginCollection::Flat,
@@ -1101,7 +1102,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
     )
     .unwrap();
     // A development build can always pan.
-    let name = "rust-origin-conditional-pan";
+    let name = "rust-origin-development-conditional-pan";
     let origin = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map_or(out.work.join(name), |target| {
             PathBuf::from(target).join(name)
