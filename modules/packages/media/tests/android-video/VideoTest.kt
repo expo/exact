@@ -196,12 +196,15 @@ private fun behindPreview() {
     val camera = app.camera
     val screen = camera.targets.single()
     fun record() {
+        camera.onConfigure = {}
         app.start(width = 1280.0, height = 720.0, rate = 60.0, lasts = 5000.0)()!!.getOrThrow()
         check(app.camera === camera) { "Recording opened a second camera" }
         same(camera.rate, Range(60, 60), "the shared rate")
         same(camera.targets.toSet(), setOf(screen, app.recorder.surface), "the shared request")
     }
     record()
+    var restored = ""
+    camera.onConfigure = { restored = app.recorder.state }
     app.recorder.inform(MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)
     check(!camera.closed && camera.targets.single() === screen)
     check(app.stop().getOrThrow().bytes == 4096L)
@@ -209,8 +212,18 @@ private fun behindPreview() {
     app.stop().getOrThrow()
     check(!camera.closed && camera.targets.single() === screen)
     record()
+    val pending = mutableListOf<Runnable>()
+    android.os.Handler.pending = pending
     finder.destroy()
+    val releasedByView = listener.onSurfaceTextureDestroyed(texture)
+    val closedEarly = camera.closed || "released" in screen.events || releasedByView
+    android.os.Handler.pending = null
+    pending.forEach { it.run() }
+    check(restored == "released" && !closedEarly) {
+        "Preview resumed with recorder $restored, released camera or surface before stop: $closedEarly"
+    }
     check(camera.closed && app.recorder.state == "released")
+    check("released" in screen.events && texture.released)
     check(app.stop().getOrThrow().bytes == 4096L)
     app.calls.close()
     app.context.close()

@@ -8,7 +8,7 @@ private let notRecording = ModuleCallError.custom(
   code: "NotRecording", message: "Start a video recording first.")
 
 @MainActor protocol MoviePreview {
-  func movieSource() throws -> (DispatchQueue, @Sendable () throws -> AVCaptureSession)?
+  func movieSource() async throws -> (DispatchQueue, @Sendable () throws -> AVCaptureSession)?
 }
 
 class ExactMediaModule: MovieBase, ExactMediaVideoSlice {
@@ -35,10 +35,7 @@ class ExactMediaModule: MovieBase, ExactMediaVideoSlice {
       throw ModuleCallError.busy(resource: "microphone")
     }
     sessionId = call.sessionId
-    let source = try (self as? MoviePreview)?.movieSource()
-    let take = MovieCapture(queue: source?.0 ?? queue, options: args, preview: source?.1)
-    movie = take
-    let start = Task { [context, session] in
+    let start = Task { [self] in
       guard try await context.request(.camera, for: call) else {
         throw ModuleCallError.permissionDenied(detail: "Allow camera access to record.")
       }
@@ -53,6 +50,11 @@ class ExactMediaModule: MovieBase, ExactMediaVideoSlice {
           return {}
         }
       }
+      // The view can switch cameras or disappear while a permission sheet is up.
+      let source = try await (self as? MoviePreview)?.movieSource()
+      try Task.checkCancellation()
+      let take = MovieCapture(queue: source?.0 ?? queue, options: args, preview: source?.1)
+      movie = take
       try await withTaskCancellationHandler {
         try await take.start(orientation: orientation)
       } onCancel: {
@@ -70,7 +72,7 @@ class ExactMediaModule: MovieBase, ExactMediaVideoSlice {
       }
       try Task.checkCancellation()
     } catch {
-      take.cancel()
+      self.movie?.cancel()
       movie = nil
       throw error
     }
@@ -124,6 +126,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
   private let preview: (@Sendable () throws -> AVCaptureSession)?
   private var restore: (() -> Void)?
   private var still: AVCaptureVideoDataOutputSampleBufferDelegate?
+  private var firstPicture: CMSampleBuffer?
   private var deadline: CMTime?
   private var limit: Int64 {
     min(
@@ -181,7 +184,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
       try configure(session, orientation: orientation)
       try movie?.sound.setMuted(false, at: now)
       // A camera that never delivers its first picture must still release the microphone.
-      queue.asyncAfter(deadline: .now() + .milliseconds(Int(limit))) { [weak self] in
+      queue.asyncAfter(deadline: .now() + .milliseconds(max(1000, Int(limit)))) { [weak self] in
         if self?.deadline == nil { self?.end() }
       }
     }
@@ -232,15 +235,17 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
       video.setSampleBufferDelegate(self, queue: queue)
       audio.setSampleBufferDelegate(self, queue: queue)
       let writer = try MovieWriter(url: url, width: mode.width, height: mode.height)
+      guard let connection = video.connection(with: .video) else { throw failed }
       let degrees: CGFloat
       if #available(iOS 17, *) {
         let rotation = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
-        degrees = rotation.videoRotationAngleForHorizonLevelCapture
+        // The viewfinder may already turn the sensor buffers to landscape.
+        degrees = rotation.videoRotationAngleForHorizonLevelCapture - connection.videoRotationAngle
       } else {
-        let front = camera.position == .front
+        connection.videoOrientation = .landscapeRight
         switch orientation {
-        case .landscapeLeft: degrees = front ? 0 : 180
-        case .landscapeRight: degrees = front ? 180 : 0
+        case .landscapeLeft: degrees = 180
+        case .landscapeRight: degrees = 0
         case .portraitUpsideDown: degrees = 270
         default: degrees = 90
         }
@@ -299,12 +304,23 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
 
   private func accept(_ sample: CMSampleBuffer, video: Bool) throws {
     guard capture != nil, let movie else { return }
-    let first = movie.firstFrame
-    if let end = deadline, sample.presentationTimeStamp >= end {
+    // Hold one picture until sound reaches it. A short limit can expire between
+    // the first picture and the first microphone packet.
+    let time = sample.presentationTimeStamp
+    if movie.firstFrame == nil {
+      if video {
+        if firstPicture == nil { firstPicture = sample }
+        return
+      }
+      guard let picture = firstPicture, time >= picture.presentationTimeStamp else { return }
+      firstPicture = nil
+      try movie.append(picture, video: true, at: now, start: time)
+    }
+    if let end = deadline, time >= end {
       return self.end(at: end)
     }
     try movie.append(sample, video: video, at: now)
-    if first == nil, let start = movie.firstFrame {
+    if deadline == nil, let start = movie.firstFrame {
       let end = start + CMTime(value: limit, timescale: 1000)
       deadline = end
       queue.asyncAfter(deadline: .now() + .milliseconds(Int(limit))) { [weak self] in
@@ -335,6 +351,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     restore?()
     restore = nil
     still = nil
+    firstPicture = nil
     self.capture = nil
     ExactMediaAudioSessions.process.release(holder: ObjectIdentifier(self))
   }

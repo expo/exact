@@ -25,7 +25,11 @@ class HandlerThread(name: String) {
 
 /** Work runs at once, so that the test decides what happens when. */
 class Handler(private val looper: Looper) {
+    companion object {
+        var pending: MutableList<Runnable>? = null
+    }
     fun post(task: Runnable): Boolean {
+        if (!looper.quit && looper !== Looper.getMainLooper()) pending?.let { return it.add(task) }
         if (!looper.quit) task.run()
         return !looper.quit
     }

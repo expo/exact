@@ -1659,9 +1659,9 @@ playing `audio`.
 On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
 press to record the camera and microphone together.
-The first video frame starts the file. On iOS 16, video follows the app
-window’s orientation at the start of the take and defaults to portrait
-when the orientation is unknown.
+The recording clock starts when the first picture and sound are both
+available. On iOS 16, video follows the app window’s orientation at the
+start of the take and defaults to portrait when the orientation is unknown.
 Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one

@@ -228,7 +228,8 @@ private class Preview(
     private var size: Size? = null
     private var rotation = 0
     private var ready = false
-    private var recording: (() -> Unit)? = null
+    private var recording: Pair<Surface, () -> Unit>? = null
+    private var retired: SurfaceTexture? = null
 
     // A Camera2 session fixes its outputs at creation. The recorder replaces the preview
     // request with one targeting both surfaces, then hands this same device back.
@@ -236,11 +237,17 @@ private class Preview(
         val camera = device ?: unavailable()
         val surface = target ?: unavailable()
         if (!ready || recording != null) unavailable()
-        recording = lost
+        recording = surface to lost
         return Triple(camera, surface) {
             activity.mainExecutor.execute {
-                if (recording !== lost) return@execute
                 recording = null
+                if (surface !== target) {
+                    camera.close()
+                    surface.release()
+                    retired?.release()
+                    retired = null
+                    return@execute
+                }
                 try {
                     configure(camera, surface)
                 } catch (_: Exception) { fail("failed") }
@@ -255,13 +262,15 @@ private class Preview(
 
     fun close() {
         ready = false
-        device?.close()
+        val camera = device
+        val surface = target ?: return
         device = null
-        target?.release()
         target = null
-        val lost = recording
-        recording = null
-        lost?.invoke()
+        // The video thread closes the repeating session before returning both resources.
+        val loan = recording
+        if (loan != null && loan.first === surface) return loan.second()
+        camera?.close()
+        surface.release()
     }
 
     private fun fail(reason: String) {
@@ -307,8 +316,11 @@ private class Preview(
                 override fun onDisconnected(camera: CameraDevice) = lost(camera)
                 override fun onError(camera: CameraDevice, error: Int) = lost(camera)
                 private fun lost(camera: CameraDevice) {
-                    camera.close()
-                    if (surface === target) fail("failed")
+                    if (surface === target) {
+                        // An error can replace onOpened.
+                        device = camera
+                        fail("failed")
+                    } else if (recording?.first !== surface) camera.close()
                 }
             })
         } catch (_: SecurityException) { fail("denied") }
@@ -336,7 +348,9 @@ private class Preview(
 
     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
         close()
-        return true
+        if (recording == null || retired != null) return true
+        retired = texture
+        return false
     }
 
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, w: Int, h: Int) = place()

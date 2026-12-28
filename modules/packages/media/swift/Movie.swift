@@ -112,6 +112,8 @@ final class MovieWriter {
         AVVideoWidthKey: width, AVVideoHeightKey: height,
       ])
     writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    writer.movieTimeScale = 48000
+    video.mediaTimeScale = 48000
     writer.movieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600)
     for input in [video, audio] {
       input.expectsMediaDataInRealTime = true
@@ -120,7 +122,9 @@ final class MovieWriter {
     }
   }
 
-  func append(_ sample: CMSampleBuffer, video isVideo: Bool, at now: CMTime) throws {
+  func append(
+    _ sample: CMSampleBuffer, video isVideo: Bool, at now: CMTime, start: CMTime? = nil
+  ) throws {
     let time = sample.presentationTimeStamp
     guard time.isNumeric else { throw invalidTake }
     // Inputs can arrive out of order. Anchor both tracks to the first accepted picture.
@@ -134,8 +138,8 @@ final class MovieWriter {
     let input = isVideo ? video : audio
     guard input.isReadyForMoreMediaData else { return }
     if firstFrame == nil {
-      writer.startSession(atSourceTime: time)
-      firstFrame = time
+      writer.startSession(atSourceTime: start ?? time)
+      firstFrame = start ?? time
     }
     guard try input.append(isVideo ? sample : sound.filter(sample, at: now)) else {
       throw writer.error ?? invalidTake

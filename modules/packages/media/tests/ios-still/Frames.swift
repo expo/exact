@@ -173,9 +173,15 @@ final class CIContext: Sendable {
     ]
     for (facing, orientation, expected) in cases {
       try finder.setProps(["facingMode": facing])
+      let source = try await module.movieSource()
+      if let (queue, session) = source {
+        let ready = await withCheckedContinuation { reply in
+          queue.async { reply.resume(returning: (try? session()) != nil) }
+        }
+        check(ready, "recorder arrived before preview permission")
+      }
       try await until { preview()?.session.isRunning == true }
       guard let live = preview() else { fatalError("no preview") }
-      let source = try module.movieSource()
       check(try source?.1() === live.session, "recording must use the preview camera")
       picture.layoutIfNeeded()
       check(live.frame == picture.bounds && live.videoGravity == .resizeAspectFill, "preview crop")

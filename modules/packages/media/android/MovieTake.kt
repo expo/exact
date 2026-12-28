@@ -126,11 +126,11 @@ internal class MovieTake(
         // The camera must not send pictures to a recorder that stops.
         camera?.close()
         sharedSession?.close()
-        preview?.third?.invoke()
-        preview = null
         // Without a picture `stop` throws, and the file is not a movie.
         failure = if (recording) runCatching { recorder?.stop() }.exceptionOrNull() else error
         recorder?.release()
+        preview?.third?.invoke()
+        preview = null
         if (failure != null) file.delete()
         opening?.resumeWith(Result.failure(error))
         opening = null

@@ -81,6 +81,7 @@ class CameraDevice(val id: String, val callback: StateCallback) {
         const val TEMPLATE_PREVIEW = 1
     }
 
+    var onConfigure: () -> Unit = {}
     var closed = false
     var rate: Range<Int>? = null
     var targets = emptyList<Surface>()
@@ -89,6 +90,7 @@ class CameraDevice(val id: String, val callback: StateCallback) {
     fun createCaptureRequest(template: Int) = CaptureRequest.Builder()
     fun createCaptureSession(session: SessionConfiguration) {
         check(!closed)
+        onConfigure()
         rate = session.sessionParameters?.rate
         session.executor.execute { session.callback.onConfigured(CameraCaptureSession(this, session.outputs.map { it.surface })) }
     }
