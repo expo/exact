@@ -840,3 +840,64 @@ fn free_cells_and_a_filled_minimum_height_follow_edits() {
     ];
     assert_fresh(page, &edits);
 }
+
+/// Items over all rows and columns of a grid with a height, around a flexible one of each, follow
+/// edits in the other items and of what they add themselves.
+#[test]
+fn a_flexible_row_under_items_that_span_it_follows_edits() {
+    use GridTrackSize::{Auto, Fr};
+    let at = |lines: [[i32; 2]; 2]| {
+        let mut s = style(Display::Block);
+        s.grid_item.placement = lines.map(|axis| axis.map(GridLine::Line));
+        s
+    };
+    let over = || at([[1, -1], [1, -1]]);
+    let mut grid = style(Display::Grid);
+    grid.size = [px(240.), px(200.)];
+    grid.grid.columns = vec![Auto, Fr(1.), Auto];
+    grid.grid.rows = vec![Auto, Fr(1.), Auto];
+    let scrolls = BoxStyle {
+        overflow: [Overflow::Auto; 2],
+        ..over()
+    };
+    let holder = |s| node(s, vec![text(style(Display::Block), 3)]);
+    // 0 grid > 1 head > 2, 3 body > 4, 5 panel > 6, 7 middle > 8, 9 end > 10
+    let page = node(
+        grid.clone(),
+        vec![
+            holder(at([[1, -1], [1, 2]])),
+            holder(scrolls),
+            holder(over()),
+            holder(at([[2, 3], [2, 3]])),
+            holder(at([[3, 4], [3, 4]])),
+        ],
+    );
+    let sized = |s: &BoxStyle, height| BoxStyle {
+        size: [s.size[0], height],
+        ..s.clone()
+    };
+    let mut high = over();
+    high.min_size[1] = px(260.);
+    let mut low = at([[2, 3], [2, 3]]);
+    low.overflow = [Overflow::Hidden; 2];
+    let edits = [
+        Edit::Text(2, 90),
+        Edit::Text(4, 400),
+        Edit::Text(6, 300),
+        Edit::Text(8, 400),
+        Edit::Style(7, low),
+        Edit::Text(8, 500),
+        Edit::Text(10, 40),
+        Edit::Style(0, sized(&grid, px(120.))),
+        Edit::Style(5, high),
+        Edit::Text(2, 2),
+        Edit::Style(7, at([[2, 3], [2, 3]])),
+        Edit::Text(8, 2),
+        Edit::Style(0, sized(&grid, LengthValue::Auto)),
+        Edit::Text(6, 100),
+        Edit::Style(5, over()),
+        Edit::Style(0, grid),
+        Edit::Text(10, 3),
+    ];
+    assert_fresh(page, &edits);
+}

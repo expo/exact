@@ -35,7 +35,7 @@ class ExactDeliveryApplication : ExactApplication() {
     override fun sharedAppHandle(planBytes: ByteArray): Long = delivery.appHandle(planBytes)
 }
 
-internal class ExactDelivery(private val app: ExactDeliveryApplication) {
+internal class ExactDelivery(private val app: ExactDeliveryApplication) : RefusedUpdates() {
     // Every call that can wait for the disk runs here, apart from the download's.
     private val work = ScheduledThreadPoolExecutor(1) { Thread(it, "ExactDelivery") }.apply {
         setKeepAliveTime(1, TimeUnit.SECONDS)
@@ -124,6 +124,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
                 Native.appCreate(plan)
             }
             if (handle != 0L && sequence != 0L) bindRelease(handle, sequence)
+            publishRefusal(session) { handle }
             appHandle = handle
         }
         return appHandle
@@ -145,6 +146,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
                 Thread({
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                     attempt { UpdateDownload(app, session).run() }
+                    publishRefusal(session) { synchronized(this) { appHandle } }
                 }, "ExactUpdate").start()
             }
         }
@@ -161,5 +163,7 @@ internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long =
-    delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long {
+    followRefusals()
+    return delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+}

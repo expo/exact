@@ -40,7 +40,7 @@ pub use plan::{
 };
 mod verify;
 mod widgets;
-pub use widgets::{has_widgets, stage_widgets, Staged};
+pub use widgets::{leaves_out_widgets, stage_widgets, Staged};
 mod world_table;
 
 use exact_toolchain_api::android_sdk::TARGET_SDK;

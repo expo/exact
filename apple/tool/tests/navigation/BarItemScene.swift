@@ -328,6 +328,16 @@ struct ChromeBarItemsMain {
     #endif
   }
 
+  @available(iOS 27.1, *)
+  static func checkAxis(_ project: (UInt32) -> UIBarButtonItem?) {
+    let cases: [(UInt32, UIBarButtonItem.AxisBehavior)] = [
+      (1, .horizontalOnly), (2, .verticalPreferred), (0, .automatic),
+    ]
+    for (wire, expected) in cases {
+      check(project(wire << 18)?.axisBehavior == expected, "stale bar axis")
+    }
+  }
+
   static func checkConfirmation(_ session: SessionView, _ snap: Snapshot) {
     let sheet = UIViewController()
     session.controllers[3] = sheet
@@ -391,6 +401,13 @@ struct ChromeBarItemsMain {
       if #available(iOS 26, *) {
         check(save.style == .prominent, "missing confirmation prominence")
         check(leave.style != .prominent, "Close must not look like the confirmation")
+      }
+    }
+    if #available(iOS 27.1, *) {
+      checkAxis { flags in
+        snap.chromeItems[34]?.flags = 1 | 3 << 13 | flags
+        session.applyModalChrome()
+        return sheet.navigationItem.rightBarButtonItem
       }
     }
     // An app's own symbol stays, and the overflow menu cannot press a disabled button.
@@ -984,6 +1001,13 @@ struct ChromeBarItemsMain {
       node: 42, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
     snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 42] = "5:Press0:0:"
     session.applyNavigationChrome(changed: true, coverage: [40])
+    if #available(iOS 27.1, *) {
+      checkAxis { flags in
+        snap.chromeItems[42]?.flags = 1 << 6 | flags
+        session.applyNavigationChrome(changed: true, coverage: [40])
+        return detailVC.toolbarItems?.last
+      }
+    }
     let bottomItems = detailVC.toolbarItems ?? []
     check(
       !nav.isToolbarHidden && bottomItems.count == 2 && bottomItems.last?.title == "Press"

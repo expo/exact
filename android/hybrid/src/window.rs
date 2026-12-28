@@ -18,6 +18,9 @@ pub(crate) mod settings;
 pub struct AndroidApp {
     #[cfg(any(test, exact_android_delivery))]
     pub(crate) release_sequence: u64,
+    /// Why the device last refused an update, and the refused sequence.
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) refused: Arc<std::sync::Mutex<(String, u64)>>,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
     /// The rows of `event_streams`, which the APK carries.
@@ -35,6 +38,8 @@ impl AndroidApp {
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_android_delivery))]
             release_sequence: 0,
+            #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+            refused: Default::default(),
             #[cfg(any(test, exact_root_settings))]
             settings: None,
             #[cfg(exact_event_streams)]
@@ -42,6 +47,12 @@ impl AndroidApp {
             #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
             collection: Default::default(),
         })
+    }
+
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) fn refused(&self) -> std::sync::MutexGuard<'_, (String, u64)> {
+        let refused = self.refused.lock();
+        refused.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn auth_epoch(&self) -> u64 {
@@ -136,6 +147,11 @@ macro_rules! window_constructor {
     (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
 }
 
+#[cfg(any(test, exact_screen_turn))]
+pub(super) fn screen_bits(turn: u32) -> u32 {
+    exact_plan::orientation::screen(turn, turn & 4 != 0)
+}
+
 impl Session {
     /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
     /// so the next report tries again. Returns whether the owner must drain.
@@ -157,6 +173,13 @@ impl Session {
             exact_engine_api::Verdict::Accepted => self.pump_loader(now_ms),
             verdict => self.error = format!("display corner refused: {verdict:?} {radius:?}"),
         }
+    }
+
+    /// Take the position of the screen for the next resize, so that one commit carries both.
+    /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
+    #[cfg(any(test, exact_screen_turn))]
+    pub(crate) fn set_screen_turn(&mut self, turn: u32) {
+        self.screen_turn = screen_bits(turn);
     }
 
     // A reused task can receive its URL while the activity is still stopped.
@@ -213,6 +236,11 @@ impl Session {
         sample.font = viewport.font;
         sample.safe_area = edges;
         sample.keyboard_height = keyboard;
+        #[cfg(any(test, exact_screen_turn))]
+        {
+            sample.preferences &= !exact_plan::orientation::SCREEN;
+            sample.preferences |= self.screen_turn;
+        }
         // Without a policy, the page or its bottom safe area already ends at the keyboard.
         let gap = if safe || policy.is_none() {
             bottom
@@ -340,6 +368,22 @@ impl Session {
             }
             Ok(false) => return false,
             Err(error) => self.error = format!("{what} refused: {error:?}"),
+        }
+        true
+    }
+
+    /// Gives this window the last refusal of `app`. Returns whether the window must be drained.
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) fn show_refusal(&mut self, app: &AndroidApp, loader_now_ms: u64) -> bool {
+        let refused = app.refused().clone();
+        let shown = self.engine.try_update_host_facts(|facts| {
+            facts.delivery.refused = refused;
+            Ok(())
+        });
+        match shown {
+            Ok(true) => self.pump_loader(loader_now_ms),
+            Ok(false) => return false,
+            Err(error) => self.error = format!("refused update not shown: {error}"),
         }
         true
     }
