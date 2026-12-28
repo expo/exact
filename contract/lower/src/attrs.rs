@@ -1189,13 +1189,6 @@ impl Lowerer<'_> {
                         sites.text_language.get_or_insert(a.span);
                     }
                 }
-                if prop == PropId::Screenbrightness && !values::share(&a.value) {
-                    return err(
-                        "lower-attr-value",
-                        "`screenbrightness` takes a number from 0 (the dimmest) to 1 (the brightest)",
-                        a.span,
-                    );
-                }
                 if prop == PropId::ScrollClipMargin {
                     if let Some(sites) = &mut self.sites {
                         sites.scroll_clip_margin.get_or_insert(a.span);

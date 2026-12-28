@@ -31,18 +31,6 @@ impl Window {
             })
         })
     }
-
-    pub fn open(&mut self) {
-        self.capture.open();
-        self.brightness.open();
-        self.level = None;
-    }
-
-    pub fn close(&mut self) {
-        self.capture.close();
-        self.brightness.close();
-        self.level = None;
-    }
 }
 
 /// `screencapture="none"` in the last revision.
@@ -57,6 +45,22 @@ pub struct Capture {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub(crate) fn open_window_requests(&mut self) {
+        if let Some(window) = &mut self.window_requests {
+            window.capture.open();
+            window.brightness.open();
+            window.level = None;
+        }
+    }
+
+    pub(crate) fn close_window_requests(&mut self) {
+        if let Some(window) = &mut self.window_requests {
+            window.capture.close();
+            window.brightness.close();
+            window.level = None;
+        }
+    }
+
     pub fn capture(&self) -> Capture {
         let held = self.window_requests.as_ref().map(|w| &w.capture);
         held.map_or_else(Capture::default, |held| Capture {

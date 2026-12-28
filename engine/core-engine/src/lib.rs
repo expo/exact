@@ -1185,9 +1185,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.wake.open();
         #[cfg(any(exact_window_requests, feature = "development"))]
-        if let Some(window) = &mut self.window_requests {
-            window.open();
-        }
+        self.open_window_requests();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
         #[cfg(exact_live_reads)]
@@ -1452,9 +1450,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(exact_wakelock, feature = "development"))]
             self.wake.close();
             #[cfg(any(exact_window_requests, feature = "development"))]
-            if let Some(window) = &mut self.window_requests {
-                window.close();
-            }
+            self.close_window_requests();
             #[cfg(any(exact_orientationlock, feature = "development"))]
             self.orientation.close();
         }

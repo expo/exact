@@ -131,7 +131,7 @@ pub(crate) fn numeric_literal(e: &Expr) -> Option<f64> {
     e.numeric_literal()
 }
 /// Whether each number that is written lies from 0 to 1. A computed one is checked when it arrives.
-pub(crate) fn share(e: &Expr) -> bool {
+fn share(e: &Expr) -> bool {
     match e {
         Expr::Ternary(_, yes, no, _) => share(yes) && share(no),
         _ => numeric_literal(e).is_none_or(|n| (0.0..=1.0).contains(&n)),
