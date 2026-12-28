@@ -1428,6 +1428,16 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    check_plan_declarations(plan, target, map, input, true)
+}
+
+fn check_plan_declarations(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    input: &Path,
+    selected: bool,
+) -> Result<(), Vec<CompileError>> {
     if target == "web" {
         let refusal = match map.and_then(|map| map.admitted_manifest()) {
             Some((manifest, _)) => Manifest::web_account_of(plan, Some(&manifest.json), input),
@@ -1446,14 +1456,14 @@ pub fn check_plan_target(
                 ..refusal
             }]);
         }
-        map.check_host_support(target, plan)?;
+        map.check_host_declarations(target, plan, selected)?;
         module_targets::check_plan_target(plan, target, Some(map), input)?;
     } else {
         let result = module_targets::check_plan_target(plan, target, None, input);
         map::check_saved_host_support(plan, target, input, result)?;
     }
     match map.and_then(SourceMap::unpruned) {
-        Some((plan, map)) => check_plan_target(plan, target, Some(map), input),
+        Some((plan, map)) => check_plan_declarations(plan, target, Some(map), input, false),
         None => Ok(()),
     }
 }

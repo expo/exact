@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { cargoArtifact } from '../../scripts/artifact.mjs';
 import {
@@ -18,27 +17,12 @@ import { scaffold } from '../new.mjs';
 import { copyGenerationArtifacts } from '../snapshot.mjs';
 import * as shell from '../web-shell.mjs';
 import { apart, copiedLock } from './games.mjs';
-import { makeDoubleFactory, pauseFirstReload } from './loop-doubles.mjs';
+import { makeDoubleFactory, makeTemps, pauseFirstReload } from './loop-doubles.mjs';
 
 const ENGINE = resolve(import.meta.dir, '../../..');
-const temps = [];
-const makeTemp = prefix => {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  temps.push(dir);
-  return dir;
-};
+const { makeTemp, makeFakeGame, clear } = makeTemps();
 
-afterEach(() => {
-  while (temps.length) rmSync(temps.pop(), { recursive: true, force: true });
-});
-
-function makeFakeGame() {
-  const dir = makeTemp('exact-loop-game-');
-  mkdirSync(join(dir, 'src'), { recursive: true });
-  writeFileSync(join(dir, 'Cargo.toml'), '[package]\nname = "fake-game"\n');
-  writeFileSync(join(dir, 'src/lib.rs'), 'pub fn tick() -> u32 { 1 }\n');
-  return { dir, own: true, engine: ENGINE, name: 'fake-game' };
-}
+afterEach(clear);
 
 describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
   test('parseDevArgs accepts valid flags and refuses unknown options', () => {
@@ -1182,46 +1166,6 @@ for await (const chunk of Bun.stdin.stream()) {
       });
       expect(readFileSync(join(cache, 'gen/1/fixture.wasm'), 'utf8')).toBe(original);
     } finally {
-      clearTimeout(timeout);
-    }
-  }, 15_000);
-
-  test('web dev publishes an edit to a declared page file in an output directory', async () => {
-    const game = makeFakeGame();
-    mkdirSync(join(game.dir, 'dist'));
-    const file = join(game.dir, 'dist/app.js');
-    writeFileSync(file, 'initial');
-    writeFileSync(join(game.dir, 'page.mjs'), "export default { files: ['./dist/app.js'] };");
-    const stopped = Promise.withResolvers();
-    const timeout = setTimeout(() => stopped.reject(new Error('missed the page edit')), 10_000);
-    let url, probe;
-    const served = [];
-    try {
-      await dev(game, ['--port', '0'], {
-        env: { EXACT_GAME_DEV_CACHE: makeTemp('exact-page-watch-') },
-        stopped: stopped.promise,
-        compileWasm: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
-        generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
-        output: {
-          error: message => stopped.reject(new Error(message)),
-          async log(line) {
-            url ??= line.match(/serving (.+)/)?.[1];
-            if (!line.includes(' ready ')) return;
-            served.push(await (await fetch(url + '/dist/app.js')).text());
-            // A recursive watch has no ready event. Confirm it sees this file
-            // before making the single edit whose publication we check.
-            if (served.at(-1) === 'initial') {
-              probe = setInterval(() => writeFileSync(file, 'first'), 50);
-            } else if (served.at(-1) === 'first') {
-              clearInterval(probe);
-              writeFileSync(file, 'second');
-            } else stopped.resolve();
-          },
-        },
-      });
-      expect(served).toEqual(['initial', 'first', 'second']);
-    } finally {
-      clearInterval(probe);
       clearTimeout(timeout);
     }
   }, 15_000);

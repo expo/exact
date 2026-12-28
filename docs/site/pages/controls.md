@@ -20,7 +20,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Time (`input type="time"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Yes | Refused | Refused |
 | Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Yes | Refused |
-| File (`input type="file"`) | With `pickFiles` | Yes | Yes | Refused | Yes | Refused |
+| File (`input type="file"`) | With `pickFiles` | Yes | Yes | Yes | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Interval bar (`progress start=… end=…`) | Refused | Yes | Yes | Yes | Refused | Refused |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -30,11 +30,11 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UIPickerView` (wheel), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, the system’s document picker for a file, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
-On iOS and Linux, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order.
+On iOS, Android and Linux, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order.
 
 ```contract
 component App:
@@ -52,9 +52,9 @@ component App:
       text status
 ```
 
-For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. Focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, use a press or a menu choice, because [an ordinary window sends no `keydown`](interactions.md#keyboard).
+For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, use a press or a menu choice, because [an ordinary window sends no `keydown`](interactions.md#keyboard).
 
-On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again. macOS, Windows and Android refuse `showPicker`.
+On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again. macOS and Windows refuse `showPicker`.
 
 ## Buttons
 
@@ -309,7 +309,7 @@ Android, Linux and Windows refuse the `resize` style. For an app that also runs 
 
 ### Show a long value on several lines
 
-An `input` shows one line, so a long web address runs out of view. On Android, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
+An `input` shows one line, so a long web address runs out of view. On Android, iOS and macOS, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
 
 ```contract
 component App:
@@ -323,7 +323,7 @@ component App:
       text applied width="100%" overflow-wrap="break-word"
 ```
 
-It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, iOS, macOS, Linux and Windows so far. There, show the whole value below an ordinary field:
+It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, Linux and Windows. There, show the whole value below an ordinary field:
 
 ```contract
 component App:

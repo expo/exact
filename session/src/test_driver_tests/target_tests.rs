@@ -485,3 +485,37 @@ fn fold_drives_the_hinge_stream_while_the_page_is_mounted() {
         );
     }
 }
+
+#[test]
+fn capture_uses_the_hosts_component_and_page_on_each_build() {
+    use exact_engine_api::{Answered, Engine, Question};
+    let dir = app("", &[]);
+    let mac = crate::core_engine_for_capture(&dir.0, &dir.0, "macos");
+    let check = |mut engine: exact_core_engine::CoreEngine, platform: &str, label: &str| {
+        engine.open("/").unwrap();
+        for (id, expected) in [("impl", label), ("page-platform", platform)] {
+            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+            else {
+                panic!("missing {id}")
+            };
+            let Ok(Answered::Texts(parts)) = engine.sync(Question::Text { node }) else {
+                panic!("missing text {id}")
+            };
+            assert_eq!(parts.concat(), expected);
+        }
+    };
+    let file = dir.0.join("links.macos.contract");
+    std::fs::remove_file(&file).unwrap();
+    check(mac().unwrap(), "macos", "shared");
+    for label in ["native", "edited"] {
+        std::fs::write(&file, SHARED.replace("shared", label)).unwrap();
+        check(mac().unwrap(), "macos", label);
+    }
+    std::fs::remove_file(file).unwrap();
+    check(mac().unwrap(), "macos", "shared");
+    check(
+        crate::core_engine_for_capture_session(&dir.0, 1, "ios")().unwrap(),
+        "ios",
+        "shared",
+    );
+}

@@ -192,9 +192,10 @@ files: ['web/theme.css', 'web/app.mjs', 'web/extra.js'],
 
 Paths start beside `page.mjs`, and a leading `./` is optional. The build copies
 each file to the same relative path in the output directory and counts its
-bytes toward the page's size limit. Here `index.html` links to `./web/theme.css` and loads `./web/app.mjs`,
-which imports `./extra.js`. To check the list, serve only the output directory
-and open the page.
+bytes toward the page's size limit. A path may pass through a linked directory
+if the file itself stays in the game's directory. Here `index.html` links to
+`./web/theme.css` and loads `./web/app.mjs`, which imports `./extra.js`. To
+check the list, serve only the output directory and open the page.
 
 ## Load pixels before registering a producer
 

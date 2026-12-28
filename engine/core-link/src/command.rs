@@ -57,7 +57,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),
     ("--has-field-sizing", link::plan_uses_growing_textarea),
+    ("--has-file-input", features::needs_file_picker),
     ("--has-focus-pairs", link::plan_uses_focus_pairs),
+    ("--has-focus-stops", features::has_focus_stops),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
     ("--has-frame-counts", features::host_facts::reads_frames),
@@ -174,6 +176,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-shared-settings", |plan| {
         plan.root_settings_required() && link::plan_opens_android_windows(plan)
     }),
+    ("--has-show-picker", features::uses_show_picker),
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
@@ -229,6 +232,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
 ];
 
+/// The answer to a query that needs the plan alone, or `None` for another name.
+pub fn answer(plan: &exact_plan::Plan, query: &str) -> Option<bool> {
+    let row = FLAGS.binary_search_by_key(&query, |&(key, _)| key).ok()?;
+    Some(FLAGS[row].1(plan))
+}
+
 fn queries() -> String {
     let mut names: Vec<_> = FLAGS.iter().map(|&(name, _)| name).collect();
     names.extend([
@@ -274,13 +283,10 @@ pub fn run(args: Vec<String>) -> ExitCode {
                     answers.push(material_sp(&plan));
                     continue;
                 }
-                name => match FLAGS.binary_search_by_key(&name, |&(key, _)| key) {
-                    Ok(i) => FLAGS[i].1(&plan),
-                    Err(_) => {
-                        eprintln!("unknown plan query: {query}");
-                        process::exit(2);
-                    }
-                },
+                name => answer(&plan, name).unwrap_or_else(|| {
+                    eprintln!("unknown plan query: {query}");
+                    process::exit(2)
+                }),
             };
             answers.push(if flag { "1" } else { "0" }.to_owned());
         }

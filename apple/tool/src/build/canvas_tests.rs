@@ -153,7 +153,7 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
                 app_secrets: false,
             },
             bundled,
-            canvas,
+            None,
         ),
         (
             Host::Standalone {
@@ -165,23 +165,26 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
                 app_secrets: false,
             },
             canvas,
-            canvas,
+            None,
         ),
-        (resident, canvas, remote),
+        (Host::Resident(ResidentKind::Canvas), canvas, Some(canvas)),
+        (resident, canvas, Some(remote)),
     ] {
         let shim = Shim::write(&app, out.path(), host, false, None).unwrap();
         let manifest: toml::Value =
             toml::from_str(&fs::read_to_string(shim.manifest).unwrap()).unwrap();
-        for (name, expected) in [
-            ("exact-apple-session", session),
-            ("exact-apple-development", development),
-        ] {
-            assert_eq!(
-                manifest["dependencies"][name]["features"],
-                toml::Value::try_from(expected).unwrap(),
-                "{name}"
-            );
-        }
+        let deps = &manifest["dependencies"];
+        assert_eq!(
+            deps["exact-apple-session"]["features"],
+            toml::Value::try_from(session).unwrap()
+        );
+        assert_eq!(
+            deps.get("exact-apple-development")
+                .map(|row| &row["features"]),
+            development
+                .map(|features| toml::Value::try_from(features).unwrap())
+                .as_ref()
+        );
     }
 }
 

@@ -29,10 +29,14 @@ impl Packages {
     pub fn prepare_editor(&mut self, app: &Path, platform: Target) -> Result<(), String> {
         let dir = editor_path(app, platform);
         clear(&dir)?;
-        self.editor = self
+        // The compiler can use temporary copies. SourceKit opens the authored files.
+        self.editor_sources = self
             .providers
             .iter()
-            .any(authored)
+            .filter(|p| authored(p))
+            .map(|p| (p.module.clone(), p.sources.clone()))
+            .collect();
+        self.editor = (!self.editor_sources.is_empty())
             .then(|| std::path::absolute(dir))
             .transpose()
             .map_err(|e| e.to_string())?;
@@ -65,7 +69,7 @@ fn authored(provider: &Provider) -> bool {
     local::app_owned(&provider.package) && !provider.sources.is_empty()
 }
 
-fn publish(out: &Path, entries: &[serde_json::Value]) -> Result<(), String> {
+pub(in crate::build) fn publish(out: &Path, entries: &[serde_json::Value]) -> Result<(), String> {
     let database = out.join("compile_commands.json");
     let write = || -> std::io::Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(out)?;
@@ -80,7 +84,7 @@ pub(super) fn export(
     out: &Path,
     ctx: &Build<'_>,
     mode: Composition<'_>,
-    providers: &[Provider],
+    packages: &Packages,
     search: &[String],
 ) -> Result<(), String> {
     let directory = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -101,8 +105,8 @@ pub(super) fn export(
         }
     }
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    for (index, provider) in providers.iter().enumerate() {
-        if authored(provider) {
+    for (index, provider) in packages.providers.iter().enumerate() {
+        if let Some(sources) = packages.editor_sources.get(&provider.module) {
             let glue = out.join(format!("{}Bindings.swift", provider.module));
             fs::write(&glue, &provider.bindings)
                 .map_err(|e| format!("write {}: {e}", glue.display()))?;
@@ -111,8 +115,7 @@ pub(super) fn export(
             arguments[0] = compiler.clone();
             arguments.extend_from_slice(&imports);
             // SourceKit looks up an open file by its resolved path.
-            let paths = provider
-                .sources
+            let paths = sources
                 .iter()
                 .chain([&glue])
                 .map(|path| {
@@ -129,7 +132,7 @@ pub(super) fn export(
                 }));
             }
         }
-        if !installed && index + 1 < providers.len() {
+        if !installed && index + 1 < packages.providers.len() {
             add_import(out, &provider.module, &mut imports)?;
         }
     }
