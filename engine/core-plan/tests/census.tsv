@@ -291,7 +291,7 @@ used	opcode.Command	394
 used	opcode.Concat	2556
 used	opcode.Div	468
 used	opcode.DropLocal	4924
-used	opcode.Eq	1501
+used	opcode.Eq	1503
 used	opcode.FailedMoreResource	2
 used	opcode.FailedMutation	23
 used	opcode.FailedResource	80
@@ -302,8 +302,8 @@ used	opcode.Filter	139
 used	opcode.Ge	72
 used	opcode.Gt	185
 used	opcode.HasMoreResource	2
-used	opcode.Jump	4130
-used	opcode.JumpIfFalse	3193
+used	opcode.Jump	4132
+used	opcode.JumpIfFalse	3195
 used	opcode.JumpIfNone	937
 used	opcode.Le	133
 used	opcode.List	325
@@ -314,7 +314,7 @@ used	opcode.LoadItem	1626
 used	opcode.LoadLocal	6901
 used	opcode.LoadParam	750
 used	opcode.LoadResource	885
-used	opcode.LoadSlot	3050
+used	opcode.LoadSlot	3052
 used	opcode.Lt	121
 used	opcode.Map	115
 used	opcode.MoreResource	2
@@ -324,7 +324,7 @@ used	opcode.Ne	394
 used	opcode.Neg	162
 used	opcode.None	747
 used	opcode.Not	871
-used	opcode.Number	13432
+used	opcode.Number	13434
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -333,17 +333,17 @@ used	opcode.Record	365
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	38367
+used	opcode.Return	38368
 used	opcode.Send	82
 used	opcode.Some	128
 used	opcode.StoreSlot	2226
-used	opcode.Str	28029
+used	opcode.Str	28032
 used	opcode.Sub	433
 used	opcode.Unit	922
 used	opcode.Unwrap	937
-used	pool.code	280852
+used	pool.code	280918
 used	pool.data	834
-used	pool.strings	14397
+used	pool.strings	14400
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -583,6 +583,7 @@ used	style.color_scheme	3
 used	style.column_gap	687
 used	style.contain_intrinsic_height	1
 used	style.content_visibility	1
+used	style.control_size	1
 used	style.corner_shape	12
 used	style.cx	7
 used	style.cy	7
@@ -672,7 +673,7 @@ used	table.actions	867
 used	table.activity_slots	16
 used	table.args	915
 used	table.arms	1849
-used	table.bindings	32969
+used	table.bindings	32970
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
