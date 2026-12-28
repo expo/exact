@@ -143,6 +143,7 @@ paths = [
     "apple/selection/BlockMove.swift",
     "apple/selection/MarkdownEdit.swift",
     "apple/image-pipeline/ExactAppFiles.swift",
+    "apple/share-files",
     "apple/image-pipeline/ImageData.swift",
     "apple/image-pipeline/BoxEdges.swift",
     "apple/image-pipeline/EdgeBands.swift",
