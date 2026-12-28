@@ -264,17 +264,8 @@ func buttonMenuElements(_ host: SessionView?, _ button: UIControl?) -> [UIMenuEl
 @MainActor
 private func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, String?, String) {
   let name = menuTitle(snapshot, child)
-  var first: String?
-  for id in snapshot.children(child) {
-    guard let node = snapshot.node(id), node.kind == SceneKind.text.rawValue,
-      !menuHidden(snapshot, id)
-    else { continue }
-    let value = snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)
-    if value.isEmpty { continue }
-    if let first { return (first, value, name) }
-    first = value
-  }
-  return (first ?? name, nil, name)
+  let labels = menuLabels(snapshot, child, fallback: name) { menuHidden(snapshot, $0) }
+  return (labels.title, labels.subtitle, name)
 }
 
 /// A section's only text is the one its `aria-labelledby` names, which wins over `aria-label` and

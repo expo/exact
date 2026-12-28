@@ -376,6 +376,13 @@ pub(super) fn link_menu() -> Probe {
     check(plain.accessibilityLabel == nil, "an empty label suppressed the accessible title")
     scene.label = "Lake"
     scene.authored = nil
+    scene.horizontal = true
+    let horizontal = firstAction()
+    check(horizontal.title == "Lake Day trip" && horizontal.subtitle == nil,
+          "side by side labels became a subtitle")
+    let barRow = (barMenuElements(host, 7, host.item).first as! UIMenu).children.first as! UIAction
+    check(barRow.title == horizontal.title && barRow.subtitle == nil, "a bar row split one title")
+    scene.horizontal = false
     let unlabeled = firstAction()
     check(unlabeled.title == "Lake" && unlabeled.subtitle == "Day trip" && unlabeled.accessibilityLabel == nil,
           "a derived name masked the title and subtitle")
@@ -803,12 +810,13 @@ pub(super) fn link_menu() -> Probe {
     .unwrap();
     let swift = repo_root().join("apple/swift");
     prepare(
-        "link_menu",
+        "k-mac-menu-rows",
         &[
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
             &swift.join("ButtonMenu.swift"),
             &swift.join("MenuSymbol.swift"),
+            &repo_root().join("apple/scene/MenuLabels.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
             &swift.join("RowPreview.swift"),
@@ -1120,7 +1128,7 @@ pub(super) fn link_menu() -> Probe {
                 failure: "a page choice crossed a session generation",
             },
             Mutation {
-                file: "ButtonMenu.swift",
+                file: "MenuLabels.swift",
                 anchor: "snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
                 replacement: "$active ? snapshot.text(id) : snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
                 failure: "blank text hid the menu title",
@@ -1145,8 +1153,8 @@ pub(super) fn link_menu() -> Probe {
             },
             Mutation {
                 file: "ButtonMenu.swift",
-                anchor: "first ?? name, nil, name",
-                replacement: "first ?? ($active ? snapshot.name(child) : name), nil, name",
+                anchor: "fallback: name",
+                replacement: "fallback: $active ? snapshot.name(child) : name",
                 failure: "hidden text supplied the fallback title",
             },
             Mutation {

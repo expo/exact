@@ -9,7 +9,7 @@ func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDr
   return parameters
 }
 
-enum SceneTable { case invocation, authored, dialogpart, contextmenu, label, href, site }
+enum SceneTable { case buttonface, invocation, authored, dialogpart, contextmenu, label, href, site }
 enum SceneRole { case menu, separator, group, list, none }
 struct ExactSceneSite { var grouped_edges: UInt32 }
 final class SceneButton: UIButton {
@@ -22,6 +22,7 @@ final class SceneButton: UIButton {
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2, nativeContextMenu: UInt32 = 4 }
 enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
 enum Event { case activate, contextmenu }
+struct ExactSceneButtonFace { var image_placement: UInt32 }
 struct ExactSceneLabel {}
 struct ExactSceneHref {}
 let barMenuTap: UInt32 = 1 << 30
@@ -118,8 +119,10 @@ final class Snapshot {
     !inert(id) && node(id)?.generation == generation
   }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
+  var horizontal = false
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .buttonface: return horizontal ? ExactSceneButtonFace(image_placement: 1) as? T : nil
     case .invocation:
       if id == 7 || id == 10 { return ExactSceneInvocation(target: binding, menu_order: order) as? T }
       if id == 3, let submenu { return ExactSceneInvocation(target: submenu) as? T }
