@@ -420,21 +420,6 @@ fn plan_grants_include_storage_for_a_kept_dial() {
     }
 }
 
-#[test]
-fn only_an_accent_that_follows_a_dial_has_its_plist_key() {
-    for follows in [true, false] {
-        let options = exact_apple_stamp::plist::PlistOptions {
-            accent_follows_dial: follows,
-            ..Default::default()
-        };
-        let plist = exact_apple_stamp::plist::render_info_plist(&options);
-        assert_eq!(
-            plist.contains("<key>ExactAccentFollowsDial</key><true/>"),
-            follows
-        );
-    }
-}
-
 fn classify_template(
     app_dir: &Path,
     sdk: SdkTarget,

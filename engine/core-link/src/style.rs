@@ -993,7 +993,14 @@ pub(super) fn parse_in_column(
     if b.is_style(StyleId::SafeArea) {
         return safe_area(value, column);
     }
-    let allow_roles = Roles::read(Some(column));
+    // A terminal draws no role. It has the accent as the colour that the design gives it.
+    let accent = matches!(column, Column::Terminal)
+        && value.as_str() == Some("AccentColor")
+        && accent_follows_dial(plan);
+    let allow_roles = match accent {
+        true => Roles::pairs(false),
+        false => Roles::read(Some(column)),
+    };
     if !b.written && value.as_str() == Some("-exact-grouped-cell-min-height") {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
