@@ -2366,7 +2366,7 @@
             },
             "document": {
               "oneOf": [
-                { "$ref": "#/$defs/macPackage" },
+                { "type": "object", "$ref": "#/$defs/macPackage" },
                 { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/macPackage" } }
               ],
               "description": "One package type or a list of package types with distinct identifiers and extensions."
