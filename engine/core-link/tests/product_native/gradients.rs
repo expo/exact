@@ -268,17 +268,20 @@ fn android_and_ios_refuse_a_gradient_whose_values_they_cannot_list() {
         let report = links
             .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
             .unwrap();
-        let radial = listed && value.contains("radial");
-        assert_eq!(
-            report.missing.contains_key("value.style.background_image"),
-            radial,
+        assert!(
+            !report.missing.contains_key("value.style.background_image"),
             "{value}: {:?}",
             report.missing
         );
         let android = exact_core_link::emit_android(&plan);
-        assert_eq!(android.is_ok(), listed && !radial, "{value}");
+        assert_eq!(android.is_ok(), listed, "{value}");
         if let Ok(code) = android {
-            assert!(code.contains("LinearFill::linear("), "{value}");
+            let kind = if value.contains("radial") {
+                "radial"
+            } else {
+                "linear"
+            };
+            assert!(code.contains(&format!("LinearFill::{kind}(")), "{value}");
         }
     }
 }

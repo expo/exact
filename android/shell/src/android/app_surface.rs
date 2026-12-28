@@ -1,8 +1,9 @@
 //! JNI bridge for `dev/exact/shell/ExactAppSurface`, the view of a canvas that an app's own
 //! `Surface` draws (LLP 1009). `ExactWorldSurface`, which it extends, has every other callback.
 use super::Activity;
+use crate::drawn::phase;
 use crate::Drawn;
-use exact_gpu_surface::{Input, Phase, Pinch, Pointer, Wheel};
+use exact_gpu_surface::{Input, Pinch, Pointer, Wheel};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::jlong;
@@ -82,16 +83,6 @@ entry!(take_description(env, activity) -> JString<'local> {
     let text = activity.drawn.as_ref().and_then(|drawn| drawn.link.take_description());
     text.map_or(Ok(JString::null()), |text| env.new_string(text))
 });
-
-// MotionEvent actions, normalized to the one contact that changed.
-fn phase(action: i32) -> Phase {
-    match action {
-        0 => Phase::Down,
-        1 => Phase::Up,
-        2 => Phase::Move,
-        _ => Phase::Cancel,
-    }
-}
 
 entry!(pointer(_env, activity, action: i32, slot: i32, x: f32, y: f32) -> () {
     if let Some(drawn) = &activity.drawn {
