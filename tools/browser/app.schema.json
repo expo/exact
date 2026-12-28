@@ -2376,6 +2376,14 @@
               "x-hint": "Use a decimal string from 1 to 2100000000 without leading zeros.",
               "description": "The version code for a direct APK. Overrides app.buildNumber."
             },
+            "abis": {
+              "type": "array",
+              "items": { "enum": ["arm64-v8a", "armeabi-v7a"], "x-hint": "Use arm64-v8a or armeabi-v7a." },
+              "minItems": 1,
+              "uniqueItems": true,
+              "default": ["arm64-v8a"],
+              "description": "Native libraries to include in a direct Android APK built from source."
+            },
             "minSdkVersion": {
               "type": "integer",
               "minimum": 29,
