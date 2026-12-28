@@ -436,17 +436,6 @@ impl State {
     fn animate(&mut self, key: u64) {
         let moved = &self.boxes[&key];
         let (mut list, follows) = (moved.animations.clone(), moved.follows);
-        if let Some(Follow {
-            timeline: NamedTimeline::Source(source),
-            horizontal,
-            rest,
-            ..
-        }) = follows
-        {
-            self.sources.insert(source);
-            self.engine.set_drag_timeline(source, Some(horizontal));
-            self.drag(source, rest);
-        }
         if self.still && follows.is_none() {
             crate::end_at_once(&mut list);
         }
@@ -834,6 +823,18 @@ impl Player {
         }
         // An animation takes its `light-dark()` colors when it starts.
         state.engine.set_node_dark(key, Some(dark), false);
+        if let Some(Follow {
+            timeline: NamedTimeline::Source(source),
+            horizontal,
+            rest,
+            ..
+        }) = motion.follows
+        {
+            state.sources.insert(source);
+            state.engine.set_drag_timeline(source, Some(horizontal));
+            // A frame ends the drag. A change of the setting does not.
+            state.drag(source, rest);
+        }
         state.animate(key);
         state.show(key);
     }

@@ -1203,8 +1203,11 @@ fn seeded_animation_goes_where_the_drag_it_names_is() {
             );
         }
         assert!(stage.player.idle(), "a drag needs no clock");
-        // A new frame ends the drag.
         stage.player.drag(card, [32. * side, 0.]);
+        // The setting can change while the finger is down.
+        settings.set_gtk_enable_animations(!animations);
+        assert!((stage.widget().opacity() - 0.5).abs() < 0.01);
+        // A new frame ends the drag.
         stage.next();
         assert_eq!(stage.widget().opacity(), 0.);
     }
@@ -1395,16 +1398,22 @@ fn seeded_text_color_passes_through_the_colors_between() {
 
 #[test]
 fn seeded_run_with_its_own_color_keeps_it_while_the_text_changes() {
+    // The text itself goes from black to white, so it passes the color of each run.
     let source = INK.replace(
         "text \"MMM\"",
-        "text \"M\"\n        text \"M\" color=\"#ff0000\"",
+        "text \"M\"\n        text color=\"#000000\":\n          text \"M\"\n        text \"M\" color=\"#ffffff\"\n        text \"M\" color=\"inherit\"",
     );
     let host = boot(&source);
     let label = target(&host, "label");
-    let frames = replies_with::<true>(host, [Action::End], Options::default());
-    let c = frames[0].controls.iter().find(|c| c.target == label);
-    let inks: Vec<_> = c.unwrap().runs.iter().map(|run| run.ink).collect();
-    assert_eq!(inks, [None, Some(0xff0000ff)]);
+    let go = Action::Press(target(&host, "go"));
+    let actions = [Action::Presented(1), go, Action::End];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), 2);
+    for frame in frames {
+        let c = frame.controls.iter().find(|c| c.target == label);
+        let inks: Vec<_> = c.unwrap().runs.iter().map(|run| run.ink).collect();
+        assert_eq!(inks, [None, Some(0x000000ff), Some(0xffffffff), None]);
+    }
 }
 
 #[test]

@@ -47,14 +47,20 @@ pub(super) fn validated(
     {
         return Err("Linux requires a device-local origin with its own app id".into());
     }
-    presentation(&envelope)?;
+    let part = match (linked, scripted) {
+        (true, _) => "Rust packages",
+        (_, true) => "a collection and app.ts",
+        _ => "a collection",
+    };
+    presentation(&envelope, part)?;
     Ok(envelope)
 }
 
-pub(super) fn presentation(envelope: &CollectionPlan) -> Result<(), String> {
+/// `part` names what chose the window in a refusal.
+pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), String> {
     let p = envelope.plan();
     if super::interactions(p, false).drags {
-        return Err(super::motion::no_drags("a collection"));
+        return Err(super::motion::no_drags(part));
     }
     for site in &envelope.declaration().sites {
         desktop_links().check_code(p, site.argument)?;

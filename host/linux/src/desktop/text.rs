@@ -130,7 +130,13 @@ pub(super) fn runs(
         }
         let ink = palette.text_ink(scene, id);
         // A run that changes with the whole text takes its colour from the widget.
-        let follows = (own != [None; 3] || moves && ink == own_ink) && owners(id) == own;
+        let inherits = || {
+            std::iter::successors(Some(id), |&id| scene.parent(id))
+                .take_while(|&id| id != node)
+                .all(|id| companion.nodes.get(&id).is_none_or(|m| !m.own_ink))
+        };
+        let moving = || moves && ink == own_ink && inherits();
+        let follows = (own != [None; 3] || moving()) && owners(id) == own;
         runs.push(from_meta(
             m,
             title.len() as u32,

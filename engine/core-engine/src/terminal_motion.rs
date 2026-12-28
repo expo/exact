@@ -95,6 +95,37 @@ pub(super) fn opacity_varies(plan: &Plan, declaration: u32) -> bool {
         })
 }
 
+/// What the declaration gives `style` now.
+fn mounted<const DATA: bool, const SELECT: u32>(
+    session: &Session<DATA, SELECT>,
+    slot: exact_core::SlotId,
+    (plan, declaration): (&Plan, u32),
+    style: StyleId,
+) -> Option<exact_plan::Value> {
+    let binding = node_bindings(plan, &plan.node(NodesId(declaration)))
+        .filter(|b| b.is_style(style))
+        .last()?;
+    exact_core_plan::literal_value(plan, &binding).or_else(|| session.mounted_style(slot, style))
+}
+
+/// Whether the declaration sets `color` now, and not to the color around the node.
+pub(super) fn own_ink<const DATA: bool, const SELECT: u32>(
+    session: &Session<DATA, SELECT>,
+    slot: exact_core::SlotId,
+    (plan, declaration): (&Plan, u32),
+) -> bool {
+    if declaration == lists::VIEW {
+        return false;
+    }
+    let value = mounted(session, slot, (plan, declaration), StyleId::TextColor);
+    value.is_some_and(|value| {
+        let text = presentation::transition_text(&value).unwrap_or_default();
+        !["", "none", "unset", "inherit", "currentcolor"]
+            .iter()
+            .any(|keyword| text.eq_ignore_ascii_case(keyword))
+    })
+}
+
 /// `None` for a node that has no transform, declares no motion and names no timeline.
 pub(super) fn read<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
@@ -105,13 +136,9 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     if declaration == lists::VIEW {
         return None;
     }
-    let declaration = plan.node(NodesId(declaration));
+    let node = plan.node(NodesId(declaration));
     let text = |style| {
-        let binding = node_bindings(plan, &declaration)
-            .filter(|b| b.is_style(style))
-            .last()?;
-        let value = exact_core_plan::literal_value(plan, &binding)
-            .or_else(|| session.mounted_style(slot, style))?;
+        let value = mounted(session, slot, (plan, declaration), style)?;
         let text = presentation::transition_text(&value).unwrap_or("none");
         Some(text.to_owned())
     };
@@ -138,7 +165,7 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     let list = paint
         .and_then(|p| p.transform_list)
         .or_else(|| {
-            let mut own = node_bindings(plan, &declaration);
+            let mut own = node_bindings(plan, &node);
             own.any(|b| b.is_style(StyleId::Transform))
                 .then_some("none")
         })

@@ -41,7 +41,7 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
     if drags {
         return Err(no_drags(part));
     }
-    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform. Remove transition, animation, -exact-exit-animation, scale, translate, rotate, transform and transform-origin from its Linux entry"))
+    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform. Remove transition, animation, -exact-exit-animation, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
 }
 
 pub(super) fn no_drags(part: &str) -> String {

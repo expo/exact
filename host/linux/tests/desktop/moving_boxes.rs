@@ -261,20 +261,33 @@ fn seeded_last_matching_entry_decides_whether_a_property_is_refused() {
     }
 }
 
-/// An app with a collection, whose first box is `list`.
-fn notes(sample: &str, list: &str) -> Result<(exact_linux_api::App, exact_plan::Plan), String> {
+const SUMMARY: &str = "  resource summary = heading(draft) as shape string else empty()\n";
+
+/// The collection of a sample, whose first box is `list`. An `app.ts` can answer a part of it.
+fn collection(dir: &Path, sample: &str, list: &str, scripted: bool) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../apps/notes")
         .join(sample);
-    let project = tempfile::tempdir().unwrap();
-    let dir = project.path();
     std::fs::copy(root.join("app.json"), dir.join("app.json")).unwrap();
     let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
     let file = dir.join("app.contract");
-    std::fs::write(&file, source.replacen("column gap=8:", list, 1)).unwrap();
-    let envelope = contract::compile_path_collection_mapped(&file)
+    let source = source
+        .replacen(
+            "  resource wall",
+            &format!("{SUMMARY}  resource wall"),
+            scripted as usize,
+        )
+        .replacen("column gap=8:", list, 1);
+    std::fs::write(&file, source).unwrap();
+    contract::compile_path_collection_mapped(&file)
         .unwrap()
-        .envelope;
+        .envelope
+}
+
+fn notes(sample: &str, list: &str) -> Result<(exact_linux_api::App, exact_plan::Plan), String> {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let envelope = collection(dir, sample, list, false);
     if sample == "release" {
         return exact_linux_api::account::describe(dir, envelope, account::login(dir), false);
     }
@@ -299,6 +312,7 @@ fn seeded_collection_that_fades_has_a_window_with_the_player() {
 #[test]
 fn seeded_window_without_a_player_names_the_part_of_the_app() {
     let swipe = format!("column gap=8 {SWIPE}:");
+    let home = swipe.replace("=done", "=home");
     let both = format!(
         "{} box width=9 height=9 {SWIPE}",
         "column gap=8 opacity=0.5 transition=\"opacity 1s\":\n     "
@@ -309,6 +323,7 @@ fn seeded_window_without_a_player_names_the_part_of_the_app() {
             FADE,
             "an app with an account plays no transition",
         ),
+        ("release", &home, "an app with an account takes no gesture"),
         (
             "fixtures/local",
             &swipe,
@@ -323,6 +338,11 @@ fn seeded_window_without_a_player_names_the_part_of_the_app() {
         let why = notes(sample, list).err().unwrap();
         assert!(why.contains(refusal), "{list}: {why}");
     }
+    let project = tempfile::tempdir().unwrap();
+    let scripted = collection(project.path(), "fixtures/local", &swipe, true);
+    let scripted = origin::scripted_plan(&scripted).err();
+    let refusal = "an app with a collection and app.ts takes no gesture";
+    assert!(scripted.unwrap().contains(refusal));
 }
 
 #[test]

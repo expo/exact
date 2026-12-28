@@ -269,8 +269,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
             let declaration = (&*self.plan, site.declaration);
             if self.view.moves
-                && crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
-                    != prev.motion
+                && (crate::terminal_motion::own_ink(session, row.id, declaration) != prev.own_ink
+                    || crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
+                        != prev.motion)
             {
                 return true;
             }
@@ -1216,6 +1217,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             meta.motion = moves.and_then(|(_, site)| {
                 let declaration = (&*self.plan, site.declaration);
                 crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())
+            });
+            meta.own_ink = moves.is_some_and(|(_, site)| {
+                let declaration = (&*self.plan, site.declaration);
+                crate::terminal_motion::own_ink(session, slot_id, declaration)
             });
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
