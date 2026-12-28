@@ -12255,7 +12255,9 @@ keep at most one link when declaring a small or accessory family, or declare onl
 
 ### `snapshot-manifest`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: on Android a `kind` has at most 100 letters
+```
 
 ### `snapshot-native`
 
@@ -12371,8 +12373,6 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 the iPhone widget does not draw `…`; …
 the iPhone widget draws a `text` in one style; put the pieces beside each other in a `row`
 ```
-
-A check for Android says `the Android widget`, and also refuses what only an iPhone draws, such as a border.
 
 ### `snapshot-value`
 
