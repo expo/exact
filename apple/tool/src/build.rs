@@ -82,7 +82,7 @@ fn build_at(
         .transpose()
         .map_err(|error| Failure::check(error.message))?;
     let launch_link = launch_link(&manifest.json)?;
-    let (app_worlds, contact_surfaces) = check_worlds(app_dir, &manifest.json)
+    let (app_worlds, contact_surfaces) = world::checked_contacts(app_dir, &manifest.json)
         .map_err(|finding| Failure::Admission(vec![finding]))?;
     let default_world = app_worlds.keys().next().map_or("world", String::as_str);
     let Options {
@@ -1082,7 +1082,7 @@ fn build_at(
             frame_timers: enabled(selection::frame_timers),
             world_selector: world_surface_selector(&plan, default_world)
                 + &drawn_selector(&app_worlds),
-            contact_surfaces: contact_surfaces.clone(),
+            contact_surfaces: contact_surfaces.clone().into_iter().collect(),
             canvas_field_events,
             observation: simulator_checks || hooks.notes_acceptance,
             simulator_nav_walk: simulator_checks && navigation && !is_resident,

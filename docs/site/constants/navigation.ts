@@ -490,7 +490,7 @@ export const sections: NavSection[] = [
         route: 'twoFinger',
         path: '/docs/learn/two-finger-input',
         source: '@main/game/guide/TWO-FINGER.md',
-        description: 'Let a game read every finger on Android and the web, or two on iOS, so one thumb steers while the other jumps.',
+        description: 'Track independent taps and drags on iOS, Android and the web with one slot per finger.',
       },
       {
         route: 'gamesWeb',
