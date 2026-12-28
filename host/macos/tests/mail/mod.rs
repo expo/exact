@@ -1365,6 +1365,17 @@ fn pan_clauses() {
 }
 
 #[test]
+#[ignore = "samples a keyed word moving in an AppKit list"]
+fn kana_move() {
+    exercise_list_fixture(
+        true,
+        "Kana",
+        include_str!("../../../../apple/tool/tests/list/row_recycle/kana.contract"),
+        include_str!("KanaWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "posts mouse drags to competing pan clauses with a worker"]
 fn pan_clauses_on_appkit() {
     exercise_pans(true);

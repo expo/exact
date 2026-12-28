@@ -18,6 +18,7 @@ nothing.
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
+| `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
 | [`showFile`](#show-a-file) | With an app module | No | Standalone only | No | No | No |
@@ -562,6 +563,21 @@ closes it. On macOS, the default browser opens and the app gets
 
 `openURL(url)` asks the system to open a link. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
+
+In a standalone iOS app, declare the companion’s scheme in `app.json`,
+for example `"open_url": { "schemes": ["reader"] }`. Call
+`canOpenURL("reader://book/1", "link")` to ask about that URL without
+opening it. The element with `id="link"` receives `"available"` or
+`"unavailable"` in its `change` handler. An undeclared scheme always
+answers `"unavailable"`. To check again when the app returns, run the
+action in a task when `page.visibilityState == "visible"` (see
+[Page fields](#page-fields)).
+
+On a press, call `openURL("reader://book/1", "link")`. The same handler
+receives `"opened"` when iOS accepts the handoff or `"failed"` if it
+refuses. Offer the web link on failure even after a positive check.
+The companion may have been removed. Keep the receiving element mounted
+until the reply arrives. Canvas and collection apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
 `exact check android` refuses both if the app declares an origin
@@ -1567,6 +1583,63 @@ component FastActivity:
 Build the iPhone app from source with `exact build ios --sdk simulator`, or
 with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
+
+### Put a button in an activity on iOS
+
+On iOS 17 and later, a `button` in the `lockScreen` place or in a region of
+`expanded` runs an app source. If the app is closed, iOS starts it in the background.
+Name the source with `press` in the entry of `app.json`, and give the button a
+literal `name`. `value` is optional and can come from the state:
+
+```json
+"live_activities": [
+  {
+    "kind": "fast",
+    "component": "FastActivity",
+    "state": "Fast",
+    "press": "pressed",
+    "preview": { "endsAt": 1798761600000, "done": 0.25 }
+  }
+]
+```
+
+The source must be one that the page names too, in a `resource` or a `send`. Export
+it from `app.ts`. It can await a [Swift module of the app](AUTHORING.md), such as one
+that sends the press to your server:
+
+```contract
+component App:
+  mutation noted as shape bool
+  action note:
+    send noted = pressed("page", "note", "")
+  view:
+    button "Add a note" press=note
+
+component Controls:
+  props:
+    done: number
+  view:
+    button name="note" value=`${done}`:
+      text "Add a note"
+```
+
+```ts
+import { send } from "local/replies";
+
+export async function pressed(activity: string, name: string, value: string): Promise<boolean> {
+  return await send({ activity, name, value });
+}
+```
+
+- The source takes the id of the activity, the `name` and the `value`, and returns
+  `unit`, `bool` or `string`. It has 30 seconds. Presses run one after another.
+- It runs like [a background task](PACKAGES.md#exactbackground): in the bytecode of
+  the app, without a page. An `app.ts` that imports `exact:http` cannot have one, and
+  neither can an app with signed updates (`delivery.json`).
+- It cannot call `updateActivity`. The activity changes when that Swift module updates
+  it, with the next push, or when the page next runs.
+- `exact check` refuses a button in the compact and the minimal places, where iOS runs
+  none, and a `press` handler, which needs a page. A `link` still opens the app.
 
 ### Show a live activity on Android
 
