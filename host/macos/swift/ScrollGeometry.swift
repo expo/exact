@@ -90,26 +90,27 @@
         host.snapshot?.node(id.node)?.generation == id.generation
       else { return }
       // The published clip acknowledges even a worker report overtaken by another frame.
-      if port.scrollerStyle == .legacy || tilings[id.node] != nil {
-        reported?.gutters = snapshot.appliedGutters(id.node)
-      }
+      let legacy = port.scrollerStyle == .legacy
+      let tracking = legacy || tilings[id.node] != nil
+      let applied = tracking ? snapshot.appliedGutters(id.node) : .zero
+      let clear = applied == nil && tilings[id.node]?.generation == id.generation
+      reported?.gutters = applied ?? .zero
       let mounted = port.window != nil
       var sample = ExactScrollMeasurement()
       if mounted {
-        var gutters = port.tiledGutters
-        if port.scrollerStyle == .legacy {
+        if legacy, let applied {
           var tiling = tilings[id.node] ?? Tiling(generation: id.generation, size: port.bounds.size)
           if tiling.generation != id.generation || tiling.size != port.bounds.size {
             tiling = Tiling(generation: id.generation, size: port.bounds.size)
           }
-          gutters = tiling.resolve(
-            gutters, previous: reported?.gutters ?? .zero,
+          let gutters = tiling.resolve(
+            port.tiledGutters, previous: applied,
             document: port.documentView?.frame.size ?? .zero)
           tilings[id.node] = tiling
-        } else {
-          if reported?.gutters == .zero { tilings[id.node] = nil }
+          sample.gutters = (gutters.x, gutters.y)
+        } else if applied == .zero {
+          tilings[id.node] = nil
         }
-        sample.gutters = (gutters.x, gutters.y)
         func rect(_ r: CGRect, axes: UInt8) -> ExactSegmentRect {
           ExactSegmentRect(
             x: axes & 1 == 0 ? 0 : Float(r.origin.x), y: axes & 2 == 0 ? 0 : Float(r.origin.y),
@@ -132,12 +133,15 @@
         }
       }
       let reading = mounted ? Reading(sample) : nil
-      guard reading != reported else { return }
+      guard clear || reading != reported else { return }
       let status =
         mounted
         ? exact_session_update_scroll_geometry(session, current, id, &sample)
         : exact_session_update_scroll_geometry(session, current, id, nil)
-      if status >= 0 { readers[id.node]?.reported = reading }
+      if status >= 0 {
+        readers[id.node]?.reported = reading
+        if clear { tilings[id.node] = nil }
+      }
       if status == -2 { dirty.insert(id.node) }
       if status > 0 { changed = true }
     }

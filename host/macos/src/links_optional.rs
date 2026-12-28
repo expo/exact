@@ -78,7 +78,8 @@ pub(crate) fn emit_optional_host_links(
         worker, "int32_t", "update_scroll_geometry",
             "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *" => "let exact_session_update_scroll_geometry";
     }
-    if geometry && selected.origin {
+    let captured_scroll = selected.captured.is_some() && !selected.native_hints && !worker;
+    if geometry && (selected.origin || captured_scroll) {
         let prefix = selected.view_prefix();
         exact_apple_tool::build::measured::bind_scroll(prefix, header, swift);
     }
@@ -87,8 +88,8 @@ pub(crate) fn emit_optional_host_links(
         include_str!("../swift/ScrollGeometry.swift"),
         include_str!("../swift/GeometryClip.swift"),
         r#"extension Snapshot {
-  func appliedGutters(_ id: UInt32) -> SIMD2<UInt8> {
-    guard let node = node(id), let clip: ExactSceneClipRect = row(id, .cliprect) else { return .zero }
+  func appliedGutters(_ id: UInt32) -> SIMD2<UInt8>? {
+    guard let node = node(id), let clip: ExactSceneClipRect = row(id, .cliprect) else { return nil }
     let paint: ExactScenePaint = row(id, .paint) ?? ExactScenePaint()
     let width = node.width - clip.width - paint.left - paint.right
     let height = node.height - clip.height - paint.top - paint.bottom

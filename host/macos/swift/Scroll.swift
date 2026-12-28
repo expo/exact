@@ -1415,6 +1415,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    setScrollerStyle(overlay: false, launch: nil)
     MacScrollDrag.discard(self)
     swipe.reset(self)
     pull?.remove()

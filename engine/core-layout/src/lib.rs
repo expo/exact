@@ -1213,7 +1213,7 @@ impl LayoutDriver for CoreLayoutDriver {
         }
         let (_, box_style) = self.styled_for(id, kind, &style)?;
         self.update_button_registration(key, kind, &box_style);
-        self.job.txn_set_shared_style(key, box_style);
+        self.set_solver_style(key, box_style);
         self.clear_inline_on_kind(id, key, kind, &style);
         if self.uses_measured_leaf(kind, &style) {
             let leaf = self.make_leaf(id, kind, &style, &text, markdown);

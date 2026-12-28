@@ -674,6 +674,9 @@ MainActor.assumeIsolated {
   compact.setScrollerStyle(overlay: true, launch: nil)
   compact.scrollerStyle = .legacy
   precondition(compact.scrollerStyle == .overlay)
+  compact.resetForRecycle(oldId: 97, newId: 98, host: nil)
+  compact.scrollerStyle = .legacy
+  precondition(compact.scrollerStyle == .legacy, "recycled overlay")
   let option = "--exact-scroller-style"
   let follow = macScrollerLaunch([option, "system"])
   compact.setScrollerStyle(overlay: true, launch: follow)
