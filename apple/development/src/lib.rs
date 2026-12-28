@@ -401,6 +401,12 @@ impl Listener {
                 Answered::Located(located)
             }
             Record::Mounted(sites) => Answered::Mounted(s.engine()?.engine.mounted(&sites)),
+            Record::Action { .. } => {
+                return Err(
+                    "Run an accessibility action with `exact press` on the web or without a host"
+                        .into(),
+                )
+            }
             Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
                 return Err(
                     "Run screenshot, tree and Enter browser steps with `exact test web`".into(),

@@ -591,10 +591,22 @@ pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
 }
 
 pub fn press(request: &Request) -> Outcome {
-    run(request, |r, client| match r.host {
-        Some(host) => step(client, host, Record::Press(target(r).into())),
-        None => {
-            let node = find(client, target(r))?;
+    if let (Some("ios"), Some(name)) = (request.host, request.string("action")) {
+        let message = format!("`exact press ios` cannot run the action {name:?}. Leave out `ios` to run it in the session's engine, or use `exact press web`.");
+        return Outcome::refused(vec![explained(ids::SESSION_REFUSED, message)]);
+    }
+    run(request, |r, client| match (r.host, r.string("action")) {
+        (Some(host), None) => step(client, host, Record::Press(target(r).into())),
+        (Some(host), Some(name)) => {
+            let (test_id, name) = (target(r).into(), name.into());
+            step(client, host, Record::Action { test_id, name })
+        }
+        (None, name) => {
+            let mut node = find(client, target(r))?;
+            if let Some(name) = name {
+                node = crate::test_driver::action_button(client, node, target(r), name)
+                    .map_err(|why| explained(ids::SESSION_REFUSED, why))?;
+            }
             input(client, Event::Press { node })
         }
     })

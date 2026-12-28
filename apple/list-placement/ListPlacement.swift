@@ -148,6 +148,10 @@ private final class UIKitPlacement: AppliedPlacement {
   }
 }
 
+@MainActor func listSnapTranslation(_ snapshot: Snapshot, _ id: UInt32) -> CGFloat {
+  ListPlacementHost.existing(on: snapshot)?.existingState(id)?.translation ?? 0
+}
+
 extension SessionView {
   func captureListRows(_ row: ListPlacementRow) {
     let id = row.node
@@ -323,6 +327,7 @@ extension SessionView {
     guard let snapshot, let host = ListPlacementHost.existing(on: snapshot),
       let state = host.existingState(id)
     else { return }
+    if state.gesture { finishListSnap(snapshot, scroll, state.translation) }
     let epoch = state.epoch
     DispatchQueue.main.async { [weak self, weak scroll, weak snapshot] in
       guard let self, let scroll, let snapshot else { return }
@@ -435,3 +440,5 @@ extension SessionView {
 }
 
 private func carryReveal(_: some UIScrollView, _: CGPoint) -> Bool { false }
+
+private func finishListSnap<T>(_: T, _: UIScrollView, _: CGFloat) {}

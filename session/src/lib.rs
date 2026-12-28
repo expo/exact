@@ -170,6 +170,11 @@ pub trait Resolved {
     fn named(&self, name: &str) -> Result<Vec<u32>, String> {
         self.read_engine().named_controls(name)
     }
+    /// The name, the button and whether it is disabled, of each action offered on this node.
+    fn element_actions(&self, node: u32) -> Result<Vec<(String, u32, bool)>, String> {
+        let actions = self.read_engine().element_actions(node)?;
+        Ok((actions.into_iter().map(|a| (a.name, a.button, a.disabled))).collect())
+    }
     /// The scene as a whole snapshot would carry it; none before the app has a root.
     fn resolved(&self) -> Result<Option<Tables>, String> {
         self.read_engine().walk()
