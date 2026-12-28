@@ -318,19 +318,20 @@ let exact_session_url = exact_account_view_url
     sources.extend(names.map(|name| unit.join(format!("{name}.swift"))));
 }
 
-/// Appends the sign-in archive of an app that signs in, unless the app is an account
-/// product, whose own archive carries the sign-in unit: it gets the Security framework the
-/// Keychain store calls and keeps the sign-in hooks' C entry.
+/// An account archive carries the sign-in unit. Both grants use the Keychain.
+/// Only browser sign-in needs the callback entry kept alive.
 pub(super) fn link(
     args: &mut Vec<String>,
     auth: bool,
     origin: Option<&origin::Origin>,
     simulator: bool,
 ) -> Result<()> {
-    return_if!(origin.is_none_or(|origin| origin.account.is_none()) =>
+    let_or_return!(Some(record) = origin.and_then(|origin| origin.account.as_deref()) =>
         super::auth::link(args, auth, simulator));
     args.extend(strings(&["-framework", "Security"]));
-    args.extend(strings(&["-Xlinker", "-u", "-Xlinker", super::auth::START]));
+    if !record.starts_with("password ") {
+        args.extend(strings(&["-Xlinker", "-u", "-Xlinker", super::auth::START]));
+    }
     Ok(())
 }
 

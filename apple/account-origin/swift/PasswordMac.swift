@@ -4,7 +4,8 @@ func passwordSheet(
 ) -> AuthSheet {
   let alert = NSAlert()
   alert.messageText = "Sign in to \(service)"
-  alert.addButton(withTitle: "Sign in")
+  let submit = alert.addButton(withTitle: "Sign in")
+  submit.isEnabled = false
   alert.addButton(withTitle: "Cancel")
   let user = NSTextField(frame: NSRect(x: 0, y: 32, width: 280, height: 24))
   let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
@@ -16,9 +17,15 @@ func passwordSheet(
   alert.accessoryView = fields
   alert.window.initialFirstResponder = user
   user.nextKeyView = password
+  let edits = PasswordEdits {
+    submit.isEnabled = !user.stringValue.isEmpty && !password.stringValue.isEmpty
+  }
+  user.delegate = edits
+  password.delegate = edits
   let clear = {
     user.stringValue = ""
     password.stringValue = ""
+    edits.update()
   }
   return PasswordSheet(
     show: {
@@ -38,4 +45,10 @@ func passwordSheet(
       clear()
       window.endSheet(alert.window, returnCode: .cancel)
     })
+}
+
+private final class PasswordEdits: NSObject, NSTextFieldDelegate {
+  let update: () -> Void
+  init(_ update: @escaping () -> Void) { self.update = update }
+  func controlTextDidChange(_ notification: Notification) { update() }
 }

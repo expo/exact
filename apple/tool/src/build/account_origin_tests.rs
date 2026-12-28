@@ -1463,6 +1463,17 @@ fn password_products_select_a_native_sheet_and_no_callback_scheme() {
     });
     fs::write(&path, manifest.to_string()).unwrap();
     let plan = collection(app.path()).unwrap();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut args = Vec::new();
+    link(&mut args, true, origin.as_ref(), true).unwrap();
+    assert_eq!(args, ["-framework", "Security"]);
     for (ios, field) in [
         (true, "isSecureTextEntry = true"),
         (false, "NSSecureTextField"),

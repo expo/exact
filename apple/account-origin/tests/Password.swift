@@ -30,8 +30,21 @@ enum AccountOriginHost {
     precondition(fields.contains { $0.stringValue.contains("login.example:8443") })
     let user = fields.first { $0.placeholderString == "User name" }!
     let password = fields.compactMap { $0 as? NSSecureTextField }.first!
-    user.stringValue = "person"
-    password.stringValue = "sample"
+    let submit = descendants(sheet.contentView!).compactMap { $0 as? NSButton }.first {
+      $0.title == "Sign in"
+    }!
+    func edit(_ field: NSTextField, _ text: String) {
+      field.stringValue = text
+      NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+    }
+    precondition(!submit.isEnabled)
+    edit(user, "person")
+    precondition(!submit.isEnabled)
+    edit(password, "sample")
+    precondition(submit.isEnabled)
+    edit(password, "")
+    precondition(!submit.isEnabled)
+    edit(password, "sample")
     window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
     let deadline = Date().addingTimeInterval(15)
     while answers.isEmpty && Date() < deadline {
@@ -39,8 +52,20 @@ enum AccountOriginHost {
     }
     precondition(answers.count == 1 && answers[0].0 == 0 && answers[0].1 == "person\0sample")
     precondition(password.stringValue.isEmpty && user.stringValue.isEmpty)
+    for pair in [("a\0b", "sample"), ("person", "a\0b")] {
+      let invalid = open()
+      let controls = descendants(invalid.contentView!).compactMap { $0 as? NSTextField }
+      controls.first { $0.placeholderString == "User name" }!.stringValue = pair.0
+      controls.first { $0 is NSSecureTextField }!.stringValue = pair.1
+      let count = answers.count
+      window.endSheet(invalid, returnCode: .alertFirstButtonReturn)
+      while answers.count == count && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      precondition(answers.count == count + 1 && answers.last!.0 == 2 && answers.last!.1 == nil)
+    }
     _ = open()
     closeAuthHost(view)
-    precondition(answers.count == 2 && answers[1].0 == 1 && answers[1].1 == nil)
+    precondition(answers.count == 4 && answers[3].0 == 1 && answers[3].1 == nil)
   }
 }

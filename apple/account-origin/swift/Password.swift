@@ -16,7 +16,8 @@ func accountOriginAuthorize(
   }) { finish in
     passwordSheet(window, service) { user, password in
       guard let user, let password else { return finish(.cancelled) }
-      guard !user.contains("\0") else { return finish(.failed(0)) }
+      guard !user.isEmpty, !password.isEmpty, !user.utf8.contains(0), !password.utf8.contains(0)
+      else { return finish(.failed(0)) }
       finish(.callback(user + "\0" + password))
     }
   }

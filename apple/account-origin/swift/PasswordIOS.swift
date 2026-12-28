@@ -22,23 +22,36 @@ func passwordSheet(
       clear()
       finish(nil, nil)
     })
-  alert.addAction(
-    UIAlertAction(title: "Sign in", style: .default) { _ in
-      let user = fields[0].text
-      let password = fields[1].text
-      clear()
-      finish(user, password)
-    })
+  let submit = UIAlertAction(title: "Sign in", style: .default) { _ in
+    let user = fields[0].text
+    let password = fields[1].text
+    clear()
+    finish(user, password)
+  }
+  submit.isEnabled = false
+  alert.addAction(submit)
+  for field in fields {
+    field.addAction(
+      UIAction { [weak alert, weak submit] _ in
+        submit?.isEnabled = alert?.textFields?.allSatisfy { !($0.text ?? "").isEmpty } == true
+      }, for: .editingChanged)
+  }
+  var cancelled = false
   return PasswordSheet(
     show: {
-      guard let root = window.rootViewController, root.presentedViewController == nil else {
-        return false
+      guard var owner = window.rootViewController else { return false }
+      while let next = owner.presentedViewController {
+        guard !next.isBeingDismissed else { return false }
+        owner = next
       }
-      root.present(alert, animated: true)
+      owner.present(alert, animated: true) {
+        if cancelled { alert.dismiss(animated: false) }
+      }
       return true
     },
     dismiss: {
       clear()
-      alert.dismiss(animated: false)
+      cancelled = true
+      if !alert.isBeingPresented { alert.dismiss(animated: false) }
     })
 }

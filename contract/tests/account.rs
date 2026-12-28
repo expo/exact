@@ -1240,8 +1240,8 @@ fn provider_parameters_are_bound_once_without_overriding_pkce() {
     }
 }
 
-/// `auth.kind: "password"` needs no browser settings and refuses each one by its name. Every
-/// target but Linux refuses the kind, unless the web signs in with its own cookie session.
+/// `auth.kind: "password"` needs no browser settings and refuses each one by its name.
+/// Linux, iOS and macOS provide a sheet. The web uses its own cookie session.
 #[test]
 fn a_password_sign_in_requires_a_host_with_a_password_sheet() {
     use serde_json::json;
