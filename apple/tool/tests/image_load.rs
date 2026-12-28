@@ -1490,10 +1490,10 @@ fn picture_callbacks_follow_only_cached_sizes() {
         .unwrap();
     assert!(status.success());
     let sim = Simulator::named("picture-cache").unwrap();
-    let status = Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.id])
-        .arg(&bin)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let result = sim.run_probe(&bin).expect("run the picture cache probe");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
