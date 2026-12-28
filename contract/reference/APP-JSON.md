@@ -754,6 +754,8 @@ The table lists declared capabilities, including ones a host refuses.
 | `webview.partition.admin` | `@exact/webview` | `listPartitions` and `deletePartition` (also requires `webview.partition.attach`) |
 | `webview.partition.attach` | `@exact/webview` | A `WebView` in a storage partition, `listPartitions` and `deletePartition` |
 
+For a [Mac process recording](../../modules/AUTHORING.md), grant `device.system-audio-recording` to `local/system-audio` and explain the capture in `apple.permissions.NSAudioCaptureUsageDescription`. The provider needs no microphone grant.
+
 For an [app-owned iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios), require `media.microphone` and `device.calls` in the same provider. List both bare names in `grants` and explain microphone use in `apple.permissions.NSMicrophoneUsageDescription`. Rebuild to add `audio` and `voip` for calls while the app is running.
 
 For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
@@ -862,6 +864,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.bluetooth <key>`: iOS `NSBluetoothAlwaysUsageDescription`; Android `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`.
 - `device.bluetooth-background`: needs `device.bluetooth`.
 - `device.microphone <key>`: iOS `NSMicrophoneUsageDescription`; Android `RECORD_AUDIO`.
+- `device.system-audio-recording <key>`: no iOS key or Android permission.
 - `device.microphone-background <key>`: Android `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`; needs `device.microphone`.
 - `device.calls <key>`: Android `MANAGE_OWN_CALLS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_PHONE_CALL`, `FOREGROUND_SERVICE_MICROPHONE`, `USE_FULL_SCREEN_INTENT`; needs `device.microphone`.
 - `device.camera <key>`: iOS `NSCameraUsageDescription`.

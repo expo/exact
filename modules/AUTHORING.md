@@ -171,6 +171,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
+| `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 | [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
@@ -210,6 +211,17 @@ call fails or the user declines.
 - `addReminder(title="Read", timeZone="America/Los_Angeles", year=2028, month=2, day=29, hour=16, minute=30)`
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
+- Run `exact module install system-audio` and add `local/system-audio` to
+  `packages`. Grant `device.system-audio-recording` and explain the
+  recording in `apple.permissions.NSAudioCaptureUsageDescription`.
+  From a button, call `startProcessRecording(pid=meetingPID)` with the
+  process ID that plays the meeting audio. The recorder refuses its own
+  PID. It records only that process, including all its windows. If the
+  process exits, stop and choose a new PID. From another button call
+  `stopProcessRecording()` to release the tap and save a stereo CAF file.
+  If saving fails, call Stop again to retry. Canceling the sheet discards
+  the take and returns false. Closing the session discards an unfinished
+  take. For a separate microphone recording, use `@exact/media` with its own microphone grant.
 - `startListening(locale="en-US")` needs on-device recognition for that
   locale. If it returns true, `stopListening()` releases the microphone and
   returns the words spoken until then. It waits up to five seconds for the
