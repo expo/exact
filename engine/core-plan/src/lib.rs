@@ -731,6 +731,12 @@ pub fn window_requests_required(plan: &Plan) -> bool {
     binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
 }
 
+/// Whether an `image` has a stand-in or fades its picture in.
+pub fn image_fade(plan: &Plan) -> bool {
+    use crate::vocab::PropId::{FadeDuration, ImagePlaceholder};
+    binds_property(plan, ImagePlaceholder) || binds_property(plan, FadeDuration)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     binds_column(plan, prop as u16)
 }
@@ -1093,6 +1099,13 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_restoration_state)]
+            if key == "table.restoration_state" {
+                return metadata(matches!(
+                    host,
+                    AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+                ));
+            }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
                 return metadata(authored || host == AdmissionHost::AndroidCanvas);
@@ -1182,7 +1195,7 @@ impl Links {
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
-                    "command.showPicker" => uikit,
+                    "command.showPicker" => uikit || host == AdmissionHost::Gtk,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

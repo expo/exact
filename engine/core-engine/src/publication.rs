@@ -1169,16 +1169,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(any(
             exact_scroll_zoom,
+            exact_image_fade,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
-        if let Some(max) = carried_ref
-            .filter(|_| kind == Kind::Scroll)
-            .and_then(|set| carried::number(set, PropId::MaxZoom))
-        {
-            side(
-                sides,
-                exact_scene::ScrollZoom::new(node, max.max(1.) as f32),
-            );
+        if let Some(set) = carried_ref {
+            carried::publish_optional(sides, node, kind, set).map_err(fault)?;
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Some(carried) = carried_ref {

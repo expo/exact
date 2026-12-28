@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.*
 
-data class PhotoAsset(val id: String, val kind: String)
+data class PhotoAsset(val id: String, val kind: String, val path: String?)
 
 fun main() {
     val app = Context()
@@ -39,6 +39,7 @@ fun main() {
         if (!ok) failures.add(label)
     }
     try {
+        library(::expect)
         expect((pick().await().exceptionOrNull() as? ExactCallFailure)?.code == "Cancelled", "cancel")
         val pair = pick(photo, video).await().getOrThrow()
         expect(pair.map { it.kind } == listOf("image", "video"), "mixed")
@@ -61,7 +62,8 @@ fun main() {
             }
         } }
         val before = tmp.list()!!.toSet()
-        expect(pick(photo).await().isFailure && tmp.list()!!.toSet() == before, "limit")
+        val oversized = pick(photo).await().exceptionOrNull()
+        expect((oversized as? ExactCallFailure)?.code == "TooLarge" && tmp.list()!!.toSet() == before, "limit")
         resolver.stream = normal
         val pm = app.packageManager
         pm.picker = false
@@ -99,7 +101,8 @@ fun main() {
         val retry = pick(video)
         expect(!retry.isDone, "retry waits")
         release.countDown()
-        expect(old.await().isFailure && retry.await().isSuccess, "retry succeeds")
+        expect((old.await().exceptionOrNull() as? ExactCallFailure)?.code == "Cancelled", "stop")
+        expect(retry.await().isSuccess, "retry succeeds")
         expect(interrupted.count == 0L, "interrupt")
         expect(copies.all { it.exists() }, "retained")
         host.service!!.close()

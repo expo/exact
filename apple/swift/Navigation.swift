@@ -1151,6 +1151,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     let stack = installing ? nil : popStack(nav)
     historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
     followShownPage(self, nav, page)
+    VoiceOverPlace.keep(nav)
     #if NAV_CHROME
       preparePopChrome(nav, page, stack: stack, animated: animated)
     #else
@@ -1181,6 +1182,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   ) {
     // A later revision may have replaced the stack before this transition completed.
     guard navigationController.topViewController === viewController else { return }
+    VoiceOverPlace.restore(viewController)
     let id = ObjectIdentifier(navigationController)
     let posted = postedPops.removeValue(forKey: id) != nil
     let history = historyPops.removeValue(forKey: id)
@@ -1229,6 +1231,42 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   }
 
 }
+
+/// The element that VoiceOver was on when its page went behind another one.
+@MainActor private final class VoiceOverPlace {
+  private static let key = unsafeBitCast(VoiceOverPlace.self, to: UnsafeRawPointer.self)
+  private weak var element: NSObject?
+
+  private init(_ element: NSObject) { self.element = element }
+
+  static func keep(_ nav: UINavigationController) {
+    let focused = UIAccessibility.focusedElement(using: .notificationVoiceOver)
+    guard let element = focused as? NSObject,
+      let page = nav.viewControllers.first(where: { shows($0, element) })
+    else { return }
+    objc_setAssociatedObject(
+      page, key, VoiceOverPlace(element), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  static func restore(_ page: UIViewController) {
+    guard let place = objc_getAssociatedObject(page, key) as? VoiceOverPlace else { return }
+    objc_setAssociatedObject(page, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    // UIKit reports the new screen in this turn. The element has to follow it.
+    DispatchQueue.main.async {
+      guard let element = place.element, page.viewIfLoaded?.window != nil, shows(page, element)
+      else { return }
+      UIAccessibility.post(notification: .screenChanged, argument: element)
+    }
+  }
+
+  private static func shows(_ page: UIViewController, _ element: NSObject) -> Bool {
+    var at: Any? = element
+    while let item = at as? UIAccessibilityElement { at = item.accessibilityContainer }
+    guard let view = at as? UIView, let root = page.viewIfLoaded else { return false }
+    return view.isDescendant(of: root)
+  }
+}
+
 private func prepareTabFade(_: some UIView, _: UINavigationController, _: UIViewController) {}
 
 @MainActor private func prepareTabStack(_: some UIView, _: UInt32, _: [ExactSceneEntry]) {}

@@ -6,4 +6,5 @@ type LanguageModelResponse = { state: ResponseState, text: string }
 
 module:
   read availability() -> LanguageModelAvailability
+  present downloadModel() -> bool
   stream promptStreaming(instructions: string, prompt: string): LanguageModelResponse latest-value
