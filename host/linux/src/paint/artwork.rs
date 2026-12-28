@@ -147,7 +147,27 @@ pub(super) fn icon<const HARDWARE: bool>(
         rest.y += before;
         rest.h -= taken;
     } else {
-        rect.x = bounds.x + start(bounds.w);
+        // An aligned title can use the entire remaining width. Keep its symbol
+        // at the corresponding edge even when the title wraps.
+        #[cfg(windows)]
+        let aligned = std::iter::once(button)
+            .chain(view.snapshot.item(button)?.children.iter().copied())
+            .find_map(|id| view.companion.caption(id).alignment)
+            .is_some_and(|align| align != 2);
+        #[cfg(not(windows))]
+        let aligned = false;
+        let offset = if cfg!(windows)
+            && (aligned || text.saturating_add(taken).saturating_add(24) > bounds.w)
+        {
+            if last {
+                bounds.w - side - 12
+            } else {
+                12
+            }
+        } else {
+            start(bounds.w)
+        };
+        rect.x = bounds.x + offset.clamp(0, (bounds.w - side).max(0));
         rect.y = bounds.y + (bounds.h - side) / 2;
         rest.x += before;
         rest.w -= taken;

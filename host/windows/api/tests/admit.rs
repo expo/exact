@@ -31,6 +31,22 @@ fn hello() -> (exact_windows_api::App, Plan) {
 }
 
 #[test]
+fn a_grading_button_keeps_its_two_captions() {
+    let p = plan(
+        r#"component App:
+  state next = "4 days"
+  action grade:
+    next = "9 days"
+  view:
+    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
+      text "Good"
+      text next
+"#,
+    );
+    assert_eq!(refused(&p), "");
+}
+
+#[test]
 fn seeded_a_named_radio_needs_the_standard_program() {
     let radio = view(r#"input type="radio" name="size" aria-label="Small""#);
     assert_eq!(admit(&radio, &App::default()).unwrap(), Runner::Standard);

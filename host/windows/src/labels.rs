@@ -1,4 +1,5 @@
 //! DirectWrite layout for software and device painting (LLP 1197 D3–D4).
+mod button;
 pub(crate) mod ground;
 #[cfg(feature = "quads")]
 pub mod hardware;
@@ -402,12 +403,7 @@ impl Labels {
             return Ok(None);
         }
         let snapshot = view.snapshot;
-        let own = match snapshot.item(label.id) {
-            // A button's caption can follow a symbol.
-            Some(item) if label.button => caption(view, item.children.as_slice()),
-            _ => None,
-        };
-        let id = own.unwrap_or(label.id);
+        let id = if label.button { label.face } else { label.id };
         let meta = view.companion.node(id);
         let facts = meta.and_then(|m| m.paragraph).unwrap_or_default();
         let face = match &nested {
@@ -419,7 +415,7 @@ impl Labels {
             [] => Some(facts),
             _ => view.companion.node(label.face).and_then(|m| m.paragraph),
         };
-        // Only a paragraph follows these. A caption stays on its one line.
+        // Only a paragraph can balance or clamp its lines.
         let body = !label.button && !label.field(view);
         let height = lead.and_then(|p| p.line_height).filter(|&h| h > 0.);
         // Only a field of several lines keeps its spaces and still wraps.
@@ -463,7 +459,11 @@ impl Labels {
             ..label.rect
         };
         let alignment = if label.button {
-            2
+            view.companion
+                .caption(label.id)
+                .alignment
+                .or(view.companion.caption(id).alignment)
+                .unwrap_or(2)
         } else if label.field(view) {
             // An input does not inherit an alignment, and its editor has none.
             0
@@ -512,7 +512,9 @@ impl Labels {
             unsafe {
                 if alignment == 2 {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-                } else if matches!(alignment, 1 | 3) && (alignment == 3) != style.rtl {
+                } else if alignment == 6
+                    || matches!(alignment, 1 | 3) && (alignment == 3) != style.rtl
+                {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
                 }
                 if label.field(view) {
@@ -976,13 +978,6 @@ fn heading(view: &View<'_>, id: u32, text: &str) -> (Runs, Style) {
     (runs.finish(style.space), style)
 }
 
-/// The one text among a button's children.
-fn caption(view: &View<'_>, children: &[u32]) -> Option<u32> {
-    let has_text = |id: &&u32| view.snapshot.row::<Text>(**id).is_some();
-    let mut texts = children.iter().filter(has_text);
-    texts.next().filter(|_| texts.next().is_none()).copied()
-}
-
 impl Native for Labels {
     #[cfg(feature = "titlebar")]
     fn is_backdrop(&self, node: u32) -> bool {
@@ -1010,6 +1005,12 @@ impl Native for Labels {
         label: Label<'_>,
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> bool {
+        if label.button {
+            if let Err(e) = self.button(view, frame, label, batch) {
+                self.measure.failure.set(Some(e.code()));
+            }
+            return true;
+        }
         let nested = (!label.runs.is_empty()).then(|| Runs::joined(view, label));
         if let Err(e) = self.draw(view, frame, label, nested, batch) {
             self.measure.failure.set(Some(e.code()));
@@ -1050,10 +1051,8 @@ impl Native for Labels {
 
     #[cfg(feature = "artwork")]
     fn caption_size(&self, view: &View<'_>, button: u32, text: &str) -> (f32, f32) {
-        let item = view.snapshot.item(button);
-        let own = item.and_then(|item| caption(view, item.children.as_slice()));
         let style = Style {
-            face: Face::of(view, own.unwrap_or(button)),
+            face: Face::of(view, button::first(view, button)),
             rtl: false,
             space: WhiteSpace::Nowrap,
             clamp: 0,

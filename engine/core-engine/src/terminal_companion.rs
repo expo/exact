@@ -304,6 +304,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let mut opacity = 1.0;
             if let Some(style) = reader.computed_style(row.id) {
+                #[cfg(windows)]
+                if CaptionFacts::read(kind, &style) != previous.caption(node_num) {
+                    return true;
+                }
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
                 let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
@@ -1222,6 +1226,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             if let Some(style) = reader.computed_style(slot_id) {
+                #[cfg(windows)]
+                if let Some(kind) = Kind::of(item.node.kind) {
+                    let caption = CaptionFacts::read(kind, &style);
+                    if caption != CaptionFacts::default() {
+                        companion
+                            .captions
+                            .get_or_insert_with(Default::default)
+                            .insert(node_num, caption);
+                    }
+                }
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
                 let run = Kind::of(item.node.kind) == Some(Kind::Text)

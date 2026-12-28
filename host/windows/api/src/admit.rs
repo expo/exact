@@ -790,6 +790,7 @@ impl Report<'_> {
                 ),
                 // The compiler adds this table to a field with `decorations`.
                 Some(PropId::DecorationStyles) => (),
+                Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
                 Some(PropId::List) if on == NodeType::Control => (),

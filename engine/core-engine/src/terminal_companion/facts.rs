@@ -422,9 +422,47 @@ impl MarkdownText {
     }
 }
 
+/// Only Windows paints native button captions from the companion (LLP 1258.003).
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CaptionFacts {
+    pub column: bool,
+    pub alignment: Option<u32>,
+    pub wrap: Option<bool>,
+    pub clamp: Option<bool>,
+}
+
+#[cfg(windows)]
+impl CaptionFacts {
+    pub(super) fn read(
+        kind: exact_scene::Kind,
+        style: &exact_core::style_ir::ComputedStyle,
+    ) -> Self {
+        use exact_core::style_ir::{FlexDirection, StylePropId as P};
+        use exact_scene::Kind;
+        if !matches!(kind, Kind::Button | Kind::Text) {
+            return Self::default();
+        }
+        Self {
+            column: kind == Kind::Button && style.flex_direction == FlexDirection::Column,
+            alignment: style
+                .written(P::TEXT_ALIGN)
+                .then(|| style.text.alignment(style.direction)),
+            wrap: style
+                .written(P::WHITE_SPACE)
+                .then(|| !matches!(style.white_space(), 1 | 2)),
+            clamp: style
+                .written(P::LINE_CLAMP)
+                .then(|| style.typography().clamp == 1),
+        }
+    }
+}
+
 /// Companion snapshot locked to a specific `exact_scene::Revision` sequence number.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TerminalCompanion {
+    #[cfg(windows)]
+    pub(super) captions: Option<Box<BTreeMap<u32, CaptionFacts>>>,
     pub revision: u64,
     pub open_modals: Vec<String>,
     /// Repeated sites can share equal facts while keeping distinct input targets.
@@ -445,6 +483,15 @@ pub struct TerminalCompanion {
 }
 
 impl TerminalCompanion {
+    #[cfg(windows)]
+    pub fn caption(&self, id: u32) -> CaptionFacts {
+        self.captions
+            .as_ref()
+            .and_then(|map| map.get(&id))
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
     }

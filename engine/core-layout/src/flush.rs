@@ -101,10 +101,10 @@ impl CoreLayoutDriver {
         !self.dirty_buttons.is_empty()
     }
 
-    /// `UIButton.Configuration` wraps a title unless the button asks for one line. An AppKit push
-    /// button wraps one only on request, and the other hosts draw one line.
+    /// Windows and UIKit wrap by default. AppKit wraps on request.
     fn wraps_title(&self, button: &NodeMeta) -> bool {
-        if !UIKIT && !cfg!(exact_host_appkit) {
+        let wraps = UIKIT || cfg!(windows);
+        if !wraps && !cfg!(exact_host_appkit) {
             return false;
         }
         // The text whose style the host's face takes: the first of its own that shows words.
@@ -118,7 +118,7 @@ impl CoreLayoutDriver {
             });
         let caption = caption.map(|meta| &*meta.style);
         match ComputedStyle::title_line_break(caption, Some(&button.style)) {
-            0 => UIKIT,
+            0 => wraps,
             line_break => line_break == 2,
         }
     }

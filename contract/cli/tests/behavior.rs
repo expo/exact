@@ -862,7 +862,7 @@ component App:
 }
 
 #[test]
-fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
+fn supported_hosts_stack_the_two_texts_of_a_native_button() {
     let path = std::path::Path::new("grade.contract");
     let check = |button: &str| {
         let source = format!(
@@ -880,7 +880,7 @@ fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
         });
         (exact_core_plan::button_subtitles(&plan), refusals)
     };
-    let stacks = (true, [0, 0, 0, 1, 1, 1]);
+    let stacks = (true, [0, 0, 0, 1, 1, 0]);
     for button in [
         "    button press=grade flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
         "    button press=grade flex-direction=(next == \"\" ? \"row\" : \"column\"):\n      text \"Good\"\n      if next != \"\":\n        text next\n",

@@ -274,3 +274,43 @@ fn seeded_a_frame_restores_only_what_an_earlier_one_drew() {
         }
     }
 }
+
+#[test]
+fn a_button_places_its_wrapped_title_and_updates_its_subtitle_once() {
+    use windows::Win32::Graphics::DirectWrite::*;
+    let source = r#"component App:
+  state n = 0
+  action grade:
+    n = n + 1
+  view:
+    column:
+      button width=120 press=grade flex-direction="column" text-align="left":
+        text "Good work today" font-size=20
+        text (n == 0 ? "4 days" : (n == 1 ? "9 days" : "twice"))
+      button "Good" width=120 press=grade text-align="right"
+"#;
+    let mut d = open(source, (200, 240), 96);
+    let metrics = |d: &Display, text: &str| {
+        let labels = d.view.labels.as_ref().unwrap();
+        let row = labels
+            .layouts
+            .values()
+            .find(|r| r.text.as_ref() == text && r.frame == labels.frame)
+            .unwrap();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe { row.layout.GetMetrics(&mut m).unwrap() };
+        m
+    };
+    let title = metrics(&d, "Good work today");
+    assert!(title.lineCount > 1);
+    assert!(metrics(&d, "Good").left > title.left);
+    let controls = &d.host.presented().unwrap().controls;
+    assert_eq!(controls.len(), 2);
+    let rect = controls[0].rect;
+    assert!(title.height + metrics(&d, "4 days").height + 1. <= rect.h as f32);
+    let (x, y) = (rect.x + 10, rect.y + rect.h - 8);
+    for input in [Down(x, y), Up(x, y), Expose] {
+        d.dispatch(input, |f, _| Ok(f)).unwrap();
+    }
+    assert!(title.height + metrics(&d, "9 days").height + 1. <= rect.h as f32);
+}
