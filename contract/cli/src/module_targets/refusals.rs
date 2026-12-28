@@ -28,6 +28,12 @@ pub(crate) struct AppleOnly {
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::multiple_dates,
+        site: |sites| sites.multiple_dates,
+        message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,
         message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
@@ -233,9 +239,10 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "ios" | "android" | "linux") && local::routed_reminders(plan)
+    let message = if !matches!(target, "ios" | "macos" | "android" | "linux")
+        && local::routed_reminders(plan)
     {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, Android and Linux open reminder paths.")
+        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");

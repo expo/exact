@@ -2,20 +2,29 @@ package exact.android
 
 import android.app.Activity
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
-import kotlin.math.roundToInt
 import dev.exact.shell.ExactAppSurface
 import dev.exact.shell.ExactWorldSurface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /** A mounted canvas that names a surface. */
-internal class ShownSurface(val node: Int, val generation: Int, val name: String, val args: ByteArray) {
+internal class ShownSurface(val node: Int, val generation: Int, val name: String, val args: ByteArray, val pans: Int = 0) {
     fun isSame(other: ShownSurface): Boolean = node == other.node && generation == other.generation
 
     companion object {
@@ -24,7 +33,7 @@ internal class ShownSurface(val node: Int, val generation: Int, val name: String
             fun field() = ByteArray(buffer.int).also(buffer::get)
             val shown = ArrayList<ShownSurface>()
             while (buffer.hasRemaining()) {
-                shown.add(ShownSurface(buffer.int, buffer.int, String(field(), Charsets.UTF_8), field()))
+                shown.add(ShownSurface(buffer.int, buffer.int, String(field(), Charsets.UTF_8), field(), buffer.int))
             }
             return shown
         }
@@ -32,6 +41,12 @@ internal class ShownSurface(val node: Int, val generation: Int, val name: String
 }
 
 internal const val APP_SURFACES = true
+
+open class CanvasOwner : MotionOwner() {
+    internal var shownSurfaces: List<ShownSurface> = emptyList()
+    internal fun isSurface(node: SceneNode) =
+        shownSurfaces.any { it.node == node.id && it.generation == node.generation }
+}
 
 abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(context) {
     internal val surfaces = ArrayList<CanvasSurface>(4)
@@ -41,6 +56,22 @@ abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(conte
         view.dirty()
         invalidate()
     }
+
+    override fun onFocusChanged(gained: Boolean, direction: Int, from: Rect?) {
+        super.onFocusChanged(gained, direction, from)
+        if (!gained) for (view in surfaces) view.input.releaseKeys()
+    }
+
+    internal fun cancelSurfaces() {
+        for (view in surfaces) view.input.cancel()
+    }
+
+    internal fun recheckSurfaces() {
+        for (view in surfaces) view.input.recheck()
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        surfaces.any { it.input.wheel(event) } || super.dispatchGenericMotionEvent(event)
 
     override fun draw(canvas: Canvas) {
         for (view in surfaces) view.beginFrame()
@@ -55,12 +86,23 @@ abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(conte
         }
     }
 
-    internal fun hasSurface(node: SceneNode) = surfaces.any { it.matches(node) }
+    private fun surfaceOf(node: SceneNode) = surfaces.find { it.matches(node) }
+
+    internal fun hasSurface(node: SceneNode) = surfaceOf(node) != null
+
+    internal fun describeSurface(node: SceneNode, info: AccessibilityNodeInfo) {
+        val value = surfaceOf(node)?.description ?: return
+        info.liveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if (value.isEmpty()) return
+        info.text = value
+        // TalkBack reads a description in place of the text.
+        info.contentDescription?.let { info.contentDescription = "$it, $value" }
+    }
 
     internal fun hasSurfaceDescendant(id: Int) = surfaces.any { id in it.ancestors }
 
     internal fun drawSurface(node: SceneNode, canvas: Canvas, width: Float, height: Float, corners: android.graphics.Path?) {
-        val view = surfaces.find { it.matches(node) } ?: return
+        val view = surfaceOf(node) ?: return
         canvas.drawPageTexture(corners) { view.draw(canvas, width, height) }
     }
 }
@@ -72,6 +114,7 @@ internal class CanvasSurface(
     private val page: ExactCanvasView,
     private val listener: ExactWorldSurface.Listener,
 ) : TextureHolder(texture, page) {
+    lateinit var input: SurfaceInput
     val ancestors = HashSet<Int>()
     var painted = false
 
@@ -94,6 +137,22 @@ internal class CanvasSurface(
     override fun onDescendantInvalidated(child: View, target: View) {
         dirty()
         super.onDescendantInvalidated(child, target)
+    }
+
+    var description = ""
+        private set
+
+    fun describe(text: String) {
+        if (description == text) return
+        description = text
+        val ax = page.ax
+        if (ax.isSurfaceExposed() && row.node in ax.exposedVirtualIds() &&
+            page.scene.nodes[row.node]?.let(::matches) == true
+        ) {
+            ax.sendVirtual(row.node, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                it.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
+            }
+        }
     }
 
     fun matches(node: SceneNode) = node.id == row.node && node.generation == row.generation
@@ -128,6 +187,7 @@ internal class ExactWorldHost {
         lateinit var surface: ExactAppSurface
         lateinit var view: CanvasSurface
         var ending = false
+        val reader = AccessibilityManager.AccessibilityStateChangeListener { surface.setReading(it) }
 
         /** Read and written on the owner thread. */
         val report = SurfaceReport(row)
@@ -156,6 +216,10 @@ internal class ExactWorldHost {
         root = rootLayout
         record = onRecord
         page = canvasView
+        // Each surface hears where a touch starts, since a press on another one takes the keys from it.
+        page.setOnTouchListener { _, event ->
+            mounted.count { it.view.input.touch(event) } > 0
+        }
         this.activity = activity as ExactActivity
         // The owner thread starts the page before the activity has its views.
         activity.owner.execute { activity.sessionHandle.takeIf { it != 0L }?.let(::turned) }
@@ -216,7 +280,17 @@ internal class ExactWorldHost {
 
     private fun mount(row: ShownSurface) {
         val next = Mounted(row)
-        val hear = Runnable { activity.owner.execute { if (next in mounted) hear(next.report) } }
+        val hear = Runnable {
+            activity.owner.execute {
+                if (next !in mounted) return@execute
+                next.surface.takeDescription()?.let { text ->
+                    activity.postOwnerResult {
+                        if (next in mounted) next.view.describe(text)
+                    }
+                }
+                hear(next.report)
+            }
+        }
         val listener = object : ExactWorldSurface.Listener {
             // The surface has shown its first picture.
             override fun onReady() {
@@ -247,14 +321,20 @@ internal class ExactWorldHost {
             }
         }
         next.report.take = { next.surface.takeMessage() }
-        next.surface = ExactAppSurface(activity, row.name, listener, hear)
+        next.surface = ExactAppSurface(activity, row.name, listener, hear, SurfaceGlyphs(checkNotNull(page.primitives.measurer.fonts)))
         next.surface.setArgs(row.args)
         val texture = TextureView(activity)
         texture.surfaceTextureListener = next.surface
         next.view = CanvasSurface(row, texture, page, listener)
         mounted = mounted + next
         root.addView(next.view, 0, FrameLayout.LayoutParams(0, 0))
+        next.view.input = SurfaceInput(page, row, next.surface)
         page.changeSurface(next.view, true)
+        page.scene.shownSurfaces = mounted.map { it.row }
+        page.context.getSystemService(AccessibilityManager::class.java)?.let { manager ->
+            manager.addAccessibilityStateChangeListener(next.reader)
+            next.surface.setReading(manager.isEnabled)
+        }
         hear.run()
         if (started) next.surface.onStart()
         if (resumed) next.surface.onResume()
@@ -263,7 +343,11 @@ internal class ExactWorldHost {
 
     private fun unmount(last: Mounted) {
         mounted = mounted - last
+        last.view.input.cancel()
         page.changeSurface(last.view, false)
+        page.scene.shownSurfaces = mounted.map { it.row }
+        page.context.getSystemService(AccessibilityManager::class.java)
+            ?.removeAccessibilityStateChangeListener(last.reader)
         last.surface.onDestroy()
         root.removeView(last.view)
     }
@@ -306,6 +390,7 @@ internal class ExactWorldHost {
     }
 
     fun onPause() {
+        page.cancelSurfaces()
         resumed = false
         for (current in mounted) current.surface.onPause()
     }
@@ -322,6 +407,10 @@ internal class ExactWorldHost {
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) for (current in mounted) {
+            current.view.input.cancel()
+            current.view.input.releaseKeys()
+        }
         focused = hasFocus
         for (current in mounted) current.surface.onWindowFocusChanged(hasFocus)
     }
@@ -330,8 +419,7 @@ internal class ExactWorldHost {
         for (current in mounted) current.surface.onTrimMemory(level)
     }
 
-    // The page keeps the keys and the pointer.
-    fun dispatchKeyEvent(@Suppress("UNUSED_PARAMETER") event: KeyEvent): Boolean = false
+    fun dispatchKeyEvent(event: KeyEvent) = mounted.any { it.view.input.key(event) }
 
     fun dispatchGenericMotionEvent(@Suppress("UNUSED_PARAMETER") event: MotionEvent): Boolean = false
 
@@ -382,4 +470,213 @@ internal class ExactWorldPostQueue {
         worldHost: ExactWorldHost,
         @Suppress("UNUSED_PARAMETER") scheduleRetry: () -> Unit,
     ) = worldHost.turned(sessionHandle)
+}
+
+/** The contacts of one mount. Android reorders the indices in a MotionEvent after each lift. */
+internal class SurfaceInput(
+    private val page: ExactCanvasView,
+    private val row: ShownSurface,
+    private val surface: ExactAppSurface,
+) {
+    private class Finger(val id: Int, var x: Float, var y: Float)
+
+    private val fingers = arrayOfNulls<Finger>(16)
+    private val path = longArrayOf(row.node.toLong())
+    /** The keys whose press the surface heard. */
+    private val held = ArrayList<KeyEvent>()
+    private var captured = false
+    private var watching = false
+    private var focused = false
+    private var span = 0f
+    private var pinching = false
+    private var ended = false
+
+    private fun live() = isCanvasTargetLive(page.scene, row.node, row.generation)
+
+    private fun hits(event: MotionEvent) = page.hitTest(event.x / page.density, event.y / page.density)
+
+    private fun local(x: Float, y: Float): FloatArray? {
+        val point = page.scene.tapPositions(path, 0, x / page.density, y / page.density, page::restingTransform)
+        if (point.isEmpty()) return null
+        return floatArrayOf(Double.fromBits(point[1]).toFloat(), Double.fromBits(point[2]).toFloat())
+    }
+
+    /** A press goes to the surface that has the focus. Its release follows it, once. */
+    fun key(event: KeyEvent): Boolean {
+        val at = held.indexOfFirst { it.keyCode == event.keyCode && it.deviceId == event.deviceId }
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            if (at < 0) return false
+            held.removeAt(at)
+            return surface.dispatchKeyEvent(event)
+        }
+        if (!focused || !page.isFocused || !live() || !surface.dispatchKeyEvent(event)) return false
+        if (at < 0) held.add(event)
+        return true
+    }
+
+    /** Something else takes the keys now. */
+    fun releaseKeys() {
+        val now = SystemClock.uptimeMillis()
+        for (key in held) {
+            surface.dispatchKeyEvent(KeyEvent.changeAction(KeyEvent.changeTimeRepeat(key, now, 0), KeyEvent.ACTION_UP))
+        }
+        held.clear()
+    }
+
+    /** The page changed, and can cover the canvas. */
+    fun recheck() {
+        if (live()) return
+        cancel()
+        releaseKeys()
+    }
+
+    fun wheel(event: MotionEvent): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_SCROLL || !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) ||
+            !live() || hits(event).topId != row.node) return false
+        val at = local(event.x, event.y) ?: return false
+        val config = ViewConfiguration.get(page.context)
+        val x = event.getAxisValue(MotionEvent.AXIS_HSCROLL) * config.scaledHorizontalScrollFactor
+        val y = -event.getAxisValue(MotionEvent.AXIS_VSCROLL) * config.scaledVerticalScrollFactor
+        val turn = event.metaState and KeyEvent.META_SHIFT_ON != 0 && y != 0f
+        surface.wheel(at[0], at[1], (if (turn) y else x) / page.density, (if (turn) 0f else y) / page.density)
+        return true
+    }
+
+    fun touch(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            cancel()
+            captured = false
+            if (ExactPredictiveBack.ENABLED && page.predictiveBackTakes(event)) return false
+            val hit = if (live()) hits(event).takeIf { it.topId == row.node } else null
+            focused = hit != null && page.requestFocus()
+            if (hit == null) {
+                releaseKeys()
+                return false
+            }
+            captured = true
+            ended = false
+            watching = row.pans != 0 && hit.scrollId != 0
+            if (watching) page.handleTouch(event, hit.scrolling())
+        }
+        if (!captured) return false
+        if (action == MotionEvent.ACTION_CANCEL || !live()) cancel()
+        if (watching && action != MotionEvent.ACTION_DOWN) {
+            page.handleTouch(event, null)
+            if (page.draggingScroll) {
+                // The page hears the rest of the touch.
+                watching = false
+                captured = false
+                cancel()
+                return true
+            }
+        }
+        if (!ended) {
+            when (action) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(event, event.actionIndex)
+                MotionEvent.ACTION_MOVE -> {
+                    for (i in 0 until event.historySize) move(event, i)
+                    move(event, -1)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(event, event.actionIndex)
+            }
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            watching = false
+            captured = false
+            cancel()
+        }
+        return true
+    }
+
+    /** The scroller that watched this touch forgets it. */
+    private fun unwatch() {
+        if (!watching) return
+        watching = false
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        page.handleTouch(event, null)
+        event.recycle()
+    }
+
+    private fun down(event: MotionEvent, index: Int) {
+        val slot = fingers.indexOfFirst { it == null }
+        if (slot < 0 || pinching) return
+        val at = local(event.getX(index), event.getY(index)) ?: return
+        fingers[slot] = Finger(event.getPointerId(index), at[0], at[1])
+        surface.pointer(MotionEvent.ACTION_DOWN, slot, at[0], at[1])
+        span = distance()
+    }
+
+    private fun distance(): Float {
+        val a = fingers[0] ?: return 0f
+        val b = fingers[1] ?: return 0f
+        return hypot(b.x - a.x, b.y - a.y)
+    }
+
+    private fun pinch(action: Int, scale: Float) {
+        val a = fingers[0] ?: return
+        val b = fingers[1] ?: return
+        surface.pinch(action, (a.x + b.x) / 2, (a.y + b.y) / 2, scale)
+    }
+
+    private fun move(event: MotionEvent, history: Int) {
+        if (ended) return
+        for (finger in fingers) {
+            if (finger == null) continue
+            val i = event.findPointerIndex(finger.id)
+            if (i < 0) return cancel()
+            val at = if (history < 0) local(event.getX(i), event.getY(i))
+                else local(event.getHistoricalX(i, history), event.getHistoricalY(i, history))
+            if (at == null) return cancel()
+            finger.x = at[0]
+            finger.y = at[1]
+        }
+        val next = distance()
+        if (!pinching && span > 0 && abs(next - span) * page.density > page.touchSlop) {
+            pointers(MotionEvent.ACTION_CANCEL)
+            pinching = true
+            unwatch()
+            pinch(MotionEvent.ACTION_DOWN, 1f)
+        }
+        if (pinching) {
+            if (next > 0) {
+                pinch(MotionEvent.ACTION_MOVE, next / span)
+                span = next
+            }
+        } else pointers(MotionEvent.ACTION_MOVE)
+    }
+
+    private fun pointers(action: Int) {
+        fingers.forEachIndexed { slot, finger ->
+            if (finger != null) surface.pointer(action, slot, finger.x, finger.y)
+        }
+    }
+
+    private fun up(event: MotionEvent, index: Int) {
+        val slot = fingers.indexOfFirst { it?.id == event.getPointerId(index) }
+        if (slot < 0) return
+        if (pinching) {
+            if (slot < 2) {
+                pinch(MotionEvent.ACTION_UP, 1f)
+                pinching = false
+                ended = true
+                fingers.fill(null)
+            }
+            return
+        }
+        val at = local(event.getX(index), event.getY(index)) ?: return cancel()
+        surface.pointer(MotionEvent.ACTION_UP, slot, at[0], at[1])
+        fingers[slot] = null
+        span = distance()
+    }
+
+    /** Ends the contacts. Neither the surface nor the page hears the rest of a touch that is still down. */
+    fun cancel() {
+        unwatch()
+        if (pinching) pinch(MotionEvent.ACTION_CANCEL, 1f) else pointers(MotionEvent.ACTION_CANCEL)
+        fingers.fill(null)
+        pinching = false
+        ended = true
+    }
 }

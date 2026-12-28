@@ -18,14 +18,23 @@ bool exact_canonical_apply(void *view, const void *header, const void *revision,
 // Gives the app's vector drawings, as the build encodes them for this host.
 void exact_canonical_drawings(void *view, const uint8_t *catalogue, size_t count);
 
-// Gives the picture that the scene names by `source`, decoded: rows of red, green, blue and alpha in
-// sRGB, not premultiplied. Replaces the last one.
-void exact_canonical_picture(void *view, const uint8_t *source, size_t count, const uint8_t *pixels,
-                             uint32_t width, uint32_t height);
+// Says how to get a font of the platform that the engine shaped text in: `font` returns a CTFont, or
+// null, for a face index and the bits of a size in the engine's lines of glyphs. The view calls it
+// with `context` during exact_canonical_apply, and keeps what it draws of the font.
+void exact_canonical_fonts(void *view, void *context,
+                           const void *(*font)(void *, uint32_t, uint32_t));
+
+// Gives the picture that the scene names by `source`, a CGImage, which the view retains. Threads of the
+// view decode it for each size that it is shown in. Replaces the last one.
+void exact_canonical_picture(void *view, const uint8_t *source, size_t count, void *image);
 
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
 // what the platform moves apart from the page: a page of a navigation, a sheet. Null ends it.
 void exact_canonical_part(void *view, uint32_t top, void *layer);
+
+// Gives the nodes that the platform moves or animates, the first `most` of them, and returns how many it
+// gave. Each is to be a part in the layer of its own view, or it is left out.
+size_t exact_canonical_moving(void *view, uint32_t *nodes, size_t most);
 
 // Says where the top left corner of a part's node is in its layer, in points. Until then it is
 // where the scene has it.

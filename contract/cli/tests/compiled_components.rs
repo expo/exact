@@ -184,7 +184,7 @@ component Badge
     s
 }
 
-struct StubData;
+pub(crate) struct StubData;
 impl DataSource for StubData {
     fn query(&mut self, source: &str, _args: &[Value]) -> Result<Value, DataError> {
         match source {
@@ -273,7 +273,7 @@ fn assert_both_refused(outcomes: (Outcome, Outcome), id: &str) {
     assert_eq!(b, id);
 }
 
-fn boot(plan: Plan) -> Result<Runner<StubData>, String> {
+pub(crate) fn boot(plan: Plan) -> Result<Runner<StubData>, String> {
     Runner::boot(
         plan,
         StubData,
@@ -356,7 +356,7 @@ fn pressable_views(runner: &Runner<StubData>) -> Vec<ViewId> {
     out
 }
 
-fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
+pub(crate) fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
     fn walk(runner: &Runner<StubData>, view: ViewId, target: &str) -> Option<ViewId> {
         let node = runner.kernel().node(view)?;
         if let Some(PropValue::Str(s)) = node.props.get(PropId::TestId) {

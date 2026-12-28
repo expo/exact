@@ -207,6 +207,7 @@ mod tests {
             source: "watch.contract".into(),
             component: "A".into(),
             sync: Vec::new(),
+            watch_state: Vec::new(),
         };
         let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
         errors
@@ -237,6 +238,7 @@ mod tests {
                 source: "watch.contract".into(),
                 component: "A".into(),
                 sync: Vec::new(),
+                watch_state: Vec::new(),
             };
             let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
             let errors = errors.into_iter().map(|e| (e.id, e.span.line, e.message));

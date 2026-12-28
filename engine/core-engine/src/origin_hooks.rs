@@ -440,6 +440,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.session.as_ref()?.resource_by_name(name)
     }
 
+    /// The type and the value of the `derive`, `state` or `resource` of the root component that
+    /// `names` starts with. The rest of `names`, separated by NUL, are the resources that it reads:
+    /// none while one of them has no answer (LLP 1126.000 D8).
+    pub fn answered_value(&self, names: &str) -> Option<(exact_plan::TypesId, &Value)> {
+        let mut names = names.split('\0');
+        let name = names.next()?;
+        if !names.all(|name| self.resource_is_current(name)) {
+            return None;
+        }
+        let plan = &*self.plan;
+        let derives = plan.derives.iter().filter(|row| row.owner.is_none());
+        let slots = plan.slots.iter().filter(|row| row.owner.is_none());
+        let types = derives.map(|row| (row.name, row.ty));
+        let types = types.chain(slots.map(|row| (row.name, row.ty)));
+        let mut types = types.chain(plan.resources.iter().map(|row| (row.name, row.ty)));
+        let (_, ty) = types.find(|(row, _)| plan.str(*row) == name)?;
+        let value = self.derive_by_name(name);
+        let value = value.or_else(|| self.slot_by_name(name));
+        Some((ty, value.or_else(|| self.resource_by_name(name))?))
+    }
+
     /// Whether the resource `name` shows an answer for its present arguments.
     pub fn resource_is_current(&self, name: &str) -> bool {
         let shown = (self.session.as_ref()).and_then(|session| session.resource_snapshot(name));

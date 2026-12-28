@@ -49,6 +49,8 @@ pub(super) struct Control {
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
     pub sticky: Option<scroll::Sticky>,
+    /// It stays in place while the window's own content scrolls.
+    pub pinned: bool,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
     pub row: Option<lines::Row>,
@@ -189,6 +191,8 @@ pub(super) struct Frame {
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
     /// The nodes in closed disclosures, each with the button that opens it.
     pub folded: HashMap<u32, u32>,
+    /// The elements around a box with an exit that have left the scene.
+    pub lost: Vec<motion::Element>,
     pub details: details::Details,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
@@ -313,6 +317,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
         let mut watch = intersect::Watch::default();
+        let mut around_exits = std::collections::HashSet::new();
         let mut page = [0.; 2];
         let mut drawn_lines = None;
         let mut resume_input = false;
@@ -678,8 +683,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     };
                 #[cfg(feature = "transfers")]
                 transfers.remember_lifts(&controls);
+                let mut lost = Vec::new();
                 if MOTION {
                     receipt.deliveries = host.deliveries();
+                    let gone = |&(node, generation): &motion::Element| {
+                        let item = scene.item(node);
+                        item.is_none_or(|item| item.node.generation != generation)
+                    };
+                    lost.extend(around_exits.extract_if(gone));
+                    let motions = controls.iter().filter_map(|c| c.motion.as_ref());
+                    around_exits.extend(motions.filter_map(|m| m.around()));
                 }
                 receipt.id += 1;
                 *serial = receipt.id;
@@ -728,6 +741,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     drawn: Vec::new(),
                     parts,
                     folded: disclosure::folded(scene),
+                    lost,
                     details,
                     url: surface.engine.url(),
                     visits: [visits.page, active],

@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 23 standard packages, named `@exact/<name>`. Their
+Exact includes 24 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -13,8 +13,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
 it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
 it with collections. Linux refuses it in the same apps as
-[`copyText`](BUILTINS.md#copy-text), such as apps with collections or
-`app.ts`.
+[`copyText`](BUILTINS.md#copy-text), such as apps with an account collection.
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -27,7 +26,7 @@ a host that cannot link these providers.
   and [Android](#record-video-on-android), these apps can also record
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
-  apps without collections or `app.ts`, can read the clipboard's text with
+  apps without an account collection, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. Android can also mark a copy as sensitive, and iOS
@@ -69,8 +68,8 @@ a host that cannot link these providers.
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit, embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
-without collections or Canvas drawers in `data/` can display the map and
-translate text.
+without collections or Canvas drawers in `data/` can display the map,
+translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
 
 On the web and in standalone Android apps without collections, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
@@ -114,6 +113,7 @@ Check each package's entry for browser requirements.
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
+| [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -122,7 +122,8 @@ Check each package's entry for browser requirements.
 
 Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
-Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
+Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the iOS
+`pencil-interaction` view from `@exact/pencil`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
@@ -153,7 +154,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -543,8 +544,10 @@ On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. On macOS, an app with collections cannot
-use this package. On Linux, an app with collections or `app.ts` cannot use
-this package.
+use this package. On Linux, an app with an account collection cannot use this
+package. An app with a device-local collection can use every call, but then it
+can use no other package except `@exact/notifications`, and no network requests
+or remote images.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1839,26 +1842,28 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
-network requests, remote images and other native modules or views. Without
-collections or `app.ts`, they can use [`readText`](#exactclipboard).
+controls such as checkboxes and shortcuts, `copyText`, `writeText`, `exactPage`,
+network requests, remote images and other native modules or views. They can
+use the other [clipboard calls](#exactclipboard).
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (iOS, Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (iOS, macOS, Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
-| `notificationSettings` | none (iOS and macOS) | `NotificationSettings` | `notifications.deliver` |
+| `notificationSettings` | none (iOS, macOS and Android) | `NotificationSettings` | `notifications.deliver` |
 | `setAppBadge` | `count: int` (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
 | `clearAppBadge` | none (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
 
-On iOS and macOS, call `notificationSettings()` again when the person returns from
-Settings. Each call reads the current choices without asking for permission,
-scheduling a reminder or changing the icon. Before the first decision,
+`scheduleLocal` has no result, so it cannot say that the person refused notifications.
+To tell the person that a reminder will not appear, read `notificationSettings()` on
+iOS, macOS and Android, and again when they return from Settings. Each call reads the
+current choices without asking for permission, scheduling a reminder or changing the
+icon. Before the first decision,
 `authorizationStatus` is `"undetermined"`. The other values are `"authorized"`,
 `"denied"`, `"provisional"` and `"ephemeral"` (iOS only). Check `alertSetting` and
 `badgeSetting` separately. Each can be `"enabled"`, `"disabled"` or
@@ -1939,7 +1944,12 @@ also shows while the app is in front.
   of an app that are due first. One with `daily` counts once.
 - Android 12 and later can show a reminder
   [up to an hour late](https://developer.android.com/develop/background-work/services/alarms#inexact),
-  or later while the phone saves battery. No reminder shows early.
+  or later while the phone saves battery. No reminder shows early. An alarm clock,
+  timer or calendar app can have them on time. Add
+  [`android.permission.USE_EXACT_ALARM`](https://developer.android.com/develop/background-work/services/alarms#exact-permission-declare)
+  to `permissions` in `app.json`, with a sentence that says why. Android 13 and later
+  grant it at install, and Google Play accepts it only for such apps. For Android 12,
+  also add `android.permission.SCHEDULE_EXACT_ALARM`.
 - A reminder that came due while an Android phone was off shows when the phone
   starts. For this the build adds the permission `RECEIVE_BOOT_COMPLETED`, which
   shows no request. After a person force-stops the app in Settings, its
@@ -1993,14 +2003,14 @@ A reminder shows a bell beside its title. To show your own icon, set
 [Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
 because Android draws the opaque parts in one color.
 
-On iOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
+On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app. On iOS, Android and Linux the path can end in a section of
+opens the app. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
-On iOS the [Imports example](packages/notifications/tests/route/app.contract)
+On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
 uses `tapUrl=path("batch", id)` to open the same page on launch and while
 the app is running. A path identifies a page. It grants no access to its
 data. Look up the import under the current account and show an unavailable
@@ -2631,6 +2641,39 @@ server also accept `android:apk-key-hash:` followed by
 Android needs version 14 or later and a password manager that keeps passkeys.
 Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
+
+### `@exact/pencil`
+
+Use a standalone iOS app without collections or Canvas drawers in `data/`.
+Add `"@exact/pencil"` to `packages` in `app.json`.
+Place one `pencil-interaction` beside the drawing surface on the active
+screen. UIKit delivers gestures while the view is visible. The Pencil
+doesn't have to touch that view. Keep tool buttons available for people
+without a compatible Pencil.
+
+```contract
+use pencil-interaction, PencilGesture from "@exact/pencil"
+
+component App:
+  state tool = "pen"
+  action choose(gesture: PencilGesture):
+    if gesture.phase == "ended" && gesture.preferredAction == "switchEraser":
+      tool = tool == "pen" ? "eraser" : "pen"
+  view:
+    column:
+      pencil-interaction doubleTap=choose squeeze=choose width=1 height=1
+      text tool
+```
+
+A double tap reports `ended`. Apple Pencil Pro squeeze requires iPadOS
+17.5 or later. It can report `began`, `changed`, `ended` and `cancelled`,
+or just `ended` for a discrete squeeze. Act on `ended` to switch tools once.
+
+`preferredAction` reads the current [UIKit preference](https://developer.apple.com/documentation/uikit/uipencilinteraction)
+for that gesture. Handle `switchEraser`, `switchPrevious`, `showColorPalette`,
+`showInkAttributes` or `showContextualPalette` as appropriate for your tools.
+A contextual palette can offer undo and redo. Leave `ignore` and
+`runSystemShortcut` to the system.
 
 ### `@exact/photos`
 
