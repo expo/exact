@@ -195,6 +195,7 @@ struct NativeRootScrollProbeMain {
       }
     }
 
+    precondition(MemoryLayout<BarBackTitle>.size == 0)
     var failures: [String] = []
     func check(_ ok: Bool, _ msg: String) { if !ok { failures.append(msg) } }
 

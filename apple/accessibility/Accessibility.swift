@@ -150,7 +150,7 @@ import UIKit
       {
         traits.insert(.button)
       }
-      let passive = passiveGroup(id, in: snapshot)
+      let passive = passiveGroup(id, in: snapshot, covered: coveredControllerRoots(self))
       if passive { traits.insert(.staticText) }
       lazy var name = snapshot.name(id)
       let rtl = n.flags & SceneFlag.layoutRtl != 0
@@ -218,15 +218,20 @@ import UIKit
     }
     /// The compiler hides the texts it joins into a group's name. A named group with nothing else
     /// to read is one item, because VoiceOver does not stop at an empty container.
-    private func passiveGroup(_ id: UInt32, in scene: Snapshot) -> Bool {
+    private func passiveGroup(
+      _ id: UInt32, in scene: Snapshot, covered roots: @autoclosure () -> Set<UInt32>?
+    ) -> Bool {
       func named(_ id: UInt32, _ role: SceneRole) -> Bool {
         role.access?.named == true && !scene.name(id).isEmpty
       }
       let role = scene.role(id)
       guard named(id, role), role.access?.element == false else { return false }
+      let covered = roots()
       var pending = scene.children(id)
       while let child = pending.popLast() {
-        guard accessExposed(child, in: scene), !nativeDialogOwnsAccessibility(child) else {
+        guard covered?.contains(child) != true, accessExposed(child, in: scene),
+          !nativeDialogOwnsAccessibility(child)
+        else {
           continue
         }
         if let view = views[child],
@@ -235,8 +240,12 @@ import UIKit
           return false
         }
         let role = scene.role(child)
+        let silentDivider =
+          role == .separator && accessState(child) & SceneState.valued == 0
+          && scene.name(child).isEmpty
         guard
-          role == .none || role == .list || role == .listitem
+          silentDivider || spokenByParagraph(self, child, false)
+            || role == .none || role == .list || role == .listitem
             || role.access?.element == false && !named(child, role)
         else { return false }
         pending.append(contentsOf: scene.children(child))
@@ -320,7 +329,7 @@ import UIKit
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
               ?? children()
           }
-          let passive = passiveGroup(id, in: snapshot)
+          let passive = passiveGroup(id, in: snapshot, covered: covered)
           // A child can appear or leave without an update of the group's own view.
           if role.access?.element == false, let view = views[id],
             view.isAccessibilityElement != passive
@@ -381,6 +390,7 @@ import UIKit
             clearContainerElements(synthesized)
             element = synthesized
           }
+          if passive { return [element] }
           if forAutomation && role.hidesChildren {
             setAutomationElements(
               element, role.control ? children() : [], modal: modal as? NSObject)
