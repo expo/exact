@@ -272,10 +272,19 @@ fn wordmark(group: &Node, styles: &[StyleDecl]) -> Option<Span> {
     else {
         return None;
     };
-    let Node::Element { attrs: title, .. } = heading else {
+    let Node::Element {
+        tag: heading_tag,
+        attrs: title,
+        ..
+    } = heading
+    else {
         return None;
     };
+    let styled = super::styled_attrs(heading_tag, title, styles);
+    let title = styled.as_deref().unwrap_or(title);
     (tag == "image"
+        && !matches!(part(group, styles), Part::Hidden)
+        && !matches!(part(image, styles), Part::Hidden)
         && matches!(positional.first(), Some(Expr::Str(src, _)) if src.starts_with("assets/"))
         && literal(attrs, "alt") == Some("")
         && matches!(part(heading, styles), Part::Heading)

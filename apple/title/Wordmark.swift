@@ -12,6 +12,17 @@ private final class Wordmark: UIImageView, ProjectedTitle {
   override func sizeThatFits(_ size: CGSize) -> CGSize { intrinsicContentSize }
 }
 
+// An image source can change without a new chrome or button row.
+@MainActor
+func refreshWordmarks(_ host: SessionView, _ ancestors: Set<UInt32>, _ itemRoutes: Set<UInt32>) {
+  for route in ancestors where !itemRoutes.contains(route) {
+    guard let entry = host.entryByNode[route], let row = host.chrome(route),
+      row.header != 0, ancestors.contains(row.header), let page = host.controllers[entry.visit]
+    else { continue }
+    projectWordmark(host, page, row)
+  }
+}
+
 @MainActor
 func projectWordmark(_ host: SessionView, _ c: UIViewController, _ row: ExactSceneChrome?) {
   let item = c.navigationItem
@@ -20,9 +31,10 @@ func projectWordmark(_ host: SessionView, _ c: UIViewController, _ row: ExactSce
     let scene = host.snapshot, !arrangementOwnsBar(host, c),
     !(item.titleView is UISegmentedControl && item.titleView is any ProjectedTitle)
   {
-    for group in scene.children(row.header) {
+    for group in scene.children(row.header) where !scene.displayNone(group) {
       let pair = scene.children(group)
-      guard pair.count == 2, scene.row(pair[1], .heading) as ExactSceneHeading? != nil,
+      guard pair.count == 2, !pair.contains(where: scene.displayNone),
+        scene.row(pair[1], .heading) as ExactSceneHeading? != nil,
         scene.row(pair[0], .label) as ExactSceneLabel? != nil, scene.name(pair[0]).isEmpty
       else { continue }
       let source = host.currentImageSource(scene, pair[0])
@@ -40,7 +52,9 @@ func projectWordmark(_ host: SessionView, _ c: UIViewController, _ row: ExactSce
       view.accessibilityLabel = item.title
       setTitleView(item, view)
       let scale = host.traitCollection.displayScale
-      host.imageLoader.loadAsset(source, pixels: CGSize(width: 0, height: 24 * scale)) {
+      // The decoder limits the longest edge. Allow for the bar width even before layout.
+      let pixels = CGSize(width: max(96, host.bounds.width) * scale, height: 24 * scale)
+      host.imageLoader.loadAsset(source, pixels: pixels) {
         [weak view, weak item] result in
         guard let view, let item, item.titleView === view else { return }
         guard case .success(let loaded) = result else {

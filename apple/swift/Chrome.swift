@@ -957,6 +957,7 @@ extension SessionView {
         }
       #endif
       refreshChromeBadges(self, touched, ancestors)
+      if !changed { refreshWordmarks(self, ancestors, itemRoutes) }
     }
     if !changed, !gates.isEmpty || !touched.isEmpty,
       let back = ChromeBarCache.attached(to: self)?.backByNode, !back.isEmpty
@@ -1034,6 +1035,8 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
   setPageTitle(host, c, node)
   projectWordmark(host, c, host.chrome(node))
 }
+
+@MainActor private func refreshWordmarks(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 
 @MainActor private func projectWordmark(_: some UIView, _: UIViewController, _: ExactSceneChrome?) {
 }

@@ -166,6 +166,8 @@ final class Snapshot {
     mounting + Array(chromes.keys) + Array(covered.keys)
       + chromeItems.keys.filter { !mounting.contains($0) }
   }
+  var hidden: UInt32?
+  func displayNone(_ id: UInt32) -> Bool { hidden == id }
   var labelled: Set<UInt32> = []
   var blockedTargets: Set<UInt32> = []
   var inertNodes: Set<UInt32> = []
@@ -236,18 +238,23 @@ func arrangementOwnsBar(_ host: SessionView, _ controller: UIViewController) -> 
 struct LoadedImage { let image: UIImage }
 
 final class MarkLoader {
+  var pixels = CGSize.zero
+  var source = ""
   var pending: [(Result<LoadedImage, Error>) -> Void] = []
   func loadAsset(
     _ name: String, pixels: CGSize, done: @escaping (Result<LoadedImage, Error>) -> Void
   ) {
+    self.pixels = pixels
+    source = name
     pending.append(done)
   }
 }
 
 final class SessionView: UIView {
   let imageLoader = MarkLoader()
+  var markSource = "assets/mark.png"
   func currentImageSource(_ scene: Snapshot, _ id: UInt32) -> String {
-    id == 65 ? "assets/mark.png" : ""
+    id == 65 ? markSource : ""
   }
   weak var arrangementOwner: UIViewController?
   let editor = BarEditor()

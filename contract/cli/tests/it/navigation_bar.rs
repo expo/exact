@@ -164,6 +164,22 @@ fn a_symbol_beside_the_heading_in_its_row_is_the_titles() {
     assert!(unplaced(mark.clone()).is_empty());
     assert_eq!(unplaced(mark.replace("alt=\"\"", "alt=\"Profile\"")), [11]);
     assert_eq!(unplaced(mark.replace("aria-level=2", "aria-level=1")), [11]);
+    for attr in ["row", "alt=\"\"", "aria-level=2"] {
+        assert!(unplaced(mark.replace(attr, &format!("{attr} display=\"none\""))).is_empty());
+    }
+    let pair = "  row\n    image \"assets/mark.png\" alt=\"\"\n    h2 \"Library\"";
+    let styled = |style: &str, header: &str| {
+        let src = format!("style Title\n  {style}\n{}", route(header));
+        let (result, warnings) = contract::compile_warned(&src);
+        result.unwrap();
+        warnings.iter().any(|w| w.id == "lower-header-unplaced")
+    };
+    assert!(styled(
+        "text-align=\"start\"",
+        &format!("{pair} class=Title")
+    ));
+    let hidden = pair.replace("row", "row class=Title");
+    assert!(!styled("display=\"none\"", &format!("{hidden}\n{pair}")));
     let beside = "\n              text \"draft\"";
     assert_eq!(
         unplaced(header("row", "symbol:add", beside)),
