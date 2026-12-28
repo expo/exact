@@ -11,13 +11,23 @@ mod paint_field;
 #[path = "../../plan/build/product.rs"]
 mod product;
 
+fn accessibility_actions() -> bool {
+    opens_any_plan() || env::var_os("CARGO_CFG_EXACT_ACCESSIBILITY_ACTIONS").is_some()
+}
+
 fn properties() -> impl Iterator<Item = PropId> {
     let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
+    let window = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_WINDOW_REQUESTS").is_some();
     let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
     PropId::ALL
         .into_iter()
+        .filter(|&id| id != PropId::AccessibilityAction || accessibility_actions())
         .filter(move |&id| interest || id != PropId::Interestfor)
+        .filter(move |&id| {
+            window || !matches!(id, PropId::Screencapture | PropId::Screenbrightness)
+        })
         .filter(move |&id| {
             invokers
                 || !matches!(
@@ -137,6 +147,7 @@ macro_rules! admission {
             }
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let inset = host_tool || env::var_os("CARGO_CFG_EXACT_INSET_CLIP").is_some();
             let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
             let gradients = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_GRADIENTS").is_some();
             let field = if vectors {
@@ -193,7 +204,8 @@ macro_rules! admission {
                 && (decoration_ink || $key != "style.text_decoration_color")
                 && (image_nodes || $key != "node.Image")
                 && (vectors && !host_tool || $key != "style.transform")
-                && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"))
+                && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.svg_mask"))
+                && (clips || inset || $key != "style.clip_path")
                 && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
                 && (clips || gradients || $key != "node.SvgDefs") {
                 emit($key, stringify!($lower));
@@ -330,6 +342,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
+    println!("cargo:rustc-check-cfg=cfg(exact_window_requests)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     product::fixed_boxes();
@@ -400,6 +413,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
@@ -410,6 +424,7 @@ fn main() {
     if gradient_layers() {
         println!("cargo:rustc-cfg=gradient_layers");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
     println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
@@ -479,6 +494,12 @@ fn main() {
         let id = PropId::ALL.into_iter().find(|p| p.name() == prop);
         let id = id.expect("a state's property is in the kernel schema") as u16;
         let word = state["word"].as_str().unwrap_or_default();
+        if id == PropId::AccessibilityAction as u16 {
+            assert!(exact_schema::AccessibilityAction::from_name(word).is_some());
+            if !accessibility_actions() {
+                continue;
+            }
+        }
         writeln!(out, "({id}, {}, {word:?}),", 1u32 << bit).unwrap();
     }
     out.push_str("];\n");
@@ -523,6 +544,9 @@ fn main() {
     }
     if !selected.dials {
         tables.retain(|t| t["name"] != "dials");
+    }
+    if !selected.surface_colors {
+        tables.retain(|t| t["name"] != "surface_colors");
     }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);

@@ -61,6 +61,7 @@ mod title;
 mod transform;
 mod transform_drag;
 mod unheard_failure;
+mod unshown_app;
 pub(crate) mod visits;
 mod width;
 use required_header::Spot;
@@ -277,6 +278,7 @@ pub(crate) fn with_text_styles(
     saved_size::check(checked, &mut out);
     row_motion::check(&root.view, &checked.file.styles, &mut out);
     unheard_failure::check(checked, &mut out);
+    unshown_app::check(checked, &mut out);
     byte_bound::check(checked, &mut out);
     shared_then::check(checked, &mut out);
     shared_twice::check(&root.view, &checked.file.styles, &mut out);
@@ -548,7 +550,7 @@ fn drawn_back(route: &[Attr], children: &[Node], name: &str, out: &mut Vec<Lower
                 if literal(attrs, "id") == Some(name) {
                     out.push(LowerError {
                         id: "lower-back-twice",
-                        message: format!("this is the route's Back control (`id=\"{name}\"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role=\"heading\"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar=\"none\"` on the route (docs/recipes/navigation-stack.md)"),
+                        message: format!("this is the route's Back control (`id=\"{name}\"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role=\"heading\"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar=\"none\"` on the route (`contract vocab navigation-stack`)"),
                         span: node.span(),
                     });
                     continue;

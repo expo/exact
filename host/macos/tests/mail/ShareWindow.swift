@@ -70,6 +70,17 @@ extension ExactMacAppDelegate {
       pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)!.alphaComponent > 0)
     let second = press("resize").items
     precondition(second.count == 1 && (second[0] as? NSImage)?.size.width == 80)
+    let chosen = press("chosen").items
+    let shown = chosen.first as? NSPreviewRepresentingActivityItem
+    precondition(chosen.count == 1 && shown?.title == "Report")
+    precondition((shown?.item as? NSImage)?.size == NSSize(width: 80, height: 20))
+    var preview: NSSize?
+    _ = shown?.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
+      let size = (image as? NSImage)?.size ?? .zero
+      DispatchQueue.main.async { preview = size }
+    }
+    until("preview") { preview != nil }
+    precondition(preview == NSSize(width: 20, height: 20), "\(preview!)")
     let quote = press("excerpt").items
     until("next quote") { host.snapshot!.text(find("quote")!) == "Quote 次" }
     checkExcerpt(quote, ["<meta charset=\"utf-8\"><meta name=a content=charset><b>日本</b>", "日本"])

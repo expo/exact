@@ -83,11 +83,15 @@ impl Placement {
         self.inside
     }
 
+    pub(super) fn ask_section(&mut self) {
+        self.moves.set(true);
+        self.inside = true;
+    }
+
     /// The rows at the reader's line moved inside their section.
     pub(super) fn move_section(&mut self, by: f64) {
         if by.abs() > 1. / 64. {
-            self.moves.set(true);
-            self.inside = true;
+            self.ask_section();
         }
         let section = self.section.as_ref();
         for (key, top, _) in self.shown.iter_mut().flat_map(|rows| Rc::make_mut(rows)) {

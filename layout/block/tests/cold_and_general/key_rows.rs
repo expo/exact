@@ -109,6 +109,54 @@ fn content_of_a_key_that_reads_its_height_is_the_general_solvers() {
     assert_eq!(general[5][3], 44.5625);
 }
 
+/// Lanes with a ratio stretch and align their last items to a height: in the general solver to their
+/// final one, in Chromium to the one by the ratio.
+#[test]
+fn lanes_with_a_ratio_in_a_row_are_the_general_solvers() {
+    let laid_out = |inner: BoxStyle, second: Node| {
+        let mut first = style(Display::Block);
+        first.size = [px(8.), px(16.)];
+        let first = node(style(Display::Block), vec![node(first, vec![])]);
+        let row = vec![node(inner, vec![first, second])];
+        let column = vec![node(flex(FlexDirection::Row), row)];
+        let root = node(flex(FlexDirection::Column), column);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        *general.last().unwrap()
+    };
+    let tracks = |display, count| {
+        let mut s = style(display);
+        s.grid.columns = vec![GridTrackSize::Fr(1.); count];
+        s
+    };
+    let lanes = tracks(Display::GridLanes, 2);
+    let mut low = style(Display::Block);
+    low.align_self = AlignSelf::FlexEnd;
+    let one_lane = tracks(Display::GridLanes, 1);
+    for inner in [lanes.clone(), one_lane, tracks(Display::Grid, 2)] {
+        for align in [
+            AlignItems::default(),
+            AlignItems::Stretch,
+            AlignItems::Center,
+        ] {
+            for width in [LengthValue::Auto, px(20.)] {
+                let mut inner = inner.clone();
+                inner.aspect_ratio = Some(AspectRatio::new(3., 1.));
+                (inner.align_items, inner.size[0]) = (align, width);
+                laid_out(inner.clone(), node(style(Display::Block), vec![]));
+                laid_out(inner.clone(), node(low.clone(), vec![]));
+                laid_out(inner, image(style(Display::Block)));
+            }
+        }
+    }
+    let mut inner = lanes;
+    inner.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    inner.align_items = AlignItems::Stretch;
+    let second = laid_out(inner, node(style(Display::Block), vec![]));
+    assert_eq!(second, [8., 0., 8., 16.]);
+}
+
 /// Beside keys of a given height, the ratios cost less than one more layout of the row, also where
 /// it stands in a box that is as wide as its content.
 #[test]
@@ -181,5 +229,155 @@ fn edits_around_a_row_of_keys_give_a_fresh_layout() {
         let mut page = style(Display::Block);
         page.size[0] = px(351.5);
         assert_edit(board(of(from, &column), |_| ()), &[], page);
+    }
+}
+
+/// How far a row as wide as its content is over 161px, which its gaps and other items take, and the
+/// width of `item` in it. The row has a keyword width, or is in the first column of a grid.
+fn beside_others(item: BoxStyle, width: Option<SizeKeyword>) -> [f32; 2] {
+    let sized = |width: f32| {
+        let mut s = style(Display::Block);
+        s.size[0] = px(width);
+        s
+    };
+    let mut wide = style(Display::Block);
+    wide.min_size[0] = px(66.);
+    let mut last = sized(40.);
+    last.flex_shrink = 0.;
+    let mut row = flex(FlexDirection::Row);
+    row.gap = [px(5.); 2];
+    if let Some(width) = width {
+        row.size[0] = LengthValue::Keyword(width);
+    }
+    let items = [item, wide, last.clone(), last].map(|s| node(s, vec![]));
+    let cell = node(style(Display::Block), vec![node(row, items.into())]);
+    let mut far = sized(200.);
+    far.grid_item.placement = [[GridLine::Line(3), GridLine::Auto]; 2];
+    let root = match width {
+        Some(_) => cell,
+        None => node(style(Display::Grid), vec![cell, node(far, vec![])]),
+    };
+    let layouts = [
+        solve(&root, u32::MAX),
+        solve(&root, 1),
+        solve_in_turn(&root),
+    ];
+    let [cold, general, turn] = layouts.map(|tree| boxes(&tree));
+    assert_eq!(cold, general);
+    assert_eq!(cold, turn);
+    let row = if width.is_some() { 1 } else { 2 };
+    [cold[row][2] - 161., cold[row + 1][2]]
+}
+
+/// The edges above and below an empty item widen it through a ratio of its border box, and with it
+/// a row as wide as its content.
+#[test]
+fn the_height_of_its_edges_widens_an_empty_item_with_a_ratio() {
+    use SizeKeyword::{MaxContent, MinContent};
+    let edges = [[3., 0., 1., 0.], [3., 1., 2., 5.], [0., 3., 0., 3.]];
+    for (box_sizing, ratio, expected) in [
+        (BoxSizing::BorderBox, [1., 2.], [2., 6., 6.]),
+        (BoxSizing::BorderBox, [2., 1.], [8., 10., 6.]),
+        (BoxSizing::BorderBox, [3., 1.], [12., 15., 6.]),
+        (BoxSizing::ContentBox, [1., 2.], [0., 6., 6.]),
+        (BoxSizing::ContentBox, [2., 1.], [0., 6., 6.]),
+        (BoxSizing::ContentBox, [3., 1.], [0., 6., 6.]),
+    ] {
+        for (edges, expected) in edges.into_iter().zip(expected) {
+            let mut padded = style(Display::Block);
+            padded.box_sizing = box_sizing;
+            padded.aspect_ratio = Some(AspectRatio::new(ratio[0], ratio[1]));
+            let mut bordered = padded.clone();
+            padded.padding = edges.map(px);
+            let [top, right, bottom, left] = edges.map(|edge| units(edge as i32));
+            bordered.border = LayoutSides {
+                top,
+                right,
+                bottom,
+                left,
+            };
+            for mut item in [padded, bordered] {
+                for basis in [LengthValue::Auto, LengthValue::Percent(0.)] {
+                    item.flex_basis = basis;
+                    for width in [None, Some(MaxContent), Some(MinContent)] {
+                        let found = beside_others(item.clone(), width);
+                        assert_eq!(found, [expected; 2], "{ratio:?} {edges:?} {width:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Every container as wide as its content counts the height of the edges of an empty box with a
+/// ratio, whatever container asks it for that width and whatever limits the box's height.
+#[test]
+fn containers_count_the_height_of_the_edges_of_an_empty_box_with_a_ratio() {
+    let start = |mut s: BoxStyle| {
+        s.align_items = AlignItems::FlexStart;
+        s
+    };
+    let grid = || {
+        let mut s = style(Display::Grid);
+        s.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Start);
+        s.grid_container.align_items = GridAlignment::Standard(AlignSelf::Start);
+        s
+    };
+    let outers = [
+        flex(FlexDirection::Row),
+        start(flex(FlexDirection::Column)),
+        grid(),
+        style(Display::Block),
+    ];
+    let inners = [
+        flex(FlexDirection::Row),
+        flex(FlexDirection::Column),
+        start(flex(FlexDirection::Column)),
+        style(Display::Grid),
+        grid(),
+        style(Display::Block),
+    ];
+    let none = |_: &mut BoxStyle| {};
+    let cases: [([f32; 4], fn(&mut BoxStyle), [f32; 2]); 8] = [
+        ([2., 0., 1., 1.], none, [6., 3.]),
+        ([10., 0., 0., 0.], none, [20., 10.]),
+        ([10., 0., 0., 0.], |s| s.min_size[1] = px(4.), [20., 10.]),
+        ([10., 0., 0., 0.], |s| s.min_size[1] = px(20.), [40., 20.]),
+        ([10., 0., 0., 0.], |s| s.max_size[1] = px(4.), [20., 10.]),
+        ([10., 0., 0., 0.], |s| s.size[1] = px(4.), [20., 10.]),
+        ([10., 0., 0., 0.], |s| s.flex_basis = px(0.), [20., 10.]),
+        (
+            [10., 0., 0., 0.],
+            |s| (s.flex_grow, s.flex_basis) = (1., LengthValue::Percent(0.)),
+            [20., 10.],
+        ),
+    ];
+    for (case, (padding, change, expected)) in cases.into_iter().enumerate() {
+        for (i, outer) in outers.iter().enumerate() {
+            for (j, inner) in inners.iter().enumerate() {
+                let mut item = style(Display::Block);
+                item.box_sizing = BoxSizing::BorderBox;
+                item.aspect_ratio = Some(AspectRatio::new(2., 1.));
+                item.padding = padding.map(px);
+                change(&mut item);
+                let mut inner = inner.clone();
+                if outer.display == Display::Block {
+                    inner.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+                }
+                let mut page = style(Display::Block);
+                page.size[0] = px(320.);
+                let inner = node(inner, vec![node(item, vec![])]);
+                let root = node(page, vec![node(outer.clone(), vec![inner])]);
+                for layout in [
+                    solve(&root, u32::MAX),
+                    solve(&root, 1),
+                    solve_in_turn(&root),
+                ] {
+                    let layout = boxes(&layout);
+                    let sizes = [2, 3].map(|n| [layout[n][2], layout[n][3]]);
+                    assert_eq!(sizes, [expected; 2], "item {case} in {j} in {i}");
+                }
+            }
+        }
     }
 }

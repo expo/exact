@@ -455,6 +455,9 @@ fn builds_the_search_for_nearby_services_for_both_apple_hosts() {
     compile_example("local-network/tests/speakers");
 }
 
+#[path = "audio_provider_tests.rs"]
+mod audio;
+
 #[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
@@ -579,133 +582,6 @@ precondition(!again)
             result.status.success(),
             "{}",
             String::from_utf8_lossy(&result.stderr)
-        );
-    }
-}
-
-#[test]
-fn seeded_ios_call_modes_follow_the_selected_transport() {
-    use exact_apple_stamp::classify::{classify, ClassifyRequest, Target};
-    use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let provider = app.join("modules/transport");
-    fs::create_dir_all(provider.join("ios")).unwrap();
-    fs::write(provider.join("ios/Transport.swift"), "").unwrap();
-    let mut doc = serde_json::json!({
-        "app":{"id":"org.example.calls","name":"Calls"},
-        "packages":["local/transport"],
-        "grants":["media.microphone"],
-        "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls."}}
-    });
-    let contract = r#"use start from "local/transport"
-component App:
-  mutation reply as shape bool
-  action connect:
-    send reply = start()
-  view:
-    column:
-      button "Call" press=connect
-"#;
-    let entry = app.join("app.contract");
-    let classify_app = || {
-        classify(&ClassifyRequest {
-            app_dir: app,
-            overrides: Default::default(),
-            sdk: exact_apple_stamp::SdkTarget::Simulator,
-            host_target: Target::MacArm64,
-            host_env: Default::default(),
-            development_host: None,
-            keeps_secrets: false,
-        })
-    };
-    fs::write(&entry, contract).unwrap();
-    for calls in [false, true] {
-        let extra = if calls {
-            doc["grants"] = serde_json::json!(["media.microphone", "device.calls"]);
-            "  requires device.calls\n"
-        } else {
-            ""
-        };
-        fs::write(
-            provider.join("module.contract"),
-            format!("module:\n  requires media.microphone\n{extra}  present start() -> bool\n"),
-        )
-        .unwrap();
-        fs::write(app.join("app.json"), doc.to_string()).unwrap();
-        let plan = contract::compile_path(&entry).unwrap();
-        crate::admit_ios_plan(&plan, app, false).unwrap();
-        classify_app().unwrap();
-        let pkg = ios(&plan, app).unwrap();
-        let mut opts = PlistOptions::minimal("org.example.calls", "Calls");
-        pkg.apply_plist(&mut opts);
-        let xml = render_info_plist(&opts);
-        assert_eq!(xml.contains("UIBackgroundModes"), calls);
-        assert!(!xml.contains("BGTaskSchedulerPermittedIdentifiers"));
-        assert!(!pkg.push_notifications());
-        if calls {
-            assert!(xml.contains("<key>UIBackgroundModes</key><array><string>audio</string><string>voip</string></array>"));
-            opts.add_background_modes(["fetch".into(), "audio".into()]);
-            assert_eq!(opts.background_modes, ["audio", "fetch", "voip"]);
-        }
-    }
-    fs::create_dir(app.join("assets")).unwrap();
-    fs::write(app.join("assets/call.mp4"), []).unwrap();
-    fs::write(
-        &entry,
-        format!("{contract}      video \"assets/call.mp4\"\n"),
-    )
-    .unwrap();
-    let plan = contract::compile_path(&entry).unwrap();
-    let error = ios(&plan, app).err().unwrap();
-    assert!(
-        error.contains("AVAudioSession") && error.contains("device.calls"),
-        "{error}"
-    );
-    fs::write(&entry, "component App:\n  view:\n    text \"Idle\"\n").unwrap();
-    let error = classify_app().unwrap_err();
-    assert_eq!(error.code, "stamp.manifest-invalid");
-    assert!(error.message.contains("device.calls"), "{error:?}");
-
-    // A platform package that leaves the audio session alone stays beside the transport.
-    let translation = local::translation::PACKAGE_ID;
-    doc["packages"]
-        .as_array_mut()
-        .unwrap()
-        .push(translation.into());
-    fs::write(app.join("app.json"), doc.to_string()).unwrap();
-    let status = contract.replace(
-        "  view:",
-        "  mutation pair as shape string\n  action check:\n    send pair = translationStatus(source=\"ja\", target=\"en\")\n  view:",
-    );
-    fs::write(&entry, format!("use translationStatus from \"{translation}\"\n{status}      button \"Check\" press=check\n")).unwrap();
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
-    else {
-        panic!("expected an ordinary app")
-    };
-    classify_app().unwrap();
-    ios(&plan, app).unwrap();
-
-    let media = local::media::PACKAGE_ID;
-    doc["packages"][1] = media.into();
-    for grant in ["fs.read app:/tmp", "fs.write app:/tmp"] {
-        doc["grants"].as_array_mut().unwrap().push(grant.into());
-    }
-    fs::write(app.join("app.json"), doc.to_string()).unwrap();
-    let record = contract.replace(
-        "  view:",
-        "  action record:\n    startAudioRecording()\n  view:",
-    );
-    fs::write(&entry, format!("use startAudioRecording from \"{media}\"\n{record}      button \"Record\" press=record\n")).unwrap();
-    let plan = contract::compile_path(&entry).unwrap();
-    for error in [
-        ios(&plan, app).err().unwrap(),
-        classify_app().unwrap_err().message,
-    ] {
-        assert!(
-            error.contains(media) && error.contains("device.calls"),
-            "{error}"
         );
     }
 }
@@ -1029,7 +905,6 @@ fn live_video_reads_fragmented_jpegs() {
 #[cfg(target_os = "macos")]
 #[test]
 fn live_video_plays_generated_frames() {
-    use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let viewer = root().join("apps/live-video");
@@ -1041,6 +916,13 @@ fn live_video_plays_generated_frames() {
     };
     let selected = macos(&plan, &viewer).unwrap();
     assert!(selected.views && !selected.calls && selected.purposes.is_empty());
+    let mut program = build_view(app, &selected, Some("LiveVideo.swift"));
+    assert!(program.status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::process::Command {
+    use std::process::Command;
     let provider = &selected.providers[0];
     fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
     let swift = || {
@@ -1068,6 +950,7 @@ fn live_video_plays_generated_frames() {
             .arg(root().join(format!("modules/apple-runtime/{name}.swift")));
         if name == "ExactAppModules" {
             build.arg(root().join("modules/apple-runtime/ExactSDK.swift"));
+            build.arg(root().join("modules/apple-runtime/UnsafeInteger.swift"));
         }
         assert!(build.status().unwrap().success());
     }
@@ -1075,13 +958,13 @@ fn live_video_plays_generated_frames() {
     assert!(swift()
         .args(["Bindings.swift", "ExactModules.o", "ExactAppModules.o"])
         .args(&provider.sources)
-        .arg(root().join("apple/tool/tests/LiveVideo.swift"))
+        .args(fixture.map(|file| root().join("apple/tool/tests").join(file)))
         .arg("-o")
         .arg(&program)
         .status()
         .unwrap()
         .success());
-    assert!(Command::new(program).status().unwrap().success());
+    Command::new(program)
 }
 
 #[cfg(target_os = "macos")]
@@ -1295,5 +1178,178 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
             .output()
             .unwrap();
         assert_eq!(result.status.success(), passes, "{name}: {result:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_audio_records_two_channels_and_refuses_invalid_processes() {
+    run_installed(
+        "system-audio",
+        include_str!("../../../tests/SystemAudioTest.swift"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_audio_builds_without_microphone_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("system-audio").unwrap() {
+        let path = app.join("modules/system-audio").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use startProcessRecording, stopProcessRecording from "local/system-audio"
+
+component App:
+  mutation started as shape bool
+  mutation recording as shape bool
+  action start:
+    send started = startProcessRecording(pid=123)
+  action stop:
+    send recording = stopProcessRecording()
+  view:
+    column:
+      button "Record" press=start
+      button "Stop" press=stop
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{
+        "app":{"id":"dev.exact.meeting","name":"Meeting"},
+        "packages":["local/system-audio"],
+        "grants":["device.system-audio-recording"],
+        "apple":{"permissions":{"NSAudioCaptureUsageDescription":"Record the meeting."}}
+    }"#,
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!()
+    };
+    let selected = macos(&plan, app).unwrap();
+    assert_eq!(selected.purposes.len(), 1);
+    assert_eq!(
+        selected.purposes["NSAudioCaptureUsageDescription"],
+        "Record the meeting."
+    );
+    compile("macos", &selected);
+}
+
+#[test]
+fn live_text_tracks_the_displayed_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("live-text").unwrap() {
+        let path = app.join("modules/live-text").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/live-text"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+"#,
+    )
+    .unwrap();
+    for target in Target::ALL {
+        let loaded = local::load(app, "local/live-text", target);
+        if matches!(target, Target::Ios | Target::Macos) {
+            loaded.unwrap();
+        } else {
+            let reason = loaded.unwrap_err();
+            assert!(reason.contains("modules/live-text/"), "{reason}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        compile("ios", &packages_for(app, "ios"));
+        let apple = app.join("modules/live-text/apple");
+        let swift = fs::read_to_string(apple.join("Provider.swift")).unwrap();
+        // Switch pages between the analyzer returning and the view receiving its result.
+        let source = swift
+            .replace(
+                "guard !Task.isCancelled,",
+                "dispatchPrecondition(condition: .notOnQueue(.main))\n  guard !Task.isCancelled,",
+            )
+            .replace("NSHomeDirectory()", "CommandLine.arguments[1]")
+            .replace(r#"Bundle.main.bundleIdentifier ?? """#, r#""test.reader""#)
+            .replace(
+                "let selection = Selection()",
+                "var beforeDelivery: (() -> Void)?\n  let selection = Selection()",
+            )
+            .replace(
+                "guard let result,",
+                "self?.beforeDelivery?()\n      guard let result,",
+            )
+            .replace(
+                "guard let result, self?.generation == generation",
+                r#"guard let result, CommandLine.arguments.contains("--stale") || self?.generation == generation"#,
+            );
+        let fixture = include_str!("../../../tests/LiveText.swift");
+        fs::write(apple.join("Provider.swift"), format!("{source}\n{fixture}")).unwrap();
+        let mut program = build_view(app, &packages_for(app, "macos"), None);
+        // The same check must catch a delivery with the generation guard disabled.
+        match program.arg(app).status().unwrap().code() {
+            Some(77) => eprintln!("VisionKit analysis unavailable on this Mac"),
+            Some(0) => assert_eq!(program.arg("--stale").status().unwrap().code(), Some(42)),
+            other => panic!("Live Text check failed: {other:?}"),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ink_pad_compiles_for_ios() {
+    let app = root().join("apps/apple-gestures/ink");
+    compile("ios", &packages_for(&app, "ios"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn study_chart_replaces_the_ordered_series() {
+    let app = root().join("apps/apple-vectors/activity");
+    compile_app(&app);
+    run_provider(
+        include_str!("../../../tests/StudyChartCheck.swift"),
+        &fs::read_to_string(app.join("modules/activity/apple/StudyChart.swift")).unwrap(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_examples_stay_in_their_apps() {
+    let uses_example = |app: &str| {
+        let packages = packages_for(&root().join(app), "ios");
+        packages.hatches.iter().any(|h| h == "playback")
+            || packages
+                .providers
+                .iter()
+                .any(|p| matches!(p.package.as_str(), "local/ink" | "local/activity"))
+    };
+    for app in ["apps/hello", "apps/shop"] {
+        assert!(!uses_example(app), "{app}");
+    }
+    for app in [
+        "apple/tool/tests/hatches/playback",
+        "apps/apple-gestures/ink",
+        "apps/apple-vectors/activity",
+    ] {
+        assert!(uses_example(app), "{app}");
     }
 }

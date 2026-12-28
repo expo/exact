@@ -28,9 +28,11 @@ nothing.
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
+| [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
+| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | No | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
-| `audio` element | Yes | Standalone only | Yes | No | No | No |
+| `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
 
@@ -551,7 +553,7 @@ collection, uses a `canvas` element or has a nonempty `worlds` object in
 `app.json`. Use `openURL` with one argument. `openURL("app-settings:")`
 opens the app's settings.
 
-`share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
+`share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Use
 `text=` for a message or `url=` for a link. On iOS, macOS and Android,
 you can also share a picture of a visible element. Give it `id="card"` and
 pass `files=["#card"]`. To share text on the web from the same action,
@@ -571,6 +573,24 @@ component App:
       text "12 reviewed" id="card"
       button "Share" press=send
 ```
+
+On iOS and macOS, `preview=` chooses what the share sheet shows. The receiver
+still gets only the report:
+
+```contract
+component App:
+  action send:
+    share(title="Weekly report", files=["#report"], preview="#chart")
+  view:
+    column id="report" background-color="-exact-secondary-grouped-background":
+      view id="chart" width=120 height=120 background-color="AccentColor"
+      text "12 reviewed"
+      button "Share" press=send
+```
+
+Both elements must be on screen, and each needs something of its own to draw,
+such as a `background-color`. The web and Android refuse `preview=` in a
+call that can run there.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares
@@ -851,6 +871,73 @@ origin collection or has a nonempty `surfaces` or `worlds` object in
 `app.json`. On iOS, it also refuses `wakelock` if the app has both a `canvas`
 element and a `data/Cargo.toml` file.
 
+## Keep a screen out of screenshots
+
+On Android, set `screencapture="none"` on an element that shows something
+private. While the element is displayed on a visible route, screenshots,
+recordings, casts and the list of recent apps leave the app's window out.
+Android sets
+[`FLAG_SECURE`](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_SECURE)
+on the window and on every dialog, menu and hint over it, before the first
+frame that shows the element.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  state shown = false
+  resource page = exactPage() as shape Page
+  action flip:
+    shown = !shown
+  view:
+    column:
+      button "Card number" press=flip
+      if shown:
+        text "4111 1111 1111 1111"
+        if page.platform == "android":
+          column screencapture="none"
+```
+
+The request ends when the last such element leaves or is hidden, once its
+page has finished moving out. An element that is scrolled out of view, or
+under a sheet, still asks. To ask only in some state, put the element in an
+`if`, as here. An empty `column` is enough. On Android 10 and 11, a recording
+can still show the magnifier and the toolbar that open while a person selects
+text. The magnifier shows some of that text.
+
+The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
+them too keeps it under `if page.platform == "android":`. There, show the
+private value only after a press.
+
+## Set the brightness of the screen
+
+On Android, set `screenbrightness` on an element to show the window at that
+brightness while the element is displayed on a visible route. Use it for a
+barcode or a ticket that a scanner reads. `0` is the dimmest and `1` the
+brightest.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column padding=24:
+      text "TICKET 4821"
+      if page.platform == "android":
+        column screenbrightness=1
+```
+
+If several displayed elements ask, the brightest wins. Android sets the
+window's
+[`screenBrightness`](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#screenBrightness)
+and leaves the person's own setting alone. The screen returns to that
+setting when the last such element leaves or is hidden, or when another app
+is in front. No permission is needed.
+
+The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
+them too keeps it under `if page.platform == "android":`, as here.
+
 ## Lock the screen orientation
 
 In a standalone iOS app, an Android app or a web page in full screen, set
@@ -938,7 +1025,7 @@ Bundled video files can be `.mp4` or `.m4v`, and on iOS and macOS also
 
 On iOS, macOS and Android, a video can also play a file that native code
 in the app put in its `app:/data/`, `app:/cache/` or `app:/tmp/` folder,
-such as `app:/data/movie.mp4`. On iOS and Android, `audio` can too. Save
+such as `app:/data/movie.mp4`. An `audio` can too. Save
 the file before you set `src`, because saving it later does not start the
 player.
 
@@ -1087,19 +1174,26 @@ time as an omitted bound.
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.
 
-The `audio` element plays sound on the web, in standalone iOS apps and on
-Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
+The `audio` element plays sound on the web, on Android and in standalone
+iOS and macOS apps. On iOS and macOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
 `volume`, `playbackRate` and `currentTime`, and handle `play`, `playing`,
-`pause`, `ended`, `error`, `timeupdate` and `durationchange`. On iOS and
-Android, either omit `controls` or set it to the literal `false`.
+`pause`, `ended`, `error`, `timeupdate` and `durationchange`. On iOS, macOS
+and Android, either omit `controls` or set it to the literal `false`.
 
 `playing` fires each time the sound begins to run: after a start, a wait
 for data and a move. Its action can take the position in seconds. `play`
 can fire earlier, while the sound still loads.
 
-In a standalone iOS app, give `audio` a `startTime` and an exclusive
+On a Mac, playback continues when another window covers the reader, the
+window is minimized or the app is hidden. If Close hides the primary window
+because of `keepRunning` or a status item, playback continues there too.
+Playback stops when you remove the element or end the window’s session.
+Changing `src` releases the old player. Set `paused` to `true` with the new
+source to wait for Play.
+
+In a standalone iOS or macOS app, give `audio` a `startTime` and an exclusive
 `endTime` in seconds. The player stops there and sends `ended`, even at
-half speed or during background playback. Changing the times replaces
+half speed or during background playback on iOS. Changing the times replaces
 the current sentence immediately. Use `fastSeek` to replay the same
 sentence while it plays.
 
@@ -1132,9 +1226,9 @@ set `currentTime` to the position where the lesson should resume.
   `endTime` of 0 or less, and a literal `endTime` at or before a literal
   `startTime`. When the app computes such a time, the sound stops and
   `error` fires.
-- The web, Android, macOS, Linux and Windows refuse both times on
+- The web, Android, Linux and Windows refuse both times on
   `audio`. To play the whole file on the web and Android, put the range
-  in a branch for iOS:
+  in a branch for iOS and macOS.
 
 ```contract
 type Page = { platform: string }
@@ -1148,22 +1242,22 @@ component App:
     paused = true
   view:
     column:
-      if page.platform == "ios":
+      if page.platform == "ios" || page.platform == "macos":
         audio "assets/chapter.wav" id="lesson" startTime=12.4 endTime=13.05 paused=paused pause=halted ended=halted
       else:
         audio "assets/chapter.wav" id="lesson" paused=paused pause=halted ended=halted
       button "Play" press=play
 ```
 
-On iOS and the web, use `waiting=waitForData playing=resume` to show
+On iOS, macOS and the web, use `waiting=waitForData playing=resume` to show
 a spinner while the sound buffers. A slow start sends `play`, then
 `waiting`, then `playing` when the sound starts. A later stall sends
 `waiting` once and `playing` when the sound resumes. Clear the spinner
 on `pause`, `ended` and `error` too.
 
-iOS pauses the player when headphones come off, during a call and when
-another app takes over the sound. `pause` then fires, as it does after
-your own `paused=true`. Handle it so that the button shows Play:
+The system can pause a player when headphones come off or a call arrives.
+`pause` then fires, as it does after your own `paused=true`. Handle it so
+that the button shows Play.
 
 ```contract
 component App:
@@ -1181,15 +1275,14 @@ component App:
 To resume in the app, change `paused` from `true` to `false`. Returning to
 the app, changing the speed or setting a new `src` leaves the sound paused.
 Without a `pause` handler, the listener presses Pause and then Play.
-When leaving the app itself pauses playback, `pause` does not fire.
+On iOS, when leaving the app pauses playback, `pause` does not fire.
 Playback resumes on return.
 
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
-web, on Android and in a standalone iOS app, `fastSeek` moves an `audio`
-or a `video` each time it runs and leaves a paused one paused. A
-standalone Mac app moves a `video` with it:
+web, on Android and in standalone iOS and macOS apps, `fastSeek` moves
+an `audio` or a `video` each time it runs and leaves a paused one paused.
 
 ```contract
 component App:
@@ -1235,7 +1328,7 @@ note's temporary path in `result.path`. A local provider with
 
 ### Keep listening in the background
 
-By default, leaving the app pauses playback. For a standalone app on
+On phones, leaving the app pauses playback by default. For a standalone app on
 iOS and Android, set `audio_session` to `playback` in `app.json`. iOS
 also needs the `audio` background mode.
 

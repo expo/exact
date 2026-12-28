@@ -790,6 +790,8 @@ component App:
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
+            assert!(expected.insert("prop.screencapture".into()));
+            assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.decorations".into()));
@@ -861,6 +863,9 @@ component App:
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
         assert!(expected.insert("table.dials".into()));
+        if host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("table.surface_colors".into()));
+        }
         if host == AdmissionHost::Portable {
             for edge in ["top", "right", "bottom", "left"] {
                 assert!(expected.remove(&format!("style.scroll_margin_{edge}")));
@@ -1178,6 +1183,27 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
         }
     }
     check_screen_column(crate::vocab::PropId::Wakelock, support::WAKE_ROWS);
+}
+
+#[test]
+fn only_android_answers_what_an_element_asks_of_the_window() {
+    for (request, key) in [
+        ("screencapture=\"none\"", "prop.screencapture"),
+        ("screenbrightness=1", "prop.screenbrightness"),
+    ] {
+        let source = format!("component App\n  view\n    column {request}\n      text \"a\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert!(window_requests_required(&plan));
+        for (name, host) in SCREEN_HOSTS {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
+            assert_eq!(!missing.contains_key(key), admitted, "{name} {key}");
+        }
+    }
+    check_screen_column(
+        crate::vocab::PropId::Screencapture,
+        support::WINDOW_REQUESTS,
+    );
 }
 
 const SCREEN_HOSTS: [(&str, AdmissionHost); 5] = [

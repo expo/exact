@@ -218,14 +218,21 @@ Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 
 A signed direct release can map one executable to `Helpers/<name>` in
-`host.macos.resources`. The name `exact-mcp` belongs to the relay. Apply the
+`host.macos.resources`. A `from` path supplies a finished executable. A
+`bin` name selects a binary target in `rust.module.package` and also works
+in development. Require a library target in the same package. Plans check
+the declaration. Use Cargo metadata during checks and builds to verify the
+target name. Disable fat LTO in development. Build offline with
+the locked library recipe and select the executable by package ID, target
+kind and name from Cargo's artifact record. Inspect a private copy because
+Cargo may hard-link the output. The name `exact-mcp` belongs to the relay. Apply the
 same source checks and require one thin arm64 macOS executable targeting the app's minimum OS or earlier. Its library
 loads must resolve directly under `/usr/lib/` or `/System/Library/`.
 Require exactly one `LC_LOAD_DYLINKER` naming `/usr/lib/dyld` and one
 `LC_MAIN` entry point. Refuse embedded loader environment settings.
 Inspect only the header and up to 1 MiB of load commands. Check the source
 identity after reading and compare the admitted bytes again during staging.
-The app's Swift provider owns the process and shutdown. Omission adds no
+The caller owns the process, registration and shutdown. Omission adds no
 bundle entry, entitlement, link input or launch work. LLP 1258.002 D3
 governs signing.
 
@@ -2683,7 +2690,15 @@ Standalone AppKit apps link AVKit's inline player only when a video
 requests `controls=true` or binds `controls` to an expression that can
 enable them. A change to the controls or loop setting keeps the player
 and playhead. An Origin app reports each request at its binding.
-Both products refuse audio elements, which share the video node type.
+
+An `AudioPlayback` row distinguishes a sound from a film on the same
+scene node kind. A standalone Mac app links the shared audio player
+only for a sound. Its view has no controls or drawing. A covered,
+minimized or hidden window keeps playing. Removing the view or closing
+its window releases the item. A pause by the system holds until Play
+(LLP 1172.023.000). The AppKit test
+`mail::video::audio_follows_its_controls_and_outlives_focus` checks a
+bundled and a saved chapter. Origin and account collections refuse audio.
 
 A video in a virtualized list uses the same engine owner as the list.
 AppKit reads the source, fit and playback flags from the displayed

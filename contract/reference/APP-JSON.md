@@ -48,6 +48,10 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
 
+A direct Android APK defaults to `["arm64-v8a"]`. For a 32-bit Arm device, install the Rust target with `rustup target add armv7-linux-androideabi` and set `host.android.abis` to `["armeabi-v7a"]`. List both ABIs to share one APK. A development build uses the connected device’s preferred ABI when available. To override the list for one build, run `exact build android --abis armeabi-v7a,arm64-v8a`.
+
+ARMv7 requires a source checkout. Use it for Contract and Rust data apps. The pinned TypeScript engine and prebuilt native modules require `arm64-v8a`.
+
 To offer a direct APK on Android TV, set `host.android.television` to `{ "banner": "assets/tv-banner.png" }`. The [banner](https://developer.android.com/training/tv/get-started/create#banner) is a PNG of 320 by 180 pixels. The TV's home screen shows it without a title, so draw the app's name in it. The APK then lists the app on a TV and needs no touchscreen. Make every action reachable with a remote. A Play build refuses this setting.
 
 To show screens on Android Auto, set `host.android.carAppService` to `{ "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1 }`. `name` is a Kotlin class in one of the app's modules that [draws the screens with the Car App Library](../../modules/AUTHORING.md#show-screens-on-android-auto). `category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Use `POI` for charging and parking. `minCarApiLevel` is the lowest [Car App API level](https://developer.android.com/training/cars/apps#car-api-level) that the screens need, from 1 to 8.
@@ -84,7 +88,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
-| `renderer` | `platform` or `canonical` | Who draws the app. `platform` (default) is each platform's own drawing. `canonical` draws the app the same on every platform, and gives a button without a look of its own Exact's one look. The Mac and iOS hosts draw with it, iOS for an app without a canvas or a collection, and the others refuse an app that sets it. What it does not draw, such as text in italics or in an app's own font, is missing from the page, and the app's log names it. |
+| `renderer` | `platform` or `uniform` | Who draws the app. `platform` (default) is each platform's own drawing. `uniform` draws the app the same on every platform, gives a button without a look of its own Exact's one look, and sets text without a font of its own in [Exact's fonts](../../fonts/README.md): headings and the labels of buttons in Extra, code in Exchequer Mono, and the rest in Explain Sans. The Mac, iOS and Android hosts draw with it, iOS for an app without a canvas or a collection, and the others refuse an app that sets it. What it does not draw, such as a tinted picture, is missing from the page, and the app's log names it. |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and a game category turns Game Mode on. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 
@@ -107,7 +111,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `live_activities` | list of Live Activity entries | [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) each have a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push, `android` for [the parts of its Android notification](../../modules/BUILTINS.md#show-a-live-activity-on-android), and [starts by push on iOS](../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). |
 | `watch` | `{ source, component, sync? }` | The [Apple Watch app](#an-apple-watch-app) that `exact build ios` puts in the iPhone app. |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
-| `audio_session` | `ambient`, `playback` or `playback-mix` | The audio session the app's sounds share. `ambient` (default) mixes with other apps and obeys the silent switch, `playback` ignores the switch and interrupts other audio, and `playback-mix` ignores the switch and mixes with other audio. On Android and in a standalone iOS app, `playback` also lets an `audio` element, or a `video` whose policy asks for it, [keep playing in the background](../../modules/BUILTINS.md#keep-listening-in-the-background). iOS also needs `"audio"` in `host.ios.backgroundModes`, and accepts `playback-mix` for this too. On the web, both values let an audible `audio` play on while its page is hidden, where it otherwise pauses. |
+| `audio_session` | `ambient`, `playback` or `playback-mix` | In a standalone iOS app, an `audio` element applies the setting on audible Play unless a recording is under way. Without the key it leaves the session alone. Omit the key when a `device.calls` provider owns the session. `ambient` (the default for short sounds) mixes with other apps and obeys the silent switch, `playback` ignores the switch, interrupts other audio and routes long-form audio through AirPlay on iOS, and `playback-mix` ignores the switch and mixes with other audio. On Android and in a standalone iOS app, `playback` also lets an `audio` element, or a `video` whose policy asks for it, [keep playing in the background](../../modules/BUILTINS.md#keep-listening-in-the-background). iOS also needs `"audio"` in `host.ios.backgroundModes`, and accepts `playback-mix` for this too. On the web, both values let an audible `audio` play on while its page is hidden, where it otherwise pauses. |
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background tasks. `kind` is `refresh` or `processing` for a task that the system schedules, and `module` for one that [the app's own iOS module](../../modules/AUTHORING.md#read-new-health-samples-while-the-app-is-closed) runs, which takes no `constraints`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
 
 ### Protocol links on macOS
@@ -190,7 +194,9 @@ Build from source with `exact build ios --sdk simulator` or `exact build ios --s
 
 The same entries give an app widgets on the home screen of Android 12 and later, and `exact build android` adds them. `systemSmall` takes 2 × 2 cells, `systemMedium` 4 × 2, and `systemLarge` and `systemExtraLarge` 4 × 4. An entry with several of these families is one widget, which starts at the smallest and which a person can resize. The component lays out again for each size. Android does not offer an entry with only `accessory` families, and `exact check android` says so.
 
-`refresh` follows the rules above. A placed widget shows the app's name until the app has saved its first values. The list of widgets shows the title. A widget that is narrower than 200 dp opens its first `link` from anywhere, and in a wider one each `link` opens its own route.
+From Android 15 on, the launcher's list of widgets shows each one as the app draws it, with the values of `preview`. The app draws them when it first comes to the front after an installation, an update or a restart of the device, and until then the list shows the title. After a change of the text size it draws them again the next time that it comes to the front. Before Android 15 it always shows the title. An app can also [offer a widget](../../modules/PACKAGES.md#offer-a-widget-of-the-app) from one of its buttons.
+
+`refresh` follows the rules above. A placed widget shows the app's name until the app has saved its first values. A widget that is narrower than 200 dp opens its first `link` from anywhere, and in a wider one each `link` opens its own route.
 
 Android draws all that an iPhone does except a `relative` time and italics on a time that ticks. It also draws `background-image` with linear and radial gradients, `dashed` and `dotted` borders, `opacity`, and `-exact-tint-color` on a picture. `exact check android` names the line of anything else, such as a `conic-gradient`. A system colour role has the colours of an app without the person's wallpaper palette.
 
@@ -529,6 +535,12 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
 Contract even with the iPhone out of reach. `app.ts` and network requests stay on the phone.
+
+By default, users can install the watch app on its own. If it needs the iPhone app to work,
+add `"independent": false` inside `watch`. This sets
+[`WKRunsIndependentlyOfCompanionApp`](https://developer.apple.com/documentation/bundleresources/information-property-list/wkrunsindependentlyofcompanionapp)
+to false. Your watch app still needs to handle the phone going out of reach.
+
 For an app with a live Rust data source declared in `rust.module.package`, use the same
 `resource` calls on the watch. The first such call in the plan selects the data crate for
 the watch build. The watch opens its own instance, so use `watch.sync` for shared state.
@@ -536,7 +548,8 @@ A watch that uses only built-in sources such as `exactTime()` links no app crate
 
 To answer a call on the watch, put the Swift implementation of `local/pulse` in
 `modules/pulse/watchos/`. The phone uses `modules/pulse/ios/`. Both implementations
-share all operations, streams and grants in `module.contract`. Put native views
+share all operations, streams and grants in `module.contract`. A module that only the watch
+calls needs no implementation for any other platform. Put native views
 and phone-only grants in a separate module. In shared components, test
 `page.platform == "watchos"` on a resource from `exactPage()`.
 
@@ -644,12 +657,13 @@ icon of its own.
 Each `intents.tools` key names a Contract `tool`. Its entry requires a nonempty `title`. The optional `doors` list selects descriptors for `apple`, `android` or `web`. A `destroys` tool selects `apple` by default. It can add `web` when its entry has `confirm`, and cannot select `android`.
 
 - Under `parameters`, use the action's parameter names. Each accepts `title` and `description`. A string can name an `entity` declared in `intents.entities`. A number can specify `"type": "integer"`.
-- The only Apple settings are `apple.phrases` (a list of strings, each containing `${applicationName}`) and `apple.authentication` (`required`, `local` or `always`).
+- Set `parameters.<name>.prompt` to the question Siri asks for a missing value.
+- Each string in `apple.phrases` contains `${applicationName}`. With at least one phrase, `apple.systemImage` selects the App Shortcut’s SF Symbol (default `app`).
+- `apple.authentication` accepts `required`, `local` or `always`.
+- `apple.openOnFailure` defaults to `false`. Set it to `true` to offer to open the app when the tool’s `fails when` condition is true after the action.
 - `confirm` is what a web page asks the person before a `destroys` tool runs. It takes a `message` and an optional `cancel`, the label of the button that refuses.
 
-The Apple descriptor records the tool's inputs, result schema and confirmation requirement. It does not register a shortcut. Use `description` to explain an input and the Contract `fails when` clause to report failure. No manifest key sets a custom Siri prompt for a missing value or offers to open the app on failure.
-
-For a parameter's `prompt`, `apple.openOnFailure`, `apple.systemImage` or `apple.tool`, `exact check` reports `[app-manifest]` with `Remove unknown key` at the field's path. `exact build ios --plan` stops with `build.stamp-refused`. Remove the named key.
+A standalone single-window iOS app targeting iOS 17 or later can offer a local action with one string argument and a numeric result. Use `"doors": ["apple"]` and an `apple` object. Remove `apple.tool` if present.
 
 With a valid tool and its metadata, `exact build ios --plan --json` exits 0 with `stampable: false`. The `native_reasons` list identifies two blockers.
 
@@ -753,6 +767,8 @@ The table lists declared capabilities, including ones a host refuses.
 | `signin.google` | `@exact/sign-in` | `signInWithGoogle` (also needs `config["@exact/sign-in"]["google.serverClientId"]`) |
 | `webview.partition.admin` | `@exact/webview` | `listPartitions` and `deletePartition` (also requires `webview.partition.attach`) |
 | `webview.partition.attach` | `@exact/webview` | A `WebView` in a storage partition, `listPartitions` and `deletePartition` |
+
+For a [Mac process recording](../../modules/AUTHORING.md), grant `device.system-audio-recording` to `local/system-audio` and explain the capture in `apple.permissions.NSAudioCaptureUsageDescription`. The provider needs no microphone grant.
 
 For an [app-owned iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios), require `media.microphone` and `device.calls` in the same provider. List both bare names in `grants` and explain microphone use in `apple.permissions.NSMicrophoneUsageDescription`. Rebuild to add `audio` and `voip` for calls while the app is running.
 
@@ -862,6 +878,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.bluetooth <key>`: iOS `NSBluetoothAlwaysUsageDescription`; Android `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`.
 - `device.bluetooth-background`: needs `device.bluetooth`.
 - `device.microphone <key>`: iOS `NSMicrophoneUsageDescription`; Android `RECORD_AUDIO`.
+- `device.system-audio-recording <key>`: no iOS key or Android permission.
 - `device.microphone-background <key>`: Android `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`; needs `device.microphone`.
 - `device.calls <key>`: Android `MANAGE_OWN_CALLS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_PHONE_CALL`, `FOREGROUND_SERVICE_MICROPHONE`, `USE_FULL_SCREEN_INTENT`; needs `device.microphone`.
 - `device.camera <key>`: iOS `NSCameraUsageDescription`.
@@ -891,6 +908,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.attestation`: no iOS key or Android permission.
 - `device.age-range`: no iOS key or Android permission.
 - `device.shareplay`: no iOS key or Android permission.
+- `device.private-cloud-compute`: no iOS key or Android permission.
 - `device.cloudkit`: no iOS key or Android permission.
 - `device.icloud-documents`: no iOS key or Android permission.
 - `device.live-activities`: iOS `NSSupportsLiveActivities`.
@@ -1085,7 +1103,9 @@ In both apps’ Swift providers, set [`kSecAttrAccessGroup`](https://developer.a
 
 ### macOS bundle files
 
-Each entry in `host.macos.resources` has a `from` path relative to the app directory and a `to` path relative to `Contents`. Use `Resources/<path>` for files or directories. A signed direct release also accepts one self-contained arm64 macOS executable, for example `{"from":"speech","to":"Helpers/speech"}`. The app’s Swift code starts the helper.
+Each entry in `host.macos.resources` has a `to` path relative to `Contents` and one source. Use `from` for a path relative to the app directory. Use `Resources/<path>` for files or directories. A signed direct release also accepts one self-contained arm64 macOS executable, for example `{"from":"speech","to":"Helpers/speech"}`. To build the helper from a binary target of `rust.module.package`, use `{"bin":"companion","to":"Helpers/mcp"}` instead. This form works in development and signed direct releases from a source checkout. Omit `--host-pack` and `--export-host-pack`. The app or an external client starts the helper.
+
+The package must also have a Rust library target (`lib` or `rlib`), even when the store is off. For the helper, `exact build macos --plan` checks the manifest and build options. Both `exact check macos` and the build use Cargo metadata to check the target name.
 
 ### macOS document type
 

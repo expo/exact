@@ -2434,7 +2434,7 @@ hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "Contract file or app folder (default app.contract)." }
 flags = [
-  { name = "release", help = "Check dataActor release eligibility." },
+  { name = "release", help = "Check release requirements for data providers, streams and packaging. Compile app.ts in release mode." },
   { name = "unsigned", help = "Check an unsigned device build." },
   { name = "stdin", help = "Read Contract from stdin." },
   { name = "overlays-stdin", help = "Read web editor buffers as JSON from stdin." },
@@ -2559,6 +2559,7 @@ flags = [
   { name = "dmg", help = "Package a macOS release as a UDZO image." },
 ]
 args = [
+  { name = "abis", type = "string", required = false, help = "Android APK ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
   { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
@@ -2869,13 +2870,13 @@ summary = "Manage modules."
 description = """
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
-Apple camera, contacts, reminders, scanner, speech, window-resize
+Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS scenes
 Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture
 Linux process
-Mac desktop-accessibility
+Mac desktop-accessibility, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Android/web microphone

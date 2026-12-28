@@ -42,7 +42,7 @@ component Signup:
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. See [Controls on each host](controls.md).
-- Every host refuses `input type="radio"`. Use a `select` for one choice among several.
+- On Windows, selecting a new `input type="radio"` passes its `value` as a string to `input` and `change`. The default value is `"on"`. Selecting an already checked radio sends neither event.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - On macOS and iOS, an empty date or time input shows a symbol. Its picker opens on a suggestion and sends nothing until someone chooses a value.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
@@ -341,9 +341,27 @@ The web draws the alert itself and shows the `aria-label` above the texts, unles
 
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
-Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert but a list of choices, described below.
+By default, a closing button without `press` is Cancel. To run an action on Cancel, give that button `-exact-button-role="cancel"`:
 
-To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
+```contract
+component Rename:
+  state draft = "Travel"
+  state result = ""
+  action save:
+    result = draft
+  action abandon:
+    result = "Cancelled"
+  view:
+    column:
+      text result
+      button "Rename" commandfor="edit" command="show-modal"
+      dialog id="edit" role="alertdialog" aria-label="Rename deck":
+        input bind=draft aria-label="Name"
+        button "Save" press=save commandfor="edit" command="close"
+        button "Keep name" press=abandon -exact-button-role="cancel" commandfor="edit" command="close"
+```
+
+Put the button directly in the alert. Keep it enabled, leave off `destructive` and leave `cancel` off the dialog. Pressing **Keep name** or cancelling with Escape or Back runs `abandon` once. Saving or calling `close("edit")` skips it. For work after every dismissal, use the dialog's `close` event, as in [Confirm before removing a row](#confirm-before-removing-a-row).
 
 A `dialog role="alertdialog"` with no question (a `text`, a labelled `input` or a checkbox), without exactly one Cancel, or with more than three buttons is a list of choices instead of an alert. iOS shows it as an action sheet and macOS as a sheet of buttons:
 
@@ -879,12 +897,17 @@ component Chapters:
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
+- Only standalone iOS and macOS apps support `flashScrollIndicators`. Call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS and Linux.
 - On Android and Linux, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and a development build on Android and any Linux app say so in the log. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
 - `exact check linux` refuses both forms of `scrollBy` in an app that keeps a [collection](data.md#keep-records-in-a-collection).
 - On the web, iOS, Android, macOS and Linux, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
+
+On iOS, a right safe area can put the vertical scroll indicator over the last column of data. To draw it at the window edge, set `viewport-fit="cover"` on the root. Put `padding-right="env(safe-area-inset-right)"` and `overflow-x="hidden"` on the `scroll` itself. The padding narrows the rows while the scroll view, its document and its touch area span the window.
+
+With `screen` from [`exactViewport()`](styles.md), set `-exact-scroll-indicator-adjustment=(screen.safeAreaRight > 0 ? "none" : "auto")` on that scroller. This restores automatic adjustment when the right inset disappears. While adjustment is off, supply any clearance you need for both tracks with `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`.
 
 ### Center a short answer and keep the first line in reach
 
@@ -904,40 +927,72 @@ component App:
 
 Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
 
-```contract
-type Size = { height: number }
-type Bar = { size: Size? }
+A standalone iOS app names the `edge` data and the `scroll-edge-bar` hatch in `app.json`. On iOS 26 and later, UIKit draws the scroll edge at the panel. The [route](navigation.md) names the list with `navigationScroll="books"`. Keep the panel outside that list in the same pane.
 
-component App:
-  resource review = exactGeometry("review") as shape Bar
-  derive height = match review.size { case some(s) => s.height, case none => 0 }
-  derive inset = `0 0 ${height}px`
-  view:
-    main height="100%" interactive-widget="resizes-content":
-      column position="relative" height="100%":
-        scroll id="books" flex=1 min-height=0:
-          -exact-scroll-content-inset=inset
-          -exact-scroll-vertical-indicator-insets=inset
-          -exact-scroll-edge-effect-style="bottom soft"
-          -exact-scroll-edge-effect-hidden="top"
-          column:
-            for n in range(40) key=n:
-              text `Book ${n + 1}` padding=16
-        column id="review" position="absolute" left=0 right=0 bottom=0 padding=12 background-color="-exact-secondary-background":
-          text "Review your selection before checking out"
+```json app.json
+{
+  "app": { "id": "com.example.library", "name": "Library" },
+  "data": ["edge"],
+  "hatches": { "scroll-edge-bar": ["ios"] }
+}
 ```
 
-If the label wraps, both insets follow the new height. For a 60-point bar, `0 0 60px` sets only the bottom inset. The three values mean top, both sides and bottom. The same settings work on a `list`.
+```contract
+type Size = { height: number }
+type Panel = { size: Size? }
+
+routes nav:
+  library "/"
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="books" position="absolute" inset=0:
+          header:
+            h1 "Library"
+          Library()
+
+component Library:
+  resource review = exactGeometry("review") as shape Panel
+  derive depth = match review.size { case some(s) => s.height, case none => 0 }
+  derive margin = `0 0 ${depth}px`
+  view:
+    column position="relative" height="100%" interactive-widget="resizes-content":
+      list id="books" listStyle="plain" flex=1 min-height=0:
+        -exact-scroll-content-inset=margin
+        -exact-scroll-vertical-indicator-insets=margin
+        section:
+          for n in range(40) key=n:
+            row:
+              text `Book ${n}`
+      column id="review" position="absolute" left=0 right=0 bottom=0 padding=12 hatch="scroll-edge-bar" data-edge="bottom":
+        text "Review your selection before checking out"
+```
+
+If the label wraps, both insets follow the new height. For a 60-point bar, `0 0 60px` sets only the bottom inset. The three values mean top, both sides and bottom. The same insets work on a `scroll`.
 
 Count only the bar. With `-exact-scroll-inset-adjustment="automatic"`, UIKit accounts for the safe area where the scroller extends under system bars. Exact credits that adjustment and matching content padding. The indicator adjusts separately (`-exact-scroll-indicator-adjustment="auto"`).
 
 With the default safe area and `resizes-content`, the pane already ends above the docked keyboard. Adding the keyboard height would leave a gap. To keep the last row in view when the keyboard opens while you’re at the end, use a [virtualized list](#long-and-grouped-lists) with `scrollFollowEnd=true`.
 
-On iOS 26 and later, `bottom soft` asks UIKit for a soft blur where content scrolls under a bottom bar. `top` hides the top effect. Earlier versions keep their usual appearance. Styling an edge reserves no space, and the opaque overlay above has no system effect of its own.
-
-To have UIKit draw the effect for this custom bar in a standalone iOS app, add `"edge"` to `data` and `"scroll-edge-bar": ["ios"]` to `hatches` in `app.json`. In a [navigation stack](navigation.md), set `navigationScroll="books"` on the route's outer element. Replace the background color on `review` with `hatch="scroll-edge-bar" data-edge="bottom"`. Keep the bar outside the scroller on the same page and leave both insets in place.
+For an opaque bar, replace the hatch and `data-edge` with `background-color="-exact-secondary-background"`. On iOS 26 and later, `-exact-scroll-edge-effect-style="bottom soft"` on the list requests a soft blur and `-exact-scroll-edge-effect-hidden="top"` hides the top effect. Styling an edge reserves no space.
 
 ### Hold new rows while a finger drags a list
+
+To pause adjustments as soon as a finger rests on a card in a standalone iOS app, read `scroll.phase` from [geometry](geometry.md). A stationary touch goes from `tracking` to `idle` without a scroll event. A drag enters `interacting` and may coast in `decelerating`. An animated offset change or smooth reveal reports `animating` until it settles.
+
+```contract
+type Port = { phase: string }
+type Card = { scroll: Port? }
+component App:
+  resource card = exactGeometry("card") as shape Card
+  view:
+    scroll id="card" height=160:
+      text (card.scroll?.phase ?? "none")
+```
 
 On Android and in standalone iOS apps, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag or after the momentum that follows.
 
@@ -1585,11 +1640,14 @@ choose its top margin. Keep that condition outside a component with its own
 When an authored margin evaluates to `none`, the section chooses its usual
 spacing for the current header.
 
-Give a `header` a `text` for every case, as in `text (busy ? "Saving" : "Details")`,
-in a `virtualized=true` list styled `grouped` or `inset-grouped`, or in a
-`compact` list that starts with a loop or condition. These lists set the
-opening gap outside the section. A `plain` list can show a conditional
-header even when virtualized.
+In a `virtualized=true` grouped or inset-grouped list, the first section
+chooses its opening gap from the current header. If both the header and
+footer can disappear, set a fixed `margin-top` or `margin-bottom` on the
+section so adjacent sections can share the gap.
+
+In a `compact` list without virtualization that starts with a loop or
+condition, the list sets its own opening gap. Give the header text in
+every case, as in `text (busy ? "Saving" : "Details")`.
 
 A `virtualized=true` list takes a conditional footer too, and each section keeps
 the platform's space with and without it. A condition inside a component that has
@@ -1740,9 +1798,7 @@ component Stats:
 
 - `compact` goes after `inset-grouped` or `grouped`. It leaves less space between sections. The space above the first card, the space around a header or footer and the height of the rows stay as they are. A `margin-top` or `margin-bottom` of your own on a section wins. macOS has no compact spacing, so the list keeps its ordinary spacing there.
 - `readable` goes after `plain`. On iOS and iPadOS, the text of the rows, headers and footers keeps to a width that is comfortable to read, and the lines between the rows start and end with it. The rows still reach across the list, so the highlight, a press and a swipe do too. The margins follow the list's own width and the text size, and are never less than a row's ordinary margin. The web, Android, Linux, Windows and macOS have no readable margins, so the list keeps its ordinary margins there.
-- A `strong` heading has a larger type style and the color of a label. It follows the text size and keeps the alignment of the list. In a `plain` list it has the size and color of an ordinary header.
-
-iOS refuses `compact` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
+- A `strong` heading uses a larger title style and the color of a label. On iOS and iPadOS it uses semibold Title 3. It follows the text size and keeps the alignment of the list. A `plain` list keeps the ordinary header size and color. On macOS, grouped forms already use bold body text for both headings.
 
 ### Lines between rows
 

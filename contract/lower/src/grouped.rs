@@ -10,7 +10,7 @@ pub(crate) use cell::value_row;
 pub(crate) mod count;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_space, section_bottoms, sheet, CARD_INSET};
+pub(crate) use inset::{list_space, section_margins, sheet, CARD_INSET};
 use inset::{look, Look};
 mod lines;
 mod messages;
@@ -142,6 +142,7 @@ pub(crate) const MARK: &str = "ua:";
 const BUTTON_CONTEXT: &str = "ua:button-context";
 // A swipe moves the separator to its scroll. This mark stays on the authored row.
 pub(crate) const ROW: &str = "ua:grouped-row";
+pub(crate) const HEADING: &str = "ua:grouped-heading";
 const SEPARATED: &str = "ua:grouped-row-separator";
 
 /// What the sheet says of the platform's separator: `true` on the row it is under, `false` on the
@@ -204,6 +205,7 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
         if let Some(stripped) = a.name.strip_prefix(MARK) {
             if ![
                 BUTTON_CONTEXT,
+                HEADING,
                 ROW,
                 SEPARATED,
                 actions::ACTION_MARK,
@@ -416,7 +418,7 @@ impl ClassRows<'_> {
 }
 
 /// A cleared class or inline margin reveals the section's own spacing.
-pub(crate) fn section_margin(sheet: &[Attr], authored: &mut [Attr]) {
+pub(crate) fn section_margin(sheet: &mut [Attr], authored: &mut [Attr]) {
     let Some(top) = sheet.iter().find(|a| a.name == "margin-top") else {
         return;
     };
@@ -427,6 +429,35 @@ pub(crate) fn section_margin(sheet: &[Attr], authored: &mut [Attr]) {
             row.written &= !crate::states::metric_in(&row.value);
         }
         under = &row.value;
+    }
+    // UIKit adds six points above a bare card to the preceding margin. Use
+    // padding so they do not collapse. Follow the same cases as the margin
+    // when a header appears or a class clears its own value.
+    if let Some(at) = sheet.iter().position(|a| a.name == "padding-top") {
+        fn padding(value: &mut Expr) {
+            match value {
+                Expr::Ternary(_, a, b, _)
+                | Expr::Match {
+                    some: a, none: b, ..
+                } => {
+                    padding(a);
+                    padding(b);
+                }
+                Expr::Let { body, .. } => padding(body),
+                Expr::Str(name, _) if *name == metric("compact-section-top") => {
+                    *name = metric("compact-padding-top");
+                }
+                _ => *value = Expr::Number(0., value.span()),
+            }
+        }
+        let mut value = under.clone();
+        // A block margin sets both edges. Project only its top here so
+        // the padding fallback never becomes the bottom margin.
+        for block in authored.iter().filter(|a| a.name == "margin-block") {
+            value = crate::states::over(block.value.clone(), &value);
+        }
+        padding(&mut value);
+        sheet[at].value = value;
     }
 }
 
@@ -562,16 +593,9 @@ fn section(
             .and_then(|label| messages::conditional_label(label, spaces, declaration_arms))
     };
     let header = conditional(headers, None);
-    if !plain && list.windowed && header.is_some() {
-        return err(
-            "lower-grouped-list",
-            "in a `virtualized` list, put a `text` in every case of the `header` or remove `virtualized`",
-            headers[0].span(),
-        );
-    }
     // `list_space` puts the extra space above the first bare card on the list,
     // outside the scope of a loop or condition that supplies the first section.
-    if list.look.compact && position.is_none() && header.is_some() {
+    if !list.windowed && list.look.compact && position.is_none() && header.is_some() {
         return err(
             "lower-grouped-list",
             "in a `compact` list that starts with a loop or condition, put a `text` in every case of the `header` or remove `compact`",
@@ -623,6 +647,9 @@ fn section(
     // leaves none beside a header or a footer, whose own padding is the
     // space; the Mac's form spaces a header and a footer by the section. A
     // plain list's sections meet.
+    let fixed_top = authored
+        .iter()
+        .any(|a| tags::rows(a).contains(&StyleId::MarginTop) && !crate::states::unset_in(&a.value));
     let mut sheet = if plain {
         vec![n("margin-top", 0.0, span), n("margin-bottom", 0.0, span)]
     } else {
@@ -638,10 +665,14 @@ fn section(
             );
             attr(side, value, span)
         };
-        let fixed_top = authored.iter().any(|a| {
-            tags::rows(a).contains(&StyleId::MarginTop) && !crate::states::unset_in(&a.value)
-        });
         let header_shown = if header.is_some() && !fixed_top {
+            if footer_shown.is_some() {
+                return err(
+                    "lower-grouped-list",
+                    "when a `virtualized` section has both a conditional `header` and a conditional `footer`, set `margin-top` or `margin-bottom` on the `section` so adjacent slots can share the gap",
+                    span,
+                );
+            }
             Some(shown(&headers[0], "header", "top")?)
         } else {
             None
@@ -673,6 +704,9 @@ fn section(
             m("margin-right", "section-margin-inline", span),
         ]
     };
+    if list.look.compact && position != Some(0) && !fixed_top && (head == 0 || header.is_some()) {
+        sheet.push(m("padding-top", "compact-padding-top", span));
+    }
     // `background-color="transparent"` on a section drops its card (§6.2), as
     // Signal's profile and conversation headers sit on the list's background
     // (UIKit's clear cell background). Only that literal: a coloured card or
@@ -767,10 +801,25 @@ fn section(
         }
         let footer = tag == "footer";
         let span = *span;
-        let (font, ink) = if list.heads(children) {
-            ("heading-font", "heading-color")
+        let mut children = children.clone();
+        let (font, ink, weight) = if list.heads(&children) {
+            // The platform chooses the weight on the header. Keep strong's
+            // semantics and let it inherit that weight in every branch.
+            fn inherit(nodes: &mut [Node]) {
+                for node in nodes {
+                    if let Node::Element { attrs, span, .. } = node {
+                        attrs.push(s("grouped-heading", "true", *span));
+                    } else {
+                        for branch in node.child_lists_mut() {
+                            inherit(branch);
+                        }
+                    }
+                }
+            }
+            inherit(&mut children);
+            ("heading-font", "heading-color", "heading-weight")
         } else {
-            ("header-font", "header-color")
+            ("header-font", "header-color", "header-weight")
         };
         let mut rows = vec![
             s("box-sizing", "border-box", span),
@@ -793,14 +842,14 @@ fn section(
             ]
         });
         if !footer {
-            rows.push(m("font-weight", "header-weight", span));
+            rows.push(m("font-weight", weight, span));
         }
         rows.extend(attrs.iter().cloned());
         Ok(Node::Element {
             tag: tag.clone(),
             positional: positional.clone(),
             attrs: rows,
-            children: children.clone(),
+            children,
             span,
             instance: *instance,
         })

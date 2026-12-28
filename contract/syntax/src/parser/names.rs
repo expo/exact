@@ -37,10 +37,20 @@ pub(super) fn reserved_message(w: &str) -> String {
     format!("`{w}` is reserved in Contract ({why}); choose another name")
 }
 
+/// Where the clauses of a mutation go.
+pub(super) const ON_FAILED: &str = "as in\n  mutation saved as shape Reply\n    refreshes notes\n    then done\n    on failed(e):\n      problem = \"Could not save.\"";
+
+/// `on failed(e):` under a declaration that is no mutation.
+pub(super) const ON_FAILED_ELSEWHERE: &str = "only a mutation takes `on failed(e):`. A resource's failure is read, not handled: show `failed(r)` or `failure(r)` in the view";
+
 /// The section a mistaken section word means, as a refusal's tail
 /// (`prop pct: number` in a child component).
 pub(super) fn section_hint(word: &str) -> String {
     let section = match word {
+        "on" => return format!(": `on failed(e):` goes under its mutation, {ON_FAILED}"),
+        "then" | "refreshes" => {
+            return format!(": `{word}` is a clause of a mutation, {ON_FAILED}")
+        }
         "prop" => "props",
         "states" => "state",
         "derives" => "derive",
@@ -331,7 +341,7 @@ pub(super) fn timer_hint(word: &str, line: &[Token]) -> String {
     let gate = gate.map_or(String::new(), |g| format!(" when {g}"));
     let action = action.unwrap_or_else(|| "tick".into());
     format!(
-        "a timer is a `task`: write `task {action}Timer{gate}` with `every({ms}, {action})` indented under it, and `{action}` an action; the task runs while its `when` holds, so start and stop are a state (docs/recipes/timers.md). There is no `{word}` section"
+        "a timer is a `task`: write `task {action}Timer{gate}` with `every({ms}, {action})` indented under it, and `{action}` an action; the task runs while its `when` holds, so start and stop are a state (`contract vocab timers`). There is no `{word}` section"
     )
 }
 

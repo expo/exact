@@ -186,8 +186,9 @@ impl Recipe {
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
         let mut recipe = self.cache_recipe();
         if self.live {
-            let runtime = root().join("modules/apple-runtime/ExactModules.swift");
-            recipe.push_str(&digest(&read(&runtime)?));
+            for runtime in super::swift_link::module_runtime(TRIPLE) {
+                recipe.push_str(&digest(&read(&runtime)?));
+            }
         }
         input_key(&root(), self.packages(), SDK, &recipe, read)
     }
@@ -201,6 +202,10 @@ impl Recipe {
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
+            (
+                shared || app.accessibility_actions,
+                "exact_accessibility_actions",
+            ),
             (shared || app.access_focus, "exact_access_focus"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
@@ -211,6 +216,7 @@ impl Recipe {
             (shared || app.background_layers, "exact_background_layers"),
             (shared || app.text_language, "exact_text_language"),
             (shared || app.box_edges, "exact_box_edges"),
+            (shared || app.inset_clip, "exact_inset_clip"),
             (shared || app.text_size_limit, "exact_text_size_limit"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),

@@ -311,6 +311,73 @@ fn apple_readers_size_local_documents_with_scripts_off() {
 }
 
 #[test]
+fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
+    let source = r#"component App:
+  state bar = 80
+  action collapse:
+    bar = 34
+  view:
+    column:
+      iframe "data:text/html,Hello" sandbox="" title="Chapter" height=300 scroll-padding-bottom=bar
+      button "Collapse" press=collapse
+"#;
+    let page = source.replace("data:text/html,Hello", "https://example.org/chapter");
+    let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
+    for (host, source, exit) in [
+        ("macos --strict", source, 0),
+        ("ios", source, 1),
+        ("android", source, 1),
+        ("linux", source, 1),
+        ("windows", source, 1),
+        ("web", &page, 1),
+    ] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes()), ("app.json", manifest)],
+        );
+        assert_eq!(out.exit_code, exit, "{host}: {:?}", out.findings);
+        let named = |f: &exact_diag::Diagnostic| f.message.contains("Remove `scroll-padding");
+        assert_eq!(
+            out.findings.iter().any(named),
+            exit == 1,
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn only_macos_says_that_a_document_lost_its_process() {
+    let source = br#"component App:
+  state broken = false
+  action lost(e: FrameNavigation):
+    broken = true
+  action retry:
+    reload("chapter")
+  view:
+    column:
+      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300 navigateerror=lost
+      if broken:
+        button "Retry" press=retry
+"#;
+    let files: Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    let (out, _) = run("exact check macos --strict", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["ios", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let named = |f: &exact_diag::Diagnostic| f.message.contains("navigateerror");
+        assert!(out.findings.iter().any(named), "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0
@@ -1037,11 +1104,12 @@ fn macos_window_dimensions_are_manifest_findings() {
 }
 
 #[test]
-fn check_admits_video_controls_and_refuses_audio() {
+fn check_admits_audio_and_video_but_only_video_controls() {
     let app = br#"component App:
   state shown = false
   view:
     column:
+      audio src="https://example.org/chapter.mp3" paused=shown playbackRate=1.25
       video src="https://media.example/clip.mp4" controls=shown width=320 height=180
       video src="https://media.example/clip.mp4" controls=false width=320 height=180
 "#;
@@ -1320,4 +1388,45 @@ fn native_checks_and_builds_refuse_an_icon_that_cannot_be_decoded() {
     let alternate = format!(r#""alternate_icons":[{{"name":"Alt",{icons}}}]"#);
     let found = findings("exact build ios --plan", &alternate, &icon(253));
     assert!(found[0].message.contains("filter method"), "{found:?}");
+}
+
+#[test]
+fn macos_cargo_helper_modes_and_manifest_only_plans() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.client","name":"Client"},"rust":{"module":{"package":"data"}},"host":{"macos":{"resources":[{"bin":"companion","to":"Helpers/mcp"}]}}}"#),
+        ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
+        ("Cargo.toml", b"[workspace]\n[package]\nname='data'\nversion='0.1.0'\n"),
+        ("src/lib.rs", b""),
+        ("src/bin/companion.rs", b"fn main() {}"),
+    ];
+    let manifest = &files[..2];
+    for flags in ["", "--release --profile direct"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), manifest);
+        assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+        let (check, _) = run(&format!("exact check macos {flags}"), files);
+        assert_eq!(check.exit_code, 0, "{check:?}");
+    }
+    let (missing, _) = run("exact check macos", &files[..4]);
+    assert!(missing.findings[0].message.contains("companion"));
+    for flags in ["--release --unsigned", "--release --profile app-store"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), manifest);
+        assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+        let (check, _) = run(&format!("exact check macos {flags}"), manifest);
+        assert!(check.findings[0].message.contains("resources[].bin"));
+        assert_eq!(plan.result["blockers"][0], check.findings[0].message);
+    }
+    for flags in ["--host-pack absent", "--export-host-pack"] {
+        let (plan, _) = run(
+            &format!("exact build macos --plan --release {flags}"),
+            manifest,
+        );
+        let reason = &plan.findings[0].message;
+        for option in ["resources[].bin", "--host-pack", "--export-host-pack"] {
+            assert!(reason.contains(option), "{plan:?}");
+        }
+    }
+    if cfg!(target_os = "macos") {
+        let (build, _) = run("exact build macos --release --unsigned", manifest);
+        assert_eq!(build.findings[0].id, "check.finding");
+    }
 }

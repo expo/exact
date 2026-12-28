@@ -123,7 +123,7 @@ fn a_header_button_that_presses_nothing_is_named() {
     );
     assert!(says.contains("give it `role=\"status\"`"), "{says}");
     assert!(
-        says.contains("say `navigationBar=\"none\"` on the route's element and draw the row yourself (docs/recipes/chat-header.md"),
+        says.contains("say `navigationBar=\"none\"` on the route's element and draw the row yourself (`contract vocab chat-header`"),
         "{says}"
     );
     // A disabled one is UIKit's disabled bar item, shown dimmed: no warning.
@@ -160,6 +160,26 @@ fn a_symbol_beside_the_heading_in_its_row_is_the_titles() {
     assert!(unplaced(header("box display=\"flex\"", "symbol:add", "")).is_empty());
     assert_eq!(unplaced(header("column", "symbol:add", "")), [11]);
     assert_eq!(unplaced(header("row", "photo.png", "")), [11]);
+    let mark = header("row", "assets/mark.png", "").replace(".png\"", ".png\" alt=\"\"");
+    assert!(unplaced(mark.clone()).is_empty());
+    assert_eq!(unplaced(mark.replace("alt=\"\"", "alt=\"Profile\"")), [11]);
+    assert_eq!(unplaced(mark.replace("aria-level=2", "aria-level=1")), [11]);
+    for attr in ["row", "alt=\"\"", "aria-level=2"] {
+        assert!(unplaced(mark.replace(attr, &format!("{attr} display=\"none\""))).is_empty());
+    }
+    let pair = "  row\n    image \"assets/mark.png\" alt=\"\"\n    h2 \"Library\"";
+    let styled = |style: &str, header: &str| {
+        let src = format!("style Title\n  {style}\n{}", route(header));
+        let (result, warnings) = contract::compile_warned(&src);
+        result.unwrap();
+        warnings.iter().any(|w| w.id == "lower-header-unplaced")
+    };
+    assert!(styled(
+        "text-align=\"start\"",
+        &format!("{pair} class=Title")
+    ));
+    let hidden = pair.replace("row", "row class=Title");
+    assert!(!styled("display=\"none\"", &format!("{hidden}\n{pair}")));
     let beside = "\n              text \"draft\"";
     assert_eq!(
         unplaced(header("row", "symbol:add", beside)),

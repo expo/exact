@@ -258,6 +258,41 @@ fn title_row(row: &Node, styles: &[StyleDecl]) -> bool {
     heading
 }
 
+/// A decorative picture paired with the inline heading takes its place on iOS.
+fn wordmark(group: &Node, styles: &[StyleDecl]) -> Option<Span> {
+    let [image, heading] = kids(group) else {
+        return None;
+    };
+    let Node::Element {
+        tag,
+        positional,
+        attrs,
+        ..
+    } = image
+    else {
+        return None;
+    };
+    let Node::Element {
+        tag: heading_tag,
+        attrs: title,
+        ..
+    } = heading
+    else {
+        return None;
+    };
+    let styled = super::styled_attrs(heading_tag, title, styles);
+    let title = styled.as_deref().unwrap_or(title);
+    (tag == "image"
+        && !matches!(part(group, styles), Part::Hidden)
+        && !matches!(part(image, styles), Part::Hidden)
+        && matches!(positional.first(), Some(Expr::Str(src, _)) if src.starts_with("assets/"))
+        && literal(attrs, "alt") == Some("")
+        && matches!(part(heading, styles), Part::Heading)
+        && !title::large(heading)
+        && !matches!(literal(title, "text-align"), Some("start" | "left")))
+    .then(|| image.span())
+}
+
 /// What the walk of one header has seen.
 #[derive(Default)]
 struct Bar<'a> {
@@ -347,11 +382,11 @@ pub(super) fn route_header<'a>(
                         Some((_, what)) => what.trim_end_matches(',').trim_end_matches(", before the heading").to_string(),
                         None => "its filled box".into(),
                     };
-                    format!("this route's `header` holds no heading, and {what} in it is not a bar item, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items; or, for a bar with no title, move what is not a button below the `header`: a header of buttons alone is the bar{OR_NO_BAR} (docs/recipes/navigation-stack.md)")
+                    format!("this route's `header` holds no heading, and {what} in it is not a bar item, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items; or, for a bar with no title, move what is not a button below the `header`: a header of buttons alone is the bar{OR_NO_BAR} (`contract vocab navigation-stack`)")
                 } else if bar.headings == 0 {
-                    format!("this route's `header` holds no heading, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items{OR_NO_BAR} (docs/recipes/navigation-stack.md)")
+                    format!("this route's `header` holds no heading, so on iOS it is not the navigation bar: {NOT_THE_BAR} Give it one `text role=\"heading\"` (`aria-level=1` for a large title) — its buttons become the bar's items{OR_NO_BAR} (`contract vocab navigation-stack`)")
                 } else {
-                    format!("this route's `header` holds {} headings, so on iOS it is not the navigation bar: {NOT_THE_BAR} Keep one `text role=\"heading\"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`{OR_NO_BAR} (docs/recipes/navigation-stack.md)", bar.headings)
+                    format!("this route's `header` holds {} headings, so on iOS it is not the navigation bar: {NOT_THE_BAR} Keep one `text role=\"heading\"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`{OR_NO_BAR} (`contract vocab navigation-stack`)", bar.headings)
                 },
                 span: header.span(),
             });
@@ -372,11 +407,21 @@ pub(super) fn route_header<'a>(
             span: a.span,
         });
     }
+    let mark = if bar.tablist || bar.unplaced.is_empty() {
+        None
+    } else {
+        kids(header)
+            .iter()
+            .find_map(|group| wordmark(group, styles))
+    };
     for (span, what) in bar.unplaced {
+        if Some(span) == mark {
+            continue;
+        }
         out.push(LowerError {
             id: "lower-header-unplaced",
             message: format!(
-                "{what} in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type=\"search\"`, one `role=\"tablist\"`, the buttons that press or are disabled and the readouts (`role=\"status\"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a \"● Live\" beside the title), give it `role=\"status\"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar=\"none\"` on the route's element and draw the row yourself (docs/recipes/chat-header.md; docs/site/pages/navigation.md)"
+                "{what} in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type=\"search\"`, one `role=\"tablist\"`, the buttons that press or are disabled and the readouts (`role=\"status\"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a \"● Live\" beside the title), give it `role=\"status\"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar=\"none\"` on the route's element and draw the row yourself (`contract vocab chat-header`; docs/site/pages/navigation.md)"
             ),
             span,
         });

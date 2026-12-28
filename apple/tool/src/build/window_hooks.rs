@@ -28,6 +28,33 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
         .collect()
 }
 
+/// The settings that `Links.swift` holds by route or page number, one a line. An update cannot
+/// change them, so `delivery.json` names their digest.
+pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
+    let mut out = String::new();
+    for split in route_split_specs(plan) {
+        let _ = writeln!(out, "split {split:?}");
+    }
+    for stops in route_detent_specs(plan) {
+        let _ = writeln!(out, "stops {stops:?}");
+    }
+    for stops in exact_core_plan::native_tables::page_stops(plan) {
+        let _ = writeln!(out, "page {stops:?}");
+    }
+    for (route, form, width) in plan.sheet_sizes() {
+        let _ = writeln!(out, "size {:?}", (route.0 + 1, form, width));
+    }
+    for (row, undimmed) in sheet_options(plan) {
+        let preferences = (row.edge_attached, row.scroll_expands(), row.width_follows());
+        let _ = writeln!(
+            out,
+            "options {:?}",
+            (row.route.0 + 1, preferences, undimmed)
+        );
+    }
+    out
+}
+
 use exact_schema::detents::{route_order, Detent};
 
 fn identifier(stop: Detent, scope: &str, key: u32, declared: usize) -> String {
@@ -501,10 +528,12 @@ pub(crate) struct OwnerPolicy {
     pub scroll_content_inset: bool,
     pub view_margins: bool,
     pub controller_margins: bool,
+    pub scroll_phase: bool,
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
     pub scroll_drag_start: bool,
     pub scroll_drag_end: bool,
+    pub status_bar_ports: bool,
     pub sibling_scrolls: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
@@ -522,6 +551,7 @@ impl OwnerPolicy {
         self.document_regions |= reloadable;
         // The starter plan has no readers. A later plan can measure a view or scroll port.
         self.scroll_geometry |= reloadable && !canvas;
+        self.scroll_phase |= reloadable && !canvas;
         self.view_geometry |= reloadable && !canvas;
         self.reloadable = reloadable && !canvas;
         self.enabled || resident || self.view_geometry || selection::fold_env(plan)
@@ -622,10 +652,12 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         inspector,
         search_controls: selection::search_controls(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
+        scroll_phase: exact_core_plan::geometry_scroll_phase(plan),
         scroll_geometry: selection::geometry_scroll(plan),
         scroll_indicators: selection::scroll_indicators(plan),
         scroll_drag_start: exact_core_plan::scroll_drags(plan),
         scroll_drag_end: selection::scroll_drag_end(plan),
+        status_bar_ports: arrangement || super::multiple_ports(plan),
         sibling_scrolls: super::sibling_scrolls(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)
@@ -743,6 +775,8 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let arranged = policy.arrangement && hooks.window_host && hooks.scroll;
     let route_bar = policy.route_bar && hooks.window_host;
     let detail = hooks.header_search && policy.search_detail;
+    let actions = hooks.window_host && hooks.accessibility_actions;
+    let stack_insets = hooks.window_host && (policy.chain || policy.reloadable);
     let drag = hooks.hrefs && hooks.drag_links;
     if drag {
         super::super::emit_drag_files(out, hooks.drag_files, false);
@@ -767,8 +801,12 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
         arranged || detail => [include_str!("../../../panes/ContentPane.swift")];
         arranged || route_bar => [include_str!("../../../panes/ArrangementBar.swift")];
-        hooks.window_host && (policy.chain || policy.reloadable) => [r#"// UIKit can change the stack's own safe area without moving the visible page.
-class RouteStack: UINavigationController {
+        actions && !hooks.test_identifiers => ["typealias IdentifiedNavigationBar = UINavigationBar\n"];
+        actions => [include_str!("../../../accessibility/NavigationActions.swift")];
+        !actions && stack_insets => ["class RouteStack: UINavigationController {}\n"];
+        !actions && !stack_insets => ["typealias RouteStack = UINavigationController\n"];
+        stack_insets => [r#"// UIKit can change the stack's own safe area without moving the visible page.
+extension RouteStack {
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
     guard let content = topViewController?.viewIfLoaded as? SceneContent,
@@ -777,7 +815,7 @@ class RouteStack: UINavigationController {
     host.scheduleOwnerReport(content)
   }
 }
-"#] else "typealias RouteStack = UINavigationController\n";
+"#];
         hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
         hooks.shared_elements => [include_str!("../../../motion/SharedElements.swift")];
         hooks.shared_elements && hooks.images => [r#"

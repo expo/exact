@@ -516,3 +516,40 @@ fn a_column_asks_a_grid_of_squares_for_its_width_at_a_height() {
         }
     }
 }
+
+/// At its content width the column has one line under its maximum. The 90 px of the row make the
+/// first text two lines high, so the line breaks, and the row is 37 px high. At that height,
+/// definite in a column of a given height, the content is as wide as both lines. The boxes are
+/// Chromium's.
+#[test]
+fn a_maximum_height_breaks_a_column_that_its_row_shrinks() {
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        max_size: [LengthValue::Auto, px(60.)],
+        gap: [px(5.), px(4.)],
+        ..column()
+    };
+    let margins = BoxStyle {
+        margin: [px(0.), px(3.), px(5.), px(2.)],
+        ..style(Display::Block)
+    };
+    let texts = vec![text(margins, 2), text(style(Display::Block), 4)];
+    let row = BoxStyle {
+        size: [px(90.), LengthValue::Auto],
+        ..style(Display::Flex)
+    };
+    let empty = node(sized(px(10.), LengthValue::Auto), vec![]);
+    let given = BoxStyle {
+        size: [LengthValue::Auto, px(200.)],
+        ..column()
+    };
+    let page = node(given, vec![node(row, vec![empty, node(wraps, texts)])]);
+    for how in [Lay::Fresh, Lay::FreshInSteps] {
+        let boxes = turns(&in_width(300), &page, &[], how).0.remove(0);
+        let widths: Vec<_> = boxes[2..]
+            .iter()
+            .map(|b| b.2.width.raw() as f32 / 64.)
+            .collect();
+        assert_eq!(widths, [3.46875, 86.53125, 80., 86.53125]);
+    }
+}

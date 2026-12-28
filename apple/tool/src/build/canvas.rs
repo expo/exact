@@ -29,6 +29,7 @@ pub(super) struct Configuration {
     pub(super) app_secrets: bool,
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
+    pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
@@ -39,6 +40,7 @@ pub(super) struct Configuration {
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
+    pub(super) inset_clip: bool,
     pub(super) text_size_limit: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
@@ -126,6 +128,7 @@ impl Configuration {
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
+            inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
             text_size_limit: resident || exact_core_plan::text_size_limit(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
@@ -153,6 +156,7 @@ impl Configuration {
             live_queries: false,
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
         }
     }
@@ -187,6 +191,7 @@ impl Configuration {
             self.markdown = true;
             self.button_hints = true;
             self.access_options = true;
+            self.accessibility_actions = true;
             self.access_focus = true;
             self.system_spacing = true;
         }

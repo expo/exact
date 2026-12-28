@@ -26,6 +26,7 @@ pub const ANDROID_SOURCES: [(&str, &str); 2] = [
     ),
 ];
 pub const ANDROID_EXIT_SOURCE: &str = include_str!("../android/ExitReasons.kt");
+pub const ANDROID_PIN_SOURCE: &str = include_str!("../android/PinWidget.kt");
 /// Longest a network read waits for the monitor's first callback (fixes the Apple hang).
 pub const NETWORK_SETTLE_BOUND_MS: u64 = 500;
 
@@ -240,6 +241,66 @@ fn exit_reason() -> ShapeDecl {
     }
 }
 
+/// One choice of a widget, under the name of its parameter in app.json.
+fn widget_choice() -> ShapeDecl {
+    let text = |name: &str, doc: &str| FieldDecl {
+        name: name.into(),
+        ty: TypeRef::String { max_bytes: None },
+        optional: false,
+        doc: doc.into(),
+    };
+    ShapeDecl {
+        name: "WidgetChoice".into(),
+        fields: vec![
+            text(
+                "name",
+                "The `name` of a parameter of the widget's `configuration`.",
+            ),
+            text(
+                "value",
+                "One of its values, or the `id` of a row of the app.",
+            ),
+        ],
+        doc: "What a widget shows from the start.".into(),
+    }
+}
+
+/// Offer a widget, and wait for the person. Android shows the offer above the app.
+fn request_pin_widget() -> OperationDecl {
+    OperationDecl {
+        affinity: ExecutionAffinity::Main,
+        read_only: false,
+        requires_foreground: true,
+        requires_user_activation: true,
+        doc: "Offer to add a widget to the home screen. False when the launcher cannot add one."
+            .into(),
+        ..OperationDecl::reading(
+            REQUEST_PIN_WIDGET,
+            PIN,
+            vec![
+                FieldDecl {
+                    name: "kind".into(),
+                    ty: TypeRef::String { max_bytes: None },
+                    optional: false,
+                    doc: "The `kind` of an entry of `widgets` in app.json.".into(),
+                },
+                FieldDecl {
+                    name: "configuration".into(),
+                    ty: TypeRef::List {
+                        item: Box::new(TypeRef::Named {
+                            name: "WidgetChoice".into(),
+                        }),
+                        max_len: None,
+                    },
+                    optional: true,
+                    doc: "What the widget shows, for an entry with a `configuration`.".into(),
+                },
+            ],
+            TypeRef::Bool,
+        )
+    }
+}
+
 pub fn schema() -> ModuleSchema {
     let mut supported = Vec::new();
     // `ConnectivityManager` network callbacks need it on Android.
@@ -360,6 +421,7 @@ pub fn schema() -> ModuleSchema {
                 doc: "Current network state.".into(),
             },
             exit_reason(),
+            widget_choice(),
         ],
         enums: vec![EnumDecl {
             name: "ConnectionKind".into(),
@@ -395,6 +457,19 @@ pub fn schema() -> ModuleSchema {
                 }],
                 required_config_keys: vec![],
                 doc: "How earlier processes of the app ended.".into(),
+            },
+            SliceDecl {
+                name: PIN.into(),
+                link_unit: "exact_device_pin".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![],
+                contributions: vec![BundleContribution::AdapterSources {
+                    target: Target::Android,
+                    paths: vec!["android/PinWidget.kt".into()],
+                }],
+                required_config_keys: vec![],
+                doc: "The launcher's offer to add a widget.".into(),
             },
         ],
         providers: vec![ProviderDecl {
@@ -463,6 +538,7 @@ pub fn schema() -> ModuleSchema {
                     },
                 )
             },
+            request_pin_widget(),
         ],
         published_values: vec![],
         streams: vec![StreamDecl {
@@ -538,6 +614,16 @@ impl L1Reducer for DeviceReducer {
                 effects.push(ReducerEffect::Reply {
                     request_id: *request_id,
                     result: Ok(json!([])),
+                });
+            }
+            ReducerInput::Call {
+                request_id,
+                operation,
+                ..
+            } if operation == REQUEST_PIN_WIDGET => {
+                effects.push(ReducerEffect::Reply {
+                    request_id: *request_id,
+                    result: Ok(json!(env.target == Target::Android)),
                 });
             }
             ReducerInput::Stimulus { kind, payload } if kind == "network-change" => {

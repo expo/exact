@@ -1038,3 +1038,47 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
         assert_eq!(found, sizes, "{limit}");
     }
 }
+
+#[test]
+fn title_sizing_is_opt_in() {
+    let plan = plan(r#"text "The next train to the city leaves in ten minutes""#);
+
+    for (host, expected) in [
+        (Host::default(), false),
+        (Host::default().title_sizing(), true),
+    ] {
+        let bindings = host.emit(&plan).unwrap();
+        for source in [
+            "embedding/TitleSurface",
+            "embedding/TitleFit",
+            "swift/FittingWidth",
+        ] {
+            let file = crate::root().join(format!("apple/{source}.swift"));
+            assert_eq!(bindings.required_sources.contains(&file), expected);
+        }
+    }
+}
+
+#[test]
+fn inset_clip_links_only_for_a_clipped_leaf() {
+    for (style, selected) in [("", false), (r#" clip-path="inset(50%)""#, true)] {
+        let plan = plan(&format!(r#"button "Previous day" press=go{style}"#));
+        let app = tempfile::tempdir().unwrap();
+        crate::admit::admit_ios_plan(&plan, app.path(), false).unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_inset_clip"),
+            selected
+        );
+        assert_eq!(bindings.header.contains("snapshot_inset_clip"), selected);
+        for source in ["clip/InsetClip.swift", "clip/ButtonClip.swift"] {
+            assert_eq!(
+                bindings
+                    .required_sources
+                    .iter()
+                    .any(|p| p.ends_with(source)),
+                selected
+            );
+        }
+    }
+}

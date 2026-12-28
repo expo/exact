@@ -20,7 +20,10 @@ pub struct InsetReaders {
 pub(crate) fn grouped_section_top(value: &str) -> bool {
     matches!(
         value,
-        "-exact-grouped-section-top-first" | "-exact-grouped-section-top"
+        "-exact-grouped-section-top-first"
+            | "-exact-grouped-section-top"
+            | "-exact-grouped-compact-list-top"
+            | "-exact-grouped-compact-padding-top"
     )
 }
 

@@ -725,6 +725,18 @@ pub(super) fn check_command(
     if name.starts_with("show") && name.ends_with("Picker") && name != "showPicker" {
         return picker_args(name, args, scope, shapes, span);
     }
+    if name == "flashScrollIndicators" {
+        if let [id] = args {
+            if infer(id, scope, shapes)?.is_string() {
+                return Ok(());
+            }
+        }
+        return err(
+            "type-argument",
+            r#"`flashScrollIndicators("details")` takes one scroll view id as a string"#,
+            span,
+        );
+    }
     if name == "scrollIntoView" {
         return into_view_args(args, scope, shapes, span);
     }
@@ -1068,10 +1080,34 @@ fn check_surface(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<Vec<Ty>, Ty
                 }
                 _ => arg,
             };
-            checked.push(infer(value, scope, shapes)?);
+            checked.push(match surface_color(value, shapes) {
+                Some(text) => text.map(|_| Ty::String)?,
+                None => infer(value, scope, shapes)?,
+            });
         }
     }
     Ok(checked)
+}
+
+/// The text of `color("…")` as an argument of a surface (LLP 1009 D3). An app's own `fn color`
+/// keeps its meaning.
+pub fn surface_color<'a>(
+    value: &'a Expr,
+    shapes: &Shapes,
+) -> Option<Result<(&'a str, Span), TypeError>> {
+    match value {
+        Expr::Call(name, args, span) if name == "color" && !shapes.fns.contains_key(name) => {
+            Some(match args.as_slice() {
+                [Expr::Str(text, span)] => Ok((text, *span)),
+                _ => err(
+                    "type-surface-argument",
+                    "`color(…)` takes one literal, as in `color(\"board.dot\")`. To choose while the app runs, pass each colour and a value that says which one to draw",
+                    *span,
+                ),
+            })
+        }
+        _ => None,
+    }
 }
 
 /// One element attribute's value.

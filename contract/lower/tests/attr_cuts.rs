@@ -922,3 +922,35 @@ fn keyboard_accessory_requires_a_literal_on_a_textarea() {
         );
     }
 }
+
+#[test]
+fn a_request_of_the_window_keeps_to_its_grammar() {
+    for mapped in [false, true] {
+        for body in [
+            "column screencapture=\"none\"",
+            "column screenbrightness=1",
+            "column screenbrightness=0",
+            "column screenbrightness=(1 > 0 ? 0.5 : 1)",
+            "dialog id=\"pin\" aria-label=\"PIN\" screencapture=\"none\"",
+        ] {
+            lower(body, mapped).unwrap();
+        }
+        for (body, needle) in [
+            ("column screencapture=\"all\"", "takes \"none\""),
+            ("column screencapture=\"None\"", "takes \"none\""),
+            ("column screencapture=false", "takes"),
+            ("column FLAG_SECURE=true", "`screencapture`"),
+            ("column screenbrightness=1.5", "from 0"),
+            ("column screenbrightness=-0.1", "from 0"),
+            ("column screenbrightness=(1 > 0 ? 80 : 1)", "from 0"),
+            ("column screenbrightness=\"1\"", "`screenbrightness` takes"),
+            ("column screenBrightness=1", "`screenbrightness`"),
+        ] {
+            let errs = lower(body, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter().any(|e| e.message.contains(needle)),
+                "{body}: {errs:?}"
+            );
+        }
+    }
+}

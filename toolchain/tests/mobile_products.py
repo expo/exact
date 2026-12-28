@@ -1147,15 +1147,23 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             with self.assertRaisesRegex(ValueError, "signin.apple"):
                 grants()
 
-            for name, health in (("device.health-read", release.HEALTH), ("device.health-write", release.HEALTH),
-                                 ("device.health-background", release.HEALTH_BACKGROUND)):
+            cloud = "com.apple.developer.private-cloud-compute"
+            config["grants"] = ["signin.apple", "device.private-cloud-compute"]
+            self.assertNotIn(cloud, grants())
+            for name, entitlement, capability in (
+                ("device.private-cloud-compute", cloud, "Private Cloud Compute"),
+                ("device.health-read", release.HEALTH, "HealthKit"),
+                ("device.health-write", release.HEALTH, "HealthKit"),
+                ("device.health-background", release.HEALTH_BACKGROUND, "HealthKit"),
+            ):
                 config["grants"] = [name]
                 record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": name}]}))
                 for allowed in (None, False, 1):
-                    with patch.dict(profile["Entitlements"], {health: allowed}), self.assertRaisesRegex(ValueError, "HealthKit"):
-                        grants()
-                with patch.dict(profile["Entitlements"], {health: True}):
-                    self.assertIs(grants()[health], True)
+                    with patch.dict(profile["Entitlements"], {entitlement: allowed}):
+                        with self.assertRaisesRegex(ValueError, capability):
+                            grants()
+                with patch.dict(profile["Entitlements"], {entitlement: True}):
+                    self.assertIs(grants()[entitlement], True)
                     del config["grants"]
                     with self.assertRaisesRegex(ValueError, name):
                         grants()

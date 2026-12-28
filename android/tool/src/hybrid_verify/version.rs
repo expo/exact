@@ -3,9 +3,9 @@ use crate::{verify, Result};
 use contract::Manifest;
 use std::env;
 
-/// Whether the canonical renderer draws the app (LLP 1172.023.007 D16).
-pub fn draws_canonically(app: &std::path::Path) -> Result<bool> {
-    Ok(super::canonical::draws(&super::app_manifest(app)?))
+/// Whether the uniform renderer draws the app (LLP 1172.023.007 D16).
+pub fn draws_uniformly(app: &std::path::Path) -> Result<bool> {
+    Ok(super::uniform::draws(&super::app_manifest(app)?))
 }
 
 /// Only the final field, the label, may contain colons or line breaks.
@@ -30,7 +30,9 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
             version.name.unwrap_or_default()
         )
     };
-    Ok(format!("{package}:{fields}:{label}"))
+    let abis = super::android_abis(&manifest.json)?;
+    let abis = abis.as_deref().unwrap_or("arm64-v8a");
+    Ok(format!("{abis}:{package}:{fields}:{label}"))
 }
 
 /// Write the app's TV banner and icon resources under `res`. Return whether `app.json` lists a
