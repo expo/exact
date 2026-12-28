@@ -453,6 +453,12 @@ No build accepts a hatch with Swift in `modules/apple/` in an app that uses a co
 
 `web.repeated-active-site` names a button or a changing text in a `for` loop on a site that lists its pages in `web.url_states`. The script of such a page can't distinguish the rows. Write each button out, and move a text that is the same in each row out of the loop. Other sites accept both.
 
+### Markdown shows its `##` and `**`
+
+On a page with `web_live_markdown`, one link in a changing `text` with `markup="markdown"` leaves the whole text as it was written, while native apps format it. To format such a text, add `markdown-links` to the `data` list of `app.json` and write `data-markdown-links="true"` on the `text`.
+
+If only the end of a long text shows its source, the text is over the limit of 16 KiB of UTF-8, where a curly quote or a dash takes three bytes. The same attribute raises the limit to 64 KiB. See [Preview a selected Markdown document](../../@main/web/DATA.md#preview-a-selected-markdown-document).
+
 ### A route has no page
 
 Add `render=build` to each route with a fixed path so the web build writes its HTML file. If you declare a `notfound` route, it also needs `render=build`. If you omit the route, Exact writes a default 404 page.
