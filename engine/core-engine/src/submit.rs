@@ -35,8 +35,9 @@ pub enum ExternalHrefOutcome {
 /// The revision of a frame that the host refused or no longer shows. It is ahead of every scene, so
 /// an input that names it reaches no control. Only the end of a press, a drag, a composition or
 /// another held state takes effect, on the mount that it names (LLP 1172.005 E11).
+/// It is not `u64::MAX`, which an input posted without a frame can name and still reach its control.
 #[cfg(any(exact_native, all(exact_canvas_draw, feature = "canvas-draw")))]
-pub const GONE: u64 = u64::MAX;
+pub const GONE: u64 = u64::MAX - 1;
 
 /// Whether this event ends something that an earlier event began. If it is lost, a press, a drag, a
 /// hover, a key or a composition stays held.
