@@ -145,6 +145,8 @@ final class SessionView: UIView {
     placements[id].map { (self, $0) }
   }
   func isStructure(_ id: UInt32) -> Bool { false }
+  func scroller(_ id: UInt32) -> UIScrollView? { nil }
+  func listScroller(_ view: UIScrollView, _ id: UInt32) {}
   func observeStatusProjection(_ observation: String) {}
   func observeStatusArgument(
     _ observation: String?, _ text: String, _ attributes: [NSAttributedString.Key: Any]
