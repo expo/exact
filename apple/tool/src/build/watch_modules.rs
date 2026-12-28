@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 #[derive(Default)]
 pub(super) struct Modules {
     providers: BTreeMap<String, (ModuleSchema, Vec<PathBuf>)>,
-    purposes: BTreeMap<String, String>,
+    pub(super) purposes: BTreeMap<String, String>,
 }
 
 impl Modules {

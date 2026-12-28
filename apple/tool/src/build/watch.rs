@@ -190,6 +190,10 @@ pub struct Product {
 }
 
 impl Product {
+    pub fn uses_purpose(&self, key: &str) -> bool {
+        self.modules.purposes.contains_key(key)
+    }
+
     pub(crate) fn provider_inputs(&self) -> impl Iterator<Item = &PathBuf> {
         self.modules.inputs()
     }

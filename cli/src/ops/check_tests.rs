@@ -232,11 +232,13 @@ fn a_watch_only_call_needs_no_phone_provider() {
     write(
         "app.json",
         r#"{"app":{"id":"org.example.pulse","name":"Pulse"},
+        "grants":["device.health-read"],
+        "apple":{"permissions":{"NSHealthShareUsageDescription":"Show your heart rate."}},
         "packages":["local/pulse"],"watch":{"source":"watch.contract","component":"Workout"}}"#,
     );
     write(
         "modules/pulse/module.contract",
-        "module:\n  read sampleBpm() -> number\n",
+        "module:\n  requires device.health-read\n  read sampleBpm() -> number\n",
     );
     write(
         "modules/pulse/watchos/Pulse.swift",

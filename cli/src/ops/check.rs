@@ -943,7 +943,13 @@ fn check_report(
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
         let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
-        refused.extend(watch.and_then(Result::err).unwrap_or_default());
+        let watch = watch.and_then(|result| match result {
+            Ok(product) => Some(product),
+            Err(errors) => {
+                refused.extend(errors);
+                None
+            }
+        });
         for err in refused {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
             let source = err.file.as_deref();
@@ -1052,9 +1058,12 @@ fn check_report(
                 }
                 Ok(omitted) if from_source => {
                     for key in omitted {
+                        if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
+                            continue;
+                        }
                         let field = format!("apple.permissions.{key}");
                         let message = format!(
-                            "No selected iOS provider copies {field:?} from app.json to Info.plist. Check the supported grants in modules/AUTHORING.md or remove the unused entry."
+                            "No selected iOS or watchOS provider copies {field:?} from app.json to Info.plist. Check the supported grants in modules/AUTHORING.md or remove the unused entry."
                         );
                         findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(field));
                     }
