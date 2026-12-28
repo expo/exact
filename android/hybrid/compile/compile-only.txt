@@ -92,6 +92,7 @@ RouteSheetsStubKt.class
 RouteZoomStubKt.class
 RustSourcesStubKt.class
 SceneOverflowStubKt.class
+ScreenTurnStubKt.class
 ScrollClipStubKt.class
 ScrollDragsStubKt.class
 ScrollSnapStubKt.class

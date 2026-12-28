@@ -690,6 +690,14 @@ pub fn uses_display_corner(p: &Plan) -> bool {
     nodes.any(|node| node_bindings(p, &node).any(|b| reads_display_corner(p, &b)))
 }
 
+/// Whether a resource reads how the screen is turned.
+pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
+    p.str(r.source) == "exactViewport"
+        && ["orientationType", "orientationAngle"]
+            .iter()
+            .any(|field| p.field_index(r.ty, field).is_some())
+}
+
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
     let gap = |word: &str| {

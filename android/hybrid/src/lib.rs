@@ -298,6 +298,9 @@ pub struct Session {
     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
     leaving: Vec<(u32, String)>,
     dark: bool,
+    /// The bits of the screen's position that the next resize carries.
+    #[cfg(any(test, exact_screen_turn))]
+    screen_turn: u32,
     #[cfg(any(exact_app_scheme, not(exact_core_product)))]
     app_scheme: app_scheme::AppScheme,
     pub(crate) pending_theme_refresh: bool,
@@ -663,6 +666,8 @@ impl Session {
             #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
             leaving: Vec::new(),
             dark,
+            #[cfg(any(test, exact_screen_turn))]
+            screen_turn: 0,
             #[cfg(any(exact_sounds, not(target_os = "android")))]
             sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]

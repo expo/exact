@@ -89,6 +89,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "MotionNative.class",
             "CornerNative.class",
             "CornerInsets.class",
+            "ScreenTurnNative.class",
+            "TurnSample.class",
             "MotionActivity.class",
             "WindowScheme.class",
             "ExactDocumentActivity.class",

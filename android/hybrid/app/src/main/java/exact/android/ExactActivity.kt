@@ -253,6 +253,7 @@ open class ExactActivity : CaptureActivity() {
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
+                if (SCREEN_TURN && !inSafeArea) resizeSession(h)
                 if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
                 themeState.bootSession(h, bootPalette)
                 val initialWorld = worldHost.latestRecord()
@@ -950,6 +951,7 @@ open class ExactActivity : CaptureActivity() {
     private fun resizeSession(h: Long) {
         val z = sized
         if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
+        if (SCREEN_TURN) z.sendTurn(h)
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )

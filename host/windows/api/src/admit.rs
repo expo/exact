@@ -1123,6 +1123,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
+        if exact_core_plan::reads_orientation(plan, &resource) {
+            let repair = exact_core_plan::lists::repair_for("resources.viewport-orientation");
+            let message = "Windows does not supply the screen's orientation yet.";
+            report.refuse(format!("{message} {}.", repair.unwrap_or_default()), None);
+        }
         if exact_plan::host_owned_source(name)
             && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)

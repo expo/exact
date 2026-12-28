@@ -1222,6 +1222,14 @@ session_jni!(Java_exact_android_CornerNative_set(
     session.set_display_corner(radius, now_ms.max(0) as u64);
 });
 
+#[cfg(exact_screen_turn)]
+session_jni!(Java_exact_android_ScreenTurnNative_set(
+    _env, session: &mut Session,
+    turn: JInt,
+) -> (), fallback(()) {
+    session.set_screen_turn(turn as u32);
+});
+
 #[cfg(exact_reduced_motion)]
 session_jni!(Java_exact_android_MotionNative_set(
     _env, session: &mut Session,

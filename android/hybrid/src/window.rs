@@ -151,6 +151,13 @@ impl Session {
         }
     }
 
+    /// Take the position of the screen for the next resize, so that one commit carries both.
+    /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
+    #[cfg(any(test, exact_screen_turn))]
+    pub(crate) fn set_screen_turn(&mut self, turn: u32) {
+        self.screen_turn = exact_plan::orientation::screen(turn, turn & 4 != 0);
+    }
+
     // A reused task can receive its URL while the activity is still stopped.
     #[cfg(any(test, exact_reduced_motion))]
     pub(crate) fn open_with_motion(&mut self, url: &str, reduced: bool, now_ms: u64) -> bool {
@@ -205,6 +212,11 @@ impl Session {
         sample.font = viewport.font;
         sample.safe_area = edges;
         sample.keyboard_height = keyboard;
+        #[cfg(any(test, exact_screen_turn))]
+        {
+            sample.preferences &= !exact_plan::orientation::SCREEN;
+            sample.preferences |= self.screen_turn;
+        }
         // Without a policy, the page or its bottom safe area already ends at the keyboard.
         let gap = if safe || policy.is_none() {
             bottom

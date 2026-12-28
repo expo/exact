@@ -137,6 +137,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web | `["coarse"]` on iOS and Android, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web | `"none"` on iOS and Android, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
+| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -175,6 +177,34 @@ component App:
     column:
       button "Send" height=(view.anyPointer.includes("coarse") ? 44 : 28)
       text `${view.visualViewport.width} at ${view.visualViewport.scale}`
+```
+
+`orientationType` and `orientationAngle` say how the screen is turned, as the web's
+[`ScreenOrientation`](https://developer.mozilla.org/en-US/docs/Web/API/ScreenOrientation)
+does. They tell the two landscapes apart, which `width` and `height` cannot.
+Android answers as Chrome does on the same device. These are the four
+positions of a phone:
+
+| Position | `orientationType` | `orientationAngle` |
+|---|---|---|
+| Upright | `"portrait-primary"` | 0 |
+| Its top to the left | `"landscape-primary"` | 90 |
+| Upside down | `"portrait-secondary"` | 180 |
+| Its top to the right | `"landscape-secondary"` | 270 |
+
+The angle counts from the natural position of the display. A tablet that is
+naturally landscape gives `"landscape-primary"` and 0 there. When a turn
+changes the size of the window, both fields change together with `width` and
+`height`. They follow the screen and not the device, so they stay the same
+while the person has locked the rotation.
+
+```contract
+type Screen = { orientationType: string, orientationAngle: number }
+
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text screen.orientationType
 ```
 
 ### Page fields

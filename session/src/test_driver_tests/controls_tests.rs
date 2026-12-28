@@ -1001,6 +1001,43 @@ test "wrong width":
 }
 
 #[test]
+fn rotation_names_the_position_of_the_screen_with_its_size() {
+    let screen = r#"type Screen = { orientationType: string, orientationAngle: number, width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text `${screen.orientationType} ${screen.orientationAngle} ${screen.width}` testId="screen"
+
+"#;
+    let test = r#"test "a phone":
+  expect text "screen" == "portrait-primary 0 390"
+  rotate landscapeLeft
+  expect text "screen" == "landscape-primary 90 844"
+  rotate landscapeRight
+  expect text "screen" == "landscape-secondary 270 844"
+  reload
+  expect text "screen" == "landscape-secondary 270 844"
+  rotate portraitUpsideDown
+  expect text "screen" == "portrait-secondary 180 390"
+  resize 800x500
+  expect text "screen" == "portrait-secondary 180 800"
+  rotate portrait
+  expect text "screen" == "portrait-primary 0 500"
+test "a phone on its side":
+  size 844x390
+  expect text "screen" == "landscape-primary 90 844"
+"#;
+    let out = run_inline(&format!("{screen}{test}"));
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+    // Exchanging the two landscapes fails.
+    let swapped = (test.replace("landscapeLeft", "?"))
+        .replace("landscapeRight", "landscapeLeft")
+        .replace('?', "landscapeRight");
+    let out = run_inline(&format!("{screen}{swapped}"));
+    assert_eq!(out.text, "2 tests, 1 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn rotation_on_a_collection_updates_insets_even_at_a_fixed_size() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(

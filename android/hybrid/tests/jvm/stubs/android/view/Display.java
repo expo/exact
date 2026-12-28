@@ -18,7 +18,9 @@ public final class Display {
 
     public Mode current;
     public Mode[] modes;
+    public int rotation;
 
     public Mode getMode() { return current; }
     public Mode[] getSupportedModes() { return modes; }
+    public int getRotation() { return rotation; }
 }
