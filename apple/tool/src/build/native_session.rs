@@ -356,6 +356,7 @@ impl Host {
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        hooks.owner.status_bar_ports = swift_hooks::multiple_ports(plan);
         hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);

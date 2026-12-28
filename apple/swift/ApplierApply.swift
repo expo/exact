@@ -913,6 +913,10 @@ extension SessionView {
     #if SCROLL || NOTES
       joining(joins) { rests.restore(self, snapshot) }
     #endif
+    syncStatusBarPorts(
+      self,
+      whole || titleCoverageChanged || !movedChildren.isEmpty || !revision.scroll_extents.isEmpty
+        || frameSet.contains { views[$0] is UIScrollView })
     writes.apply(to: self)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
@@ -1006,3 +1010,4 @@ private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func refreshSuggestions<T>(_: T) {}
+@inline(__always) private func syncStatusBarPorts(_: some UIView, _: @autoclosure () -> Bool) {}

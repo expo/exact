@@ -232,6 +232,22 @@ pub(super) struct LayoutPan {
     selection: bool,
 }
 
+pub(super) fn multiple_ports(plan: &exact_plan::Plan) -> bool {
+    use exact_schema::NodeType;
+    selection::native(plan, "Field")
+        || plan
+            .nodes
+            .iter()
+            .filter(|n| {
+                matches!(
+                    NodeType::from_wire(n.node_type),
+                    Some(NodeType::List | NodeType::ScrollView)
+                )
+            })
+            .nth(1)
+            .is_some()
+}
+
 // The alternatives of a region share one position in the parent. A loop can
 // fill its position more than once, even with a single scroll declaration.
 pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
@@ -734,6 +750,12 @@ impl SwiftHooks {
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
         self.emit_scroll_links(out);
+        if self.scroll
+            && !self.canvas
+            && (self.owner.sibling_scrolls || self.owner.status_bar_ports || self.owner.reloadable)
+        {
+            out.push_str(include_str!("../../../scroll/StatusBar.swift"));
+        }
         let universal = self.universal_readers();
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
         if self.scroll && !self.canvas && (self.owner.sibling_scrolls || self.owner.reloadable) {
