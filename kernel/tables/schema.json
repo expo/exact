@@ -2201,8 +2201,7 @@
         "mini",
         "small",
         "medium",
-        "large",
-        "extra-large"
+        "large"
       ],
       "default": "medium"
     },

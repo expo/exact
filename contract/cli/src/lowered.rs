@@ -500,11 +500,11 @@ fn compile_loaded_once(
         stream_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    if manifest.json["renderer"] == "canonical"
+    if manifest.json["renderer"] == "uniform"
         && !matches!(host, None | Some("android" | "ios" | "macos"))
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));

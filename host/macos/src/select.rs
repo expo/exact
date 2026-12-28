@@ -5,7 +5,6 @@ use exact_apple_tool::selection::appkit::{
     node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_window_links,
     uses_shared_editor, worker_font_weights,
 };
-use exact_apple_tool::selection::sized_control;
 use exact_apple_tool::{
     build::{native_views::local, scene_catalogue, CapturedInputs, CoreArchivePlan},
     selection,
@@ -208,7 +207,7 @@ selection_flags! {
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
-        canonical: false from config.canonical,
+        uniform: false from config.uniform,
         gestures: false,
         tier2_stress_lab: false,
         literal_colours: true from true,
@@ -548,9 +547,6 @@ selection_flags! {
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
-        sized_button: true from sized_control(plan, exact_schema::text::ControlSample::Button),
-        sized_field: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Field),
-        sized_select: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Select),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
         shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
         button_shape: true derived(base.button_face && plan.nodes.iter().any(|node|
@@ -642,8 +638,8 @@ selection_flags! {
         document: false from config.document.is_some(),
         workspace_activation: false,
         styled_measure: true,
-        tier2: false from config.canonical || selection::needs_tier2_text(plan),
-        canonical: false => "macosIsCanonical" from config.canonical,
+        tier2: false from config.uniform || selection::needs_tier2_text(plan),
+        uniform: false => "macosIsUniform" from config.uniform,
     }
 }
 
@@ -949,11 +945,11 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
-    // The canonical renderer reads the rows of vectors and of native looks in every app.
+    // The uniform renderer reads the rows of vectors and of native looks in every app.
     let catalogue = scene_catalogue(
-        s.vectors || s.canonical,
+        s.vectors || s.uniform,
         s.scene_admission,
-        s.native_hints || s.canonical,
+        s.native_hints || s.uniform,
         s.typography,
         images,
     );

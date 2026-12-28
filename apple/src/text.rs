@@ -98,30 +98,7 @@ fn fill_styled(
     (paragraph, width)
 }
 
-#[cfg(exact_host_appkit)]
-pub fn mac_control_metrics(kind: exact_schema::text::ControlSample, size: u32) -> [f32; 3] {
-    unsafe extern "C" {
-        fn exact_mac_control_metrics(
-            kind: u32,
-            size: u32,
-            inset: &mut f32,
-            height: &mut f32,
-            font: &mut f32,
-        );
-    }
-    let mut result = [0.; 3];
-    let [inset, height, font] = &mut result;
-    // Swift reads immutable samples initialized on the main actor before session creation.
-    unsafe { exact_mac_control_metrics(kind as u32, size, inset, height, font) };
-    result
-}
-
 impl StyledPlatform for PlatformStyledMeasure {
-    #[cfg(exact_host_appkit)]
-    fn control_metrics(&self, kind: exact_schema::text::ControlSample, size: u32) -> [f32; 3] {
-        mac_control_metrics(kind, size)
-    }
-
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         self.request(r, 0)
     }
