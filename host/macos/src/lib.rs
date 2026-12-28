@@ -102,12 +102,16 @@ impl WindowConfig {
 
     /// Check the dimensions and minimum bounds (`P13`).
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_at("host.macos.window")
+    }
+
+    fn validate_at(&self, path: &str) -> Result<(), String> {
         for (name, value) in self.dimensions() {
             reject_if!(!value.is_finite() || value <= 0.0 =>
-                "host.macos.window.{name} must be finite and positive, got {value}; fix app.json");
+                "{path}.{name} must be finite and positive, got {value}; fix app.json");
         }
         reject_if!(self.min_width > self.width || self.min_height > self.height =>
-            "host.macos.window minWidth/minHeight ({}x{}) cannot exceed width/height ({}x{}); fix app.json",
+            "{path} minWidth/minHeight ({}x{}) cannot exceed width/height ({}x{}); fix app.json",
             self.min_width, self.min_height, self.width, self.height);
         Ok(())
     }
@@ -134,6 +138,8 @@ pub struct MacosAppConfig {
     pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub named_windows: std::collections::BTreeMap<String, WindowConfig>,
     #[serde(default)]
     pub accessory: bool,
     #[serde(default)]
@@ -342,6 +348,39 @@ impl MacosAppConfig {
             w.height = size("height", w.height);
             w.min_width = size("minWidth", w.min_width);
             w.min_height = size("minHeight", w.min_height);
+            if let Some(named) = win.get("named") {
+                for (name, entry) in named
+                    .as_object()
+                    .ok_or("host.macos.window.named must map window names to dimensions")?
+                {
+                    let path = format!("host.macos.window.named.{name}");
+                    reject_if!(name == "main" =>
+                        "{path} cannot size the main window. For its dimensions use host.macos.window.");
+                    reject_if!(!exact_core_plan::native_tables::appkit_window_name(name) || name.chars().any(char::is_control) =>
+                        "{path} needs a valid named link target");
+                    let mut sizes = *w;
+                    for (key, value) in entry
+                        .as_object()
+                        .ok_or_else(|| format!("{path} must be an object of window dimensions"))?
+                    {
+                        let field = match key.as_str() {
+                            "width" => &mut sizes.width,
+                            "height" => &mut sizes.height,
+                            "minWidth" => &mut sizes.min_width,
+                            "minHeight" => &mut sizes.min_height,
+                            _ => {
+                                return Err(format!(
+                                "unknown {path}.{key}, use width, height, minWidth or minHeight"
+                            ))
+                            }
+                        };
+                        *field = value
+                            .as_f64()
+                            .ok_or_else(|| format!("{path}.{key} must be a positive number"))?;
+                    }
+                    config.named_windows.insert(name.clone(), sizes);
+                }
+            }
             w.background = win.get("background").map(window_background).transpose()?;
         }
         config.validate()?;
@@ -359,6 +398,7 @@ impl MacosAppConfig {
             lang: "en".to_owned(),
             start_url: "/".to_owned(),
             window: DEFAULT_WINDOW,
+            named_windows: Default::default(),
             accessory: false,
             store: false,
             mcp_relay: false,
@@ -419,6 +459,9 @@ impl MacosAppConfig {
         }
         if let Some(document) = &self.document {
             document.validate()?;
+        }
+        for (name, sizes) in &self.named_windows {
+            sizes.validate_at(&format!("host.macos.window.named.{name}"))?;
         }
         self.window.validate()
     }

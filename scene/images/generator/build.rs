@@ -408,6 +408,15 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
     });
     let size = lines(&arrays, |a| format!("+ self.{}.len() * size_of::<{}>()", a.field, a.rust));
     let filled = lines(&arrays, |a| format!("{}: from.fill(Array::{}),", a.field, camel(a.field)));
+    // Local presentation policy travels with the borrowed revision, outside the wire tables.
+    let (fields, filled) = if env::var_os("CARGO_CFG_EXACT_APPLE_MOTION").is_some() {
+        (
+            format!("#[serde(skip)] pub still_transitions: bool,\n{fields}"),
+            format!("still_transitions: false,\n{filled}"),
+        )
+    } else {
+        (fields, filled)
+    };
     let (few, common): (Vec<_>, Vec<_>) =
         sides.iter().copied().partition(|t| t["sparse_extension"] == true);
     let field = |t: &&Value| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t));

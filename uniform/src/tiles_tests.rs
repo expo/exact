@@ -294,6 +294,44 @@ fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
 }
 
 #[test]
+fn a_host_is_told_which_layers_show_a_scroller() {
+    let row = |at: f32, within| Drawing {
+        rectangle: (0., at, 200., 40.),
+        within: Some(within),
+        ..boxed(filled())
+    };
+    let shelf = Clipper {
+        within: Some(5),
+        ..clipper(6, (0., 100., 200., 40.), 40.)
+    };
+    let clippers = [clipper(5, (0., 0., 200., 300.), 2000.), shelf];
+    let page = lower(
+        &[row(0., 5), row(100., 6), row(400., 5)],
+        &clippers,
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    );
+    let mut window = Window::new(&page.unwrap());
+    assert_eq!(window.tiles.ports(), []);
+    window.rest(-10);
+    let port = |node, offset, clip| Port {
+        node,
+        mover: 5,
+        offset,
+        clip,
+        round: None,
+    };
+    // The one inside has moved with the one around it.
+    let ports = [
+        port(5, [0, 0], [0, 0, 200, 300]),
+        port(6, [0, -10], [0, 90, 200, 130]),
+    ];
+    assert_eq!(window.tiles.ports(), ports);
+}
+
+#[test]
 fn a_host_that_waits_for_the_gpu_shows_a_page_after_two_plans() {
     let mut window = Window::new(&rows(200, &[]));
     window.plan(0);

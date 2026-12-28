@@ -75,6 +75,8 @@ pub use settings::store as root_settings;
 mod box_edges;
 #[cfg(exact_inset_clip)]
 mod inset_clip;
+#[cfg(all(exact_native, exact_keyboard_context))]
+mod keyboard_context;
 #[cfg(exact_mac_meter)]
 mod meter;
 #[cfg(all(exact_native, exact_slider_limits))]

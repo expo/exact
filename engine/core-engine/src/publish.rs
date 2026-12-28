@@ -150,6 +150,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(next)
     }
 
+    #[cfg(exact_apple_motion)]
+    pub(super) fn take_transition_policy(&mut self) -> bool {
+        self.collect_host_commands(None);
+        let commands = &mut self.window.pending_host_commands;
+        let count = commands.len();
+        commands.retain(|command| !matches!(command, crate::HostCommand::StillTransitions));
+        count != commands.len()
+    }
+
+    #[cfg(exact_apple_motion)]
+    pub(super) fn with_transition_policy(
+        &mut self,
+        mut next: Option<Revision>,
+    ) -> Option<Revision> {
+        let still = self.take_transition_policy();
+        if let Some(revision) = &mut next {
+            revision.still_transitions = still;
+        }
+        next
+    }
+
     #[cfg(exact_native)]
     fn with_dialog_commands(&mut self, next: Option<Revision>) -> Option<Revision> {
         // A close must see the dialog kind and node numbers from the same walk.
@@ -163,6 +184,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         #[cfg(not(exact_core_no_std))]
         self.bind_dialog_revision(next.as_ref());
+        #[cfg(exact_apple_motion)]
+        let next = self.with_transition_policy(next);
         next
     }
 

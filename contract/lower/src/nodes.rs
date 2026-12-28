@@ -147,7 +147,7 @@ impl Lowerer<'_> {
             Some((declared, rest)) => (declared.as_slice(), rest),
             None => (&[][..], attrs),
         };
-        let (prepared, optional) =
+        let (prepared, mut optional) =
             crate::media_rows::declarations(attrs, scope, &self.types.shapes, &|f| {
                 self.fns.get(f).map(|(_, body)| *body)
             })?;
@@ -156,6 +156,17 @@ impl Lowerer<'_> {
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
+        let first = parent_tag.is_none() && arm.is_none() && order == 0;
+        let accent = (first && self.needs_root_accent()).then_some(&(StyleId::AccentColor, "auto"));
+        // A choice between a colour and bare `none` can infer as a string. Its empty
+        // arm still reveals the accent underneath, just as an option does.
+        if accent.is_some()
+            && attrs.iter().any(|a| {
+                a.name == "accent-color" && a.value.walk().any(|e| matches!(e, Expr::None(_)))
+            })
+        {
+            optional.push("accent-color".into());
+        }
         // A class choice's side or a media query that sets no row leaves it as the node has
         // it unwritten: its tag's fixed rows, the width of a range or a determinate
         // `progress`, then a link's colour.
@@ -163,6 +174,7 @@ impl Lowerer<'_> {
             let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
             t.fixed_styles
                 .iter()
+                .chain(accent)
                 .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
                 .chain(
@@ -336,6 +348,11 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        if accent.is_some() && expanded.iter().any(|a| a.name == "accent-color") {
+            let rows = expanded.to_mut().iter_mut();
+            rows.filter(|a| a.name == "accent-color")
+                .for_each(|a| crate::theme::dials::root_accent(&mut a.value));
+        }
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
@@ -600,7 +617,6 @@ impl Lowerer<'_> {
             || !self.may_hold_absolute(children),
         )?;
         let expanded = relative.as_deref().unwrap_or(expanded);
-        let first = parent_tag.is_none() && arm.is_none() && order == 0;
         let back = self.nav_place.unnamed(first, expanded, *span);
         let expanded = back.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
@@ -707,6 +723,7 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        self.list_actions.instance = *instance;
         let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
             self.list_disabled(expanded)
         } else {
@@ -717,6 +734,7 @@ impl Lowerer<'_> {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
                 .iter()
+                .chain(accent)
                 .filter_map(|(id, v)| {
                     Some((
                         crate::states::row_name(*id)?,
@@ -748,8 +766,16 @@ impl Lowerer<'_> {
         let mut bindings: Vec<BindingsRow> =
             Vec::with_capacity(t.fixed_styles.len() + t.fixed_props.len() + expanded.len());
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
+        if let Some(&action) = self.list_actions.captures.get(&(*span, *instance)) {
+            handlers.push((EventKind::Contextmenu, action, vec![]));
+            // A menu command is disabled while no row is selected.
+            let menu = expanded.iter().find(|a| a.name == "contextPopover");
+            if let Some(menu) = menu.filter(|_| !expanded.iter().any(|a| a.name == "delete")) {
+                bindings.push(self.selection_binding(menu, expanded, scope, locals)?);
+            }
+        }
         let mut surface: Option<exact_plan::SurfacesId> = None;
-        for (style, value) in t.fixed_styles {
+        for (style, value) in t.fixed_styles.iter().chain(accent) {
             bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));
         }
         for (prop, value) in t.fixed_props {
@@ -1225,15 +1251,7 @@ impl Lowerer<'_> {
             omissions: mut look_omissions,
         } = self.state_looks(tag, looks, class, scope, locals, &font)?;
         look_rows.extend(from_around);
-        let first_root = parent_tag.is_none() && arm.is_none() && order == 0;
-        self.bind_navigation(
-            first_root,
-            *span,
-            scope,
-            locals,
-            &mut bindings,
-            &mut origins,
-        )?;
+        self.bind_navigation(first, *span, scope, locals, &mut bindings, &mut origins)?;
         let group = if tag == "fieldset" {
             self.group_scope(children, scope, arm, *span, &mut bindings, &mut origins)?
         } else {
