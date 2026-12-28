@@ -777,6 +777,9 @@ component App:
 
 ## Copy a picture
 
+To copy an image file on Android, Linux or the web, use
+[`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
+
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.

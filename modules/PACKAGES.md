@@ -27,7 +27,8 @@ a host that cannot link these providers.
   apps without an account collection, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. Android can also mark a copy as sensitive, and iOS
+  with `clipboardKinds`. The same Android and Linux apps can copy a picture
+  with `writeImage`. Android can also mark a copy as sensitive, and iOS
   can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
@@ -106,7 +107,7 @@ Check each package's entry for browser requirements.
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
-| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
+| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
@@ -166,7 +167,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -675,6 +676,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
+Android, Linux and the web support `writeImage`.
 On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -689,6 +691,7 @@ be present and it has no effect. For other restrictions, see
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
 | `writeItems` | `items: ClipboardItem[]` | `bool` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
+| `writeImage` | `source: string` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
 On iOS and macOS, import `writeItems` and `ClipboardItem` from
@@ -760,6 +763,9 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
+To copy a picture by its address on Android, Linux or the web, use
+[`writeImage`](#copy-a-picture-by-its-address).
+
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On iOS, Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
@@ -779,10 +785,58 @@ async function copyPicture(png: Uint8Array): Promise<void> {
 The other app gets the pixels without the comments, dates and place that a PNG
 can hold. On iOS the app must still be active when it writes the sanitized PNG
 to the pasteboard. On Android the other app reads the picture from a file in
-your app's cache, which stays until the next `writePng`. It can read that file
+your app's cache, which stays until the next picture. It can read that file
 only after a person pastes, and cannot change it. Invalid PNG data fails with
 `INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
 then keeps what it had.
+
+#### Copy a picture by its address
+
+On Android, Linux and the web, `writeImage` copies a picture file of the app:
+
+```contract
+use writeImage from "@exact/clipboard"
+
+component App:
+  action copy:
+    writeImage(source="assets/map.jpg")
+  view:
+    column:
+      image "assets/map.jpg" alt="Map of the trail" width=240 height=160
+      button "Copy the map" press=copy
+```
+
+| Host | What `source` can name |
+|---|---|
+| Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
+| Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
+| Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
+
+The other app always gets a PNG. The host turns the picture as its orientation
+says, and leaves out the place, dates and other data of the file. Android
+turns a PNG only if `image` shows it turned there. The colors of a file with a
+color profile, such as Display P3, can change a little on Linux, and in a PNG
+on every host.
+
+The web publishes only the pictures that Contract names in full or that
+[`assets`](../contract/reference/APP-JSON.md) in `app.json` lists. If `app.ts`
+names the picture, or your app computes the name, list the picture there.
+
+A picture can have at most 64 MiB and 64 million pixels. In the app
+package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
+The Linux build leaves out a picture that is larger, damaged or a symbolic
+link, and stops if Contract names it.
+`writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
+whether the copy failed. The clipboard then keeps what it had. On Android
+and the web, the error's `code` is one of these:
+
+| Code | Reason |
+|---|---|
+| `UNREADABLE_SOURCE` | The app holds no such picture, or the page cannot fetch it |
+| `INVALID_IMAGE` | The host cannot decode the file, or it is damaged |
+| `PAYLOAD_TOO_LARGE` | The picture is over a limit |
+
+In a test, answer it with `answer call "writeImage" with null`.
 
 #### Copy HTML or an address
 
@@ -950,7 +1004,7 @@ by asking to read it. In a test, answer it with
 #### Clipboard limits by host
 
 - On a web page with account sign-in, use `copyText`, `writeText` or
-  `writeHtml`. The page cannot read the clipboard or write a URL or PNG.
+  `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
   `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
@@ -961,7 +1015,7 @@ by asking to read it. In a test, answer it with
   use a press to read text or call `copyText` or `writeText`. The only other
   package the app can use is `@exact/notifications`.
 - A Linux app with [reminders](#exactnotifications) can use `readText`,
-  `writeHtml`, `writeUrl` and `clipboardKinds`, even with a device-local
+  `writeHtml`, `writeUrl`, `writeImage` and `clipboardKinds`, even with a device-local
   collection or `app.ts`. It cannot use `writeText` or `copyText`. The
   [limits on copying text](BUILTINS.md#copy-text) apply to both calls.
 
