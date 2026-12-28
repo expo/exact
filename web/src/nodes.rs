@@ -149,6 +149,7 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
         StyleId::from_bit(id.into()),
         Some(
             StyleId::GlassTint
+                | StyleId::ControlSize
                 | StyleId::SafeArea
                 | StyleId::ScrollEdgeEffect
                 | StyleId::ScrollEdgeEffectHidden

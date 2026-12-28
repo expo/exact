@@ -658,3 +658,29 @@ fn a_box_keeps_the_question_that_placed_it_when_an_older_resize_is_recorded_afte
     ];
     assert_fresh(root, &edits);
 }
+
+/// 0 grid > 1 block > { 2 box, 3 lanes, 4 text }
+/// The resize forgets what the block had asked of the text, and the text is then taken out.
+#[test]
+fn a_box_that_a_resize_measured_can_be_removed() {
+    let page = |width| {
+        let mut page = grid(Display::Grid, 2);
+        page.size[0] = px(width);
+        page
+    };
+    let words = |n| text(style(Display::Block), n);
+    let tree = node(
+        page(300.),
+        vec![block(vec![
+            node(sized(px(127.), LengthValue::Auto), vec![]),
+            node(grid(Display::GridLanes, 3), vec![]),
+            words(5),
+        ])],
+    );
+    for removed in [2, 3, 4] {
+        for width in [250., 310.] {
+            let edits = [Edit::Style(0, page(width)), Edit::Remove(removed)];
+            assert_fresh(tree.clone(), &edits);
+        }
+    }
+}

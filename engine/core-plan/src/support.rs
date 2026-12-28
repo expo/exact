@@ -280,7 +280,7 @@ pub(crate) fn lookup_for(
         "style.text_decoration_color" if apple => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
-        #[cfg(any(not(exact_core_product), exact_vector_clips))]
+        #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
         "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"
             if host != crate::AdmissionHost::UIKit =>
         {
@@ -356,6 +356,7 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
         .map(|(name, _)| name)
 }
 
+pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 
 /// The rows that show in a list, which a host answers from its own scroll reports.

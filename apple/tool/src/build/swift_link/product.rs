@@ -137,7 +137,7 @@ pub(super) fn link_and_finalize(
     if let Some(archive) = &ctx.world_archive {
         world::link(archive, &mut args);
     }
-    if let Some(object) = &ctx.canonical {
+    if let Some(object) = &ctx.uniform {
         args.push(object.display().to_string());
         let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
         args.extend(swift_args("-framework", frameworks));

@@ -1268,3 +1268,59 @@ fn an_edit_of_a_text_beside_an_image_shows_where_more_than_the_columns_width_rea
         }
     }
 }
+
+/// The ratio gives an image the height at its maximum width, and then the width at that height,
+/// which can be a little less. Another image can come out as high and not as wide, or as wide and
+/// not as high. So can one whose natural size is the same in whole units. The sizes are Chromium's.
+#[test]
+fn an_image_in_a_column_is_as_large_after_an_edit_as_in_a_fresh_layout() {
+    let auto = LengthValue::Auto;
+    // At 40 px, each with its width and height in layout units.
+    let as_wide = [
+        (loaded(45, 31), [2559, 1763]),
+        (loaded(74, 51), [2559, 1764]),
+    ];
+    let as_high = [(loaded(120, 3), [2560, 64]), (loaded(119, 3), [2538, 64])];
+    let natural = [
+        (loaded(120, 4), [76800, 2560]),
+        (higher(120, 4), [76780, 2560]),
+    ];
+    let limited = (px(40.), auto);
+    let in_percent = (LengthValue::Percent(1.), px(40.));
+    for (images, (limit, width)) in [
+        (as_wide, limited),
+        (as_wide, in_percent),
+        (as_high, limited),
+        (as_high, in_percent),
+        (natural, (auto, auto)),
+        (natural, (px(2000.), auto)),
+    ] {
+        for (from, to) in [(0, 1), (1, 0)].map(|(from, to)| (images[from], images[to])) {
+            let mut image = sized(auto, auto);
+            image.max_size[0] = limit;
+            image.leaf_sizing = LeafSizing::Replaced {
+                ratio_from_host: true,
+            };
+            let list = BoxStyle {
+                align_items: AlignItems::Center,
+                size: [width, auto],
+                ..column()
+            };
+            let beside = text(style(Display::Block), 2);
+            let items = vec![Node(image, from.0, vec![]), beside];
+            let root = node(style(Display::Block), vec![node(list, items)]);
+            let edits = [Edit::Text(2, to.0), Edit::Text(3, 4), Edit::Text(2, from.0)];
+            assert_kept(&root, &edits[..1]);
+            assert_kept(&root, &edits[1..2]);
+            assert_fresh(root.clone(), &edits);
+            for (edited, size) in [from.1, to.1, to.1, from.1].into_iter().enumerate() {
+                for how in [Lay::Edited, Lay::Fresh] {
+                    let (_, _, layouts, _) =
+                        job_after(&in_width(320), &root, &edits[..edited], how);
+                    let shown = layouts.last().unwrap()[2].2;
+                    assert_eq!([shown.width.raw(), shown.height.raw()], size);
+                }
+            }
+        }
+    }
+}

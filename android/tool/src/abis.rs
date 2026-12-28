@@ -56,13 +56,32 @@ pub(crate) fn verify_hybrid_with(
         .signature(bytes)
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
     let mut folders = BTreeMap::<_, HashSet<_>>::new();
+    let mut names = HashSet::new();
+    // A folder's own check reports its entries in order, so an entry that ends this scan waits.
+    let mut fault = None;
     for entry in dir.entries(bytes, Some((block, DESCRIPTOR)), INVALID_ZIP) {
-        let entry = entry?;
+        let entry = match entry {
+            Ok(entry) if names.insert(entry.name) => entry,
+            Ok(entry) => {
+                fault = Some(format!("duplicate hybrid APK entry {}", entry.name));
+                break;
+            }
+            Err(e) => {
+                fault = Some(e);
+                break;
+            }
+        };
         if let Some(path) = entry.name.strip_prefix("lib/") {
             let (abi, file) = path.split_once('/').ok_or(INVALID_ZIP)?;
             reject_if!(!matches!(abi,"arm64-v8a"|"armeabi-v7a") => "unknown Android ABI {abi}. Use arm64-v8a or armeabi-v7a.");
             folders.entry(abi).or_default().insert(file);
         }
+    }
+    let inspection = std::cell::OnceCell::new();
+    if let Some(fault) = fault {
+        let arm32 = !folders.contains_key("arm64-v8a") && folders.contains_key("armeabi-v7a");
+        verify_folder(bytes, options, expected, tools, arm32, &inspection)?;
+        return Err(fault);
     }
     let declared = expected
         .manifest
@@ -75,7 +94,6 @@ pub(crate) fn verify_hybrid_with(
         let names: Vec<_> = list.split(',').collect();
         reject_if!(names.len()!=folders.len() || folders.keys().any(|abi| !names.contains(abi)) => "expected Android ABIs {names:?}, found {:?}",folders.keys());
     }
-    let inspection = std::cell::OnceCell::new();
     if folders.len() == 2 {
         reject_if!(folders["arm64-v8a"]!=folders["armeabi-v7a"] => "arm64-v8a and armeabi-v7a must contain the same libraries");
     }
@@ -123,7 +141,7 @@ pub(super) fn entry_name(name: &str, arm32: bool) -> Result<Option<&str>> {
             [
                 HYBRID_LIB,
                 SURFACE_LIB,
-                canonical::LIB,
+                uniform::LIB,
                 delivery::LIB,
                 sounds::LIB,
                 widgets::LIB,

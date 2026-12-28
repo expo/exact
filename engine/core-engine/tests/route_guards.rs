@@ -51,6 +51,44 @@ fn press(engine: &mut CoreEngine, id: &str) {
     assert_eq!(engine.run(), Verdict::Accepted);
 }
 
+#[test]
+fn a_derive_can_start_reading_the_page_in_the_same_turn_that_changes_it() {
+    const APP: &str = r#"
+routes nav:
+  main "/"
+  setup "/setup"
+  admin "/admin":
+    when allowed else redirect main
+component App:
+  state allowed = false
+  state enabled = false
+  derive home = top(nav).name == "main"
+  derive ready = enabled && home
+  action enter:
+    nav = push(nav, path("setup"))
+  action finish:
+    enabled = true
+    nav = back(nav)
+  view:
+    column:
+      if home:
+        button "Enter" press=enter testId="enter"
+      else:
+        button "Done" press=finish testId="finish"
+      if ready:
+        text "Available" testId="ready"
+"#;
+    let mut engine = opened(APP, "/");
+    assert!(find(&mut engine, "ready").is_none());
+    press(&mut engine, "enter");
+    // Before guard settlement, ready starts reading home while it is still false.
+    press(&mut engine, "finish");
+    assert!(find(&mut engine, "enter").is_some());
+    assert!(find(&mut engine, "ready").is_some());
+    press(&mut engine, "enter");
+    assert!(find(&mut engine, "ready").is_none());
+}
+
 const SESSION: &str = r#"
 type Session = {
   signedIn: bool,
