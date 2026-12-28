@@ -1080,6 +1080,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
             false,
             crate::selection::OriginArchive {
                 markdown_runs: false,
+                list_pins: false,
                 list_selection: false,
                 geometry: false,
                 collection: crate::selection::OriginCollection::Flat,
@@ -1092,6 +1093,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 system_spacing: false,
                 text_language: false,
                 box_edges: false,
+                scroll_clip: false,
                 inset_clip: false,
                 text_size_limit: false,
                 conditional_pan: false,

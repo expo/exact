@@ -920,7 +920,9 @@ extension SessionView {
       if arrangementOwnsBar(self, c) {
         title?.clearEdge(nil)
       } else {
-        let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
+        let reader =
+          scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
+          ?? titleScroll(self, entry.node, c)
         // UIKit can pin a fitting page to the new end, then shift that
         // offset by the height released as the large title collapses.
         let top = reader.map { -$0.adjustedContentInset.top }
@@ -1001,6 +1003,7 @@ extension SessionView {
       let hidden = isCovered(self, id) || lacksBox(view, s.node(id))
       if view.isHidden != hidden { view.isHidden = hidden }
     }
+    if !coverage.isEmpty { nativeViewsShown(self) }
     if changed || nodesRemoved || !itemRoutes.isEmpty {
       ChromeBarCache.attached(to: self)?.prune(liveControllers: controllers, in: s, on: self)
     }
@@ -1072,7 +1075,9 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @MainActor private func chromeReadoutCacheEnabled(_: some AnyObject) -> Bool { false }
 @MainActor private func remountReleasedReadoutsHook(_: some UIView, _: Snapshot) {}
+@inline(__always) private func nativeViewsShown(_: some UIView) {}
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
+private func titleScroll(_: some UIView, _: UInt32, _: UIViewController) -> UIScrollView? { nil }
 
 /// An app whose buttons can show a spinner links the concrete overloads.
 @MainActor @inline(__always) private func barSpinner<T>(_: T) -> UIButton? { nil }

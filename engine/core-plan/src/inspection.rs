@@ -472,6 +472,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         c.refused_layout = true;
                     } else if !c.computed
                         && !dynamic_field_type
+                        && !b.is_prop(PropId::KeepMounted)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
@@ -572,7 +573,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_style = |id: StyleId| rules.contains_key(rule_key(BindingKind::Style, id as u16));
     let has_list_props = has_prop(PropId::Virtualized)
         || has_prop(PropId::InitialItemCount)
-        || has_prop(PropId::ReachMargin);
+        || has_prop(PropId::ReachMargin)
+        || has_prop(PropId::KeepMounted);
     let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
     let computed_appearance =

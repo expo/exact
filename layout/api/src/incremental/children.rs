@@ -725,7 +725,7 @@ impl LayoutJob {
             };
             let input = IntrinsicInput {
                 env,
-                ..Default::default()
+                ..IntrinsicInput::new(HeightKnown::First)
             };
             let solver = self.tree.style(at).display.child_solver();
             if self.widths_alone(at, solver, input, true) == Some(was) {
