@@ -156,6 +156,8 @@ paths = [
     "modules/schema/src/local/install/gamepad",
     "apple/keyboard/PadInputs.swift",
     "apple/keyboard/PadKeys.swift",
+    "apple/keyboard/PadHolds.swift",
+    "apple/keyboard/PadEvent.swift",
     "apple/scene/ActionButtons.swift",
     "apple/scene/SpinnerWords.swift",
     "apple/scene/Suggestions.swift",

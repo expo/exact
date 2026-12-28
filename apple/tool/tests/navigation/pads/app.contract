@@ -4,6 +4,11 @@ use { connect } from "local/pad"
 component App:
   resource shortcuts = gamepadShortcuts() as shape string[] else empty()
   derive keys = shortcuts.slice(0, 16)
+  state hint = "-"
+  action showHint(key: string):
+    hint = hint + key
+  action hideHint(key: string):
+    hint = hint + "U"
   state shown = false
   state good = 0
   state again = 0
@@ -35,6 +40,8 @@ component App:
       text (keys.includes("GamepadA") ? (keys.includes("GamepadB") ? "A and B" : "A only") : "No A")
       text `Good ${good}, again ${again}`
       text `Decks ${decks}`
+      text hint
+      button "Hint" aria-keyshortcuts="GamepadRightShoulder" keydown=showHint keyup=hideHint press=reveal
       button "Connect" disabled=(!current(shortcuts)) press=start
       button "Reveal" aria-keyshortcuts="Space GamepadDPadUp" press=reveal
       button "Good" aria-keyshortcuts="3 GamepadA" disabled=(!shown) press=pass

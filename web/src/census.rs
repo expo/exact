@@ -482,7 +482,8 @@ impl Census {
             errors
         };
         for error in errors {
-            let source = action.map(|id| (id, error.command_pc));
+            let place = |id| error.command_pc.map(|pc| plan.authored_place(id, pc));
+            let source = action.map(|id| (id, place(id)));
             self.refuse_at(site.into(), error.message, source);
         }
         value

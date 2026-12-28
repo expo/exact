@@ -139,11 +139,7 @@ fn seeded_automation_invokes_the_displayed_button_in_its_own_window() {
     other.deliver(buttons.invoke(id).unwrap(), show).unwrap();
     let track =
         |app: &Display<Playlist>| app.host.companion().audio.values().next().unwrap().clone();
-    let rate = |app: &Display<Playlist>| {
-        app.host.companion().playback[&track(app).node]
-            .rate
-            .unwrap()
-    };
+    let rate = |app: &Display<Playlist>| app.host.companion().audio_rate[&track(app).node];
     assert_eq!(rate(&other), 1.);
     app.deliver(buttons.focus(id).unwrap(), show).unwrap();
     assert!(buttons.current().iter().any(|b| b.id == id && b.focused));
@@ -202,7 +198,7 @@ fn seeded_speed_follows_the_queue_without_playing_or_seeking() {
     let setting = |app: &Display<Playlist>| {
         let companion = app.host.companion();
         let track = companion.audio.values().next().unwrap();
-        (track.clone(), companion.playback[&track.node].rate.unwrap())
+        (track.clone(), companion.audio_rate[&track.node])
     };
     assert!(app.host.find("speed").is_some());
     let (track, rate) = setting(&app);
@@ -268,10 +264,7 @@ fn seeded_volume_survives_mute_and_track_changes_without_seeking() {
     let playback = |app: &Display<Playlist>| {
         let companion = app.host.companion();
         let track = companion.audio.values().next().unwrap();
-        (
-            track.clone(),
-            companion.playback[&track.node].volume.unwrap(),
-        )
+        (track.clone(), companion.audio_volume[&track.node])
     };
     let (audio, level) = playback(&app);
     assert_eq!(level, 1.);

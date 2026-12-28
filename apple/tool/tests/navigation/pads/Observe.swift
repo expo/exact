@@ -41,13 +41,17 @@ final class Observe: XCTestCase {
     expect("Good 0, again 2")
 
     // Only the dialog on top hears a button.
+    press("hold")
+    expect("-GamepadRightShoulder")
     app.buttons["Options"].tap()
     XCTAssertTrue(app.buttons["Next deck"].waitForExistence(timeout: 5), app.debugDescription)
+    press("release")
     press("full.Button X")
     press("full.Button A")
     press("full.Button B")
     XCTAssertTrue(app.buttons["Next deck"].waitForNonExistence(timeout: 5), app.debugDescription)
     expect("Decks 1")
+    expect("-GamepadRightShoulderU")
     expect("Good 0, again 2")
     press("full.Button A")
     expect("Good 1, again 2")

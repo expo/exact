@@ -68,6 +68,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         swift_sources!(swift; selected.pad_buttons => [
             include_str!("../../../apple/keyboard/PadInputs.swift"),
             include_str!("../../../apple/keyboard/PadKeys.swift"),
+            include_str!("../../../apple/keyboard/PadHolds.swift"),
+            include_str!("../../../apple/keyboard/PadEvent.swift"),
             include_str!("../swift/PadButtons.swift")
         ]
             else r#"@inline(__always) func macPadKey(_: Substring) -> String? { nil }

@@ -159,6 +159,122 @@ fn installed(check: impl Fn(&str, &Packages)) {
     check("macos", &selected);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn camera_scene_routing() {
+    let app = fs::read_to_string(root().join("apple/swift/App.swift")).unwrap();
+    let native =
+        fs::read_to_string(root().join("apple/native-views/NativeViewHost.swift")).unwrap();
+    let start = app.find("  func application(").unwrap();
+    let method = app[start..].split_once("\n}").unwrap().0;
+    let hooks = app
+        .lines()
+        .chain(native.lines())
+        .filter(|line| line.contains("func ownsScene("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+class UIApplication {{}}
+class UIScene {{ class ConnectionOptions {{}} }}
+enum Role {{ case windowApplication, accessory }}
+class UISceneConfiguration {{
+  var delegateClass: AnyClass?
+  init(name: String, sessionRole: Role) {{}}
+}}
+class UISceneSession {{
+  var role = Role.windowApplication
+  let configuration = UISceneConfiguration(name: "System", sessionRole: .accessory)
+}}
+class SceneDelegate {{}}
+func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
+{hooks}
+class AppDelegate {{
+{method}
+}}
+let session = UISceneSession()
+func connect() -> UISceneConfiguration {{
+  AppDelegate().application(UIApplication(), configurationForConnecting: session, options: .init())
+}}
+precondition(connect().delegateClass === SceneDelegate.self)
+session.role = .accessory
+precondition(connect() === session.configuration)
+precondition(session.configuration.delegateClass == nil)
+"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    fs::write(&file, source).unwrap();
+    assert!(std::process::Command::new("swift")
+        .arg(file)
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Xcode 27.1 or later and both Apple SDKs"]
+fn camera_prompt_guide() {
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let section = guide
+        .split_once("### Show a sentence on the outer display of iPhone Duo")
+        .unwrap()
+        .1
+        .split_once("\n## ")
+        .unwrap()
+        .0;
+    let mut swift = section
+        .split("```swift\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0);
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let camera = app.join("modules/camera");
+    for (file, content) in local::install::files("camera").unwrap() {
+        let path = camera.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let manifest = serde_json::json!({
+        "app":{"name":"Prompt","id":"dev.exact.prompt"},
+        "packages":["local/camera"],
+        "grants":["media.camera"],
+        "apple":{"permissions":{"NSCameraUsageDescription":"Show the rear camera during practice."}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        section
+            .split_once("```contract\n")
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0,
+    )
+    .unwrap();
+    let literal = |prefix: &str| section.split('`').find(|s| s.starts_with(prefix)).unwrap();
+    let schema = camera.join("module.contract");
+    let mut contract = fs::read_to_string(&schema).unwrap();
+    contract.push_str(&format!("\n    {}\n", literal("prop sentence")));
+    fs::write(schema, contract).unwrap();
+    let provider = camera.join("apple/Provider.swift");
+    let mut source = fs::read_to_string(&provider).unwrap().replace(
+        "AVCaptureDevice.default(for: .video)",
+        literal("previewCamera()"),
+    );
+    source.insert_str(
+        source.find("private final class Surface").unwrap(),
+        swift.next().unwrap(),
+    );
+    for marker in ["  let image =", "  override func destroy()"] {
+        source.insert_str(source.find(marker).unwrap(), swift.next().unwrap());
+    }
+    fs::write(provider, source).unwrap();
+    compile_app(app);
+}
+
 fn dictionary_app() -> (tempfile::TempDir, Packages) {
     let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
     let (_, example) = guide.split_once("### Read a picked file in place").unwrap();

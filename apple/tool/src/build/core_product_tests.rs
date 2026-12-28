@@ -313,6 +313,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         DYNAMIC,
         IOS_DEVELOPMENT,
         "exact_typography",
+        "exact_pointer_samples",
         "exact_layout_pan",
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
@@ -867,7 +868,8 @@ fn markdown_menu_survives_core_registration() {
         let mut selected = Selected::of(&BuildAction::LinkOwn(product));
         let (mut header, _) = register(&mut selected, &plan, false, true, false, ("catalogue", ""));
         swift_hooks::link_markdown(
-            crate::selection::markdown_menu(&plan),
+            crate::selection::markdown_editor(&plan),
+            exact_core_plan::field_atoms(&plan),
             false,
             &mut Vec::new(),
             &mut header,

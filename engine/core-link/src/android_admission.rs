@@ -187,6 +187,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         InitialColour,
         Input(String),
         DateStep,
+        MarkdownField,
         Frame(String),
         FrameCommand(String),
         Decorations(String),
@@ -227,6 +228,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         if let Some(step) = exact_core_plan::unkept_date_step(p, &node) {
             let site = AdmissionSite::NodeBinding(NodesId(i as u32), step);
             record(Gap::DateStep, site);
+        }
+        if let Some(id) = crate::atoms::markdown_field(p, &node) {
+            record(
+                Gap::MarkdownField,
+                AdmissionSite::NodeBinding(NodesId(i as u32), id),
+            );
         }
         for b in exact_core_plan::node_bindings(p, &node) {
             let kind = if field {
@@ -435,6 +442,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.iframe".into(),
                 message,
                 r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, message with `messageOrigins`, and newwindow with a `partition`."#.into(),
+            ),
+            Gap::MarkdownField => (
+                "prop.markup".into(),
+                r#"Android edits a plain `textarea` and cannot display `markup="markdown"` in it."#.into(),
+                r#"Remove `markup` to edit the source or use `text` with `markup="markdown"` for a preview."#.into(),
             ),
             Gap::Atoms(message) => (
                 "prop.atomFaces".into(),

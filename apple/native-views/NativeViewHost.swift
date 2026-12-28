@@ -8,6 +8,9 @@ import QuartzCore
 #endif
 
 #if canImport(UIKit)
+  // A provider can register its own scene accessory. Keep the system configuration for it.
+  func ownsScene(_ session: UISceneSession) -> Bool { session.role == .windowApplication }
+
   func isNativeViewContainer(_ view: UIView) -> Bool { view is SceneNativeViewContainer }
 
   @MainActor

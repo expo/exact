@@ -290,6 +290,17 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn controller_holds_end_only_for_their_scene_or_controller() {
+    run_appkit(&[
+        include_str!("../../../apple/keyboard/PadInputs.swift"),
+        include_str!("../../../apple/keyboard/PadKeys.swift"),
+        include_str!("../../../apple/keyboard/PadHolds.swift"),
+        include_str!("PadRelease.swift"),
+    ]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn held_keys_keep_their_order_and_pass_a_silent_worker() {
     run_appkit(&[
         include_str!("../swift/WorkerShortcut.swift"),
@@ -411,7 +422,12 @@ fn macos_routes_link_no_loaded_route_table_readers() {
             swift.contains("let exact_session_navigation_clearance = "),
             "{mode}"
         );
-        for name in ["inset_readers", "sheet_preferences", "route_stops"] {
+        for name in [
+            "inset_readers",
+            "sheet_preferences",
+            "route_stops",
+            "page_stops",
+        ] {
             assert!(!header.contains(&format!("_{name}(")), "{name} {mode}");
             assert!(
                 !swift.contains(&format!("exact_session_{name}")),

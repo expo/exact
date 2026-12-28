@@ -422,7 +422,8 @@ impl PresentedApp {
         let mut selected =
             select::select_with_modules(&self.plan, config, release, views, self.packages.calls);
         selected.picked_files = self.packages.calls && self.packages.picked_files;
-        selected.protocol_handlers = self.packages.has_protocol_handlers();
+        selected.protocol_handlers =
+            self.packages.has_protocol_handlers() || self.packages.reminder_paths;
         selected
     }
 
@@ -919,8 +920,7 @@ fn build_compiled(
             release,
         ),
     };
-    // A shared slot that has built an archive holds more than the Swift imports.
-    let warm = layers.is_some() && fs::read_dir(core).is_ok_and(|slot| slot.count() > 1);
+    let warm = layers.is_some() && compatibility::compiled(core);
     let (archive, package_links) = if warm {
         std::thread::scope(|scope| {
             let rust = scope.spawn(build);
