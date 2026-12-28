@@ -78,6 +78,14 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
 @inline(__always) func clearMacReopen(_ window: ExactWindow) {}
 "#);
     let has_registry = selected.has_window_registry();
+    swift_sources!(swift; has_registry && selected.named_windows => [r#"extension ExactWindow {
+  override func close() {
+    // AppKit detaches the tab before windowWillClose, losing the group that owns the frame.
+    (delegate as? MacWindowRegistry)?.saveFrame(of: self)
+    super.close()
+  }
+}
+"#]);
     let install = optional(retains_window, "win.delegate = app");
     swift_sources!(swift; has_registry => [r#"func registerAppWindow(_ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1) {
   let reg = (app.windowRegistryStorage as? MacWindowRegistry) ?? MacWindowRegistry()
@@ -253,12 +261,13 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
       session, &urlPtr, &urlLen, &tgtPtr, &tgtLen, &flag, &epoch)
     if kind == 0 { break }
     guard epoch == exact_app_auth_epoch(host.appHandle) else { continue }
-    if kind == 1 {
+    if kind == 1 || kind == 3 || kind == 4 {
       let url = urlPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: urlLen), as: UTF8.self) } ?? "/"
       let target = tgtPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: tgtLen), as: UTF8.self) }
       registry.appHandle = app.appHandle
       registry.openWindow(
-        askedBy: host, planData: app.planData, url: url, target: target ?? "", reuse: flag, epoch: epoch)
+        askedBy: host, planData: app.planData, url: url, target: target ?? "", reuse: flag, epoch: epoch,
+        placement: kind == 3 ? .tab : kind == 4 ? .separate : .automatic)
     } else if kind == 2 && !host.isPrimaryWindow {
 "#,
             if selected.embedded_routes { "      if closeEmbeddedRoute(host) { return }\n" } else { "" },

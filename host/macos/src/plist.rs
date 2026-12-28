@@ -220,6 +220,17 @@ fn render(
     if let Some([light, dark]) = window.background {
         writeln!(xml, "    <key>background</key>\n    <array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
     }
+    if !config.named_windows.is_empty() {
+        xml.push_str("    <key>named</key><dict>\n");
+        for (name, sizes) in &config.named_windows {
+            writeln!(xml, "      <key>{}</key><dict>", xml_escape(name)).unwrap();
+            for (key, value) in sizes.dimensions() {
+                writeln!(xml, "        <key>{key}</key><real>{value}</real>").unwrap();
+            }
+            xml.push_str("      </dict>\n");
+        }
+        xml.push_str("    </dict>\n");
+    }
     for (key, value) in window.dimensions() {
         writeln!(xml, "    <key>{key}</key>\n    <real>{value}</real>").unwrap();
     }

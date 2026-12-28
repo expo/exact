@@ -603,6 +603,13 @@ impl ObservedNode {
             _ => Missed::Asked,
         };
     }
+    /// Whether the parent has asked for layouts at different widths.
+    pub(super) fn asked_at_several_widths(&self, arena: &FragmentArena) -> bool {
+        let width = |q: &ObservedEntry| Some(q.space(arena)?.available[0]);
+        let mut widths = self.questions.iter().filter_map(width);
+        self.questions.len() > 1
+            && (widths.next()).is_some_and(|first| widths.any(|other| other != first))
+    }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
         self.accepted() == Some(layout) || !self.mixed() && self.layouts().any(|id| id == layout)

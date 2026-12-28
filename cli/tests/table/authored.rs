@@ -1,28 +1,29 @@
 use super::{finding, finding_sites, run, Files};
 
 #[test]
-fn android_accepts_both_reveals_and_still_locates_an_unsupported_file_input() {
+fn android_accepts_both_reveals_and_a_file_input_that_a_button_opens() {
     let plain = include_str!("../../../engine/core-engine/tests/fixtures/nested-reveal.contract");
     let mixed = include_str!("../../../semantics/corpus/actions/scroll-into-view.contract");
-    let file = format!("{plain}      input type=\"file\" aria-label=\"Attach\"\n");
+    let file = r#"component App:
+  action choose:
+    showPicker("docs")
+  view:
+    column:
+      button "Attach" press=choose
+      input id="docs" type="file" accept=".epub" multiple aria-label="Attach" display="none"
+"#;
     let grants = br#"{"app":{"id":"example.scroll","name":"Scroll"},"grants":["clipboard.write"]}"#;
     for command in [
         "exact check android",
         "exact build android --profile app-drop --plan",
     ] {
-        for app in [plain, mixed] {
+        for app in [plain, mixed, file] {
             let (out, _) = run(
                 command,
                 &[("app.contract", app.as_bytes()), ("app.json", grants)],
             );
             assert_eq!(out.exit_code, 0, "{:?}", out.findings);
         }
-        let (out, _) = run(command, &[("app.contract", file.as_bytes())]);
-        assert!(finding(&out, "command.scrollIntoView").is_none());
-        assert_eq!(
-            finding_sites(&out, "input.file"),
-            [("app.contract", plain.lines().count() + 1)]
-        );
     }
 }
 
@@ -44,16 +45,17 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
         let files: Files = &[("app.contract", source), ("app.json", manifest)];
         run(&format!("exact check {host}"), files).0
     };
-    for host in ["ios", "linux", "macos"] {
+    for host in ["android", "ios", "linux", "macos"] {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    let out = check("android");
-    let found = finding(&out, "handlers.file-error").unwrap();
-    assert!(found.message.contains("iOS, Linux and macOS"), "{found:?}");
-    assert_eq!(
-        finding_sites(&out, "handlers.file-error"),
-        [("app.contract", 9)]
+    let out = check("windows");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message == "Windows does not operate `file` controls yet."),
+        "{:?}",
+        out.findings
     );
 }
 
@@ -75,7 +77,7 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         let files: Files = &[("app.contract", source.as_bytes())];
         run(&format!("exact check {host}"), files).0
     };
-    for host in ["ios", "macos"] {
+    for host in ["android", "ios", "macos"] {
         let out = check(host, "webkitdirectory=false");
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
@@ -87,8 +89,8 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         assert_eq!(out.exit_code, 0, "{:?}", out.findings);
         for host in ["ios", "macos", "android", "windows"] {
             let out = check(host, attribute);
-            // Android and Windows have no file input to fall back to.
-            let message = format!("{message} in a file input. On iOS and macOS, ");
+            // Windows has no file input to fall back to.
+            let message = format!("{message} in a file input. On Android, iOS and macOS, ");
             assert!(
                 out.findings.iter().any(|f| f.message.contains(&message)),
                 "{host}: {:?}",
