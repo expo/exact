@@ -728,7 +728,7 @@ fn only_a_hinge_reader_stages_the_sensor() {
         ("apps/hello", false),
         ("modules/packages/sensors/tests", true),
     ] {
-        let out = dir.path().join(app);
+        let out = dir.path().join(if reads { "page" } else { "hello" });
         stage_package(&root.join(app), &out);
         assert_eq!(out.join("Hinge.kt").is_file(), reads);
     }
