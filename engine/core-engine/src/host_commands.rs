@@ -1149,6 +1149,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
         let mut opened_picker = false;
         for cmd in pending {
+            // The next projection can mount or disable a control, and one press opens one picker.
+            #[cfg(any(exact_show_picker, not(exact_core_product)))]
+            if matches!(cmd, ShowPicker { .. }) && self.view.status.dirty() {
+                self.window.pending_host_commands.push(cmd);
+                continue;
+            }
             let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
