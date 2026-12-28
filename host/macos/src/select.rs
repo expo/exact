@@ -489,8 +489,9 @@ selection_flags! {
         selection_actions: true [hint] derived(base.field && selection::selection_actions(plan)),
         dock: true,
         status_items: true,
+        status_panels: true,
         search_menu: true,
-        menu_submenus: true => "macMenuSubmenus" from menu_submenus(plan),
+        menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, false),
         menu_groups: true => "macMenuGroups" from menu_groups(plan),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
@@ -860,10 +861,10 @@ fn menu_groups(plan: &Plan) -> bool {
 }
 
 // Match literal targets at build time. A computed id can name any mounted menu.
-fn menu_submenus(plan: &Plan) -> bool {
+fn menu_popovers(plan: &Plan, status: bool) -> bool {
     use exact_apple_stamp::popovers::last_prop;
     use PropId::*;
-    if !selection::menu_commands(plan) || !selection::has_role(plan, &["menu"]) {
+    if !status && (!selection::menu_commands(plan) || !selection::has_role(plan, &["menu"])) {
         return false;
     }
     plan.nodes.iter().any(|node| {
@@ -871,7 +872,11 @@ fn menu_submenus(plan: &Plan) -> bool {
         let Some(placement) = prop(MenuPlacement).and_then(|b| b.direct_text(plan)) else {
             return false;
         };
-        if !placement.split_whitespace().any(|word| {
+        if status {
+            if placement.trim() != "status" {
+                return false;
+            }
+        } else if !placement.split_whitespace().any(|word| {
             !matches!(
                 word,
                 "none" | "status" | "dock" | "search" | "separator" | "selection" | "only"
@@ -903,7 +908,13 @@ fn menu_submenus(plan: &Plan) -> bool {
         plan.nodes.iter().any(|candidate| {
             let prop = |id| last_prop(plan, &candidate, id);
             prop(Popover).is_some()
-                && can_have_role(plan, &candidate, "menu")
+                && if status {
+                    !prop(AccessibilityRole)
+                        .and_then(|role| role.direct_text(plan))
+                        .is_some_and(|role| role.eq_ignore_ascii_case("menu"))
+                } else {
+                    can_have_role(plan, &candidate, "menu")
+                }
                 && prop(Id).is_some_and(|b| {
                     b.direct_text(plan)
                         .zip(target.direct_text(plan))
@@ -1205,6 +1216,7 @@ pub(crate) fn select_with_modules(
     s.menu_alternates = s.menus && plan_uses_menu_placement(plan, "alternate");
     s.menu_only = plan_uses_menu_placement(plan, "only");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
+    s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, true);
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =

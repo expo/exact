@@ -2846,6 +2846,11 @@ last enabled item goes away while hidden. Without a way back, Close ends
 the session and `hideWindow()` is refused even with `keepRunning`. The
 accessory window tests exercise both initial states and both engines.
 
+On macOS 27 and later, AppKit starts and ends a status popover through
+the expanded interface delegate. Dismissing the popover cancels its
+tracking session. A late end callback leaves a new session alone.
+Earlier systems use the button action. AppKit tracks status menus itself.
+
 When a status button opens a popover, request activation only for an
 accessory app that links the clipboard writer and has a hidden primary
 window. A visible popover alone cannot authorize a clipboard write.

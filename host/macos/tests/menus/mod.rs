@@ -423,6 +423,26 @@ fn dock_callback_follows_the_placement_token() {
 }
 
 #[test]
+fn expanded_tracking_only_links_for_status_panels() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    for (source, expected) in [
+        (include_str!("popover.contract"), true),
+        (include_str!("accessory.contract"), false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Tray"), true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(
+            links.contains("NSStatusItemExpandedInterfaceDelegate"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn only_a_reusable_host_reads_the_accessory_setting_at_launch() {
     use exact_macos::{
         build::{emit_links, select_for_plan},
@@ -947,7 +967,7 @@ fn measure_popovers(name: &str, id: &str, contract: &str, swift: &str) {
 #[ignore = "measures native popover frames in a visible AppKit window"]
 fn popover_position_area() {
     measure_popovers(
-        "Definitions",
+        "PopoverSides",
         "definition",
         include_str!("sides.contract"),
         include_str!("SidesWindow.swift"),
