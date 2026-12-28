@@ -15,9 +15,7 @@ pub fn check_decorations(plan: &Plan, host: AdmissionHost) -> Result<(), String>
 
 const COLOUR_REPAIR: &str = "Use a literal colour or a `light-dark` pair.";
 
-/// `owner` is a decoration or an atom, with or without its name.
-fn follows_a_dial(token: &str, owner: &str) -> String {
-    let kind = owner.split(' ').next().unwrap_or(owner);
+fn follows_a_dial(token: &str, kind: &str) -> String {
     format!("`{token}` follows a dial that changes while the app runs, and a native `{kind}` keeps one colour. Use a token that reads no such dial.")
 }
 
@@ -33,12 +31,13 @@ pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32;
             ));
         }
         ColorValue::Role(id) => {
-            let (pair, read) = theme::recorded(|| style::resolve_role_pair(plan, id));
-            // A fixed colour of the design is no token that the read records.
-            if let Some(name) = read.first() {
-                return Err(follows_a_dial(name, owner));
+            // A read of the accent is recorded only where it follows a dial.
+            #[cfg(exact_dials)]
+            if let [name, ..] = &*theme::recorded(|| style::resolve_role_pair(plan, id)).1 {
+                let kind = owner.split(' ').next().unwrap_or(owner);
+                return Err(follows_a_dial(name, kind));
             }
-            pair
+            style::resolve_role_pair(plan, id)
         }
         ColorValue::Wide(_) | ColorValue::Platform(_) => style::literal_pair(colour.fallback()),
         other => style::literal_pair(other),
