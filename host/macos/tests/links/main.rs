@@ -163,3 +163,19 @@ fn pointer_samples_only_grow_for_an_action_that_reads_movement() {
         assert!(swift.contains("let macPointerCaps: Bool = false"));
     }
 }
+
+#[test]
+fn palette_code_requires_grouped_radio_choices() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let config = exact_macos::MacosAppConfig::defaults_for("Menu");
+    let source = include_str!("../menus/status.contract");
+    for (role, expected) in [("menuitemradio", true), ("menuitemcheckbox", false)] {
+        let plan = contract::compile(&source.replace("menuitemradio", role)).unwrap();
+        let (selected, _) = preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            swift.contains("palette.presentationStyle = .palette"),
+            expected
+        );
+    }
+}

@@ -301,6 +301,38 @@ pub(crate) fn alert_nodes(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> 
         .collect()
 }
 
+pub(crate) fn unsupported_keyboard_contexts(plan: &Plan) -> Vec<NodesId> {
+    if !super::keyboard_context(plan) {
+        return Vec::new();
+    }
+    let selected = |node: &NodesRow| super::has_prop(plan, node, PropId::KeyboardContext);
+    let alerts = alert_nodes(plan, selected);
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    (0..)
+        .map(NodesId)
+        .zip(plan.nodes.iter())
+        .filter(|(_, node)| selected(node))
+        .filter(|(id, node)| {
+            if super::native_kind(plan, node) != Some(exact_scene_images::Kind::Field)
+                || alerts.contains(id)
+            {
+                return true;
+            }
+            let search = plan.router.is_some()
+                && node_props(plan, node)
+                    .any(|b| b.is_prop(PropId::Type) && can_have_type(plan, &b, "search"));
+            search
+                && mounts.ancestors(node).into_iter().any(|id| {
+                    let parent = plan.node(id);
+                    is_header(plan, &parent) && projects_bar(plan, &parent)
+                        || super::bars::bottom_toolbar(plan, &parent)
+                })
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
 pub fn prompt_fields(plan: &Plan) -> bool {
     in_alert(plan, |node| is_field(plan, node))
 }

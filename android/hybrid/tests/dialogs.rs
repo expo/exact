@@ -451,7 +451,14 @@ mod dialog_tests {
             + r#"      dialog id="ask" aria-label="Ask":
         button "Done" commandfor="ask" command="close"
 "#;
-        for (source, left_open) in [(source, 0), (&menu, 1)] {
+        // `close` leaves the popover open, so it moves to its default place at once.
+        let kept = source
+            .replace("column id=\"late\"", "dialog id=\"late\"")
+            .replace(
+                "popovertarget=\"late\" popovertargetaction=\"hide\"",
+                "commandfor=\"late\" command=\"close\"",
+            );
+        for (source, left_open, holds) in [(source, 0, 1), (&menu, 1, 1), (&kept, 1, 0)] {
             let (mut session, mut scene) = boot_popovers(source);
             let mut held = 0;
             for name in ["open-late", "leave"] {
@@ -463,12 +470,12 @@ mod dialog_tests {
                     let row = tail.dialogs.iter().find(|row| row.place.is_some());
                     let place = row.filter(|row| tail.open_stack.contains(&row.node));
                     if let Some([anchor, ..]) = place.and_then(|row| row.place) {
-                        assert_ne!(anchor, 0, "{name}");
+                        assert!(anchor != 0 || (holds == 0 && name == "leave"), "{name}");
                         held += u32::from(anchor == u32::MAX);
                     }
                 }
             }
-            assert_eq!(held, 1);
+            assert_eq!(held, holds);
             assert_eq!(scene.dialogs.as_ref().unwrap().open_stack.len(), left_open);
         }
     }
