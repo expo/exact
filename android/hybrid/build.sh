@@ -272,6 +272,7 @@ host_tool exact-android-tool \
 world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
 world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
 has_surfaces=$(awk -F= '$1=="surfaces"{print $2}' "$stage/world-table.meta")
+has_canonical=$(awk -F= '$1=="canonical"{print $2}' "$stage/world-table.meta")
 # What libexact_surface.so draws. Most apps have no such library.
 drawn=""
 if [ "$has_surfaces" = 1 ]; then
@@ -415,7 +416,7 @@ if [ "$has_fonts" = "1" ]; then
     host_tool exact-core-link \
         --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
 fi
-if [ "$force_tier2" = "1" ]; then
+if [ "$force_tier2" = 1 ] || [ "$has_canonical" = 1 ]; then
     has_tier2="1"
 fi
 delivery_assets
@@ -699,6 +700,7 @@ for option in \
     "$has_hit_slop:hit-slop" \
     "$has_image_blur:image-blur" \
     "$has_press:press" \
+    "$has_canonical:canonical" \
     "$has_select:select" \
     "$has_toggles:toggles"; do
     if [ "${option%:*}" = 1 ]; then
@@ -751,6 +753,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
+    "$has_canonical:canonical:Java_exact_android_CanonicalScenes_join;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
@@ -956,6 +959,9 @@ widget_library
 if [ -f "$nv_stage/src/RustModule.kt" ]; then
     . "$root/android/hybrid/rust-modules.sh"
 fi
+if [ "$has_canonical" = 1 ]; then
+    . "$root/android/hybrid/canonical.sh"
+fi
 if [ -n "$drawn" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for $drawn..." >&3
     require_ndk
@@ -1004,6 +1010,7 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/capture/CanvasCapture.kt"
     fi
     case "$base" in
+        CanonicalStub.kt) [ "$has_canonical" != 1 ] || f="$host_dir/canonical/Canonical.kt" ;;
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
         FocusPairsStub.kt) [ "$has_focus_pairs" = 0 ] || f="$host_dir/fields/FocusPairs.kt" ;;

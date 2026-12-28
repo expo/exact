@@ -1,6 +1,8 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
-use super::{delivery, elf, game, native_views, sounds, widgets, HYBRID_LIB, SURFACE_LIB};
+use super::{
+    canonical, delivery, elf, game, native_views, sounds, widgets, HYBRID_LIB, SURFACE_LIB,
+};
 use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -77,6 +79,7 @@ pub(super) fn check_stage(
             HYBRID_LIB,
             SURFACE_LIB,
             delivery::LIB,
+            canonical::LIB,
             sounds::LIB,
             widgets::LIB,
         ]

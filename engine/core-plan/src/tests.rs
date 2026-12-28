@@ -804,6 +804,7 @@ component App:
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
+            "style.symbol_value",
             "style.allows_tightening",
         ] {
             assert_eq!(lookup(key).is_some(), apple, "{key}");
@@ -860,6 +861,9 @@ component App:
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
         assert!(expected.insert("table.dials".into()));
+        if host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("table.surface_colors".into()));
+        }
         if host == AdmissionHost::Portable {
             for edge in ["top", "right", "bottom", "left"] {
                 assert!(expected.remove(&format!("style.scroll_margin_{edge}")));

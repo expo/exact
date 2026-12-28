@@ -11,6 +11,7 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod assets;
+pub(crate) mod canonical;
 mod collection;
 pub(crate) mod delivery;
 mod identity;
@@ -48,7 +49,7 @@ use std::path::{Path, PathBuf};
 use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
 pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
 pub(crate) use version::adaptive_icon;
-pub use version::{hybrid_settings, record_icons, stage_icon};
+pub use version::{draws_canonically, hybrid_settings, record_icons, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -873,7 +874,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            name if [delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+            name if [canonical::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
                 || library::is_library(name) =>
             {
                 item.require_stored("zip -0")?;
@@ -1390,6 +1391,7 @@ pub(crate) fn verify_hybrid_with(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
+    canonical::check(expected.manifest.as_ref(), &entries, tools)?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }

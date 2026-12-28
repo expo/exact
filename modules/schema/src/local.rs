@@ -842,6 +842,7 @@ pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+pub const SIGN_IN: &str = "@exact/sign-in";
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
@@ -871,6 +872,7 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
             | dictionary::PACKAGE_ID
+            | SIGN_IN
             | passkeys::PACKAGE_ID
             | pencil::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -883,6 +885,24 @@ pub fn provider_interface(id: &str) -> &str {
 
 pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
+}
+
+/// Compare the token audience with the identifier selected for signing.
+pub fn check_apple_client(
+    plan: &exact_plan::Plan,
+    manifest: &serde_json::Value,
+    bundle_id: &str,
+) -> Result<bool, String> {
+    if !standalone_apple_calls(plan).any(|(_, id)| provider_interface(id) == SIGN_IN) {
+        return Ok(false);
+    }
+    let client = manifest["config"][SIGN_IN]["apple.clientId"]
+        .as_str()
+        .unwrap_or_default();
+    if client.is_empty() || client != bundle_id {
+        return Err(format!("{SIGN_IN} apple.clientId is `{client}`, but this build uses bundle identifier `{bundle_id}`. Set apple.clientId to `{bundle_id}` or change the build identifier."));
+    }
+    Ok(true)
 }
 
 /// Declared operation and package ID for calls that require a standalone Apple provider.
@@ -905,6 +925,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
+            SIGN_IN if request_slice(plan.str(m.request)) == Some("apple") => Some((name, id)),
             photos::PACKAGE_ID if name == photos::PICK_MEDIA => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
@@ -977,6 +998,9 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
+        (SIGN_IN, "apple", "signInWithApple" | "getAppleCredentialState") => {
+            matches!(target, "ios" | "macos")
+        }
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (sensors::PACKAGE_ID, "core", sensors::HINGE) => matches!(target, "ios" | "android"),
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",

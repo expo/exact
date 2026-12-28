@@ -12,9 +12,11 @@ mod lower;
 mod outline;
 mod picture;
 mod render;
+mod rest;
 mod shadow;
 mod tiles;
 mod vector;
+mod workers;
 
 pub use exact_canonical_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
@@ -25,9 +27,11 @@ pub use lower::{
 pub use outline::Outline;
 pub use picture::{Picture, Pictures, RasterKey};
 pub use render::{CANONICAL_WGSL, Renderer, vertex_layout};
+pub use rest::lower_rest;
 pub use shadow::{Blurred, Shadow};
 pub use tiles::{Layer, LayerKey, Plan, Shows, Tile, Tiles};
 pub use vector::Vectors;
+pub use workers::{Encoded, Workers};
 
 #[cfg(test)]
 mod tests;

@@ -48,6 +48,7 @@ final class Snapshot {
   var presenterLive = true
   var generation: UInt32 = 1
   var fieldGeneration: UInt32 = 1
+  var scopeGeneration: UInt32 = 1
   var scope: UInt32?
   var toolbar: UInt32?
   var wrapped = false
@@ -71,7 +72,7 @@ final class Snapshot {
   }
   func node(_ id: UInt32) -> ExactContentOwnerId? {
     ExactContentOwnerId(
-      node: id, generation: id == 12 ? fieldGeneration : generation,
+      node: id, generation: id == 12 ? fieldGeneration : id == 13 ? scopeGeneration : generation,
       flags: SceneFlag.editable
         | (searchFlags & 2 == 0 && id != unavailable ? 0 : SceneFlag.disabled)
         | (id == closed ? SceneFlag.authoredInert : 0))
@@ -438,11 +439,18 @@ func checkSearchClear() {
     for (flags, activation) in [
       (1 << 15, UISearchController.ScopeBarActivation.manual), (0, .onSearchActivation),
     ] {
-      scene.scope = nil
-      refresh()
+      bar.selectedScopeButtonIndex = 1
+      events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+      precondition(host.choices == ["all"])
+      host.choices.removeAll()
+      scene.selected = "current"
+      bar.showsScopeBar = true
+      scene.scopeGeneration += 1
       scene.scope = 2048 | 1024 | UInt32(flags)
       refresh()
+      precondition(bar.selectedScopeButtonIndex == 0 && host.choices.isEmpty)
       precondition(controller.scopeBarActivation == activation, "requested activation")
+      if activation == .manual { precondition(!bar.showsScopeBar) }
       controller.delegate?.willPresentSearchController?(controller)
       let opened: UISearchController.ScopeBarActivation =
         flags == 0 ? .onSearchActivation : .onTextEntry

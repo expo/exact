@@ -561,6 +561,7 @@ pub fn apple_access(
                     .extend(service_types(&manifest).map(str::to_owned));
                 &["NSLocalNetworkUsageDescription"]
             }
+            "signin.apple" if id == SIGN_IN => continue,
             passkeys::GRANT => {
                 result.passkey_domain = Some(passkeys::rp_id(&manifest)?.into());
                 continue;
@@ -660,10 +661,12 @@ pub fn apple_provider(
         local_auth_schema,
         local_network_schema,
         location_schema,
+        sign_in_schema,
         passkeys_schema,
         photos_schema,
         background_schema,
     ): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -751,6 +754,7 @@ pub fn apple_provider(
     | local_auth::PACKAGE_ID
     | local_network::PACKAGE_ID
     | location::PACKAGE_ID
+    | SIGN_IN
     | passkeys::PACKAGE_ID
     | photos::PACKAGE_ID) = provider_interface(id)
     {
@@ -766,6 +770,13 @@ pub fn apple_provider(
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
             photos::PACKAGE_ID => photos_provider(plan, id, photos_schema()),
+            SIGN_IN => linked_slice(
+                plan,
+                id,
+                sign_in_schema(),
+                &[("apple", &["signInWithApple", "getAppleCredentialState"])],
+                include_bytes!("../../../registry/declarations/sign-in.json"),
+            ),
             _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
         let name = &package["@exact/".len()..];

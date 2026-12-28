@@ -7,7 +7,7 @@ use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
-pub use exact_module_schema::local::{approves, protocol_routes};
+pub use exact_module_schema::local::{approves, check_apple_client, protocol_routes};
 pub use exact_module_schema::Target;
 use exact_module_schema::{codegen, local};
 use exact_plan::Plan;
@@ -347,6 +347,7 @@ fn resolve_packages(
             exact_pkg_local_auth::schema,
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
+            exact_pkg_sign_in::schema,
             exact_pkg_passkeys::schema,
             exact_pkg_photos::schema,
             exact_pkg_background::schema,
@@ -1418,7 +1419,7 @@ impl Packages {
             if !ctx.has_exact_modules {
                 ctx.compile(
                     "ExactModules",
-                    &[sdk.join("ExactModules.swift")],
+                    &swift_link::module_runtime(ctx.triple),
                     &[],
                     sdk_product,
                     &sdk_flags,

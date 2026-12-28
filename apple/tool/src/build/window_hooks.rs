@@ -28,6 +28,33 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
         .collect()
 }
 
+/// The settings that `Links.swift` holds by route or page number, one a line. An update cannot
+/// change them, so `delivery.json` names their digest.
+pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
+    let mut out = String::new();
+    for split in route_split_specs(plan) {
+        let _ = writeln!(out, "split {split:?}");
+    }
+    for stops in route_detent_specs(plan) {
+        let _ = writeln!(out, "stops {stops:?}");
+    }
+    for stops in exact_core_plan::native_tables::page_stops(plan) {
+        let _ = writeln!(out, "page {stops:?}");
+    }
+    for (route, form, width) in plan.sheet_sizes() {
+        let _ = writeln!(out, "size {:?}", (route.0 + 1, form, width));
+    }
+    for (row, undimmed) in sheet_options(plan) {
+        let preferences = (row.edge_attached, row.scroll_expands(), row.width_follows());
+        let _ = writeln!(
+            out,
+            "options {:?}",
+            (row.route.0 + 1, preferences, undimmed)
+        );
+    }
+    out
+}
+
 use exact_schema::detents::{route_order, Detent};
 
 fn identifier(stop: Detent, scope: &str, key: u32, declared: usize) -> String {

@@ -607,6 +607,7 @@ class ExactCanvasView(
     private fun drawPage(canvas: Canvas) {
         // A blur's recording starts from the ground.
         val ground = if (isGround && !scene.backdrops.recording) themeState.surfaceArgb(isDarkMode) else 0
+        if (CANONICAL && scene.canonical.draw(this, canvas, ground)) return
         if (drawPbFrame != null) {
             primitives.drawGround(canvas, 0, width, height, ground)
         } else {
@@ -621,6 +622,7 @@ class ExactCanvasView(
     }
 
     private fun drawDialog(canvas: Canvas, root: SceneNode) {
+        if (CANONICAL && scene.canonical.draw(this, canvas, 0)) return
         val save = canvas.save()
         val colX = scene.columnOf(root.id)?.colX ?: 0f
         val x = -((root.shownX + scene.transforms.dx(root)) * density + colX * density)

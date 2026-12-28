@@ -127,7 +127,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         let capability = waiting.swap_remove(at);
-        let now = self.prepare_input();
+        let now = self.prepare_input(None);
         let reply = Reply::Called(Ok(result.to_bytes()));
         let (verdict, changed) = self.land_reply(&capability, Some(reply), now, true);
         writes.extend(changed);
