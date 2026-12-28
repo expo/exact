@@ -586,9 +586,6 @@ impl crate::job::JobState {
             }
         }
         self.bookmarks.remove(&self.arena, &node);
-        if frame.joins.is_none() {
-            self.txn.isolated.remove(&node);
-        }
     }
 }
 /// How many places of a parent's layout are searched for a child, back from its index in
