@@ -588,6 +588,16 @@ final class MacButtonFace: SceneBitmapView {
   var isRtl = false
   override var isFlipped: Bool { false }
 
+  func alignCaption() {
+    switch faceSpec.textAlign {
+    case 1: cell.alignment = isRtl ? .right : .left
+    case 2: cell.alignment = isRtl ? .left : .right
+    case 3: cell.alignment = .left
+    case 4: cell.alignment = .right
+    default: cell.alignment = .center
+    }
+  }
+
   func applyAccent(_ accent: Bool, disabled: Bool) {
     let wasAccented = faceSpec.bezel == .accent && cell.isBordered
     guard accent || wasAccented else { return }
@@ -730,13 +740,7 @@ class SceneControlView: MacInterestControl {
     view.userInterfaceLayoutDirection = isRtl ? .rightToLeft : .leftToRight
     cell.userInterfaceLayoutDirection = view.userInterfaceLayoutDirection
     cell.isBordered = bordered
-    switch resolvedSpec.textAlign {
-    case 1: cell.alignment = isRtl ? .right : .left
-    case 2: cell.alignment = isRtl ? .left : .right
-    case 3: cell.alignment = .left
-    case 4: cell.alignment = .right
-    default: cell.alignment = .center
-    }
+    view.alignCaption()
     if resolvedSpec.lineBreak == 2 {
       cell.wraps = true
       cell.usesSingleLineMode = false

@@ -1174,13 +1174,16 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         let accent = if tint { "appAccent" } else { "nil" };
         writeln!(swift, "@inline(__always) func macButtonAccent(_: Snapshot, _: UInt32) -> (light: UInt32, dark: UInt32)? {{ {accent} }}").unwrap();
     }
+    if !selected.archive_plan.images {
+        swift.push_str("typealias MacCaptionCell = NSButtonCell\n");
+    }
     swift_sources!(swift; button_face && selected.archive_plan.button_subtitles => [include_str!("../swift/ButtonSubtitle.swift")]
         else r#"struct MacButtonStack {
   var title: String { "" }
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
   @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
 }
-typealias MacTitleCell = NSButtonCell
+typealias MacTitleCell = MacCaptionCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
 "#);
     swift_sources!(swift; button_face && selected.button_shape => [include_str!("../swift/ButtonShape.swift")]
