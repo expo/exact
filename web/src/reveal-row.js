@@ -61,10 +61,10 @@ function seek([id,item,block,inline,behavior,,offset],key){
           at=state.keys.get(key)??-1;
           const y=port.scrollTop,left=Math.abs(y-to);
           still=y===last?still+1:0;
+          // The compositor can start late. A shrinking rail can also stop it at
+          // the new limit. Retry once at either position, never after reader input.
+          if(y!==origin)origin=last>y&&y===port.scrollHeight-port.clientHeight?y:null;
           last=y;
-          // The compositor may not have started. Retry once at the original position,
-          // never after the scroll has moved or the reader has interrupted it.
-          if(y!==origin)origin=null;
           if(at>=0&&still>9&&origin!==null&&left>=1){
             origin=null;
             still=0;
