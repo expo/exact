@@ -219,7 +219,14 @@ impl Parser<'_> {
                 ),
             );
         }
+        let restore = self.at_ident("restore");
         let span = self.next().span;
+        if !restore && self.at_ident("window") {
+            return self.err(
+                "syntax-state-storage",
+                "Write `restore`. It keeps the value with its window.",
+            );
+        }
         if self.at_ident("persist") || self.at_ident("restore") {
             return self.err(
                 "syntax-state-storage",

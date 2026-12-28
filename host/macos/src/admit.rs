@@ -658,6 +658,9 @@ fn macos_checker<'a>(
                 }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
+                if is_origin && contract::Manifest::read(app_dir).map_err(general)?.maps_spotlight() {
+                    return Err(general("app.spotlight needs a standalone Mac app. Remove the provider or build without collections.".into()));
+                }
                 local::check_macos(plan, app_dir).map_err(|errors| {
                     errors
                         .into_iter()

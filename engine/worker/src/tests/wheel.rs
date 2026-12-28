@@ -520,3 +520,37 @@ fn executed_wheel_and_queued_tail_must_share_one_live_run() {
         assert!(Call::motion_tail(&mut tail, &mut active));
     }
 }
+
+#[cfg(exact_snap_changes)]
+#[test]
+fn a_full_queue_keeps_each_snap_change_before_its_scroll_end() {
+    let (worker, release, log) = held_clock_worker(2, (1..).map(f64::from));
+    let target = Target::new(4, 7, 1);
+    let snap = native(target, NativeEvent::ScrollSnapChange, 0, "0,0,8,1");
+    let (record, value) = scroll_observation(1, 1, target, 108., 372., true);
+    let end = Event::Observed { record, value };
+    worker.post_reserving_slot(Event::Back).unwrap();
+    let pairs = [0, 1].map(|_| {
+        (
+            worker.post_pointer_coalesced(snap.clone()),
+            worker.post_scroll_coalesced(end.clone()),
+        )
+    });
+    let extra = worker.post_pointer_coalesced(snap.clone());
+    let ack = worker.acknowledge(ack(1));
+    release.send(()).unwrap();
+    barrier(&worker);
+    assert_eq!(pairs, [(Ok((2, false)), Ok(3)), (Ok((4, false)), Ok(5))]);
+    assert_eq!(extra, Err(Verdict::QueueFull));
+    assert_eq!(ack, Ok(6));
+    let seen: Vec<_> = log.try_iter().collect();
+    assert_eq!(
+        seen[1..5],
+        [
+            format!("2 {snap:?}"),
+            format!("3 {end:?}"),
+            format!("4 {snap:?}"),
+            format!("5 {end:?}")
+        ]
+    );
+}

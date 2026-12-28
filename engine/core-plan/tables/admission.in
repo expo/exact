@@ -510,6 +510,7 @@ admission! {
         ("prop.virtualized", Metadata),
         ("prop.initialItemCount", Metadata),
         ("prop.reachMargin", Metadata),
+        ("prop.keepMounted", Metadata),
         ("handlers.event.reachstart", Metadata),
         ("handlers.event.reachend", Metadata),
         ("handlers.event.reorderdrop", Metadata),

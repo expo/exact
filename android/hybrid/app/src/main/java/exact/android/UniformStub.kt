@@ -12,5 +12,6 @@ internal typealias UniformPage = Unit
 internal inline fun uniformPage() {}
 internal fun UniformPage.join(session: Long) {}
 internal fun UniformPage.close() {}
+internal fun UniformPage.pictureArrived() {}
 internal fun UniformPage.draw(view: ExactCanvasView, canvas: Canvas, ground: Int) = false
 internal fun UniformPage.body(view: ExactCanvasView, canvas: Canvas, node: SceneNode) = false

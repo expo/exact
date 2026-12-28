@@ -11,7 +11,6 @@ use crate::events::Template;
 use crate::{census::Census, plan::Plan};
 use exact_plan::Opcode;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 
 /// Indices of root declared-source resources eligible for browser `localStorage` `keep` hydration.
 /// Strictly excludes embed, fragment, auth, per-item `each`, transient, secret-header, cookie or
@@ -24,8 +23,7 @@ pub(crate) fn eligible_indices(plan: &Plan, census: &Census) -> Vec<usize> {
     {
         return Vec::new();
     }
-    let settings = census.settings.as_ref();
-    let windows = settings.map_or_else(BTreeSet::new, |s| s.window_slots(plan));
+    let windows = crate::web_persist::window_slots(plan, census);
     // A tab ends with what only it knows, and so does an answer that was asked with it.
     let ends = |i: usize| {
         let row = &plan.resources[i];
