@@ -351,6 +351,8 @@ impl Features {
             sources.push(src.join("clock/OffsetWakeStub.kt"));
             sources.push(src.join("clock/InstalledVersionStub.kt"));
             sources.push(src.join("clock/PreferredLanguages.kt"));
+            // Admission refuses an app that reads the clock or writes a time.
+            sources.push(src.join("clock/ChosenHoursStub.kt"));
         }
         let hit_test = self.inline_controls || self.rounded_clips || self.keyframes;
         for (selected, directory, name) in [

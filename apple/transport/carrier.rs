@@ -278,9 +278,11 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
         return;
     };
     let stripped = exact_apple_session::strip_app_scheme(location);
-    for (req, limit) in exact_loader::launch::requests_with::<{ exact_apple_session::ROUTES_LINKED }>(
-        bytes, &stripped,
-    ) {
+    for (req, limit) in exact_loader::launch::requests_for_product::<
+        { exact_apple_session::ROUTES_LINKED },
+        { exact_apple_session::LAUNCH_TABLES },
+    >(bytes, &stripped)
+    {
         if req.method != "GET" && req.method != "POST" {
             continue;
         }

@@ -3,6 +3,8 @@ use exact_apple_tool::simulator::Simulator;
 
 #[path = "scanner.rs"]
 mod scanner;
+#[path = "still.rs"]
+mod still;
 
 pub(super) fn check_keychain_sections(
     executable: &Path,
@@ -334,6 +336,7 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
+            exact_pkg_photos::schema,
             exact_pkg_background::schema,
         ),
     )
@@ -542,6 +545,21 @@ component App:
         "testSwipe",
         include_str!("PhotoPicker.swift"),
     )
+}
+
+#[test]
+fn choosing_a_photo_links_the_ios_picker_without_a_library_purpose() {
+    use exact_apple_tool::build::native_views::local;
+    let dir = repo_root().join("modules/packages/photos/tests/choose");
+    let built = contract::compile_path_for_build(
+        &dir.join("app.contract"),
+        Default::default(),
+        Some("ios"),
+    );
+    let plan = built.unwrap().compiled.0.unwrap().0;
+    let packages = local::ios(&plan, &dir).unwrap();
+    assert!(packages.calls && packages.selected() && !packages.views);
+    assert!(packages.purposes.is_empty());
 }
 
 #[test]
