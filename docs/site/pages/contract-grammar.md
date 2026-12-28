@@ -1141,6 +1141,8 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
+On iOS, call `showPicker("docs")` from a button to open Files for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. Other iOS pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
+
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. The compiler checks a literal list. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. Check the contents before importing.
 
 On the web and Linux, `accept` also takes an expression, such as `accept=kinds`. The host reads it each time the picker opens. A list that only joins literals, such as `accept=("." + "zip")`, counts as a literal on every host. It ignores an entry that it cannot read and names it in the development log. Prefer a literal where the list never changes, because the compiler then finds a mistake in it.
@@ -1434,8 +1436,8 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. `poster` on the web and Android. On iOS and macOS, [lay an image over the video](../../@main/modules/BUILTINS.md#play-video-and-audio). |
-| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, Android, and in a `video` on macOS. On Linux and Windows, write one `src`. |
-| `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. iOS and Android accept `preload` and do not act on it. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
+| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
+| `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL, on iOS with `sandbox=""` only. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
@@ -2007,14 +2009,14 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web, Android and Linux) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
-| `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
-| `waiting` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
-| `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, standalone iOS, Android. Standalone macOS on a `video`. |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. |
+| `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
+| `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. |
 | `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. |
 | `loadedmetadata`, `canplay`, `seeking`, `volumechange` | `video`, `audio` | | Web |
-| `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, standalone iOS, Android. Standalone macOS on a `video`. |
-| `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS, Android. Standalone macOS on a `video`. |
+| `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, Android and standalone iOS and macOS. |
+| `durationchange` | `video`, `audio` | `duration: number` | Web, Android and standalone iOS and macOS. |
 | `ratechange` | `video`, `audio` | `playbackRate: number` (optional), the [new speed](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/ratechange_event) | Web. Standalone iOS and macOS on a `video`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web, Android and standalone iOS and macOS on a `video` with a `src` |
@@ -2028,7 +2030,8 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
 | `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. iOS and macOS with `sandbox=""` |
-| `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
+| `currententrychange`, `navigatesuccess` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
+| `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
@@ -2195,6 +2198,31 @@ component App
     iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" navigate=follow
 ```
 
+A link inside the document, such as `<a href="#note">`, scrolls to the element with that `id`, and `<a href="#">` goes to the top. This needs no `navigate=` and no scripts. The document does not load again, and no event runs. On iOS, give the frame a `height`: a frame as high as its document does not move the page around it.
+
+On macOS, the system can end the process that shows a document. The frame is then empty. `navigateerror` tells the app once, with `e.error` as `crashed`, and `reload(id)` opens the document again. `load` runs when it is there.
+
+```contract
+component App
+  state chapter = "data:text/html;charset=utf-8,%3Cp%3EHello%3C/p%3E"
+  state plain = "Hello"
+  state broken = false
+  action shown
+    broken = false
+  action lost(e: FrameNavigation)
+    broken = true
+  action retry
+    reload("chapter")
+  view
+    column
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=600 title="Chapter" load=shown navigateerror=lost
+      if broken
+        text plain
+        button "Retry" press=retry
+```
+
+Another `src` opens without `reload`. A document that the app has replaced reports nothing. Without `navigateerror=`, the frame says that it cannot display the document. On iOS the document opens again by itself.
+
 #### Search in a document
 
 On iOS and macOS, `openFind(id)` opens the system's Find bar for a local document. The scripts of the document can stay off.
@@ -2292,6 +2320,22 @@ component App
 Exact applies `scrollTop` once to each document, after its first layout. If the person has scrolled by then, they keep their place. A later value counts for the next document, so an action can store each place in the same state. A document that the app has replaced no longer reports.
 
 The numbers are CSS pixels from the start of the document. The same number shows the same line only at the same width and text size. Give the frame a `height`: without one it is as high as its document and does not scroll. `scrollLeft` works the same way.
+
+On macOS, `scroll-padding-bottom` says how much of the frame a control over it covers, such as a playback bar. The document scrolls behind the control, and its last line scrolls clear of it.
+
+```contract
+component App
+  state chapter = "data:text/html,<p style='height:2000px'>The harbour</p><p>The end</p>"
+  state open = true
+  action turn
+    open = !open
+  view
+    view height=480
+      iframe src=chapter sandbox="" title="Chapter" width="100%" height="100%" scroll-padding-bottom=(open ? 80 : 34)
+      button "Player" press=turn position="absolute" left=0 right=0 bottom=0 height=(open ? 80 : 34)
+```
+
+Measure from the edge of the frame. If a safe area reaches into the frame there, the larger of the two counts, so do not add them. A new value keeps the document and its place. `scroll-padding-top`, `scroll-padding-left`, `scroll-padding-right` and `scroll-padding` work the same way.
 
 ### Event records
 
@@ -2559,7 +2603,7 @@ and returns immediately.
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
-| `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |
+| `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS for file, date, time, datetime-local, color and select. Web for files with a module that picks them. |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet. On Android, [install the documents module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android). |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |
 
@@ -2596,7 +2640,7 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS, Android. Standalone macOS on a `video`. |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |

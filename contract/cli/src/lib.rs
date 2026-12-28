@@ -125,6 +125,8 @@ mod strings;
 mod surface;
 mod surface_colors;
 pub use surface::SURFACE_ARGUMENTS_FILE;
+mod pins;
+pub use pins::offers_widgets;
 mod placed;
 pub use placed::{placed_widgets, PLACED_ON_IOS};
 mod pictures;

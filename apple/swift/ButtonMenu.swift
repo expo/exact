@@ -396,6 +396,7 @@ func menuElements(
       #if ALERTS
         if opensDialog && host.dialogues.activate(child, from: opener) { return }
       #endif
+      rememberPickerMenu(host, child, opener)
       host.nativeInput(target, .activate)
     }
     let action = UIAction(
@@ -421,3 +422,5 @@ func menuElements(
       options: .displayInline, children: section.items)
   }
 }
+
+@inline(__always) private func rememberPickerMenu<T>(_: T, _: UInt32, _: UInt32) {}

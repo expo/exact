@@ -844,9 +844,9 @@
     },
     "renderer": {
       "type": "string",
-      "enum": ["platform", "canonical"],
+      "enum": ["platform", "uniform"],
       "default": "platform",
-      "description": "Who draws what the app does not say. `platform` is each platform's own drawing. `canonical` draws the app the same on every platform, its controls included (LLP 1172.023.007).",
+      "description": "Who draws what the app does not say. `platform` is each platform's own drawing. `uniform` draws the app the same on every platform, its controls included (LLP 1172.023.007).",
       "x-ios-impact": "native-binary"
     },
     "orientation": {

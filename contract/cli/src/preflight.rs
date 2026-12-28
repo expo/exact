@@ -228,11 +228,11 @@ impl LegacySetting {
 }
 
 impl PackageRequirements {
-    /// A companion shares the grant declarations. The watch build checks its
-    /// own Swift implementation, even when the phone has no provider.
+    /// The watch shares the app's grants. Only the watch build checks the
+    /// Swift provider. A watch call needs no provider on any phone or desktop host.
     pub(crate) fn for_watch(&mut self) {
         if let Self::Module(module) = self {
-            module.target_refusals.remove("ios");
+            module.target_refusals.clear();
         }
     }
 
@@ -808,6 +808,7 @@ impl ModuleRequirements {
                         name,
                         package.operations.keys().copied(),
                         reason,
+                        target,
                     );
                     let reason = reason.trim_end_matches('.');
                     format!("Remove {usage} for `{target}` or choose a supported target. {reason}.")

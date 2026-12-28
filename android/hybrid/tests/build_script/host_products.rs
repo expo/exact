@@ -206,11 +206,11 @@ cat "$stage/java-sources.list"
     }
 }
 
-/// Every scene asks for its canonical page, and an app without that renderer has no such class.
+/// Every scene asks for its uniform page, and an app without that renderer has no such class.
 #[test]
 fn the_scene_calls_no_class_that_a_plain_app_leaves_out() {
     let omissions = include_str!("../../compile/compile-only.txt");
-    let stub = include_str!("../../app/src/main/java/exact/android/CanonicalStub.kt");
-    assert!(omissions.contains("CanonicalStubKt.class"));
-    assert!(stub.contains("inline fun canonicalPage()"));
+    let stub = include_str!("../../app/src/main/java/exact/android/UniformStub.kt");
+    assert!(omissions.contains("UniformStubKt.class"));
+    assert!(stub.contains("inline fun uniformPage()"));
 }

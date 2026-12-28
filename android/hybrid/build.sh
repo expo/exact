@@ -268,27 +268,6 @@ ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 require_build_tools
 require_kotlin
 
-# Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
-host_tool exact-android-tool \
-    gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
-
-world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
-world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
-has_surfaces=$(awk -F= '$1=="surfaces"{print $2}' "$stage/world-table.meta")
-has_canonical=$(awk -F= '$1=="canonical"{print $2}' "$stage/world-table.meta")
-# What libexact_surface.so draws. Most apps have no such library.
-drawn=""
-if [ "$has_surfaces" = 1 ]; then
-    drawn="the app's surfaces"
-elif [ -n "$world_game" ]; then
-    drawn="world=$world_game ($world_crate)"
-fi
-world_cfgs=$(awk -F= '$1=="world_multi_touch" && $2==1{print " --cfg exact_game_two_contacts --cfg exact_game_multi_touch"}' "$stage/world-table.meta")
-if [ -n "$export_kit" ] && [ "$use_core:$drawn:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
-    echo "Export a core APK without worlds, surfaces or Cargo target directory overrides." >&2
-    exit 2
-fi
-
 r8_jar="${R8_JAR:-/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar}"
 if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
     r8_jar="$sdk/cmdline-tools/latest/lib/r8.jar"
@@ -303,6 +282,29 @@ if ! host_tool contract \
     cat "$stage/contract.json" >&2
     exit 1
 fi
+# The crate of the one world of app.json (LLP 1225.001 D2), or of the app's surfaces and shader
+# canvases (LLP 1009, LLP 1181).
+host_tool exact-android-tool \
+    gen-world-table "$app_dir" "$stage/assets/app.plan" "$stage/world-table" > "$stage/world-table.meta"
+
+world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
+world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+has_surfaces=$(awk -F= '$1=="surfaces"{print $2}' "$stage/world-table.meta")
+vulkan_optional=$(awk -F= '$1=="vulkan_optional"{print $2}' "$stage/world-table.meta")
+has_uniform=$(awk -F= '$1=="uniform"{print $2}' "$stage/world-table.meta")
+# What libexact_surface.so draws. Most apps have no such library.
+drawn=""
+if [ "$has_surfaces" = 1 ]; then
+    drawn="the app's surfaces"
+elif [ -n "$world_game" ]; then
+    drawn="world=$world_game ($world_crate)"
+fi
+world_cfgs=$(awk -F= '$1=="world_multi_touch" && $2==1{print " --cfg exact_game_two_contacts --cfg exact_game_multi_touch"}' "$stage/world-table.meta")
+if [ -n "$export_kit" ] && [ "$use_core:$drawn:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
+    echo "Export a core APK without worlds, surfaces or Cargo target directory overrides." >&2
+    exit 2
+fi
+
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
@@ -418,7 +420,7 @@ if [ "$has_fonts" = "1" ]; then
     host_tool exact-core-link \
         --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
 fi
-if [ "$force_tier2" = 1 ] || [ "$has_canonical" = 1 ]; then
+if [ "$force_tier2" = 1 ] || [ "$has_uniform" = 1 ]; then
     has_tier2="1"
 fi
 delivery_assets
@@ -707,7 +709,7 @@ for option in \
     "$has_hit_slop:hit-slop" \
     "$has_image_blur:image-blur" \
     "$has_press:press" \
-    "$has_canonical:canonical" \
+    "$has_uniform:uniform" \
     "$has_select:select" \
     "$has_toggles:toggles"; do
     if [ "${option%:*}" = 1 ]; then
@@ -761,7 +763,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
-    "$has_canonical:canonical:Java_exact_android_CanonicalScenes_join;" \
+    "$has_uniform:uniform:Java_exact_android_UniformScenes_join;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
@@ -983,8 +985,8 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
     if [ -f "$nv_stage/src/RustModule.kt" ]; then
         . "$root/android/hybrid/rust-modules.sh"
     fi
-    if [ "$has_canonical" = 1 ]; then
-        . "$root/android/hybrid/canonical.sh"
+    if [ "$has_uniform" = 1 ]; then
+        . "$root/android/hybrid/uniform.sh"
     fi
     if [ -n "$drawn" ]; then
         echo "[2b/6] Building per-app libexact_surface.so for $drawn..." >&3
@@ -1028,7 +1030,7 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/capture/CanvasCapture.kt"
     fi
     case "$base" in
-        CanonicalStub.kt) [ "$has_canonical" != 1 ] || f="$host_dir/canonical/Canonical.kt" ;;
+        UniformStub.kt) [ "$has_uniform" != 1 ] || f="$host_dir/uniform/Uniform.kt" ;;
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
         FocusPairsStub.kt) [ "$has_focus_pairs" = 0 ] || f="$host_dir/fields/FocusPairs.kt" ;;
@@ -1098,7 +1100,7 @@ for f in "$host_dir"/*.kt; do
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         PageKeyframesStub.kt) [ "$has_page_keyframes" = 0 ] || f="$host_dir/motion/PageKeyframes.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
-        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt" "$host_dir/widget/WidgetChoices.kt"; [ "$widget_choices" = 0 ] || set -- "$@" "$host_dir/widget/WidgetConfigure.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
+        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt" "$host_dir/widget/WidgetChoices.kt" "$host_dir/widget/WidgetPreviews.kt"; [ "$widget_choices" = 0 ] || set -- "$@" "$host_dir/widget/WidgetConfigure.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
         LiveUpdateStub.kt) [ "$has_live_updates" = 0 ] || { set -- "$@" "$nv_stage/src/activities/Declared.kt"; f="$host_dir/activities/LiveUpdate.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;

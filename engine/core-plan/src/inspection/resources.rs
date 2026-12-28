@@ -200,6 +200,10 @@ pub(super) fn completions(
             }
             record(&key, 1);
         }
+        if state::geometry::wants(p, r, "scroll", "phase") {
+            site(AdmissionSite::Resource(res_id), support::SCROLL_PHASE);
+            record(support::SCROLL_PHASE, 1);
+        }
         if state::geometry::geometry_size_classes(p, r) {
             site(AdmissionSite::Resource(res_id), support::SIZE_CLASSES);
             record(support::SIZE_CLASSES, 1);
