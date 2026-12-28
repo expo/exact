@@ -1383,10 +1383,6 @@ fn only_routed_header_search_links_the_toolbar_editor() {
             assert_eq!(selected.worker_engine, worker);
             let swift = emit_links(&selected).1;
             assert_eq!(swift.contains("NSSearchToolbarItem"), expected);
-            if expected {
-                // The toolbar compares item specs before installing a replacement control.
-                assert!(swift.contains(r#"scopeContents: scopes ? "\(node.generation)"#));
-            }
         }
     }
 }

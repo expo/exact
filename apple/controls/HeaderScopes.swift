@@ -35,6 +35,7 @@ extension SearchEvents {
         item.flags & (1 << 15) == 0 ? .onSearchActivation : .onTextEntry
       search.scopeBarActivation =
         search.isActive || opened == .onSearchActivation ? opened : .manual
+      if search.scopeBarActivation == .manual { bar.showsScopeBar = false }
     }
     objc_setAssociatedObject(
       bar, Self.key, identity, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

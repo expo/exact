@@ -444,11 +444,13 @@ func checkSearchClear() {
       precondition(host.choices == ["all"])
       host.choices.removeAll()
       scene.selected = "current"
+      bar.showsScopeBar = true
       scene.scopeGeneration += 1
       scene.scope = 2048 | 1024 | UInt32(flags)
       refresh()
       precondition(bar.selectedScopeButtonIndex == 0 && host.choices.isEmpty)
       precondition(controller.scopeBarActivation == activation, "requested activation")
+      if activation == .manual { precondition(!bar.showsScopeBar) }
       controller.delegate?.willPresentSearchController?(controller)
       let opened: UISearchController.ScopeBarActivation =
         flags == 0 ? .onSearchActivation : .onTextEntry
