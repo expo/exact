@@ -315,9 +315,11 @@ impl Item {
     fn fit_block_limits(&mut self, s: &BoxStyle, inline: U) -> Option<U> {
         let block = self.metrics.ratio(s, 1, inline)?.max(self.metrics.edges[1]);
         let content = block - self.metrics.edges[1];
-        if s.min_size[1].is_intrinsic_keyword() {
+        // The cells of a table can need more, so it is measured for its minimum.
+        let table = s.display == Display::Table;
+        if s.min_size[1].is_intrinsic_keyword() && !table {
             self.minimum = Some(content);
-        } else if self.minimum.is_none() && self.unresolved_height {
+        } else if self.minimum.is_none() && self.unresolved_height && !table {
             self.minimum = Some(self.metrics.clamp(1, block) - self.metrics.edges[1]);
         }
         if s.max_size[1].is_intrinsic_keyword() {
@@ -993,6 +995,9 @@ impl Item {
                     // In browsers it does not raise a table's own height at the width asked for.
                     let asked = self.metrics.size[0].filter(|_| !s.size[0].is_intrinsic_keyword());
                     let own = self.table_height(s).filter(|_| asked == Some(border[0]));
+                    // A table's minimum is not held to its maximum later.
+                    let most = self.metrics.max[1].filter(|_| s.display == Display::Table);
+                    let own = own.or(most);
                     let transferred = transferred.min(own.or(transferred));
                     measured = measured.max(transferred.unwrap_or(ZERO));
                 }
