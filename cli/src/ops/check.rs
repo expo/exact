@@ -5,7 +5,6 @@ use contract::PortCompiled::{Collection, Ordinary};
 use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
-use exact_module_schema::local::LAUNCH;
 use exact_op::{Next, Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -781,7 +780,10 @@ fn check_report(
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
         for key in ["shortcuts", "file_handlers"] {
-            if host == "web" || (host == "macos" && key == "file_handlers") {
+            if host == "web"
+                || (host == "macos" && key == "file_handlers")
+                || (host == "ios" && key == "shortcuts")
+            {
                 continue;
             }
             if settings.is_some_and(|m| m[key].get(0).is_some()) {

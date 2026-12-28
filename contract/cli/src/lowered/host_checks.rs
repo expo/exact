@@ -70,32 +70,6 @@ pub(super) fn selection_actions(
     Ok(())
 }
 
-/// An iOS app with collections opens only at its first page, so its icon has no menu. `dock` keeps
-/// the row for the Mac (LLP 1133.023 D1).
-pub(super) fn icon_rows(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
-    use contract_syntax::Node;
-    if host != Some("ios") || file.collections().is_empty() {
-        return Ok(());
-    }
-    let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
-    let marked = nodes.find_map(|node| {
-        let Node::Element { attrs, .. } = node else {
-            return None;
-        };
-        let place = attrs.iter().rev().find(|a| a.name == "-exact-menu")?;
-        let words = word(attrs, "-exact-menu")?;
-        let (_, names) = contract_syntax::menu_words(words);
-        names.contains(&"icon").then_some(place.span)
-    });
-    marked.map_or(Ok(()), |span| {
-        Err(contract_lower::LowerError {
-            id: "lower-menu-placement",
-            message: r#"`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac"#.into(),
-            span,
-        })
-    })
-}
-
 /// AppKit shows a command with `alternate` in the place of the one above it while Option is held. It
 /// folds two neighbours that have one key and differ in Option alone (LLP 1253.001 D1).
 pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> {
