@@ -665,7 +665,7 @@ class ExactCanvasView(
         val isIncomingPreview = ExactPredictiveBack.ENABLED && pb != null && pb.isIncomingNode(node.id)
         val allowCovered = ExactPredictiveBack.ENABLED && isIncomingPreview && pb.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT
         val isOutgoingPreview = ExactPredictiveBack.ENABLED && pb != null && node.id == pb.outgoingNodeId
-        val gt = gestureTransform(node.id)
+        val gt = gestureTransform(node.id).let { if (SHARED_ELEMENTS) scene.shared.faded(scene, node.id, it) else it }
         val opacity = gt.opacityOr(node.opacity)
         val holdsExit = EXIT_MOTION && scene.exits.holds(node.id)
         // A mounted overlay needs its hole even during a fade-in delay.
@@ -908,7 +908,7 @@ class ExactCanvasView(
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
             } else {
                 val bmp = imageBitmap(node)
-                if (bmp != null) {
+                if (bmp != null && !(SHARED_ELEMENTS && scene.shared.drawPicture(canvas, node, bmp, wPx, hPx, density))) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }
             }

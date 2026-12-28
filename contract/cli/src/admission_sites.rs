@@ -38,7 +38,6 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let Some(id) = node.bindings.iter().find(shared) else {
                 continue;
             };
-            let text = node.node_type == NodeType::Text as u8;
             let message = if target == "ios" {
                 let page = |parent| {
                     exact_core_plan::node_bindings(plan, &plan.node(parent))
@@ -56,11 +55,14 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 "macOS shows a `sharedElement` in its new place at once."
             };
             let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-            let mut message = message.to_string();
-            if text {
-                message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
-            }
-            uses.push((site, message));
+            let instead = if node.node_type == NodeType::Text as u8 {
+                " To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`."
+            } else if node.node_type == NodeType::Image as u8 {
+                " To grow a picture on one screen, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`."
+            } else {
+                ""
+            };
+            uses.push((site, format!("{message}{instead}")));
         }
     }
     let reader = match target {

@@ -38,6 +38,25 @@ mod tests {
     use super::*;
     use exact_motion::TransitionProperty;
 
+    /// A picture fades in under the negative id of its node, while the node itself can move.
+    #[test]
+    fn a_fade_runs_beside_the_box_of_its_node() {
+        let mut engine = Engine::new();
+        let timing =
+            || crate::gestures::android_transition(TransitionProperty::All, 0, 1., 0., [0.; 4]);
+        let fade = -3_i32 as u64;
+        assert!(observe(&mut engine, 3, [10., 20., 40., 20.], None));
+        assert!(observe(&mut engine, fade, [0.; 4], None));
+        assert!(observe(&mut engine, fade, [1., 0., 0., 0.], timing()));
+        engine.advance(0.25).unwrap();
+        let across =
+            |engine: &Engine, node| engine.sampled_value(node, Property::Layout).unwrap().x;
+        assert_eq!(across(&engine, fade), 0.25);
+        assert_eq!(across(&engine, 3), 10.);
+        engine.advance(1.).unwrap();
+        assert!(!engine.is_active(fade, Property::Layout));
+    }
+
     #[test]
     fn layout_interrupts_from_the_displayed_box_and_snaps_when_disabled() {
         let mut engine = Engine::new();

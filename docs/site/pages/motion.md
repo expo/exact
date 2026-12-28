@@ -452,9 +452,55 @@ component App:
 - On Android the names can also be in the two arms of an `if` on one screen. iOS shows the new arm at once.
 - On Android the element moves above both screens while they [slide and fade](navigation.md#going-back). The element, its corners and its background change over 250 ms with the `ease` curve, and what is inside grows with it. An `-exact-layout-transition` on the element in the new place sets another time and curve. A new tap or Back turns it around from where it is. If the action that closes a screen also gives the thumbnail its shared name, the previous screen appears immediately behind the moving picture.
 - During a Back swipe on Android the element goes toward its other place as far as the finger moves the screen, which fades over the one beneath. Let go early and both return. A screen with a text field moves without fading.
-- An image shows the last picture of its name until its own is decoded.
+- An image shows the last picture of its name until its own is decoded. On the way it is cropped to the box that it has at that moment, so it is never stretched.
 - With [`navigationSource`](navigation.md#grow-a-screen-out-of-what-was-pressed) on the same screen, Android moves the element and iOS grows the screen out of its card.
 - The element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
+
+### Open a photo over its grid
+
+On Android, a picture can also grow from its thumbnail on the same screen. Put the grid and the large picture in the two arms of an `if`. Give both pictures the same `sharedElement` name and an `-exact-layout-transition`: the one that appears sets the time.
+
+```contract
+style Move:
+  -exact-layout-transition="300ms ease"
+
+type Photo = {
+  id: string,
+  title: string,
+  url: string,
+}
+
+fn photos() -> Photo[] = [
+  Photo(id="1", title="Dunes", url="https://picsum.photos/id/10/800/600"),
+  Photo(id="2", title="Lake", url="https://picsum.photos/id/11/800/600"),
+]
+
+component App:
+  state shown = ""
+  action show(id: string):
+    shown = id
+  action close:
+    shown = ""
+  view:
+    column height="100%":
+      if shown == "":
+        scroll flex=1:
+          row flex-wrap="wrap" gap=4:
+            for p in photos() key=p.id:
+              button press=show(p.id) aria-label=p.title:
+                image p.url aria-label="" sharedElement=p.id class=Move width=120 height=120 object-fit="cover" border-radius=8
+      else:
+        for p in photos().filter(x => x.id == shown) key=p.id:
+          button press=close aria-label="Close":
+            image p.url aria-label=p.title sharedElement=p.id class=Move width="100%" height=300 object-fit="contain"
+```
+
+- The box, its corners, its opacity and the crop of the picture change together. The two pictures can have different values of `object-fit`.
+- Pressing during the move turns the picture around from where it is.
+- The two URLs can differ. The thumbnail moves, and the large picture replaces it once it is decoded.
+- A picture whose thumbnail is scrolled away, or cut by the edge of the list, fades in at its new place instead. An `if` that shows the grid again starts it at the top.
+- With animations off in the settings of the device, the picture changes place at once.
+- For an app on iOS, macOS or the web, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`.
 
 ### Move a label between two layouts
 

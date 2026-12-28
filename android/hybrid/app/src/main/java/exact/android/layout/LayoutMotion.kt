@@ -49,6 +49,9 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     private val active = HashSet<Int>()
     private val landed = ArrayList<Int>(0)
     private val scratch = DoubleArray(4)
+
+    /** How far each element is that fades in, from 0 to 1, or less than 0 before it begins. */
+    private val fades = HashMap<Int, Float>(0)
     private var handle = 0L
     private var scheduled = false
     val running get() = scheduled
@@ -118,6 +121,14 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
         dirty.add(node.id)
     }
 
+    /** Fade an element in over its own layout transition, from the commit that is under way. */
+    fun fadeIn(id: Int) {
+        fades[id] = -1f
+        dirty.add(id)
+    }
+
+    fun fade(id: Int) = if (fades.isEmpty()) 1f else fades[id]?.coerceAtLeast(0f) ?: 1f
+
     /** Put a box in its place at once. A layout transition of its own stays for the next move. */
     fun land(id: Int) {
         val slot = slots[id] ?: return
@@ -130,6 +141,7 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     fun remove(id: Int) {
         if (slots.remove(id) == null) return
         if (handle != 0L) LayoutNative.remove(handle, id)
+        endFade(id)
         scene.nodes[id]?.layoutSample = null
         scene.markEnclosingRowDirty(id)
         active.remove(id)
@@ -149,7 +161,19 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
         if (dirty.isNotEmpty()) dirty.clear()
         if (seen.isNotEmpty()) seen.clear()
         if (active.isNotEmpty()) active.clear()
+        if (fades.isNotEmpty()) fades.clear()
         topologyChanged = false
+    }
+
+    /** The motion library moves a box one unit across under the negative id of an element that fades in. */
+    private fun startFade(id: Int, timing: CanvasTiming) {
+        observe(-id, Box(0f, 0f, 0f, 0f), null)
+        observe(-id, Box(1f, 0f, 0f, 0f), timing)
+        fades[id] = 0f
+    }
+
+    private fun endFade(id: Int) {
+        if (fades.remove(id) != null && handle != 0L) LayoutNative.remove(handle, -id)
     }
 
     private fun observe(id: Int, box: Box, t: CanvasTiming?) {
@@ -184,6 +208,7 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
                     slot.target = target
                     active.add(id)
                 }
+                if (fades[id] == -1f) if (animate) startFade(id, slot.timing) else endFade(id)
             }
             sample()
         }
@@ -201,6 +226,7 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
         check(LayoutNative.advance(handle, frameTimeNanos * 1e-9))
         if (!ValueAnimator.areAnimatorsEnabled()) {
             for (id in active) slots[id]?.target?.let { observe(id, it, null) }
+            for (id in fades.keys.toList()) endFade(id)
         }
         sample()
         if (topologyChanged) {
@@ -226,7 +252,10 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
         }
         for (id in landed) remove(id)
         landed.clear()
-        if (active.isNotEmpty() && !scheduled) {
+        if (fades.isNotEmpty()) for (id in fades.keys.toList()) {
+            if (LayoutNative.sample(handle, -id, scratch)) fades[id] = scratch[0].toFloat().coerceIn(0f, 1f) else endFade(id)
+        }
+        if ((active.isNotEmpty() || fades.isNotEmpty()) && !scheduled) {
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)
         }
