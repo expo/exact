@@ -861,7 +861,7 @@ pub(crate) fn style_refusals_for_product(
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
     let mut parents = std::collections::BTreeSet::new();
-    if tier2 && (requires_label_breaks(plan) || line_room(plan)) {
+    if tier2 && (requires_label_breaks(plan) || line_room(plan) || numerals(plan)) {
         promoted.extend(
             exact_core_plan::tier2_text_promotions(plan, &vectors)
                 .into_iter()
@@ -913,6 +913,7 @@ pub(crate) fn style_refusals_for_product(
                 .filter_map(move |b| {
                     let id = b.id as u32;
                     let conflicts = (id == StyleId::Hyphens as u32
+                        || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
                         || exact_core_plan::gaps_lines(plan, &b))
                         && !promoted.is_empty()
@@ -1112,6 +1113,11 @@ pub fn markdown_labels(plan: &Plan) -> bool {
                     literal_string(plan, b.expr).is_none_or(|s| s.eq_ignore_ascii_case("markdown"))
                 })
         })
+}
+
+pub fn numerals(plan: &Plan) -> bool {
+    use exact_plan_kernel_helpers::uses::{uses, Capability};
+    uses(plan).has(Capability::Numerals)
 }
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
