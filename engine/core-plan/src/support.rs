@@ -173,7 +173,12 @@ pub(crate) fn named(field: Field) -> Option<&'static str> {
 
 /// Android shares growing textareas with the Apple hosts.
 /// Only the Apple hosts read property transitions.
-pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> Option<Lower> {
+pub(crate) fn lookup_for(
+    key: &str,
+    uikit: bool,
+    host: crate::AdmissionHost,
+    windows_fields: bool,
+) -> Option<Lower> {
     let appkit = host == crate::AdmissionHost::AppKit;
     let apple = uikit || appkit;
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
@@ -189,10 +194,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
                 K::Str,
             ))
         }
-        "prop.writingSuggestions" if WRITING_SUGGESTIONS && apple => Some(Column(
-            crate::vocab::PropId::WritingSuggestions as u16,
-            K::Str,
-        )),
+        "prop.writingSuggestions" if WRITING_SUGGESTIONS && (apple || windows_fields) => Some(
+            Column(crate::vocab::PropId::WritingSuggestions as u16, K::Str),
+        ),
         #[cfg(any(not(exact_core_product), exact_native))]
         "prop.audiovisualBackgroundPlaybackPolicy"
             if VIDEO_POLICY && (host == crate::AdmissionHost::UIKit || canvas) =>

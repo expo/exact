@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : CaptureActivity() {
+open class ExactActivity : ShareActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -672,6 +672,7 @@ open class ExactActivity : CaptureActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
+        if (WIDGET_VALUES) owner.execute { if (readPlacedWidgets(this, sessionHandle, nowMs())) drainOwner() }
         if (DATE_PICKERS) namePickers()
         // The system can change the mode of a paused activity without onConfigurationChanged.
         requestTheme(isNightMode(resources.configuration), themeState.sampleFrom(this))
@@ -964,6 +965,7 @@ open class ExactActivity : CaptureActivity() {
     private fun resizeSession(h: Long) {
         val z = sized
         if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
+        if (SCREEN_TURN) z.sendTurn(h)
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )

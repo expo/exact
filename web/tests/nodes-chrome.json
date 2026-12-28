@@ -740,6 +740,10 @@
   {
    "property": "screenbrightness",
    "reason": "only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"
+  },
+  {
+   "property": "barAxis",
+   "reason": "Remove `-exact-bar-axis` outside iOS."
   }
  ],
  "View": {

@@ -43,14 +43,14 @@ function routeSlide(change,arrival=false){
   const update=slideUpdate=()=>{
     if(slideUpdate!==update)return;
     slideUpdate=null;
-    const before=nav.stack;
+    const before=nav.stack/*page-motion{*/,leaves=pagePlays('old')/*}else{*//*}page-motion*/;
     change();
     change=null;
     if(!trip||slideAnimation!==trip)return;
     const after=nav.stack,push=after.length>before.length;
     const base=push?before:after,extended=push?after:before;
     if(extended.length===base.length+1&&base.every((e,i)=>e[0]===extended[i][0]))
-      trip.types.add(push?'exact-push':'exact-pop');
+      /*page-motion{*/pageMoves(trip,push,leaves)/*}else{*/trip.types.add(push?'exact-push':'exact-pop')/*}page-motion*/;
     else trip.skipTransition();
   };
   update.arrival=arrival;

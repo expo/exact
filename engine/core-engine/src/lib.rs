@@ -28,6 +28,8 @@ mod carried;
 mod clock_arm;
 mod covered;
 mod data;
+#[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+mod page_motion;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
@@ -1279,8 +1281,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             if question == Question::Wakelock {
                 self.session.as_ref().ok_or(Verdict::Ended)?;
-                let change = self.request_change(&self.wake);
-                self.refresh_wake(change);
+                self.refresh_wake(self.request_change(&self.wake));
                 return Ok(Answered::Wakelock(self.wake.state()));
             }
         }

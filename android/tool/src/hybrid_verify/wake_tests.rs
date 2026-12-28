@@ -14,6 +14,41 @@ fn a_signed_update_host_needs_the_release_bridge_even_when_the_apk_never_reads_s
 }
 
 #[test]
+fn an_update_host_has_the_refusal_bridge_only_if_the_plan_reads_it() {
+    let release = "00000100 T Java_exact_android_ExactDelivery_bindRelease\n";
+    let refusal = "00000100 T Java_exact_android_RefusalNative_set\n\
+                   00000100 T Java_exact_android_RefusalNative_show\n";
+    let host = [
+        super::super::delivery::APPLICATION,
+        "exact.android.ExactDelivery",
+    ];
+    let bridge = "exact.android.RefusalNative";
+    for (field, read) in [
+        ("seq: number", false),
+        ("refusedReason: string", true),
+        ("refusedSeq: number", true),
+    ] {
+        let source = format!(
+            "type Release = {{ {field} }}\ncomponent App:\n  resource release = exactDelivery() as shape Release\n  view:\n    text \"Hello\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        for (updates, bridged) in [(true, false), (true, true), (false, false), (false, true)] {
+            let classes = host.iter().filter(|_| updates);
+            let classes = classes.chain(bridged.then_some(&bridge));
+            let dex = classes.map(|class| class.to_string()).collect();
+            let symbols = [updates.then_some(release), bridged.then_some(refusal)];
+            let symbols: String = symbols.into_iter().flatten().collect();
+            let fits = verify(&plan, false, &dex, &symbols).is_ok();
+            assert_eq!(
+                fits,
+                bridged == (updates && read),
+                "{field}, {updates}, {bridged}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     let window: &[_] = &["capture", "brightness"];
     for (request, class, methods) in [
@@ -438,22 +473,28 @@ fn seeded_player_bridge_must_match_the_handlers_of_a_player() {
 }
 
 #[test]
-fn seeded_motion_bridge_matches_the_viewport_fields() {
-    let dex = ["exact.android.MotionNative".to_owned()].into();
-    let symbol = "00000100 T Java_exact_android_MotionNative_set";
-    for (field, required) in [
-        ("width: number", false),
-        ("prefersReducedMotion: bool", true),
+fn seeded_viewport_bridges_match_their_fields() {
+    for (class, fields) in [
+        ("MotionNative", &["prefersReducedMotion: bool"][..]),
+        (
+            "ScreenTurnNative",
+            &["orientationType: string", "orientationAngle: number"],
+        ),
     ] {
-        let plan = contract::compile(&format!(
-            "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
-        ))
-        .unwrap();
-        let empty = Default::default();
-        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
-        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
-        assert!(verify(&plan, false, &dex, "").is_err());
-        assert!(verify(&plan, false, &empty, symbol).is_err());
+        let dex = [format!("exact.android.{class}")].into();
+        let symbol = format!("00000100 T Java_exact_android_{class}_set");
+        for field in ["width: number"].iter().chain(fields) {
+            let required = fields.contains(field);
+            let plan = contract::compile(&format!(
+                "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
+            ))
+            .unwrap();
+            let empty = Default::default();
+            assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+            assert_eq!(verify(&plan, false, &dex, &symbol).is_ok(), required);
+            assert!(verify(&plan, false, &dex, "").is_err());
+            assert!(verify(&plan, false, &empty, &symbol).is_err());
+        }
     }
 }
 
@@ -551,5 +592,23 @@ fn an_app_keeps_only_the_sanitizers_that_it_calls() {
                 "{symbols}"
             );
         }
+    }
+}
+
+#[test]
+fn only_a_picture_app_has_the_png_provider_in_dex() {
+    for (args, pictures) in [(r#"text="Hi""#, false), (r##"files=["#card"]"##, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    share({args})\n  view:\n    button \"Go\" id=\"card\" press=go\n"
+        ))
+        .unwrap();
+        let mut classes = ["exact.android.OpenUrlNative", "exact.android.ShareKt"]
+            .map(String::from)
+            .into_iter()
+            .collect();
+        let symbol = "00000100 T Java_exact_android_OpenUrlNative_take";
+        assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), !pictures);
+        classes.insert("exact.modules.exact_share.SharedPngs".into());
+        assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), pictures);
     }
 }
