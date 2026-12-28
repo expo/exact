@@ -254,6 +254,18 @@ pub enum Aimed {
     Edit(exact_core_engine::EditorCommand),
 }
 
+/// Say in the log why a `format` changes nothing.
+#[cfg(feature = "commands")]
+pub(crate) fn unformatted(edit: &exact_core_engine::EditorCommand, why: &str) {
+    if let exact_core_engine::EditorCommand::Format(words) = edit {
+        eprintln!("`format` with {:?} changes nothing. {why}", words[0]);
+    }
+}
+
+/// Why a `format` with this id is dropped.
+#[cfg(feature = "commands")]
+pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for editing.";
+
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",

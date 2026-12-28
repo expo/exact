@@ -37,8 +37,8 @@ use exact_module_schema::{local, GrantSpec, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, PLAYBACK_PERMISSIONS,
-    TV_BANNER, WINDOW_EXTENSIONS,
+    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
+    PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1335,6 +1335,17 @@ pub(crate) fn verify_hybrid_with(
         &tree,
         entries.contains_key(crate::activity::LOCALES),
         tools,
+    )?;
+    native_views::car::verify(
+        &tree,
+        entries.contains_key(native_views::car::FILE),
+        expected.manifest.as_ref(),
+        || {
+            Ok((
+                tools.resource_table()?,
+                tools.compiled_xml(native_views::car::FILE)?,
+            ))
+        },
     )?;
     native_views::network::verify(
         &tree,

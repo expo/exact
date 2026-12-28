@@ -1290,6 +1290,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                     ticket: info.ticket,
                     info,
                     limit: 0,
+                    picture: None,
                     app_call: Some(cap),
                     #[cfg(exact_mac_modules)]
                     module: None,

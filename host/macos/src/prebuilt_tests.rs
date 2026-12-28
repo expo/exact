@@ -6,6 +6,9 @@ fn module_preview_reuses_styles_without_crossing_release_or_abi() {
         super::super::select_for_plan(&app, &crate::MacosAppConfig::defaults_for("hello"), false);
     assert_ne!(recipe(&s, "one").unwrap(), recipe(&s, "two").unwrap());
     s.archive_plan.app_modules = true;
+    s.archive_plan.field_decorations = true;
+    assert_ne!(recipe(&s, "one").unwrap(), recipe(&s, "two").unwrap());
+    s.archive_plan.field_decorations = false;
     let first = recipe(&s, "one").unwrap();
     assert_eq!(first, recipe(&s, "two").unwrap());
     let args = core_archive_recipe("out", &s.archive_plan, None)

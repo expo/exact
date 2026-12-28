@@ -107,6 +107,7 @@ final class MacLoadedImage {
 }
 
 final class MacImageLoader {
+  var pictures = SourcePictures()
   private struct CacheKey: Hashable {
     let source: String
     let bundled: Bool
@@ -198,7 +199,7 @@ final class MacImageLoader {
 
   private var decoded: [CacheKey: Entry] = [:]
   private var oldest, newest: Entry?
-  private var decodedBytes = 0
+  private(set) var decodedBytes = 0
   private let decodedLimit: Int
   private let pressure: DispatchSourceMemoryPressure
   var originOverride = ""
@@ -273,6 +274,7 @@ final class MacImageLoader {
     unlink(entry)
     decoded.removeValue(forKey: entry.key)
     decodedBytes -= entry.image.bytes
+    if entry.key.bundled { pictures.onRelease(entry.key.source, entry.key, nil) }
   }
 
   private func remember(_ img: MacLoadedImage, _ key: CacheKey) {
@@ -284,6 +286,11 @@ final class MacImageLoader {
     decoded[key] = entry
     append(entry)
     decodedBytes += bytes
+    if key.bundled {
+      pictures.onRelease(key.source, key) { [weak self] in
+        if let entry = self?.decoded[key] { self?.evict(entry) }
+      }
+    }
   }
 
   private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
@@ -655,6 +662,8 @@ final class MacImageLoader {
     done: @escaping (Result<MacLoadedImage, Error>) -> Void
   ) {
     let appFile = relPath.utf8.starts(with: "app:/".utf8)
+    let pictures = self.pictures
+    guard !pictures.expired(relPath) else { return done(.failure(URLError(.resourceUnavailable))) }
     let kept = CacheKey(relPath, pixels, fit, bundled: true)
     // The app can write to its own file or replace it. The pixels of one count only while the
     // file they were read from is still there, unchanged.
@@ -672,8 +681,10 @@ final class MacImageLoader {
       let result = Result {
         let source: CGImageSource?
         var (original, file) = (MacImageOriginal(), nil as AppImageFile?)
-        if appFile {
-          let (bytes, read) = try self.appFiles.imageBytes(relPath)
+        if let data = pictures.read(relPath) {
+          source = ImagePixels.source(data)
+        } else if appFile {
+          let (bytes, read) = try self.appFiles.imageBytes(relPath, limit: ImagePixels.encodedLimit)
           file = read
           original.keep(self.appFiles, relPath, read)
           source = ImagePixels.source(bytes)
@@ -699,6 +710,7 @@ final class MacImageLoader {
       }
       DispatchQueue.main.async {
         let waiters = self.assetWaiters.removeValue(forKey: key) ?? []
+        let result = pictures.expired(relPath) ? .failure(URLError(.resourceUnavailable)) : result
         // No later view could use the pixels of a file that has changed since its read.
         if case .success(let img) = result, !appFile || img.file?.isCurrent == true {
           self.remember(img, kept)
