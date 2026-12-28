@@ -721,6 +721,15 @@ fn midi_notes_keep_the_time_of_their_virtual_source() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
+    run_installed(
+        "desktop-accessibility",
+        include_str!("../../../tests/FocusedTextTest.swift"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn seeded_window_capture_keeps_only_the_newest_waiting_frame() {
     let (_, frame) = local::install::files("window-capture")
         .unwrap()

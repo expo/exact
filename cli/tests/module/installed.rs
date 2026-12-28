@@ -1342,3 +1342,47 @@ fn installed_scenes_require_ios() {
         }
     }
 }
+
+#[test]
+fn seeded_focused_text_needs_both_grants_and_a_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    let mut doc = serde_json::json!({"app":{"id":"example.dictation","name":"Dictation"}});
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let install = ["module", "install", "desktop-accessibility"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let page = include_str!(
+        "../../../modules/schema/src/local/install/desktop-accessibility/example.contract"
+    );
+    assert!(include_str!("../../../modules/AUTHORING.md").contains(page));
+    fs::write(app.join("app.contract"), page).unwrap();
+    doc = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    let grants = ["device.desktop-accessibility", "device.global-shortcuts"];
+    for [given, missing] in [grants, [grants[1], grants[0]]] {
+        doc["grants"] = serde_json::json!([given]);
+        fs::write(&manifest, doc.to_string()).unwrap();
+        let out = check("macos");
+        assert_ne!(out.verdict, Verdict::Pass);
+        assert!(
+            format!("{:?}", out.findings).contains(missing),
+            "{:?}",
+            out.findings
+        );
+    }
+    doc["grants"] = serde_json::json!(grants);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let out = check("macos");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    for host in ["web", "ios", "android", "linux", "windows"] {
+        let out = check(host);
+        let why = format!("{:?}", out.findings);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        assert!(
+            why.contains("focusedTextContext") && why.contains("macos"),
+            "{host}: {why}"
+        );
+    }
+}
