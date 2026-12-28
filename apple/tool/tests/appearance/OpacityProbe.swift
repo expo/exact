@@ -341,6 +341,10 @@ struct OpacityProbe {
     move(60, whole: true)
     check(layer.position == center && layer.transform.m41 == 60, "layout lost the model")
     move(30)
+    host.retireTransform(1, keepingDisplay: true)
+    check(layer.transform.m41 == 30, "departure reset the visible transform")
+    check(
+      TransformHost.attached(to: host)?.release(1) == false, "departure kept the transform active")
     host.resetRecycledTransformView(1, box)
     check(box.frame == frame, "reuse kept the offset")
     move(30)

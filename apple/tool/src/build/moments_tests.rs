@@ -63,6 +63,8 @@ fn a_build_writes_the_moments_of_what_it_links() {
     );
     for call in [
         "closeMotionHost(host)",
+        "retireNativeView(host, view, keepingDisplay: departing)",
+        "retireTransformHook(host, id, keepingDisplay: departing || held)",
         "resetRecycledScrollEdge(host, id, view)",
     ] {
         assert!(every.contains(&format!("\n  {call}\n")), "{call}: {every}");
