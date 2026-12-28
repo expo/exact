@@ -1,6 +1,10 @@
 import ObjectiveC
 import QuartzCore
 
+/// Gives a `CTFont` for a session, the index of a face in its engine and the bits of a size.
+typealias CanonicalFont =
+  @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> UnsafeRawPointer?
+
 /// Shows each page as the canonical renderer draws it (LLP 1172.023.007 D11), below what the page's
 /// view holds. The views keep input, scrolling, accessibility and what is the platform's, and draw
 /// nothing else. What a scroller holds is drawn in the layer that its view moves.
@@ -10,14 +14,20 @@ import QuartzCore
     /// The view that the drawing is in, over that view's own colour.
     weak var home: PlatformView?
     let root = CALayer()
-    init(_ view: PlatformView) {
+    /// How much farther than the view the drawing goes to each side, for what overflows its box.
+    let beyond: CGFloat
+    init(_ view: PlatformView, beyond: CGFloat = 0) {
       self.view = view
+      self.beyond = beyond
       root.anchorPoint = .zero
       root.zPosition = canonicalDepth
     }
   }
   /// How many refreshes after a change look for a page or a sheet that the platform has yet to put up.
   private static let settling = 30
+  /// The most views that move with a drawing of their own, and the points that each goes beyond its box.
+  private static let mostMoving = 32
+  private static let overflow: CGFloat = 48
 
   private let view: UnsafeMutableRawPointer
   /// The parts by the node that each shows, or 0 for what is in no page and no sheet.
@@ -73,6 +83,7 @@ import QuartzCore
 
   func apply(_ revision: Revision, _ snapshot: Snapshot) {
     applying = true
+    if let session = host?.session { exact_canonical_fonts(view, session, canonicalFont) }
     if takes(revision.raw) { return }
     guard let whole = exact_snapshot_whole(snapshot.raw) else { return }
     _ = takes(whole)
@@ -116,19 +127,33 @@ import QuartzCore
     guard let host, host.snapshot != nil else { return }
     var shown = canonicalParts(host)
     shown[0] = host
-    for (top, part) in parts where shown[top] !== part.view {
+    // Core Animation moves the layer of a view, and with it what is drawn there. A scroll view
+    // would scroll it too.
+    let nodes = [UInt32](unsafeUninitializedCapacity: Self.mostMoving) {
+      $1 = exact_canonical_moving(self.view, $0.baseAddress, $0.count)
+    }
+    var moving: Set<UInt32> = []
+    for node in nodes where shown[node] == nil {
+      guard let view = host.views[node], canonicalMoved(view) == nil else { continue }
+      shown[node] = view
+      moving.insert(node)
+    }
+    for (top, part) in parts
+    where shown[top] !== part.view || moving.contains(top) != (part.beyond > 0) {
       part.root.removeFromSuperlayer()
       exact_canonical_part(view, top, nil)
       parts[top] = nil
     }
     for (top, view) in shown {
       if parts[top] == nil {
-        let part = Part(view)
+        let part = Part(view, beyond: moving.contains(top) ? Self.overflow : 0)
         parts[top] = part
         exact_canonical_part(self.view, top, Unmanaged.passUnretained(part.root).toOpaque())
       }
       guard let part = parts[top] else { continue }
-      let (home, corner) = canonicalHome(host, top, view)
+      let (home, corner) =
+        part.beyond > 0
+        ? (view, CGPoint(x: part.beyond, y: part.beyond)) : canonicalHome(host, top, view)
       part.home = home
       if let layer = canonicalLayer(home), part.root.superlayer !== layer {
         layer.insertSublayer(part.root, at: 0)
@@ -180,12 +205,16 @@ import QuartzCore
     var more = false
     for (top, part) in parts {
       guard let view = part.view, view.window != nil, !view.bounds.isEmpty else { continue }
-      let size = view.bounds.size
-      if part.root.bounds.size != size { part.root.frame = CGRect(origin: .zero, size: size) }
+      let area = CGRect(origin: .zero, size: view.bounds.size)
+        .insetBy(dx: -part.beyond, dy: -part.beyond)
+      let size = area.size
+      if part.root.bounds.size != size { part.root.frame = area }
       let look = canonicalLook(host, part.home ?? view)
+      // What moves has no one colour behind it.
+      let ground = part.beyond > 0 ? 0 : look.ground
       let again = exact_canonical_refresh(
         self.view, top, UInt32((size.width * look.scale).rounded()),
-        UInt32((size.height * look.scale).rounded()), Float(look.scale), look.dark, look.ground)
+        UInt32((size.height * look.scale).rounded()), Float(look.scale), look.dark, ground)
       more = more || again
     }
     let rests = !more && left == 0

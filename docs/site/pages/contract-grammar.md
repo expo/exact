@@ -273,6 +273,8 @@ source-line = ( "url" STRING
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
 | `max-pages 25` | Limits a source with `next` to 25 pages. The default is 50 and the range is 1 to 1,000. |
 
+A source that [answers `Image`](contract.md#show-a-picture-that-needs-a-header) reads a picture instead of JSON.
+
 Only `header` can appear more than once in a source. [Resources and mutations](contract.md#resources-and-mutations) shows `source` and `api` in an app. The [server-driven UI demo](sdui.md) declares a source with `as remote X3RS`. On the web, [mount the screen with a script](server-driven-ui.md#draw-the-screen). The declaration alone does not fill a `remote-surface`.
 
 ### collection
@@ -1251,7 +1253,7 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 - Describe an `image` with `alt`, as in `image "assets/harbour.png" alt="A harbour"`, or write `alt=""` for decoration (`lower-image-unnamed`). An image with `aria-hidden=true` or inside a box with `aria-hidden=true` [needs neither](accessibility.md#names-images-and-headings). Nor does an image in a named control, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
 - Name a `dialog` (or an element with a literal `dialog` or `alertdialog` role) with `aria-label` (`lower-dialog-unnamed`). The rule also accepts `aria-labelledby`, which Linux and Windows refuse, and `title`, which Windows refuses. A heading alone does not name a plain `dialog`.
 - A `dialog role="alertdialog"` with at most three buttons, one of them a cancel, can take its name from its first text. The web has [further conditions](accessibility.md#names-images-and-headings).
-- The web refuses an image or a dialog that breaks these rules, and reports it as `web.input-invalid`. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn.
+- `exact check` and the build refuse an image or a dialog that breaks these rules on every platform. `exact check web` and the web build report it as `web.input-invalid`.
 
 ### Restrictions on the web
 
@@ -1866,7 +1868,7 @@ These events end a drag that resizes or moves an element:
 | `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five. On an `iframe`, [iOS and macOS with a local document](#open-a-document-where-the-person-left-it), without the `ScrollEvent`. |
 | `scrollend` | `scroll`, `list` | | | All five |
 | `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android, macOS |
-| `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
+| `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |

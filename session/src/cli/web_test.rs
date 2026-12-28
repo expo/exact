@@ -957,6 +957,7 @@ pub(super) fn run(
             undeclared_call(&test.steps, plan, browser_calls(plan))
                 .map_or(Ok(()), |found| Err(failed(found)))?;
             let mut table = requests.faults.lock();
+            table.root = if app.is_file() { root } else { app }.into();
             (table.prepare_browser(plan)).map_err(|why| failed((test.span, why)))
         }) {
             problem.record(span, result);

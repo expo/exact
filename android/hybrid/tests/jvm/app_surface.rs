@@ -4,7 +4,27 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 45] = [
+const SEEDS: [(&str, &str, &str); 65] = [
+    ("page_key", "!focused || !page.isFocused", "!page.isFocused"),
+    ("back_touch", "page.predictiveBackTakes(event)", "false"),
+    ("page_hears_all", "page.handleTouch(event, hit.scrolling())", "page.handleTouch(event, null)"),
+    ("page_keeps_scroll", "    fun cancel() {\n        unwatch()\n", "    fun cancel() {\n"),
+    ("pinch_keeps_scroll", "            unwatch()\n            pinch", "            pinch"),
+    ("contact_returns", "        ended = true\n    }\n}", "    }\n}"),
+    ("pause_keeps_contact", "        page.cancelSurfaces()\n        resumed", "        resumed"),
+    ("covered_key", "        cancel()\n        releaseKeys()\n    }\n\n", "        cancel()\n    }\n\n"),
+    ("press_keeps_key", "                releaseKeys()\n                return false", "                return false"),
+    ("field_keeps_key", "if (!gained) for (view in surfaces) view.input.releaseKeys()", "Unit"),
+    ("window_keeps_key", "            current.view.input.releaseKeys()\n", ""),
+    ("released_twice", "        held.clear()\n", ""),
+    ("index_as_id", "event.findPointerIndex(finger.id)", "0"),
+    ("window_point", "x / page.density, y / page.density", "x, y"),
+    ("scroll_keeps_contact", "if (page.draggingScroll)", "if (false)"),
+    ("pinch_keeps_contact", "            pointers(MotionEvent.ACTION_CANCEL)\n", ""),
+    ("repeated_text", "if (description == text) return", "Unit"),
+    ("old_generation", "page.scene.nodes[row.node]?.let(::matches) == true", "page.scene.nodes[row.node] != null"),
+    ("lost_reader", "surface.setReading(it)", "Unit"),
+    ("one_pane_hears", "mounted.count { it.view.input.touch(event) } > 0", "mounted.any { it.view.input.touch(event) }"),
     (
         "only_one",
         "mounted.count { !it.ending } < 4",
@@ -177,7 +197,8 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
         .args(
             [
-                "Android", "Context", "Graphics", "Layout", "Log", "Surface", "View",
+                "Access", "Android", "Clock", "Context", "Graphics", "Layout", "Log", "Surface",
+                "View",
             ]
             .map(|n| doubles.join(format!("{n}.kt"))),
         );
@@ -250,8 +271,17 @@ fn surface_glyphs_use_the_page_fonts_and_encode_the_bitmap() {
             .arg(&stdlib)
             .arg(hybrid.join("app/src/main/java/exact/android/world/SurfaceNative.kt"))
             .args(
-                ["Android", "Graphics", "Log", "Surface", "GlyphTest"]
-                    .map(|n| hybrid.join(format!("tests/jvm/surface/{n}.kt"))),
+                [
+                    "Access",
+                    "Android",
+                    "Context",
+                    "Graphics",
+                    "Log",
+                    "Surface",
+                    "View",
+                    "GlyphTest",
+                ]
+                .map(|n| hybrid.join(format!("tests/jvm/surface/{n}.kt"))),
             )
             .arg("-d")
             .arg(&jar),

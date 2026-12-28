@@ -55,8 +55,8 @@ component App
   `"unchanged"`, `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`),
-  also when `scrollIntoView` or a new layout moved it. Only a finger sends
-  `scrolldragstart` (iOS, Android).
+  also when `scrollIntoView` or a new layout moved it. A person scrolling sends
+  `scrolldragstart` (iOS, Android, macOS).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
   (`contract vocab snap`).
 
@@ -2179,8 +2179,11 @@ names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, t
 
 Contract has no camera tag. A camera is a view of a package.
 
-- For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
+- For a live picture on iOS, macOS, Android and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
+  Its `shutter` command holds a picture in the view for review. `retake` discards it
+  and resumes the preview. On Android, approve `android.permission.CAMERA` in
+  `android.permissions`.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.

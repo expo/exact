@@ -2,9 +2,12 @@
 //!
 //! Curves and arcs become straight parts no farther than [`NEAR`] from them, by arithmetic and
 //! square roots alone, because sines differ between machines.
-use exact_canonical_text::{Line, Mask, Point, Rule, fill};
+use exact_canonical_text::{GlyphKey, Line, Mask, Point, Rule, fill};
 use exact_vector::record::{Cap, Geometry, Join, Seg, Shape};
-use std::hash::{Hash, Hasher};
+use std::{
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
 
 /// How far a straight part may be from its curve, in device pixels.
 const NEAR: f64 = 1. / 256.;
@@ -15,7 +18,7 @@ pub(crate) type Matrix = [f64; 6];
 /// What a fill or a stroke covers, in device pixels from a whole one.
 #[derive(Clone, Debug)]
 pub struct Outline {
-    segments: Vec<Seg>,
+    segments: Arc<[Seg]>,
     /// Maps the shape's units to device pixels.
     matrix: Matrix,
     drawn: Drawn,
@@ -63,9 +66,24 @@ impl Outline {
         Self::new(&shape.geometry, matrix, within, Drawn::Stroke(pen))
     }
 
+    /// A glyph of a platform's font, whose form is in CSS pixels from the pen. Its key alone
+    /// tells it apart, because a page has many.
+    pub(crate) fn letter(form: Arc<[Seg]>, key: &GlyphKey) -> Self {
+        let scale = f64::from(f32::from_bits(key.scale));
+        let font = u64::from(key.face.index()) << 32 | u64::from(key.size);
+        let glyph = u64::from(key.glyph) << 8 | u64::from(key.quarter);
+        Self {
+            segments: form,
+            matrix: [scale, 0., 0., scale, f64::from(key.quarter) / 4., 0.],
+            drawn: Drawn::Fill(Rule::NonZero),
+            within: [i32::MIN, i32::MIN, i32::MAX, i32::MAX],
+            bits: vec![font, glyph, key.scale.into()],
+        }
+    }
+
     fn new(geometry: &Geometry, matrix: Matrix, within: [i32; 4], drawn: Drawn) -> Self {
         let mut new = Self {
-            segments: geometry.segments(),
+            segments: geometry.segments().into(),
             matrix,
             drawn,
             within,
@@ -90,7 +108,7 @@ impl Outline {
                 push(0, &[pen.miter, pen.offset]);
             }
         }
-        for segment in &self.segments {
+        for segment in self.segments.iter() {
             match *segment {
                 Seg::Move(x, y) => push(0, &[x, y]),
                 Seg::Line(x, y) => push(1, &[x, y]),

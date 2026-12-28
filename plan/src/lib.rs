@@ -969,7 +969,7 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 
 pub use sources::{
     account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
+    ResourceSource, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {

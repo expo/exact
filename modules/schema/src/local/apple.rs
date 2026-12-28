@@ -832,7 +832,12 @@ pub fn apple_provider(
         }
         (schema, folder, sources)
     } else {
-        let (schema, folder) = if id == BROWSER_PROVIDER {
+        let (schema, folder) = if id == PENCIL_PROVIDER {
+            (
+                pencil::provider(plan, target)?,
+                root.join("modules/packages/pencil"),
+            )
+        } else if id == BROWSER_PROVIDER {
             (
                 webview::provider(plan, target)?,
                 root.join("modules/packages/webview"),
