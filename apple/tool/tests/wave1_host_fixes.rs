@@ -63,8 +63,13 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         let bin_path = dir.join(name);
         fs::write(&style_path, src).unwrap();
         let mut harness = STYLE_HARNESS_SWIFT.to_owned();
-        activation::emit(&mut harness, "extension SceneControl", false);
-        activation::emit(&mut harness, "extension TextControl", false);
+        let clipped = activation::Activation {
+            menu: false,
+            press_detail: false,
+            clip: true,
+        };
+        activation::emit(&mut harness, "extension SceneControl", clipped);
+        activation::emit(&mut harness, "extension TextControl", clipped);
         harness.push_str(include_str!("../../clip/TextClip.swift"));
         fs::write(&harness_path, harness).unwrap();
         let out = Command::new("xcrun")
