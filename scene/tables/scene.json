@@ -6916,6 +6916,10 @@
     [
       "pinch-release",
       78
+    ],
+    [
+      "share-end",
+      79
     ]
   ],
   "geometry_events": [

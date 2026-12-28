@@ -148,8 +148,16 @@ pub fn open_url_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "openURL" && n == 1)
 }
 
+pub fn share_results_required(plan: &Plan) -> bool {
+    plan.sources
+        .iter()
+        .any(|s| plan.str(s.name) == exact_plan::SHARE_SEND)
+}
+
 pub fn share_required(plan: &Plan) -> bool {
-    plan.strings.iter().any(|name| name == "share") && any_command(plan, |name, _| name == "share")
+    share_results_required(plan)
+        || plan.strings.iter().any(|name| name == "share")
+            && any_command(plan, |name, _| name == "share")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.
