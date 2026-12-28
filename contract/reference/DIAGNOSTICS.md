@@ -1656,6 +1656,7 @@ component Group:
 ```text
 Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
+Move `readonly` from the `api` to each source that is safe to repeat and asks for no change.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
 unexpected … in `api` header
@@ -8607,13 +8608,27 @@ component A:
 ```
 
 ```text
-8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
+8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router and does not say `persist`. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
 ```
 
 ### `lower-resource-keep-method`
 
+```contract
+type Note = {
+  title: string,
+}
+source find(text: string) -> Note:
+  url "https://notes.example/find"
+  method "POST"
+  body json
+component A:
+  resource note = find("milk") as shape Note else empty() keep
+  view:
+    text "a"
+```
+
 ```text
-`…` cannot say `keep`: its source `…` uses `…` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`
+9:3 [lower-resource-keep-method] `note` cannot say `keep`: its source `find` sends a `POST`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request is safe to repeat and asks for no change, or remove `keep`
 ```
 
 ### `lower-resource-keep-secret`
@@ -9651,6 +9666,26 @@ a tip needs its element's `id`: the platform remembers by it whether the person 
 
 ```text
 this heading says …, as the route's `header` heading does, so the title shows twice: on iOS … and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, "Results") — the bar's title already names the screen (docs/recipes/navigation-stack.md)
+```
+
+### `lower-toolbar-order`
+
+```contract
+routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1:
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Delete" commandfor="confirm" command="show-modal"
+          dialog id="confirm" aria-label="Delete draft?":
+            button "Cancel" commandfor="confirm" command="close"
+```
+
+```text
+8:11 warning [lower-toolbar-order] iOS leaves these actions inline because the bottom toolbar must be the last child of the route. Move the `dialog` above this row.
 ```
 
 ### `lower-transform-drag-handlers`
@@ -10754,7 +10789,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10795,7 +10830,6 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
-web_routes.transition requires the web publisher. Remove it from this target's app.json.
 ```
 
 ### `grant-missing`
@@ -11095,7 +11129,7 @@ This target does not read event_streams. Remove the declaration and read a separ
 ### `image-load-target`
 
 ```text
-`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web.
+`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux.
 ```
 
 ### `ios-driving`
@@ -11163,7 +11197,6 @@ This plan is for another platform. Rebuild it for ….
 ### `share-file-target`
 
 ```text
-`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true and files only where `canShareFiles` is.
 `…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
@@ -12542,7 +12575,7 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 ### `watch-unanswered`
 
 ```text
-the watch app sends no requests and carries no `app.ts` or Rust crate, so nothing answers `…`; keep the value in a `state`, and name that state in `watch.sync` to send it from the iPhone
+nothing answers `…` on the watch. Keep the value in a `state` and name it in `watch.sync` to send it from the iPhone.…
 ```
 
 ### `watch-undrawn`

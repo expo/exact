@@ -77,7 +77,7 @@ fn fill_styled(
         overflow: p.text_overflow as u32,
         wrap: p.overflow_wrap as u32,
         whitespace: p.white_space as u32,
-        wrap_style: p.text_wrap_style as u32,
+        wrap_style: u32::from(p.balances_lines()),
         indent: p.text_indent,
         hyphens: p.hyphens as u32,
         trim: p.text_box_trim as u32,

@@ -17,8 +17,8 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
     for (action, resident, pan, bridge) in [
         (BuildAction::LinkOwn(Own::DynamicCore), None, true, true),
         (BuildAction::Compile, Some(&pack), true, true),
-        (BuildAction::Compile, Some(&core), true, false),
-        (BuildAction::Compile, Some(&calls), true, false),
+        (BuildAction::Compile, Some(&core), true, true),
+        (BuildAction::Compile, Some(&calls), true, true),
         (BuildAction::Compile, Some(&canvas), false, false),
         (BuildAction::Compile, Some(&canvas_calls), false, false),
         (
@@ -380,6 +380,13 @@ fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
             pages || (sheets && chrome_badges)
         );
         assert_eq!(output.contains("if entry.modal_group == 0"), pages);
+        assert_eq!(
+            output.contains("{ paintFitSheet(view, id) }"),
+            pages,
+            "a page asks again when its bars take their place"
+        );
+        // An empty split pane takes the colour of its component.
+        assert_eq!(output.contains("    id = page\n"), pages);
         assert_eq!(
             output.contains("root.presentation != ScenePresentation.inspector.rawValue\n  else"),
             sheets

@@ -21,6 +21,7 @@ fn enabled(name: &str) -> bool {
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
+    println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
@@ -36,6 +37,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
     println!("cargo:rustc-check-cfg=cfg(exact_dialog_backdrop)");
+    println!("cargo:rustc-check-cfg=cfg(exact_page_keyframes)");
     println!("cargo:rustc-check-cfg=cfg(exact_apple_backdrop)");
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
@@ -59,6 +61,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_poster)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_frame_counts)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_part)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
@@ -117,6 +120,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
+    println!("cargo:rustc-check-cfg=cfg(exact_load_sizes)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_samples)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
@@ -193,6 +197,7 @@ fn main() {
             println!("cargo:rustc-cfg=exact_selection_events");
             println!("cargo:rustc-cfg=exact_scroll_drags");
             println!("cargo:rustc-cfg=exact_snap_changes");
+            println!("cargo:rustc-cfg=exact_load_sizes");
             println!("cargo:rustc-cfg=exact_pinch");
         }
     }

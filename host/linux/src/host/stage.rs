@@ -3,6 +3,10 @@ use super::*;
 
 pub(super) enum Aim {
     Element(Aimed, String),
+    #[cfg(feature = "native-fields")]
+    Range(String, [u32; 2], bool),
+    #[cfg(feature = "native-fields")]
+    Selected(u32, u32, [u32; 2], bool),
     #[cfg(feature = "range-text")]
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
@@ -267,6 +271,20 @@ impl<
     }
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
+        #[cfg(feature = "native-fields")]
+        if self.native_aim.is_none() && name == "setSelectionRange" {
+            use exact_core_engine::EditorCommand;
+            if let Some((
+                id,
+                EditorCommand::Range {
+                    offsets, backward, ..
+                },
+            )) = EditorCommand::read(name, arguments)
+            {
+                self.aimed.push(Aim::Range(id, offsets, backward));
+            }
+            return;
+        }
         #[cfg(feature = "range-text")]
         if self.native_aim.is_none() && name == "setRangeText" {
             use exact_core_engine::EditorCommand;
@@ -428,10 +446,46 @@ impl<
         self.replacement.take()
     }
 
+    /// A focus handler can replace the named field before the window gets its frame.
+    #[cfg(feature = "native-fields")]
+    pub fn take_field_range(&mut self) -> Option<([u32; 2], bool)> {
+        let live = self
+            .focused_field()
+            .and_then(|n| Some((n, self.snapshot.item(n)?.node.generation)));
+        let mut range = None;
+        self.aimed.retain(|aim| {
+            let &Aim::Selected(node, generation, offsets, backward) = aim else {
+                return true;
+            };
+            if live == Some((node, generation)) {
+                range = Some((offsets, backward));
+            }
+            false
+        });
+        range
+    }
+
     pub(super) fn apply_aims(&mut self) {
         for aim in std::mem::take(&mut self.aimed) {
             let (name, target) = match aim {
                 Aim::Element(name, target) => (name, target),
+                #[cfg(feature = "native-fields")]
+                Aim::Range(id, offsets, backward) => {
+                    if let Some(node) = self
+                        .focused_field()
+                        .filter(|&n| editor_node(&self.companion, &id) == Some(n))
+                    {
+                        let generation = self.snapshot.item(node).unwrap().node.generation;
+                        self.aimed
+                            .push(Aim::Selected(node, generation, offsets, backward));
+                    }
+                    continue;
+                }
+                #[cfg(feature = "native-fields")]
+                Aim::Selected(..) => {
+                    self.aimed.push(aim);
+                    continue;
+                }
                 #[cfg(feature = "range-text")]
                 Aim::Replace(id, edit) => {
                     self.replacement = editor_node(&self.companion, &id)
@@ -514,9 +568,10 @@ impl<
         })
     }
 
-    /// Tell the action of a `setSelectionRange` that no field took it.
+    /// Tell the action of a `setSelectionRange`, or the log for a `format`, that no field took it.
     #[cfg(feature = "commands")]
     fn decline(&mut self, edit: &exact_core_engine::EditorCommand) {
+        super::unformatted(edit, super::NO_MARKDOWN);
         if let &exact_core_engine::EditorCommand::Range { ticket, .. } = edit {
             if ticket != 0 {
                 self.engine.terminal_selected(ticket, "unavailable");

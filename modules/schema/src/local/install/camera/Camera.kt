@@ -4,9 +4,9 @@ import android.Manifest.permission.CAMERA
 import android.app.Activity
 import android.app.Application
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.view.TextureView
 import android.widget.FrameLayout
@@ -64,11 +64,12 @@ private class Finder(private val activity: Activity, events: ExactNativeEvents) 
     override fun command(name: String, arguments: Map<String, Any?>) {
         when (name) {
             "shutter" -> feed.shutter {
-                // The bitmap stores the texture. Apply the same crop as the live view.
+                // The bitmap leaves out the transform of the view, so the drawable applies it.
                 val pixels = preview.bitmap ?: return@shutter false
-                val image = Bitmap.createBitmap(pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
-                Canvas(image).drawBitmap(pixels, preview.getTransform(Matrix()), null)
-                photo.setImageBitmap(image)
+                val crop = preview.getTransform(Matrix())
+                photo.setImageDrawable(object : BitmapDrawable(photo.resources, pixels) {
+                    override fun draw(canvas: Canvas) = canvas.drawBitmap(bitmap, crop, paint)
+                })
                 true
             }
             "retake" -> feed.retake { photo.setImageDrawable(null) }

@@ -589,7 +589,6 @@ fn check_report(
         summary
     };
     let mut target_findings = Vec::new();
-    const FORMAT: &str = "command.format";
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let mut unchecked = None;
@@ -943,7 +942,7 @@ fn check_report(
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let watch = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
         refused.extend(watch.and_then(Result::err).unwrap_or_default());
         for err in refused {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
@@ -1131,17 +1130,6 @@ fn check_report(
                         }
                     }
                 }
-            }
-            if exact_core_plan::any_command(&plan, |name, _| name == "format")
-                && !findings.iter().any(|d| d.actual.as_deref() == Some(FORMAT))
-            {
-                let hint = admit::FORMAT_REPAIR;
-                findings.push(admit::host_finding(
-                    format!("Linux cannot run `format`. {hint}"),
-                    Some(FORMAT.into()),
-                    Some(hint.into()),
-                    admit::refusal_ranges(&ctx, Some(FORMAT), &Default::default()),
-                ));
             }
         }
         let previous = findings.len();

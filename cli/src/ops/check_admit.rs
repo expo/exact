@@ -127,7 +127,7 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
 
 pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web and in Linux windows only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
 
-pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS or macOS.";
+const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS, macOS or Linux.";
 
 const DROP_ACCEPT: &str = "value.prop.dropAccept";
 
@@ -641,6 +641,12 @@ pub(super) fn push_admission_missing(
             .flatten()
         {
             (refusal, None)
+        } else if key == "resources.delivery-refusal" {
+            let hint = match host {
+                "ios" => "Read `checkStatus` there, which is `\"failed\"` after a refused update.",
+                _ => "Read `version` and `buildNumber` there, which name the installed app.",
+            };
+            (format!("The `{host}` host does not say why it refused an update, so its `exactDelivery()` has no `refusedReason` and no `refusedSeq` ({uses}). {hint}"), Some(hint.into()))
         } else {
             let computed = key.ends_with(exact_core_link::COMPUTED);
             let styles = sites.and_then(|ids| authored_styles(ctx.plan, ids));

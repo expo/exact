@@ -433,6 +433,11 @@ book! {
         facts: host_facts::HostFacts,
     ) -> Option<host_facts::HostFacts> {
         let host = self.host_facts.as_mut()?;
+        // Attaching the window counter leaves the other host resources unchanged.
+        #[cfg(any(not(exact_core_product), exact_frame_counts))]
+        if host.sample.frames != facts.frames {
+            host.sample.frames.clone_from(&facts.frames);
+        }
         // Preferences have already selected resolvedLocale. Keep the latest list
         // for the next host update without refreshing resources for it alone.
         #[cfg(any(not(exact_core_product), exact_localized))]

@@ -2,6 +2,9 @@
 -keep class exact.android.ExactWidget_* {
     public <init>();
 }
+-keep class exact.android.WidgetConfigure {
+    public <init>();
+}
 -keep class exact.android.WidgetNative {
     public static native <methods>;
 }

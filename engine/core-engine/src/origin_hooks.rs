@@ -303,10 +303,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let [top, right, bottom, left] = insets.map(f64::from);
         let covered = [left + right, top + bottom];
         let size = [port.width, port.height].map(f64::from);
-        let maximum = [
-            port.horizontal_maximum,
-            window.map_or(port.maximum, |(_, maximum)| maximum),
-        ];
+        let mut maximum = [port.horizontal_maximum, port.maximum];
+        let along = usize::from(!session.lists_across(id));
+        if let Some((_, rows)) = window {
+            maximum[along] = rows;
+        }
         let mut offset = travel;
         // Such a scroller starts at its right end, and a browser counts down from there.
         let left =
@@ -320,7 +321,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             client[axis] = (size[axis] - covered[axis]).max(0.);
             content[axis] = if maximum[axis] > 0. || covered[axis] == 0. {
                 size[axis] + maximum[axis]
-            } else if let Some(rows) = session.window_extent(id).filter(|_| axis == 1) {
+            } else if let Some(rows) = session.window_extent(id).filter(|_| axis == along) {
                 rows
             } else {
                 let padding = port.padding[[1, 2][axis]];
@@ -371,8 +372,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         numbers: &exact_core::scene_names::NodeNumbers,
         id: exact_core::SlotId,
     ) -> [f64; 2] {
-        if let Some((top, _)) = session.observed_window_position(id) {
-            return [0., top];
+        if let Some((at, _)) = session.observed_window_position(id) {
+            return if session.lists_across(id) {
+                [at, 0.]
+            } else {
+                [0., at]
+            };
         }
         let offset = numbers.scroll_offset(id);
         let core = session.core();

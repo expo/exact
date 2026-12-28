@@ -24,6 +24,7 @@ mod margin;
 use margin::Margin;
 mod geometry;
 use geometry::{box_shape, row_geometry, single_row_template};
+pub use geometry::{names_share, spells};
 
 // Check even the arms that have not mounted. A component can supply
 // another photo outside the row declarations, so leave those rows alone.
@@ -296,14 +297,62 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
     }
 }
 
+/// Whether this build can window a horizontal list.
+pub(crate) const ACROSS: bool = exact_list_index::GAPS;
+
+fn windows_across(links: &crate::Links) -> bool {
+    ACROSS && links.regions.is_some_and(|r| r.hostless_lists())
+}
+
+/// Whether a windowed list is one row of items that starts at the left and keeps the order of
+/// its keys (LLP 1070).
+pub fn runs_across(p: &Plan, id: NodesId) -> bool {
+    let word = |key, word: &str| {
+        style(p, id, key)
+            .map(|b| crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some(word)))
+    };
+    word(StyleId::Display, "flex") == Some(true)
+        && word(StyleId::FlexDirection, "row") != Some(false)
+        && word(StyleId::FlexWrap, "nowrap") != Some(false)
+        && !scrolls_left(p)
+        && !has_style(p, id)
+        && !(ACROSS && orders_rows(p, id))
+        && !crate::handles(p, &p.node(id), EventKind::Reorderdrop)
+}
+
+/// Whether a flex row places an item apart from its neighbours in the collection.
+fn orders_rows(p: &Plan, id: NodesId) -> bool {
+    single_row_template(p, id).is_ok_and(|(_, row)| style(p, row, StyleId::Order).is_some())
+}
+
+/// What a windowed list declares that its host does not window. A host without horizontal
+/// windows refuses the axis alone, since the rest of such a list depends on it.
+fn window_gap(
+    p: &Plan,
+    id: NodesId,
+    b: &BindingsRow,
+    links: &crate::Links,
+    host: AdmissionHost,
+    end: bool,
+) -> Option<&'static str> {
+    let across = runs_across(p, id);
+    if across && !windows_across(links) {
+        return b.is_style(StyleId::Display).then_some("list.window-axis");
+    }
+    if !across && unsupported_window_inset(p, b, places_vertical_padding(host, links)) {
+        return Some("list.window-insets");
+    }
+    window_policy_gap(p, b, across, end)
+}
+
 #[inline(always)]
-fn window_policy_gap(p: &Plan, b: &BindingsRow, end: bool) -> Option<&'static str> {
+fn window_policy_gap(p: &Plan, b: &BindingsRow, across: bool, end: bool) -> Option<&'static str> {
     let word = || match Scan::default().literal(&p.code_at(b.expr)) {
         Ok(Literal::Str(id)) => Some(p.str(id)),
         _ => None,
     };
     if b.is_style(StyleId::Display) {
-        return (word() != Some("block")).then_some("list.window-axis");
+        return (!across && word() != Some("block")).then_some("list.window-axis");
     }
     if option(b, PropId::ScrollStart) {
         let allowed = matches!(word(), Some(s) if s == "start" || (end && s == "end"));
@@ -311,7 +360,7 @@ fn window_policy_gap(p: &Plan, b: &BindingsRow, end: bool) -> Option<&'static st
     }
     (option(b, PropId::ScrollRestoration)
         || option(b, PropId::KeepMounted)
-        || option(b, PropId::EstimatedItemWidth))
+        || !across && option(b, PropId::EstimatedItemWidth))
     .then_some("list.window-policy")
 }
 
@@ -399,10 +448,7 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> boo
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
     let host = links.admission_host();
     let end = hostless || places_end(host);
-    let vertical = places_vertical_padding(host, links);
-    bindings(p, id).any(|b| {
-        window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b, vertical)
-    })
+    bindings(p, id).any(|b| window_gap(p, id, &b, links, host, end).is_some())
 }
 
 pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
@@ -567,6 +613,8 @@ pub(crate) enum Follow<'a> {
 #[derive(Clone)]
 pub(crate) struct Options {
     pub estimate: f64,
+    horizontal: bool,
+    /// Rows take a percentage of the port, along the list.
     pub percentage_height: bool,
     pub initial: usize,
     pub margin: Margin,
@@ -589,6 +637,19 @@ fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &
 }
 
 impl Options {
+    pub fn across(&self) -> bool {
+        ACROSS && self.horizontal
+    }
+
+    /// The place of a row's size along the list in its frame.
+    pub fn size_edge(&self) -> usize {
+        if self.across() {
+            2
+        } else {
+            3
+        }
+    }
+
     pub fn read(
         p: &Plan,
         id: NodesId,
@@ -596,14 +657,22 @@ impl Options {
         follow: Follow<'_>,
     ) -> Result<Self, &'static str> {
         use PropId::{
-            EstimatedItemHeight, InitialItemCount, ReachMargin, ScrollFollowEnd, ScrollStart,
+            EstimatedItemHeight, EstimatedItemWidth, InitialItemCount, ReachMargin,
+            ScrollFollowEnd, ScrollStart,
+        };
+        let horizontal = ACROSS && runs_across(p, id);
+        let (size, estimated) = if horizontal {
+            (StyleId::Width, EstimatedItemWidth)
+        } else {
+            (StyleId::Height, EstimatedItemHeight)
         };
 
         let mut opt = Self {
             estimate: 32.0,
+            horizontal,
             percentage_height: single_row_template(p, id)
                 .ok()
-                .and_then(|(_, row)| unique_style_binding(p, row, StyleId::Height))
+                .and_then(|(_, row)| unique_style_binding(p, row, size))
                 .and_then(|b| unthemed_literal(p, &b))
                 .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
             initial: 0,
@@ -618,20 +687,22 @@ impl Options {
                 continue;
             };
             let expr = match prop {
-                EstimatedItemHeight => estimate_expr(p, b.expr)?,
+                _ if prop == estimated => estimate_expr(p, b.expr)?,
                 InitialItemCount | ReachMargin | ScrollFollowEnd | ScrollStart => b.expr,
                 _ => continue,
             };
             let bytes = p.code_at(expr);
             match (prop, Scan::default().literal(&bytes)) {
-                (EstimatedItemHeight, Ok(Literal::Number(n))) if n.is_finite() && n > 0.0 => {
+                (EstimatedItemHeight | EstimatedItemWidth, Ok(Literal::Number(n)))
+                    if n.is_finite() && n > 0.0 =>
+                {
                     let units = n * 64.;
                     if !crate::vocab::f64_fract_is_zero(units) || units > f64::from(i32::MAX) {
                         return Err("list.estimate-precision");
                     }
                     opt.estimate = n;
                 }
-                (EstimatedItemHeight, _) => return Err("list.estimate"),
+                (EstimatedItemHeight | EstimatedItemWidth, _) => return Err("list.estimate"),
                 (InitialItemCount, Ok(Literal::Number(n)))
                     if crate::vocab::f64_fract_is_zero(n) && (1.0..=64.0).contains(&n) =>
                 {
@@ -844,12 +915,8 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
-        let vertical = places_vertical_padding(host, &links);
         for (site, b) in binding_sites(p, id) {
-            if unsupported_window_inset(p, &b, vertical) {
-                count("list.window-insets".into(), site);
-            }
-            if let Some(r) = window_policy_gap(p, &b, places_end(host)) {
+            if let Some(r) = window_gap(p, id, &b, &links, host, places_end(host)) {
                 count(r.into(), site);
             }
         }
@@ -902,9 +969,11 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("stdlib.scrollMetrics", "The web, iOS, macOS, Android and Linux answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
+        ("resources.viewport-orientation", "Only the web and Android answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
-        ("prop.writingSuggestions", "Only the web, iOS and macOS read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
+        ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
         ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. iOS, Linux and macOS report a failed import to the app."),
         #[cfg(not(exact_core_product))]
@@ -937,19 +1006,20 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.collapsing-margin", "Put the vertical spacing inside the row or use a flex parent to contain the list margin"),
         ("list.window-flex-percentage-height", "Give the flex row a fixed height or its descendants fixed height bounds"),
         ("list.row-percentage-height", "Use a percentage height directly on the row or fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
+        ("list.row-percentage-width", "Give each item of a horizontal virtualized list a fixed width, `width=\"100%\"`, or no width so that its content sets it"),
         ("list.row-percentage-inset", "Give vertical padding and margins inside the row fixed point lengths"),
         ("list.row-image", "Use a row with supported content until image layout and publication are available"),
-        ("list.row-margin", "Give the outer row nonnegative fixed vertical margins"),
+        ("list.row-margin", "Give the outer row nonnegative fixed margins along the list"),
         ("list.row-flex-basis", "Give the outer row a fixed height and leave its flex basis automatic"),
         ("list.row-position", "Keep the outer row in normal flow and position content inside it"),
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Only the web keeps a horizontal list to the items near the screen. There it is one row, from left to right, without `reorderdrop`"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration`, `keep-mounted` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive literal height"),
+        ("list.estimate", "Give the row estimate a positive number, or one from a derive without inputs"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),

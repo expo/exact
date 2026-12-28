@@ -366,12 +366,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The axis of a scalar host observation (LLP 1172.002 E7). A measured
-    /// list reports its vertical window even when a row overflows sideways.
+    /// vertical list reports its window even when a row overflows sideways.
     pub fn reports_scroll_x(&self, node: u32) -> bool {
         let listener = || {
             let (session, id) = self.mounted_node(node)?;
             Self::scroll_listener(session, id)?;
-            if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
+            if SELECT & exact_core_plan::WINDOWS != 0
+                && session.window_position(id).is_some()
+                && !session.lists_across(id)
+            {
                 return None;
             }
             session.core().computed_style(id)
@@ -379,8 +382,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A list inside a shelf shows other rows as the shelf moves.
         let moves = || {
             let (session, id) = self.mounted_node(node)?;
-            (session.moves_visible_rows(id) && !self.holds_window(node))
-                .then(|| session.core().computed_style(id))?
+            let along = !self.holds_window(node) || session.lists_across(id);
+            (session.moves_visible_rows(id) && along).then(|| session.core().computed_style(id))?
         };
         #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
         if let Some((session, id)) = self.mounted_node(node) {
@@ -566,6 +569,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let remeasures = session.window_remeasures(id);
             if let Some((offset, maximum)) = session.observed_window_position(id) {
                 let mut at = apply(offset, maximum)?;
+                let axis = if session.lists_across(id) {
+                    Along::Row { left: false }
+                } else {
+                    Along::Column
+                };
                 #[cfg(exact_native)]
                 let reported = at;
                 // A window that nobody reads may be reporting a prefetch hint.
@@ -591,8 +599,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .unwrap()
                         .observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
-                    let dispatched =
-                        self.scroll_action(id, offset, shown, 0., Along::Column, writes)?;
+                    let dispatched = self.scroll_action(id, offset, shown, 0., axis, writes)?;
                     return Ok(Some(outcome(shown, shown.offset != offset, dispatched)));
                 }
                 if let Some(position) = native {
@@ -675,8 +682,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     session.observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
                 }
-                let dispatched =
-                    self.scroll_action(id, offset, shown, drawn, Along::Column, writes)?;
+                let dispatched = self.scroll_action(id, offset, shown, drawn, axis, writes)?;
                 return Ok(Some(outcome(position, shown.offset != offset, dispatched)));
             }
         }
@@ -823,13 +829,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let record = if params.checked_sub(handler.args.len) == Some(3) {
             let port = session.core().scroll_port(id).ok_or(Verdict::Dropped)?;
             let (w, h) = (f64::from(port.width), f64::from(port.height));
+            let (at, page) = if horizontal { (left, w) } else { (top, h) };
             let shown = if cfg!(exact_native) {
-                (top + drawn).max(0.)
+                (at + drawn).max(0.)
             } else {
-                top
+                at
             };
             let (key, within) = session
-                .first_visible_row(id, shown, h)
+                .first_visible_row(id, shown, page)
                 .unwrap_or((Value::NONE, 0.));
             Some(Value::record(alloc::vec![
                 Value::Number(left),

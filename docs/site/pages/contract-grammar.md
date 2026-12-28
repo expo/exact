@@ -251,6 +251,7 @@ source-line = ( "url" STRING
               | "pointer" STRING
               | "refusal" ( STRING | "none" )
               | "live"
+              | "readonly"
               | "timeout" ( NUMBER | "none" )
               | "next" ( "link" | "from" STRING "query" STRING )
               | "max-pages" NUMBER ) NL ;
@@ -268,6 +269,7 @@ source-line = ( "url" STRING
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use a JSON Pointer such as `refusal "/error/code"` for a nested code. Use `refusal none` to clear the fallback set by an `api`. |
 | `live` | [Keeps the answer up to date](contract.md#keep-a-resource-up-to-date) while a resource shows it. Exact asks again on its own. |
+| `readonly` | Says that a `POST` is safe to repeat and asks for no change, so that a resource can [`keep`](#resources-and-mutations) its answer. The server may still do bookkeeping of its own, such as a log entry. Exact cannot check this. The line alone never makes Exact send a request early or again. |
 | `timeout 20000` | [Ends a request](contract.md#limit-how-long-a-request-may-take) that takes longer than this many milliseconds, at least 100. Use `timeout none` to clear the limit set by an `api`. |
 | `next link` | Follows the next link in a served collection's `GET` response. |
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
@@ -791,9 +793,11 @@ component App:
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
 
-The web, iOS, macOS and Android store the answers of `keep`. `exact check` accepts `keep` for Linux and Windows too, but an app without `partition account` stores no answers there.
+The web, iOS, macOS and Android store the answers of `keep`. `exact check` accepts `keep` for Linux and Windows too, but an app without `partition account` stores no answers there. On the web only a release build (`exact build web --release`) stores them, and none in an app with an `auth` block.
 
-An answer 401 or 403 from the server deletes the stored one, and the resource shows its first value again. In an app without `partition account`, [`reset(nav, …)`](sign-in.md#show-screens-only-to-signed-in-people) also deletes every stored answer.
+`keep` works on a resource of the root component whose source only reads: a `GET`, a GraphQL query, or a `POST` that says `readonly`. The next launch must know the request before any answer arrives. So the arguments and the `when` can read literals, the router, `persist` states and other resources that say `keep`, but not `current(…)` or a state without `persist` (`lower-resource-keep-identity`). [Show rows without a connection](contract.md#show-rows-without-a-connection) has an example.
+
+A stored answer shows only for the same request, with the same arguments, address, headers and body. An answer 401 or 403 to any request with `keep` deletes all stored answers, or with `partition account` its own, and the refused resource shows its first value again. An answer with `Cache-Control: no-store` or `Vary: *`, or over the size limit, also deletes it and is not stored itself. In an app without `partition account`, [`reset(nav, …)`](sign-in.md#show-screens-only-to-signed-in-people) deletes every stored answer. One answer can take 256 KiB, and all together 512 KiB.
 
 In `send archived = archive(id) key=id`, the key names one send of a `parallel` mutation. `pending(archived, id)` is true until the last send with that key ends. The key is a string, number or bool, and every send to the mutation supplies one of the same type. It is not part of the request.
 
@@ -1344,6 +1348,8 @@ The compiler has 108 tags, including the headings `h1` to `h6`. Other tags with 
 | `strong`, `em` | Bold and italic text, alone or inside a `text`. | All five |
 | `time` | A date or time, with `datetime` and `format`. | All five |
 
+Use `text-wrap="pretty"` or `text-wrap-style="pretty"` to let the browser improve paragraph breaks. Native hosts wrap these paragraphs as `auto`. The style is inherited. Use `text-wrap="balance"` to even out the lines of a short heading.
+
 #### The language of a text
 
 A character can have one code point and a different shape in each language. Write `lang` with a [BCP 47 tag](https://www.rfc-editor.org/info/bcp47) to choose the shape, and the language's rules for breaking lines:
@@ -1651,6 +1657,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
 | `::color-swatch` | A colour `input` | `border-width`, `border-radius` | Web, iOS, macOS, Android |
+| `::view-transition-new`, `::view-transition-old` | The element with a route's `navigationKey` | `animation` | Web, Android; macOS, Linux and Windows change the page at once |
 
 Only the web draws `::selection` and `::color-swatch`. The slider parts are drawn on the web and Android, where Android leaves out the `box-shadow` and `transition` of the thumb. The other hosts in the table accept these parts without drawing them.
 
@@ -1726,7 +1733,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
 | `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
-| `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
+| `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android, Windows |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
@@ -1739,7 +1746,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 `select` on a text field always passes its record, so its action must take it.
 
-An input method, such as a Japanese keyboard, writes provisional text and confirms it later. `compositionstart` runs once as this begins, with the field as it was, and `compositionend` runs when it ends. After a start, the end always comes, also when the person cancels, the field loses the focus or the app disables it. So a flag that hides suggestions in the meantime is always cleared:
+An input method, such as a Japanese keyboard, writes provisional text and confirms it later. `compositionstart` runs once as this begins, with the field as it was. Windows reports the start only and refuses `compositionstart` on password fields. On the web, iOS, macOS and Android, `compositionend` follows every start, also when the person cancels, the field loses the focus or the app disables it. So a flag that hides suggestions in the meantime is always cleared:
 
 ```contract
 component App:
@@ -1758,7 +1765,7 @@ component App:
         text(`Suggestions for ${word}`)
 ```
 
-On the web, iOS, macOS and Android, `input` also runs for each change in between, with `isComposing` true. Confirming the same text sends no second `input`. On Linux, `input` runs when the text is confirmed. Some Android keyboards compose every word, English ones too, so do not wait for the end to search as a person types.
+On the web, iOS, macOS, Android and Windows, `input` also runs for each change during composition, with `isComposing` true. Confirming the same text sends no second `input`. On Linux, `input` runs when the text is confirmed. Some Android keyboards compose every word, English ones too, so do not wait for the end to search as a person types.
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web, macOS and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
 
@@ -1974,7 +1981,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
-| `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
+| `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web, Android and Linux) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
 | `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
@@ -2271,7 +2278,7 @@ The fields of each record, in order, with each field's Contract type.
 | `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `isPrimary: bool`, `characterRange: CharacterRange?` ([web, iOS and macOS](#pointer)) |
 | `CharacterRange` | `start: number`, `end: number` |
 | `HoverEvent` | `x: number`, `y: number`, `width: number`, `height: number`, `pointerType: string` (`"mouse"` or `"pen"`) |
-| `ImageLoadEvent` | `naturalWidth: number`, `naturalHeight: number` (web only) |
+| `ImageLoadEvent` | `naturalWidth: number`, `naturalHeight: number`: the size of the file in CSS pixels, upright and before layout scales it (web, Android and Linux). An SVG with neither a size nor a `viewBox` is 300 by 150 on the web and Linux. With only a `viewBox`, Linux takes the size from it and a browser can answer another. Android takes no SVG file. A symbol is a square: one em on Android, the size of body text on Linux |
 | `TapEvent` | `offsetX: number`, `offsetY: number` |
 | `PanEvent` | `dx: number`, `dy: number`, `clause: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
@@ -2377,7 +2384,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
-| `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux. iOS refuses the direction. On iOS and Android the field must have the focus: call `focus(id)` first. |
+| `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
@@ -2415,7 +2422,7 @@ The action runs once for each call. Pass values of your own first, as in `then=s
 | `"composing"` | An input method has marked text in the field, and that text stays. Ask again in the field's `compositionend`. | -1 and -1 |
 | `"unavailable"` | The field is missing, hidden, disabled or behind a dialog, or its text or selection changed before the action could run. On iOS the field also needs the focus. | -1 and -1 |
 
-An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`. Android accepts `setSelectionRange` only without `then=`. Windows refuses the command.
+An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`. Android and Windows accept `setSelectionRange` only without `then=`.
 
 On Linux an offset inside an emoji is no place in the text, and the answer is `"unavailable"`. It is `"unavailable"` too while an input method has marked text in another field. A Linux window that shows a `collection` refuses `then=`.
 
@@ -2473,7 +2480,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | --- | --- | --- |
 | `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. All but Android and Windows [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
 | `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. iOS and macOS apps with a `collection` refuse it, as do iOS apps with `surfaces`, `worlds` or a `canvas` drawer. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
-| `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS |
+| `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS, Linux |
 
 ### Events in progress
 
@@ -2524,7 +2531,7 @@ and returns immediately.
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
-| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS and macOS accept only `"#id"` element pictures, the web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file), and Android accepts nothing. |
+| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |

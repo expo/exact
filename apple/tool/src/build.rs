@@ -160,6 +160,7 @@ pub use swift_hooks::{
     TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
+pub use watch::compile as compile_watch;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
@@ -188,11 +189,10 @@ fn build_at(
     let qualify_origin =
         qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
     let unpublished = compile_only || options.reference;
-    let app_dir = match source.parent() {
-        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
-        Some(dir) => dir,
-        None => return Err("app source needs a parent directory".into()),
-    };
+    let source = &std::path::absolute(source)?;
+    let app_dir = source
+        .parent()
+        .ok_or("app source needs a parent directory")?;
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
     let any = manifest
         .updates_use_any_expression("ios")
@@ -311,6 +311,7 @@ fn build_at(
         matrix.as_deref(),
         &action,
     );
+    let out = std::path::absolute(out)?;
     let simulator_dev = simulator && development && !compile_only && resident.is_none();
     // A resident already owns its directory. Keep the generated include,
     // archive and bundle together until the release record is published.
@@ -1247,6 +1248,7 @@ fn build_at(
             || hooks.context_events && selection::tab_menu_actions(&plan);
         hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
         own.config.header_default = hooks.header_default;
+        own.config.bar_axis = hooks.bar_axis;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();

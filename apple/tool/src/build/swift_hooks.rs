@@ -84,6 +84,8 @@ mod host_hooks;
 #[path = "row_raster.rs"]
 mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
+#[path = "page_ground.rs"]
+mod page_ground;
 #[path = "window_hooks.rs"]
 pub(super) mod window_hooks;
 pub(super) use window_hooks::owner_policy;
@@ -526,6 +528,7 @@ pub(super) struct SwiftHooks {
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
     pub header_default: bool,
+    pub bar_axis: bool,
     pub viewport: bool,
     pub fold_env: bool,
     pub keyboard_geometry: bool,

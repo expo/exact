@@ -432,7 +432,7 @@ fn seeded_computed_list_estimate_explains_the_required_height() {
 "#;
     refused(
         contract::compile(source).unwrap(),
-        "positive literal height",
+        "Give the row estimate a positive number",
     );
     let fixed = source.replace("estimated-item-height=height", "estimated-item-height=42");
     Display::boot(contract::compile(&fixed).unwrap(), (320, 240), 96).unwrap();

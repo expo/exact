@@ -18,7 +18,7 @@ Verbs:
   cache            Inspect and prune native development products.
   governs          Print the LLPs, properties, decisions and checks that govern a path.
   open             Open a URL. Start a session if needed.
-  press            Press the node with a test id, as one turn.
+  press            Press by test id.
   type             Set a field's text, as one turn.
   back             Go Back, as the platform's Back does.
   show             Read screen or node text.
@@ -66,7 +66,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Manage app-owned modules.
+  module           Manage modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1299,13 +1299,14 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Manage app-owned modules.
+exact module: Manage modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`new NAME` creates modules/NAME and updates app.json.
+`new NAME` adds modules/NAME and updates app.json.
 `install NAME` adds a provider.
 Apple camera, contacts, reminders, scanner, speech
+iOS scenes
 Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture
@@ -1871,19 +1872,16 @@ Its result, when it passes:
 ### `press`
 
 ```text
-exact press: Press the node with a test id, as one turn.
+exact press: Press by test id.
 
 Usage: exact press [host] <test-id> [--action <string>]
 
-Presses the first node carrying the test id, and reports what its turn
-released and cancelled. With --action, runs the action that the node offers to
-a screen reader under that name, and leaves the focus where it was. `ios`
-refuses --action.
+Reports released and cancelled work. A named action keeps focus.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <test-id>, required. The node's test id.
+Target: <test-id>, required. The first matching node.
 Arguments:
-  --action <string>  optional. The action's name, as a screen reader speaks it.
+  --action <string>  optional. The name a screen reader speaks.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.

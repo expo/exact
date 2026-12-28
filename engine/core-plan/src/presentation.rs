@@ -33,6 +33,7 @@ pub struct Presentation {
     pub selection: Option<bool>,
     /// Low two bits select auto, none, pan-x or pan-y. Bits 2 and 3
     /// request incremental pan deltas and the matching release velocity.
+    /// On Android, bits 8 and 9 turn those four into any set of directions ([`pan_policy`]).
     pub touch: u32,
     /// Bits 0..3 select scale, opacity, translate and height respectively.
     /// Bit 5 binds translation to a scale pivot instead of a separate transition.
@@ -920,6 +921,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 continue;
             } else if b.kind == BindingKind::Style {
                 row.style(plan, &b, parse);
+                if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
+                    if let Some(open) = b.direct_text(plan).and_then(open_pans) {
+                        row.touch = pan_policy(open);
+                    }
+                }
                 if canvas && b.is_style(StyleId::Transition) {
                     transition = Some(b);
                 }
@@ -1099,10 +1105,12 @@ pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
 /// Whether the dataset of `node` can hold `key`. Code that cannot be read may hold any key of
 /// the string pool.
 pub(crate) fn may_have_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> bool {
-    match dataset_key::<true>(plan, node, key, None) {
-        Some(found) => found != DatasetKey::Absent,
-        None => plan.strings.iter().any(|s| s == key),
-    }
+    holds_dataset_key(plan, node, key).unwrap_or_else(|| plan.strings.iter().any(|s| s == key))
+}
+
+/// Whether the dataset of `node` can hold `key`, `None` for code that cannot be read.
+pub(crate) fn holds_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> Option<bool> {
+    dataset_key::<true>(plan, node, key, None).map(|found| found != DatasetKey::Absent)
 }
 
 /// Whether `key` always holds the literal `value` in the dataset of `node`.
@@ -1166,8 +1174,38 @@ pub fn gesture_spec(dataset: &str) -> Option<String> {
     exact_core_eval::native_props::string_property(dataset, GESTURE)
 }
 
+const ANDROID: bool = cfg!(any(not(exact_core_product), exact_android_canvas));
+
+/// The directions in which the page may scroll from an element with this `touch-action`: 1 for
+/// left, 2 for right, 4 for up and 8 for down. They name the way the page goes, so `pan-right` is
+/// a finger that moves left. None when the value names no direction. `pinch-zoom` narrows nothing.
+pub fn open_pans(touch_action: &str) -> Option<u32> {
+    let mut open = 0;
+    for word in touch_action.split(' ') {
+        open |= match word {
+            "pan-left" => 1,
+            "pan-right" => 2,
+            "pan-x" => 3,
+            "pan-up" => 4,
+            "pan-down" => 8,
+            "pan-y" => 12,
+            _ => 0,
+        };
+    }
+    (open != 0).then_some(open)
+}
+
+/// The bits of [`Presentation::touch`] for a set of [`open_pans`]. Bit 0 closes right, and bit 1
+/// tells down from right. Bit 8 tells left from right, and bit 9 tells up from down. Without bits
+/// 8 and 9 the values are those of `auto`, `none`, `pan-x` and `pan-y`.
+fn pan_policy(open: u32) -> u32 {
+    let closed = |bit: u32| u32::from(open & bit == 0);
+    let (left, right, up, down) = (closed(1), closed(2), closed(4), closed(8));
+    right | (right ^ down) << 1 | (left ^ right) << 8 | (up ^ down) << 9
+}
+
 /// Bits 6 and 7 of the transform's touch policy name the physical side. The high
-/// 24 bits carry a positive length rounded to 16 fraction bits. Zero means auto.
+/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto.
 pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
     let Some(value) = exact_core_eval::native_props::string_property(dataset, "exact-pan-start")
     else {
@@ -1194,8 +1232,8 @@ pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
     if !px.is_finite() || px <= 0.0 {
         return 0;
     }
-    let width = ((px.to_bits() + 64) >> 7).clamp(1, f32::MAX.to_bits() >> 7);
-    (width << 8) | (edge << 6)
+    let width = ((px.to_bits() + 256) >> 9).clamp(1, f32::MAX.to_bits() >> 9);
+    (width << 10) | (edge << 6)
 }
 
 /// Whether the condition of `pan=(off ? none : action)` has its pan off.
@@ -1375,5 +1413,20 @@ fn pan_start_requires_a_positive_finite_distance() {
     for length in ["0", "-5", "NaN", "inf"] {
         let data = alloc::format!(r#"{{"exact-pan-start":"right {length}px"}}"#);
         assert_eq!(pan_start(&data, false), 0, "{length}");
+    }
+}
+
+#[test]
+fn pan_start_leaves_room_for_the_directions_of_touch_action() {
+    for px in [0.1f32, 4., 20.3, 20.5, 1234.56] {
+        let start = pan_start(
+            &alloc::format!(r#"{{"exact-pan-start":"right {px}px"}}"#),
+            false,
+        );
+        assert_eq!(start & 0x3ff, 1 << 6, "{px}");
+        // Apple hosts read the length from bit 8 and Android from bit 10.
+        assert_eq!((start >> 8) << 7, (start >> 10) << 9);
+        let read = f32::from_bits((start >> 8) << 7);
+        assert!((read - px).abs() <= px / 32768., "{px} became {read}");
     }
 }

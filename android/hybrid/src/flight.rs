@@ -56,10 +56,21 @@ impl FlightState {
     }
 }
 
-/// The title, and the one text an Android app reads from a share: the words, then the link.
-/// The Activity refuses a request that leaves no text, as it does a picture or a file.
+/// No URL starts with NUL. Only the engine writes the picture header, so even text with
+/// embedded NULs cannot name a node. Tie the node IDs to the scene that resolved them.
 #[cfg(exact_android_share)]
-fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 2]> {
+fn share_entry(request: exact_core_engine::ShareRequest<u32>, revision: u64) -> Option<String> {
+    use std::fmt::Write;
+    if request.pictures.len() > 16 {
+        return None;
+    }
+    let mut entry = String::from("\0");
+    if !request.pictures.is_empty() {
+        write!(entry, "{revision}").ok()?;
+        for node in request.pictures {
+            write!(entry, ",{}", node as i32).ok()?;
+        }
+    }
     let mut text = request.text;
     if let Some(url) = request.url {
         if crate::window::url_scheme(&url)?.eq_ignore_ascii_case("file") {
@@ -70,7 +81,9 @@ fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 
         }
         text.push_str(&url);
     }
-    request.pictures.is_empty().then_some([request.title, text])
+    let title = request.title.replace('\0', "");
+    write!(entry, "\0{title}\0{text}").ok()?;
+    Some(entry)
 }
 
 impl Session {
@@ -104,12 +117,11 @@ impl Session {
                     let url = if marked { String::new() } else { url };
                     self.engine.android_launches().push(url);
                 }
-                // NUL starts no URL, so it marks a share and ends the title.
                 #[cfg(exact_android_share)]
                 Share(request) => {
-                    let [title, text] = request.and_then(|r| share_text(*r)).unwrap_or_default();
-                    let title = title.replace('\0', "");
-                    let share = format!("\0{title}\0{text}");
+                    let share = request
+                        .and_then(|r| share_entry(*r, self.snapshot.header.revision))
+                        .unwrap_or_else(|| "\0\0\0".into());
                     self.engine.android_launches().push(share);
                 }
                 #[cfg(all(exact_native, exact_android_frames))]
@@ -390,6 +402,14 @@ impl Session {
                     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
                     {
                         self.leaving = leaving;
+                    }
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_page_keyframes, not(target_os = "android"))
+                    ))]
+                    {
+                        self.snapshot_page_motion =
+                            crate::page_motion::read(&self.snapshot, &self.engine);
                     }
                     #[cfg(any(exact_back_fence, not(target_os = "android")))]
                     if !self.snapshot.entries().is_empty() {

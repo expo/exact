@@ -67,6 +67,16 @@ mod stage;
 pub mod status;
 use stage::Aim;
 mod typing;
+#[cfg(any(
+    feature = "desktop",
+    feature = "frames",
+    feature = "full-screen",
+    feature = "kept-window",
+    feature = "place"
+))]
+mod window;
+#[cfg(any(feature = "desktop", feature = "frames"))]
+pub(crate) use window::WindowFacts;
 
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
@@ -256,11 +266,24 @@ pub enum Aimed {
     Edit(exact_core_engine::EditorCommand),
 }
 
+/// Say in the log why a `format` changes nothing.
+#[cfg(feature = "commands")]
+pub(crate) fn unformatted(edit: &exact_core_engine::EditorCommand, why: &str) {
+    if let exact_core_engine::EditorCommand::Format(words) = edit {
+        eprintln!("`format` with {:?} changes nothing. {why}", words[0]);
+    }
+}
+
+/// Why a `format` with this id is dropped.
+#[cfg(feature = "commands")]
+pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for editing.";
+
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",
     feature = "pages",
     feature = "range-text",
+    feature = "native-fields",
     feature = "reader"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
@@ -1179,24 +1202,30 @@ impl<
     }
 
     fn type_text(&mut self, field: u32, text: String) {
+        if self.record_text(field, &text) {
+            self.posted = true;
+            self.engine.post(Event::Text { node: field, text });
+        }
+    }
+
+    fn record_text(&mut self, field: u32, text: &str) -> bool {
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         if !self.enabled(field)
             || self.inert(field)
             || self.companion.node(field).is_some_and(read_only)
         {
-            return;
+            return false;
         }
         if let Some(e) = self
             .editor
             .as_mut()
             .filter(|e| e.field.node == field && e.initial.is_some())
         {
-            e.changed = Some(text.clone());
+            e.changed = Some(text.to_owned());
         }
-        self.typed.insert(field, text.clone());
+        self.typed.insert(field, text.to_owned());
         self.stale = true;
-        self.posted = true;
-        self.engine.post(Event::Text { node: field, text });
+        true
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -1378,52 +1407,6 @@ impl<
         Ok(())
     }
 
-    /// Tell the app whether its window has the keyboard and can be seen.
-    #[cfg(feature = "place")]
-    pub fn follow_window(&mut self, focused: bool, hidden: bool) -> Result<(), String> {
-        let changed = self.engine.set_window_visibility(focused, hidden);
-        self.follow_page(changed)
-    }
-
-    /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
-    #[cfg(feature = "kept-window")]
-    pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
-        let changed = self.engine.keep_window(focused, false, kept, restores);
-        self.follow_page(changed)
-    }
-
-    /// Tell the app whether its window fills the display.
-    #[cfg(feature = "full-screen")]
-    pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
-        let now = self.engine.viewport_sample().preferences;
-        // The display mode of `exact_plan`'s viewport preferences: 0 is a window, 2 the full screen.
-        let next = now & !(7 << 11) | u32::from(full) << 12;
-        if next == now {
-            return Ok(());
-        }
-        self.engine.resize_preferences(next);
-        self.settle()
-    }
-
-    /// Answer `exactViewport()` and the media queries of the app's styles.
-    #[cfg(feature = "desktop")]
-    pub(crate) fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
-        let now = self.engine.viewport_sample().preferences;
-        let Some(next) = facts.news(now) else {
-            return Ok(());
-        };
-        self.engine.resize_preferences(next);
-        self.settle()
-    }
-
-    #[cfg(any(feature = "place", feature = "kept-window"))]
-    fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
-        if changed.map_err(|e| format!("window state: {e:?}"))? {
-            self.settle()?;
-        }
-        Ok(())
-    }
-
     /// When the session next needs a wake, on the lent clock; none while no timer is armed.
     pub fn deadline(&mut self) -> Option<f64> {
         self.engine.armed_deadline().map(|arm| arm.time.at_ms)
@@ -1440,41 +1423,6 @@ impl<
             self.settle()?;
         }
         Ok(())
-    }
-}
-
-/// What a window tells its app beside its size.
-#[cfg(any(feature = "desktop", feature = "frames"))]
-#[derive(Clone, Copy, Default)]
-pub(crate) struct WindowFacts {
-    /// The window fills its display.
-    pub full: bool,
-    /// The desktop asks for dark windows, whatever scheme the app chose for itself.
-    pub dark: bool,
-    pub reduced: bool,
-}
-
-#[cfg(any(feature = "desktop", feature = "frames"))]
-impl WindowFacts {
-    /// The preferences to give an engine that has `now`; none when it knows these facts already.
-    pub fn news(self, now: u32) -> Option<u32> {
-        // The bits of `exact_plan`'s viewport preferences. `fullscreen` is display mode 2.
-        const MASK: u32 = 1 | 1 << 4 | 7 << 11;
-        let facts =
-            u32::from(self.reduced) | u32::from(self.dark) << 4 | u32::from(self.full) << 12;
-        (now & MASK != facts).then_some(now & !MASK | facts)
-    }
-
-    /// Whether the collection's engine learned something, and must settle.
-    #[cfg(feature = "origin")]
-    pub fn tell(self, engine: &mut exact_engine_origin::Collecting) -> bool {
-        let now = engine.engine().viewport_sample().preferences;
-        // `measured` runs the replies that wait, so only a caller that settles may call it.
-        let news = self.news(now);
-        news.is_some_and(|next| {
-            engine.measured(|engine| engine.resize_preferences(next));
-            true
-        })
     }
 }
 

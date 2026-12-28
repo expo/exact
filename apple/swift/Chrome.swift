@@ -727,6 +727,7 @@ extension SessionView {
         if let spinner { showBarSpinner(spinner, in: barButton) }
         projectChromeBadge(self, id, barButton)
       }
+      applyBarAxis(barButton, item.flags)
       barButton.accessibilityIdentifier = barIdentifier(testIdentifier(id))
       barButton.owner = controller
       cache.itemsByNode[id] = barButton

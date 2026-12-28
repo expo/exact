@@ -168,6 +168,7 @@ public final class GestureHandoffTest {
     public static void main(String[] args) throws ReflectiveOperationException {
         WindowBarsTest.run();
         DisplayCornerTest.run();
+        ScreenTurnTest.run();
         movingCanvas();
         changedCues();
         measuredWidth();
@@ -221,6 +222,7 @@ public final class GestureHandoffTest {
 }
 
 final class Native {
+    static long appAuthEpoch(long app) { return 0; }
     static final List<String> received = new ArrayList<>();
 
     static long gestureCreate(double touchSlop) { return 1L; }

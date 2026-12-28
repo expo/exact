@@ -32,7 +32,7 @@ fn seeded_image_result_must_match_the_mounted_source() {
     let mut stale = row.clone();
     stale.source = "assets/old.png".into();
     host.engine
-        .terminal_image_result(&stale, generation, Ok(()))
+        .terminal_image_result(&stale, generation, Ok((40., 20.)))
         .unwrap();
     host.engine
         .terminal_image_result(&row, generation.wrapping_add(1), Err("error"))
