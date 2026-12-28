@@ -992,6 +992,11 @@ fn snapshot_v1_refusals_have_the_driver_edit() {
             "sRGB colour",
         ),
         (
+            r#"image "assets/train.png" width=40 height=30 -exact-tint-color="color(display-p3 1 0 0)""#,
+            "snapshot-color",
+            "sRGB colour",
+        ),
+        (
             r#"progress value=0.5 accent-color="color(display-p3 1 0 0)""#,
             "snapshot-color",
             "sRGB colour",
@@ -1189,6 +1194,11 @@ fn round3_border_none_literals_slash_radii_and_template_images() {
             .unwrap_or_else(|e| panic!("{view}: {e:?}"));
     }
     for (view, id, edit) in [
+        (
+            r#"image "assets/train.png" width=40 height=30 -exact-tint-color=title"#,
+            "snapshot-literal",
+            "write a literal",
+        ),
         (
             "text title color=title",
             "snapshot-literal",

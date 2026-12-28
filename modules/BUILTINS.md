@@ -1079,6 +1079,11 @@ A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 On the web, iOS and Android, a level bar or a mouth can
 [follow how loud the sound is](PACKAGES.md#show-the-level-of-a-playing-sound).
 
+To record a voice note, use [`@exact/media`](PACKAGES.md#exactmedia).
+On iOS, macOS and the web, `stopAudioRecording()` returns the finished
+note's temporary path in `result.path`. A local provider with
+`fs.read app:/tmp` can read it again until the session ends.
+
 ### Keep listening in the background
 
 By default, leaving the app pauses playback. For a standalone app on

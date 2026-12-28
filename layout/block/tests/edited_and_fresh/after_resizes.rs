@@ -363,3 +363,57 @@ fn a_resize_takes_the_height_of_a_long_list_as_it_does_that_of_a_short_one() {
         assert_eq!(long - middle, 2 * (middle - short), "{work:?}");
     }
 }
+
+/// The text is as high as its row, which its own height decides: measured without a height, then
+/// laid out at that of the row. An edit that makes it shorter reaches the row, which is then 48 high
+/// in Chromium and Firefox.
+#[test]
+fn a_shorter_text_lowers_the_row_that_gives_it_a_height() {
+    for from in [390., 360., 320., 280.] {
+        let mut clip = flex(FlexDirection::Row);
+        clip.overflow = [Overflow::Hidden; 2];
+        let mut col = flex(FlexDirection::Column);
+        col.overflow = [Overflow::Hidden; 2];
+        let tall = text(sized(px(60.), LengthValue::Percent(1.)), 8);
+        let beside = text(style(Display::Block), 6);
+        let page = |w: f32| sized(px(w), LengthValue::Auto);
+        let row3 = node(clip, vec![node(col, vec![tall]), beside]);
+        let root = node(
+            page(from),
+            vec![node(
+                flex(FlexDirection::Row),
+                vec![node(flex(FlexDirection::Row), vec![row3])],
+            )],
+        );
+        let edits = [
+            Edit::Text(6, 9),
+            Edit::Style(0, page(300.)),
+            Edit::Text(5, 7),
+            Edit::Text(5, 3),
+        ];
+        assert_fresh(root, &edits);
+    }
+}
+
+/// The first edit of the text keeps the size of the box around it, whose height the row then has
+/// from before. The next one lays that box out at another height. The last one still reaches the
+/// row, which is then 48 high in Chromium and Firefox.
+#[test]
+fn a_longer_text_raises_the_row_that_measured_it_before_an_edit() {
+    let clipped = |s: BoxStyle| BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..s
+    };
+    let grows = || BoxStyle {
+        flex_grow: 1.,
+        flex_shrink: 0.,
+        ..clipped(style(Display::Flex))
+    };
+    let tall = text(clipped(sized(px(144.), LengthValue::Percent(1.))), 1);
+    let beside = text(style(Display::Block), 7);
+    let inner = node(grows(), vec![node(grows(), vec![tall]), beside]);
+    let mut page = style(Display::Grid);
+    page.grid.columns = vec![GridTrackSize::Length(px(110.))];
+    let edits = [Edit::Text(3, 2), Edit::Text(4, 1), Edit::Text(3, 8)];
+    assert_fresh(node(page, vec![inner]), &edits);
+}
