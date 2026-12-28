@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 24 standard packages, named `@exact/<name>`. Their
+Exact includes 25 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -59,6 +59,8 @@ a host that cannot link these providers.
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
   [`@exact/dictionary`](#exactdictionary).
+- Standalone Android apps without collections can use
+  [`@exact/app-icon`](#exactapp-icon).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`.
@@ -96,6 +98,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
@@ -315,6 +318,76 @@ to `none` to cancel it. A later answer is then dropped.
 
 The tables list all declared operations, including those a host refuses.
 Each row includes the grants of the part of the package it belongs to.
+
+### `@exact/app-icon`
+
+Let a person choose the app's icon on Android. Use a standalone app without
+collections. `exact check` refuses the package on every other host. An iOS
+build packages `alternate_icons`, but the app cannot change its icon there.
+
+List the icons in `app.json`. Each needs a PNG:
+
+```json
+{
+  "packages": ["@exact/app-icon"],
+  "icons": [{ "src": "assets/icon.png", "sizes": "1024x1024" }],
+  "alternate_icons": [
+    { "name": "paper", "icons": [{ "src": "assets/icon-paper.png", "sizes": "1024x1024" }] }
+  ]
+}
+```
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `appIcon` | none | `AppIcon` | none |
+| `setAppIcon` | `icon?: string` | `AppIcon` | none |
+
+```contract
+use appIcon, setAppIcon, AppIcon from "@exact/app-icon"
+
+component Settings:
+  resource current = appIcon() as shape AppIcon
+  mutation changed as shape AppIcon
+  derive now = changed ?? current
+  action paper:
+    send changed = setAppIcon(icon="paper")
+  action original:
+    send changed = setAppIcon()
+  view:
+    column:
+      if now.available:
+        button "Paper" press=paper aria-pressed=(now.icon == some("paper"))
+        button "Original" press=original aria-pressed=(now.icon == none)
+```
+
+`AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
+`none` for the app's own icon, and `icons` has the names from `app.json`.
+`available` is `false` for an app without `alternate_icons`.
+
+Call `setAppIcon` from a press. The app stays open, and the launcher shows the
+new icon after a few seconds. Recents keeps the app's own icon. The compiler
+refuses a literal name that `app.json` does not list, and the call fails for a
+computed one.
+
+#### Keep the icons of a release
+
+If an update lacks the icon that a person chose, their phone has no icon for
+the app. `exact build android --release` and `--profile app-drop` therefore
+add the names to `android-app-icons.txt` beside `app.json`. A build for Play
+stops after it adds one, so build again. Commit the file.
+
+To drop an icon, remove it from `alternate_icons` and write `retired` after
+its name in the file:
+
+```text
+paper retired
+```
+
+A phone that had it shows the app's own icon after the update. Keep the line in
+every later release.
+
+The first update with `alternate_icons` can remove the app from the home screen
+and add it again, because its launcher entry gets another name.
 
 ### `@exact/auth-session`
 

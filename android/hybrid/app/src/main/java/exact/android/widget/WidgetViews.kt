@@ -301,7 +301,9 @@ internal class WidgetViews(
 
     /** A route arrives in the app as a link does. */
     private fun open(route: String?): PendingIntent {
-        val open = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+        // The launcher entry can be an alias that a later choice of icon disables.
+        val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (!route.isNullOrEmpty()) open.setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://localhost$route"))
         // Reach the open activity instead of starting a second one above it.
         open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

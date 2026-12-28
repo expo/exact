@@ -51,6 +51,8 @@ fn an_app_icon_needs_no_library_inventory() {
         "resources.arsc",
         "res/drawable-nodpi-v4/exact_app_icon.png",
         "res/mipmap-anydpi-v26/exact_app_icon.xml",
+        "res/drawable-nodpi-v4/exact_app_icon_paper.png",
+        "res/mipmap-anydpi-v26/exact_app_icon_paper.xml",
         "res/drawable/exact_notification_icon.xml",
         "res/drawable/$exact_notification_icon__0.xml",
         "res/drawable-xhdpi-v4/exact_tv_banner.png",
@@ -60,6 +62,7 @@ fn an_app_icon_needs_no_library_inventory() {
     verify(&icon).unwrap();
     for other in [
         "res/layout/card.xml",
+        "res/layout/exact_app_icon_paper.xml",
         "res/layout/exact_tv_banner.xml",
         "res/raw/exact_tv_banner.mp3",
     ] {

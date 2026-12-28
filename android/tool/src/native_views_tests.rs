@@ -1009,6 +1009,12 @@ fn contacts_through_generated_calls() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn app_icon_through_generated_calls() {
+    run_generated_calls("app-icon", "settings", "exact.android.AppIconTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn clipboard_through_generated_calls() {
     run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
     let doubles = ["android-write"];

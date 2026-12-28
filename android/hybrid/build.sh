@@ -329,7 +329,9 @@ nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 # A Play worker adds its own icon.
 icon_res="$nv_stage/icon"
-if [ -z "$play_input" ]; then
+if [ -n "$play_input" ]; then
+    host_tool exact-android-tool record-icons "$app_dir" play
+else
     host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
     if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
 fi
@@ -1397,6 +1399,9 @@ if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
         set -- "$@" "$root/android/hybrid/compile/ExactProtocol.kt"
     fi
 fi
+if [ "$has_native_views$has_local_calls" = 00 ] && [ -f "$nv_stage/src/LauncherIcons.kt" ]; then
+    set -- "$@" "$nv_stage/src/LauncherIcons.kt"
+fi
 printf '%s\0' "$@" > "$stage/kt-sources.list"
 
 . "$root/android/hybrid/host-products.sh"
@@ -1424,8 +1429,10 @@ else
         set --
         for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
             [ -e "$nvf" ] || continue
-            # The host compiled the routes itself when it has no provider API.
-            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt) continue ;; esac
+            # The host compiled these itself when it has no provider API.
+            case "$has_native_views$has_local_calls/${nvf##*/}" in
+                00/ExactProtocol.kt | 00/LauncherIcons.kt) continue ;;
+            esac
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \

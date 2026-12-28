@@ -489,6 +489,7 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
 root={tmp:?}
 storage="$root/target/android"
 export_kit=""
+all_features=1
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
 {prepare}

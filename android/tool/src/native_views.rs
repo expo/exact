@@ -322,6 +322,7 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 /// must grant its capabilities and explain the requests.
 fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, Vec<String>)> {
     let mut schema = match local::provider_interface(id) {
+        app_icon::ID => local::app_icon_provider(plan, id),
         clipboard::PACKAGE_ID => {
             local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)
         }
@@ -438,6 +439,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
         if let local::media::PACKAGE_ID
+        | app_icon::ID
         | clipboard::PACKAGE_ID
         | contacts::PACKAGE_ID
         | device::PACKAGE_ID
@@ -504,6 +506,7 @@ pub(crate) fn stage_or_check(
     offline: bool,
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
+    let icons = app_icon::read(app, &config)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     let surfaces = crate::world_table::surfaces::admit(&config, plan)?;
     let draws = world.is_some() || !surfaces.is_empty();
@@ -536,6 +539,7 @@ pub(crate) fn stage_or_check(
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let needs_activity = offline
+        || !icons.is_empty()
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
@@ -547,7 +551,11 @@ pub(crate) fn stage_or_check(
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
-    let out = out.ok_or("Android resource linking does not support generated host providers.")?;
+    let out = out.ok_or(if icons.is_empty() {
+        "Android resource linking does not support generated host providers."
+    } else {
+        "Build an app with alternate_icons for Android on macOS or Linux, or remove alternate_icons."
+    })?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let parent = out
         .parent()
@@ -567,6 +575,7 @@ pub(crate) fn stage_or_check(
     };
     let mut custom_tabs = false;
     let mut photo_picker = false;
+    let mut chooses_icon = false;
     let mut scanned = false;
     let mut media_linked = false;
     let pushes = push::used(plan);
@@ -723,6 +732,12 @@ pub(crate) fn stage_or_check(
                 libraries.declare(clipboard::android_pictures());
             }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == app_icon::ID {
+            let (schema, _) = granted(plan, id, &root)?;
+            write(dir, "AppIcon.kt", local::app_icon::ANDROID_SOURCE)?;
+            sources += 1;
+            chooses_icon = true;
+            (schema, local::app_icon::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
             write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
@@ -1012,6 +1027,9 @@ pub(crate) fn stage_or_check(
         manifest = channels::name_icon(&root, &manifest)?;
     }
     crate::activity::stage_languages(plan, &dir.join(channels::RESOURCES), &mut manifest)?;
+    if chooses_icon || !icons.is_empty() {
+        app_icon::stage(dir, &dir.join(channels::RESOURCES), &icons)?;
+    }
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {
@@ -1042,11 +1060,14 @@ pub(crate) fn stage_or_check(
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
     }
+    // After the preview, so that the release covers only what a library adds.
     if rtl {
-        // After the preview, so that the release covers only what a library adds.
-        let manifest = crate::hybrid_verify::with_rtl(&manifest);
-        write(dir, "AndroidManifest.xml", &manifest)?;
+        manifest = crate::hybrid_verify::with_rtl(&manifest);
     }
+    if !icons.is_empty() {
+        manifest = app_icon::aliases(&manifest, &icons)?;
+    }
+    write(dir, "AndroidManifest.xml", &manifest)?;
     fs::rename(dir, out).map_err(|e| format!("cannot publish Android sources: {e}"))?;
     Ok((sources, min_sdk))
 }
@@ -1163,6 +1184,9 @@ pub(crate) fn check_release_class(
     Ok(())
 }
 
+pub(crate) mod app_icon;
+#[cfg(test)]
+mod app_icon_tests;
 mod channels;
 mod gradle;
 mod libraries;
