@@ -374,6 +374,41 @@ component App:
     }
   });
 
+  test('a sheet leaves its fitted height during a drag, and a wide card keeps it', async () => {
+    const source = lookup.replace('large 120 medium','fit-content 500 large').replace(' undimmed="120"','')
+      .replace(/navigationDetent=\(.*\) testId/, 'navigationDetent=(offer == "tall" ? "500 large" : "fit-content 500 large") testId')
+      .replace('height=1200','height=300')
+      .replace('column navigationKey=e.id.toString() navigationP','column --tone="red" navigationKey=e.id.toString() navigationP');
+    await open('sheet-leaves-fit',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.goto(url.href);
+      await page.getByText('Look up').click();
+      const dialog = page.getByRole('dialog');
+      const height = async () => (await dialog.boundingBox()).height;
+      const press = name => dialog.getByText(name,{exact:true}).evaluate(node => node.click());
+      const fitted = await height();
+      expect(fitted).toBeLessThan(450);
+      const box = await dialog.getByRole('button',{name:'Resize'}).boundingBox();
+      await page.mouse.move(box.x+10,box.y+10);
+      await page.mouse.down();
+      await page.mouse.move(box.x+10,100);
+      expect(await height()).toBeGreaterThan(600);
+      await press('Edit');
+      expect(await height()).toBe(500);
+      await page.mouse.up();
+      expect(await height()).toBe(500);
+
+      await page.reload();
+      await page.goBack();
+      await page.setViewportSize({width:840,height:823});
+      await page.getByText('Look up').click();
+      const card = await dialog.boundingBox();
+      expect(card.height).toBeLessThan(450);
+      await press('Edit');
+      expect(await dialog.boundingBox()).toEqual(card);
+    });
+  });
+
   test('a page names only the heights of its route', () => {
     const {result} = build('sheet-unknown-stop',lookup.replace('"medium large"','"300 large"'),false,shell);
     expect(result.exitCode).not.toBe(0);

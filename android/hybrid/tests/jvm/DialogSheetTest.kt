@@ -451,6 +451,11 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(true to 800, offer(0, stop = 1), "a request counts in the order of the route")
     requireHybridEquals(true to 800, offer(0b101, stop = 1), "the same request asks for nothing, whatever is left")
     requireHybridEquals(true to 400, offer(0b110, stop = 1), "without a taller stop, the tallest")
+    val rebuilt = SheetDetentState()
+    rebuilt.sync("large 120 50%", GRABBER_AUTO, routed = true, offered = 0b101)
+    rebuilt.restore(SheetDetent.Points(120.0))
+    rebuilt.arrange(0f, 800, 2f)
+    requireHybridEquals(400, rebuilt.currentHeightPx(0f, 800, 2f), "a rebuilt sheet moves to the next taller stop too")
 
     // 7. First-show available height subtracts system-bar insets before backdrop layout and resyncs on layout change.
     // Android 16 repro: 1080x2424 display, 142px status bar + 63px nav bar -> 2219px available.

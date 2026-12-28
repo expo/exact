@@ -447,6 +447,11 @@ pub(crate) fn sheet_notes(
     notes
 }
 
+fn limit_template(plan: &Plan, source: &str) -> String {
+    let limit = (0..plan.nodes.len()).any(|site| limits_stops(plan, site));
+    super::select_template(source, "limit", limit)
+}
+
 fn sheet_template(plan: &Plan, source: &str) -> String {
     let resize = plan.routes.iter().any(|r| {
         plan.facts.route_options.sheets.contains(plan.str(r.name))
@@ -459,8 +464,7 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     let source = super::select_template(&source, "focus-claim", claims);
     let fades = plan.facts.route_options.page_fade;
     let source = super::select_template(&source, "page-fade", fades);
-    let limit = (0..plan.nodes.len()).any(|site| limits_stops(plan, site));
-    let source = super::select_template(&source, "limit", limit);
+    let source = limit_template(plan, &source);
     super::select_template(&source, "resize", resize)
 }
 
@@ -552,6 +556,7 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     );
     let placed = !plan.route_sheet_placements.is_empty();
     let css = super::select_template(&css, "placement", placed);
+    let css = limit_template(plan, &css);
     let mut out = css.replace(MODAL, selector);
     if declared_sheets(plan) {
         out.push_str(&sheet_template(plan, include_str!("route-dialog.css")));

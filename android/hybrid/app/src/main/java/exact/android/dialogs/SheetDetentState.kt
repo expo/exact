@@ -619,6 +619,12 @@ internal class SheetDetentState {
         return true
     }
 
+    /** Return a rebuilt sheet to the stop it had. If the page took that stop away meanwhile, [arrange] replaces it. */
+    fun restore(stop: SheetDetent?) {
+        val index = detents.indexOf(stop)
+        if (!SHEET_STOPS || index >= 0) selectIndex(index) else lost = stop
+    }
+
     fun canCycle(contentHeightDp: Float, availHeightPx: Int, density: Float): Boolean {
         // Detents are ordered. Capping or rounding can make several resolve to one height.
         return detents.size > 1 && heightPx(0, contentHeightDp, availHeightPx, density) !=

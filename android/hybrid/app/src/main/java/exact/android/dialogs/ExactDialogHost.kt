@@ -1135,7 +1135,7 @@ internal class ExactDialogHost(
                 spec.syncSheet(detentState)
                 // The person may have moved the sheet since the route asked.
                 if (ROUTE_SHEETS) detentState.follow(spec.stop, spec.request)
-                detentState.selectIndex(detentState.detents.indexOf(preserved!!.ownSelectedDetent))
+                detentState.restore(preserved!!.ownSelectedDetent)
             }
             presented[spec.node] = record
             sheetCanvas.applyAuthoredScroll()

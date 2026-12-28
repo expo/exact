@@ -34,7 +34,8 @@ function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   }
   /*}else{*//*}resize*/row.tag='dialog';
   row.sheet=stops;
-  /*limit{*/const words=limit?.split(/\s+/)||stops,left=stops.filter(stop=>words.includes(stop));
+  /*limit{*/if(stops.length)attrs['data-sheet-fit']=stops[0]==='fit-content';
+  const words=limit?.split(/\s+/)||stops,left=stops.filter(stop=>words.includes(stop));
   row.left=left.length?left:stops;
   /*}else{*//*}limit*/return row;
 }
@@ -93,11 +94,13 @@ function routeLimit(node,stops,left){
     if(stop==='medium')return innerHeight/2;
     if(stop.endsWith('%'))return parseFloat(stop)*innerHeight/100;
     if(stop!=='fit-content')return Math.min(stop,innerHeight);
-    // A closed dialog has no box to measure.
-    const open=node.open;
+    // A closed dialog has no box to measure, and a drag or a wide card has a height of its own.
+    const {open,style}=node,held=style.height;
     node.setAttribute(name,stop);
     node.open=true;
+    style.setProperty('height',stop,'important');
     const {height}=node.getBoundingClientRect();
+    style.height=held;
     node.open=open;
     return height;
   };
