@@ -33,6 +33,46 @@ pub fn run(module: &str, provider: &str) {
     );
 }
 
+/// The writer's JNI object is in its file. The test has its own, so that no library is needed.
+pub fn clipboard_writer() {
+    let root = repo_root();
+    let hybrid = root.join("android/hybrid");
+    let writer = hybrid.join("app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt");
+    let source = fs::read_to_string(writer).unwrap();
+    let class = source.find("internal class ExactClipboardWriter").unwrap();
+    let object = source.find("internal object ClipboardNative").unwrap();
+    let stage = TempDir(
+        std::env::temp_dir().join(format!("exact-clipboard-writer-{}", std::process::id())),
+    );
+    fs::create_dir(&stage.0).unwrap();
+    let staged = stage.0.join("ExactClipboardWriter.kt");
+    fs::write(&staged, [&source[..object], &source[class..]].concat()).unwrap();
+    let doubles = root.join("modules/packages/clipboard/tests/android-write");
+    let sources = [
+        staged,
+        root.join("modules/packages/clipboard/android/ClipboardText.kt"),
+        doubles.join("Content.kt"),
+        doubles.join("Framework.kt"),
+        hybrid.join("tests/jvm/url/Log.kt"),
+        hybrid.join("tests/jvm/clipboard/ClipboardWriterTest.kt"),
+    ];
+    check("ClipboardWriterTest", "exact.android", &sources);
+}
+
+pub fn camera() {
+    let root = repo_root();
+    let mut sources =
+        vec![root
+            .join("android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt")];
+    for path in [
+        "modules/schema/src/local/install/camera",
+        "android/hybrid/tests/jvm/camera",
+    ] {
+        collect_files(&root.join(path), "kt", None, &mut sources);
+    }
+    check("CameraTest", "exact.local.camera", &sources);
+}
+
 /// Compiles the sources, in which a framework double hides the class of Android, and runs the
 /// `main` of `test`.
 pub fn check(test: &str, package: &str, sources: &[PathBuf]) {

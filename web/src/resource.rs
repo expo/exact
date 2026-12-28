@@ -141,6 +141,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
+        || plan.has_pictures()
         || sources::tracks_inputs(plan)
         // Only a turn stores an answer and starts from the stored one.
         || plan.resources.iter().any(|row| row.keep)
@@ -1389,7 +1390,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         !plan.disabled_fieldsets().is_empty(),
         page.cold.inert,
     )?;
-    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     if plan
         .nodes
         .iter()

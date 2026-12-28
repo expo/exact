@@ -622,7 +622,19 @@ private let macSendSplitWidth = ";
         (selected.video_picture, "MacVideoPicture"),
         (selected.video_reports, "MacVideoReports"),
     ] {
-        if enabled {
+        if name == "ListScrollDrag" && file == "Scroll" {
+            let source = fs::read_to_string(host.join("Scroll.swift")).unwrap();
+            let scroll = root.join("Scroll.swift");
+            fs::write(
+                &scroll,
+                source.replace(
+                    "SceneScrollView: NSScrollView",
+                    "SceneScrollView: ReplayScrollView",
+                ),
+            )
+            .unwrap();
+            compile.arg(scroll);
+        } else if enabled {
             compile.arg(host.join(format!("{file}.swift")));
         }
     }
@@ -679,6 +691,7 @@ private let macSendSplitWidth = ";
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "Pads" => Some("-lLocalGamepad"),
         "Definitions" => Some("-lExactDictionary"),
         "Pasteboard" | "Article" | "Copied" => Some("-lExactClipboard"),
         _ => None,

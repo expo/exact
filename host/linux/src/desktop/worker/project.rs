@@ -624,6 +624,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !hovered
                     && !owners.contains(&node)
                     && !meta.has_hover
+                    && !layers::hears_pointer(&meta)
                     && !layers::asks_context(&meta)
                     && !bound
                     && meta.id.is_none()
@@ -826,7 +827,7 @@ pub(super) fn project<const MOTION: bool>(
             style,
             meta,
             motion: match motion.map(|m| motion::Motion::read(*m, host.engine.plan())) {
-                Some(Ok(motion)) => Some(motion),
+                Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
                 Some(Err(why)) => {
                     unread.get_or_insert(why);
                     None

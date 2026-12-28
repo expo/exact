@@ -459,7 +459,7 @@ impl Lowerer<'_> {
         shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
-        crate::images::check_tag(tag, expanded)?;
+        crate::images::check_tag(tag, expanded, self.cx.shortcut_platform)?;
         if inline_image {
             crate::images::check_box_in_text(expanded)?;
         }
@@ -582,9 +582,7 @@ impl Lowerer<'_> {
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         // The page refers to a title that lowering marks. A native alert shows its first text as
         // its title, however the alert is laid out.
-        if parted.is_some()
-            || alert && !crate::warnings::described::refuses(self.cx.shortcut_platform)
-        {
+        if parted.is_some() || alert && self.cx.shortcut_platform != Some("web") {
             self.cx.titled_alerts.insert(*span);
         }
         let children: &[Node] = parted.as_deref().unwrap_or(children);
@@ -854,6 +852,14 @@ impl Lowerer<'_> {
                 ));
             }
         }
+        let payload_control = contract_syntax::payload_control(tag, attrs);
+        if payload_control == Some("date multiple") {
+            bindings.push(style_row(
+                StyleId::Height,
+                self.fixed(true, "360px"),
+                IMPLIED,
+            ));
+        }
         if let Some((_, at)) = wheel.as_ref() {
             if let Some(sites) = &mut self.sites {
                 sites.select_wheel.get_or_insert(*at);
@@ -1026,7 +1032,6 @@ impl Lowerer<'_> {
             }
         }
         let flex = tags::flex_container(tag, expanded);
-        let payload_control = contract_syntax::payload_control(tag, attrs);
         self.element_children = !children.is_empty();
         let mut row_choices = std::collections::BTreeMap::new();
         for (index, a) in expanded.iter().enumerate() {

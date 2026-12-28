@@ -253,24 +253,7 @@ impl Session {
     /// game's identity is asked for under the session's guard.
     #[inline]
     pub fn make<G: WebGame>(&mut self) -> u32 {
-        let bytes = &self.bytes;
-        let capabilities = self.session.capabilities();
-        let done = self.session.make_with(
-            || {
-                let at = bytes.len().checked_sub(8);
-                let at = at.ok_or_else(refusal::missing_seed)?;
-                let seed = u64::from_le_bytes(bytes[at..].try_into().expect("eight bytes"));
-                let args = bytes[..at].to_vec();
-                Ok(Origin::of::<G>(G::identity(), args, seed, G::producers))
-            },
-            |generation, lifetime| G::renderer(capabilities, generation, lifetime),
-        );
-        if done.is_ok() {
-            self.inspect = G::inspect;
-            self.queued.clear();
-            self.pending_stamp = None;
-        }
-        self.code(done)
+        self.start::<G>(Origin::of::<G>)
     }
 
     /// Adds the input bytes to the source the world's supplied content resolves
@@ -293,6 +276,14 @@ impl Session {
     /// beside its wasm and passes it here.
     #[inline]
     pub fn make_supplied<G: WebGame>(&mut self) -> u32 {
+        self.start::<G>(Origin::supplied::<G>)
+    }
+
+    #[inline]
+    fn start<G: WebGame>(
+        &mut self,
+        origin: impl FnOnce(Identity, Vec<u8>, u64, fn(&mut Renderer)) -> Origin,
+    ) -> u32 {
         let bytes = &self.bytes;
         let capabilities = self.session.capabilities();
         let done = self.session.make_with(
@@ -301,8 +292,7 @@ impl Session {
                 let at = at.ok_or_else(refusal::missing_seed)?;
                 let seed = u64::from_le_bytes(bytes[at..].try_into().expect("eight bytes"));
                 let args = bytes[..at].to_vec();
-                let identity = G::identity();
-                Ok(Origin::supplied::<G>(identity, args, seed, G::producers))
+                Ok(origin(G::identity(), args, seed, G::producers))
             },
             |generation, lifetime| G::renderer(capabilities, generation, lifetime),
         );
@@ -698,3 +688,13 @@ impl Session {
 #[cfg(exact_architecture)]
 #[doc(hidden)]
 pub use exact_game_scenario as scenario;
+
+/// Releases the loaded world's controls before the next live input.
+pub fn resume_live(session: &mut Session) -> u32 {
+    let done = session.shared().resume_live();
+    session.done(done)
+}
+
+#[cfg(exact_game_resume)]
+#[doc(hidden)]
+pub use export_resume as page_resume;

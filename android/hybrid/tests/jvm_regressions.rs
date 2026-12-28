@@ -5,6 +5,9 @@
 mod audio_host;
 #[path = "jvm/bound_shapes.rs"]
 mod bound_shapes;
+#[cfg(exact_collection)]
+#[path = "jvm/collection.rs"]
+mod collection;
 #[path = "jvm/host_classes.rs"]
 mod host_classes;
 #[path = "jvm/plain_video.rs"]
@@ -207,6 +210,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SceneDecodingTests.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AppHttpRequestTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
@@ -283,6 +287,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
     ]);
     surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
+    surfaces.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
     surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
@@ -405,6 +410,35 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(std::env::join_paths(markdown_cp).unwrap())
             .arg("exact.android.MarkdownLabelsTest"),
         "java MarkdownLabelsTest",
+    );
+    // The real canvas with the input of a surface, whose native half records what it hears.
+    let touch_classes = stage.0.join("touch-classes");
+    let touch_cp = [
+        &touch_classes,
+        &gesture_classes,
+        &surface_classes,
+        &android_jar,
+        &shell_classes,
+        &stdlib,
+    ];
+    let tests = root.join("android/hybrid/tests/jvm");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths(&touch_cp[1..]).unwrap())
+            .arg(format!("-Xfriend-paths={}", surface_classes.display()))
+            .arg(tests.join("surface/Surface.kt"))
+            .arg(tests.join("SurfaceTouchTest.kt"))
+            .arg("-d")
+            .arg(&touch_classes),
+        "kotlinc SurfaceTouchTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths(touch_cp).unwrap())
+            .arg("exact.android.SurfaceTouchTest"),
+        "java SurfaceTouchTest",
     );
     run_checked(
         // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
@@ -754,6 +788,7 @@ object PlainStubParityTest {
         "ButtonValueStubKt.class",
         "CaretStubKt.class",
         "ChildOrderStubKt.class",
+        "CollectionStubKt.class",
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
         "InterestStubKt.class",
@@ -893,7 +928,6 @@ object PlainStubParityTest {
                 "CornerNative",
                 "getRoundedCorner",
                 "BorderPatternStubKt",
-                "BoxShadowStubKt",
                 "ImageBlurStubKt",
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
@@ -933,6 +967,7 @@ object PlainStubParityTest {
                 "SceneOverflowIndex",
                 // Kotlin keeps the inline stub file name in its source map.
                 // Only a class reference has the name's length before it.
+                "\0\u{1d}exact/android/BoxShadowStubKt",
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
@@ -1002,7 +1037,7 @@ object PlainStubParityTest {
     image_kt.push(java.join("images/AppFiles.kt"));
     image_kt.push(java.join("images/AppImages.kt"));
     image_kt.retain(|p| !p.ends_with("ImageSizesStub.kt"));
-    // This app reads the clock but no UTC offset.
+    // This app reads the clock but no UTC offset or format locale.
     image_kt.retain(|p| !p.ends_with("ExactWallClockStub.kt"));
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
@@ -1027,10 +1062,18 @@ object PlainStubParityTest {
     let clock = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
-            .arg(image_classes.join("exact/android/ExactWallClock.class")),
+            .arg(image_classes.join("exact/android/ExactWallClock.class"))
+            .arg(image_classes.join("exact/android/ExactWallClock$Companion.class")),
         "javap ExactWallClock",
     );
-    for absent in ["OffsetWake", "Offset(", "WallClockSnapshot.copy"] {
+    for absent in [
+        "OffsetWake",
+        "Offset(",
+        "WallClockSnapshot.copy",
+        "ChosenHours",
+        "Settings",
+        "DateFormat",
+    ] {
         assert!(!clock.contains(absent), "{absent} in {clock}");
     }
     let image_cp =
@@ -1434,30 +1477,34 @@ fn sounds_end_together_and_start_only_with_a_new_hit() {
     provider::check("SoundsTest", "exact.android", &sources);
 }
 
-/// The writer's JNI object is in its file. The test has its own, so that no library is needed.
+#[test]
+#[ignore = "compiles the widgets of the home screen against a stand-in launcher"]
+fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
+    let hybrid = repo_root().join("android/hybrid");
+    let widget = hybrid.join("app/src/main/java/exact/android/widget");
+    let mut sources = vec![
+        widget.join("WidgetViews.kt"),
+        widget.join("WidgetValues.kt"),
+        hybrid.join("tests/jvm/DeclaredWidgets.kt"),
+    ];
+    collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
+    provider::check("WidgetsTest", "exact.android", &sources);
+}
+
 #[test]
 #[ignore = "compiles the writer of `copyText` against a stand-in activity, clipboard and session"]
 fn a_copy_that_is_too_large_is_refused_once_and_keeps_the_clipboard() {
-    let root = repo_root();
-    let hybrid = root.join("android/hybrid");
-    let writer = hybrid.join("app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt");
-    let source = fs::read_to_string(writer).unwrap();
-    let class = source.find("internal class ExactClipboardWriter").unwrap();
-    let object = source.find("internal object ClipboardNative").unwrap();
-    let stage = TempDir(
-        std::env::temp_dir().join(format!("exact-clipboard-writer-{}", std::process::id())),
-    );
-    fs::create_dir(&stage.0).unwrap();
-    let staged = stage.0.join("ExactClipboardWriter.kt");
-    fs::write(&staged, [&source[..object], &source[class..]].concat()).unwrap();
-    let doubles = root.join("modules/packages/clipboard/tests/android-write");
-    let sources = [
-        staged,
-        root.join("modules/packages/clipboard/android/ClipboardText.kt"),
-        doubles.join("Content.kt"),
-        doubles.join("Framework.kt"),
-        hybrid.join("tests/jvm/url/Log.kt"),
-        hybrid.join("tests/jvm/clipboard/ClipboardWriterTest.kt"),
-    ];
-    provider::check("ClipboardWriterTest", "exact.android", &sources);
+    provider::clipboard_writer();
+}
+
+#[test]
+#[ignore = "compiles the installed camera with a stand-in lens"]
+fn camera_waits_for_close_and_keeps_review_until_retake() {
+    provider::camera();
+}
+
+#[test]
+#[ignore = "compiles the installed gallery provider against a controllable MediaStore"]
+fn gallery_publishes_only_complete_images() {
+    provider::run("gallery", "Gallery");
 }

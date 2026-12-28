@@ -32,6 +32,10 @@ void exact_canonical_picture(void *view, const uint8_t *source, size_t count, vo
 // what the platform moves apart from the page: a page of a navigation, a sheet. Null ends it.
 void exact_canonical_part(void *view, uint32_t top, void *layer);
 
+// Gives the nodes that the platform moves or animates, the first `most` of them, and returns how many it
+// gave. Each is to be a part in the layer of its own view, or it is left out.
+size_t exact_canonical_moving(void *view, uint32_t *nodes, size_t most);
+
 // Says where the top left corner of a part's node is in its layer, in points. Until then it is
 // where the scene has it.
 void exact_canonical_place(void *view, uint32_t top, float x, float y);

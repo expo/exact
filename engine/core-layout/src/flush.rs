@@ -216,6 +216,9 @@ impl CoreLayoutDriver {
                 .and_then(|child| self.nodes.find(&slot_key(child)))
                 .filter(|meta| meta.text.starts_with("symbol:"))
                 .map_or(0, |meta| font_size(meta.kind, &meta.style).units.max(0));
+            let insets = self.title_insets;
+            #[cfg(exact_text_limit)]
+            let insets = insets.min(title_insets(style.most_body()));
             let mut leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
@@ -224,7 +227,7 @@ impl CoreLayoutDriver {
                 face,
                 Some(ButtonChrome {
                     wraps: self.wraps_title(button),
-                    ..ButtonChrome::for_title(style, symbol_extent, self.title_insets)
+                    ..ButtonChrome::for_title(style, symbol_extent, insets)
                 }),
                 self.measurer.clone(),
                 self.asked.clone(),

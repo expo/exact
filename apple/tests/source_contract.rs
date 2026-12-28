@@ -682,9 +682,12 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let glass = include_str!("../glass/GlassHost.swift");
     let button = include_str!("../swift/Button.swift");
     let button_cfg = include_str!("../glass/ButtonConfiguration.swift");
-    assert!(style.contains("clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)"));
+    assert!(
+        style.contains("clipMaterialCornersHook(self, id, r > 0 ? boxEdgeFace(view).layer : nil)")
+    );
     assert!(glass.contains("func resetRecycledMaterialView(_ id: UInt32, _ view: UIView)"));
-    assert!(glass.contains("retire(id, restoringTo: view, on: self, removingNode: false)"));
+    assert!(glass
+        .contains("retire(id, restoringTo: boxEdgeContent(view), on: self, removingNode: false)"));
     assert!(!glass.contains("SceneButton"));
     assert!(
         button.contains("applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)")

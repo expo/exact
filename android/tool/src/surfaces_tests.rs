@@ -359,7 +359,7 @@ fn a_surface_library_needs_the_base_view_in_the_dex() {
 #[test]
 fn a_surface_needs_the_main_page() {
     let plan = contract::compile(
-        "component App:\n  view:\n    dialog id=\"sheet\":\n      column:\n        canvas surface=meter(level=1) width=9 height=9\n",
+        "component App:\n  view:\n    dialog id=\"sheet\" aria-label=\"Level\":\n      column:\n        canvas surface=meter(level=1) width=9 height=9\n",
     )
     .unwrap();
     let sample = workspace().unwrap().join("apps/surface-meter");

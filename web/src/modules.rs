@@ -8,8 +8,10 @@ use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
+use exact_module_schema::local::clipboard::{
+    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_TEXT, WRITE_URL,
+};
 use exact_module_schema::local::{device, media, MAPS, MAPS_PROVIDER, NOTIFICATIONS};
-use exact_pkg_clipboard::{PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_URL};
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -151,7 +153,7 @@ impl Modules {
             && crate::commands::reaches_command(plan, "copyText")
             && plan.module_named("copyText").is_none();
         if crate::admission::auth::declared(plan) {
-            check_account_providers(plan, map, app, manifest, copy_text)?;
+            check_account_providers(plan, map, app, manifest)?;
         }
         census.modules.copies = copy_text;
         if plan.modules.is_empty()
@@ -406,7 +408,6 @@ impl Modules {
         let saves_file = trusted && crate::commands::saves_file(plan);
 
         let account = crate::admission::auth::declared(plan);
-        let mut account_sources = false;
         let mut account_named = false;
         let needs_app = if account {
             shares_files
@@ -431,7 +432,6 @@ impl Modules {
                     let tools = crate::app_data::types::required(app)?;
                     let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
-                    account_sources = true;
                 }
                 loaders.insert("app".to_owned(), format!("exact-app-modules/{entry_rel}"));
                 for tag in app_tags {
@@ -441,7 +441,6 @@ impl Modules {
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
             if file_picker || shares_files || saves_file || !names.is_empty() {
-                account_sources = account;
                 account_named = account;
                 let handlers: Vec<_> = [
                     (file_picker, "pickFiles"),
@@ -525,7 +524,9 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        let reads = waits(&loaders, "clipboard")
+        let clipboard = waits(&loaders, "clipboard");
+        runtime = select_template(&runtime, "write-queue", account && clipboard);
+        let reads = clipboard
             && plan.modules.iter().any(|row| {
                 row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
             });
@@ -538,7 +539,7 @@ impl Modules {
             .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
-        runtime = select_template(&runtime, "login", account_sources);
+        runtime = select_template(&runtime, "login", account);
         let inert = crate::control::Inert::for_plan(plan);
         let modal = inert != crate::control::Inert::Ancestors;
         runtime = select_template(&runtime, "modal", modal);
@@ -582,7 +583,7 @@ impl Modules {
         Ok(Self {
             host,
             beyond_policy,
-            account_sources,
+            account_sources: account,
             app_sources,
             file_picker: file_picker && app_sources,
             file_input,
@@ -749,7 +750,6 @@ fn check_account_providers(
     map: &contract::SourceMap,
     app: &Path,
     manifest: &Value,
-    copy_text: bool,
 ) -> Result<(), Box<exact_diag::Diagnostic>> {
     use crate::diagnostic::{refusal, STATIC};
     for (site, node) in plan.nodes.iter().enumerate() {
@@ -783,11 +783,27 @@ fn check_account_providers(
         });
         Box::new(error)
     };
-    let package = plan.package_extensions().into_values().next();
-    if let Some(name) = package.or(copy_text.then_some(CLIPBOARD)) {
+    for name in plan.package_extensions().into_values() {
+        if name == CLIPBOARD {
+            for row in plan
+                .modules
+                .iter()
+                .filter(|row| plan.str(row.package) == CLIPBOARD)
+            {
+                let operation = plan.str(row.declared);
+                if !matches!(operation, WRITE_TEXT | WRITE_HTML) {
+                    return Err(unsupported(
+                        format!("The operation `{operation}` of `{name}`"),
+                        name,
+                        "Use only writeText or writeHtml from this package on the account page",
+                    ));
+                }
+            }
+            continue;
+        }
         return Err(unsupported(
             format!("The package `{name}`"),
-            package.unwrap_or("clipboard.write"),
+            name,
             "Remove this provider and its calls from the account page",
         ));
     }
@@ -993,11 +1009,23 @@ pub(crate) fn note_refreshes(plan: &Plan, runtime: String) -> String {
     runtime.replace(gates, &format!("moduleRefreshed=new Set(forced);{gates}"))
 }
 
+/// Where a page finds a published file. Every page of a `standalone` app with routes has the root.
+fn address(plan: &Plan, file: &str, standalone: bool) -> String {
+    let routed = standalone && !plan.routes.is_empty();
+    format!("{}{file}", if routed { "/" } else { "./" })
+}
+
+/// The address of the module that loads the others, in an app that has one.
+pub(crate) fn host_address(plan: &Plan) -> Option<String> {
+    let modules = &plan.facts.modules;
+    let used = modules.enabled() && !modules.host.is_empty();
+    used.then(|| address(plan, &modules.host, true))
+}
+
 fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let m = &plan.facts.modules;
-    let routed = !plan.routes.is_empty() && census.embed.is_none() && census.fragment.is_none();
-    let base = if routed { "/" } else { "./" };
-    let import = |file: &str| quote(&format!("{base}{file}"));
+    let standalone = census.embed.is_none() && census.fragment.is_none();
+    let import = |file: &str| quote(&address(plan, file, standalone));
     let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
         if let Some(batches) = m.split.get(ext) {
             let batches = batches.iter().map(|files| {

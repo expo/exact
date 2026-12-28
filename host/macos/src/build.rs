@@ -422,7 +422,8 @@ impl PresentedApp {
         let mut selected =
             select::select_with_modules(&self.plan, config, release, views, self.packages.calls);
         selected.picked_files = self.packages.calls && self.packages.picked_files;
-        selected.protocol_handlers = self.packages.has_protocol_handlers();
+        selected.protocol_handlers =
+            self.packages.has_protocol_handlers() || self.packages.reminder_paths;
         selected
     }
 
@@ -447,6 +448,7 @@ impl PresentedApp {
                 selected.account = Some(account);
                 selected.transport = false;
                 selected.archive_plan.wall_clock = false;
+                selected.archive_plan.localized = self.plan.locale.is_some();
                 "account-origin".into()
             } else {
                 "origin".into()
@@ -919,8 +921,7 @@ fn build_compiled(
             release,
         ),
     };
-    // A shared slot that has built an archive holds more than the Swift imports.
-    let warm = layers.is_some() && fs::read_dir(core).is_ok_and(|slot| slot.count() > 1);
+    let warm = layers.is_some() && compatibility::compiled(core);
     let (archive, package_links) = if warm {
         std::thread::scope(|scope| {
             let rust = scope.spawn(build);
@@ -986,6 +987,7 @@ fn build_compiled(
     apple_tool!("compile/link macOS Swift host" =>
         link_swift_product(&mut swift_args, work_dir, &stage_exec, selected.worlds));
 
+    let compiler_work = work_dir.clone();
     drop(layers);
     let dsym_archive = if options.release {
         let digest_prefix = &compiled.plan_digest[..12];
@@ -1069,6 +1071,7 @@ fn build_compiled(
         hardened_runtime,
         entitlements_path: plist.map(published),
         dsym_archive,
+        compiler_work,
         executable_bytes,
         bundle_bytes,
         plan_digest: compiled.plan_digest,
@@ -1381,6 +1384,7 @@ pub fn build_dev_generation_observing(
         hardened_runtime: false,
         entitlements_path: None,
         dsym_archive: None,
+        compiler_work: work_dir,
         executable_bytes,
         bundle_bytes,
         plan_digest: compiled.plan_digest,

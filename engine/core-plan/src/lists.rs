@@ -469,10 +469,27 @@ pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
     )
 }
 
-/// The region of the list and the card around `region`, when it repeats the rows of a section.
+/// The region of the list and the card around `region`, when it repeats rows of a section,
+/// directly in the card or under conditions there. A component whose view is a loop is expanded
+/// where it is used, so no call stands between the two.
 pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
-    let region = &p.regions[region as usize];
-    let card = region.parent.filter(|_| region.kind == RegionKind::Each)?;
+    let mut region = &p.regions[region as usize];
+    if region.kind != RegionKind::Each {
+        return None;
+    }
+    let card = loop {
+        if let Some(card) = region.parent {
+            break card;
+        }
+        region = p.region(p.arm(region.arm?).region);
+        if region.kind == RegionKind::Each {
+            return None;
+        }
+    };
+    let label = crate::literal_text(p, &p.node(card), PropId::SemanticTag);
+    if matches!(label, Some("header" | "footer")) {
+        return None;
+    }
     let root = p.node(p.node(card).parent?);
     let arm = root.arm.filter(|_| root.parent.is_none())?;
     Some((p.arm(arm).region.0, card.0))
@@ -889,13 +906,13 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]
-        ("handlers.event.pointercancel", "The web, iOS, macOS, Android and Windows report `pointercancel`, and Linux on an `input` with `type=\"range\"`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
+        ("handlers.event.pointercancel", "The web, iOS, macOS, Android, Linux and Windows report `pointercancel`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]
-        ("handlers.pointer-target", "Linux reports `pointerdown`, `pointerup` and `pointercancel` only on an `input` with `type=\"range\"`. For a tap on another element use `press`, and for a hold use `longpress`"),
+        ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]
         ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input` or `textarea`. On Android it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own"),
         #[cfg(not(exact_core_product))]
-        ("handlers.pointer-source", "Android and iOS send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
+        ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),

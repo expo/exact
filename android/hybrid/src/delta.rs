@@ -170,9 +170,9 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
-            // The record of a date or time button combines the ISO value and current bounds.
+            // The record of a date or time button needs the ISO value and bounds to rename it in a new language.
             #[cfg(all(exact_native, exact_date_input))]
-            if bit & (MASK_TEXT_STR | MASK_META_STR) != 0
+            if bit & (MASK_TEXT_STR | MASK_META_STR | MASK_TEXT_STYLE) != 0
                 && crate::fields::date_or_time(snapshot, id).is_some()
             {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
@@ -829,9 +829,12 @@ impl Session {
                 }
                 #[cfg(exact_native)]
                 if crate::core_engine::SNAP {
-                    if let Some((p, _)) = self.snapshot.row::<SnapPort>(id) {
+                    if let Some((p, runs)) = self.snapshot.row::<SnapPort>(id) {
                         buf[flags_at] |= 1 << 5;
-                        buf.extend([p.axes as u8, p.mandatory as u8]);
+                        buf.extend([
+                            p.axes as u8,
+                            p.mandatory as u8 | (u8::from(!runs.is_empty()) << 1),
+                        ]);
                         push_floats(
                             &mut buf,
                             [
@@ -841,6 +844,9 @@ impl Session {
                                 p.padding_left,
                             ],
                         );
+                        if !runs.is_empty() {
+                            push_str(&mut buf, runs);
+                        }
                     }
                     if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
                         buf[flags_at] |= 1 << 6;
@@ -1165,12 +1171,18 @@ impl Session {
                 if let Some((_, wire)) = self.snapshot.row::<exact_scene::BoxShadow>(id) {
                     let layers =
                         exact_scene::shadow::decode_base64_wire(wire).expect("scene shadow");
-                    for layer in layers.iter().filter(|layer| !layer.drop) {
+                    for layer in layers.iter().filter(|layer| !layer.drop || layer.glyph) {
                         let rgba = shade(layer.light_rgba, layer.dark_rgba);
-                        buf.push(0x80 | u8::from(layer.inset));
+                        // The scene stores sigma for glyphs. Canvas layers share the CSS blur length.
+                        let (tag, blur) = if layer.glyph {
+                            (0x82, 2.0 * layer.blur)
+                        } else {
+                            (0x80 | u8::from(layer.inset), layer.blur)
+                        };
+                        buf.push(tag);
                         push_floats(
                             &mut buf,
-                            [layer.offset_x, layer.offset_y, layer.blur, layer.spread],
+                            [layer.offset_x, layer.offset_y, blur, layer.spread],
                         );
                         push_u32(&mut buf, rgba_to_argb(rgba));
                     }

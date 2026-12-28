@@ -76,7 +76,10 @@ class CameraDevice(val id: String, val callback: StateCallback) {
         abstract fun onError(device: CameraDevice, error: Int)
     }
 
-    companion object { const val TEMPLATE_RECORD = 3 }
+    companion object {
+        const val TEMPLATE_RECORD = 3
+        const val TEMPLATE_PREVIEW = 1
+    }
 
     var closed = false
     var rate: Range<Int>? = null
@@ -100,7 +103,8 @@ class CameraCaptureSession(private val device: CameraDevice) {
         abstract fun onConfigureFailed(failed: CameraCaptureSession)
     }
 
-    fun setRepeatingRequest(request: CaptureRequest, callback: Any?, handler: Handler) {
+    fun close() = device.close()
+    fun setRepeatingRequest(request: CaptureRequest, callback: Any?, handler: Handler?) {
         check(request.rate == device.rate)
         device.target = request.target
         request.target?.events?.add("pictures")

@@ -1021,7 +1021,7 @@ fn lower_body<'a>(
         let boxed = !in_box.is_empty();
         l.cx.apart = apart;
         l.cx.in_box.extend(in_box);
-        let labelled = l.labelled_apart(&kept, full_ex);
+        let labelled = l.labelled_apart(&prep.called, &kept, full_ex);
         l.cx.apart.extend(labelled);
         if boxed || !l.cx.apart.is_empty() {
             return Err(Vec::new());
