@@ -4,6 +4,11 @@ import android.graphics.Canvas
 import android.os.SystemClock
 import kotlin.math.roundToInt
 
+/** Whether a drawing on [target] has the text fields that are in scrollers. */
+internal fun ExactCanvasView.drawsFields(target: Canvas) =
+    scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !recordsPage &&
+        !(EXIT_MOTION && scene.exits.recording) && !target.isSharePicture
+
 internal fun ExactCanvasView.drawNodeBody(
     canvas: Canvas,
     node: SceneNode,
@@ -136,10 +141,7 @@ internal fun ExactCanvasView.drawNodeBody(
                 clipTopDp = visTop, clipBottomDp = visBottom,
                 suppressVideoPunch = suppressVideoPunch, skipCovered = true,
             )
-            if (scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !recordsPage &&
-                !(EXIT_MOTION && scene.exits.recording) && !target.isSharePicture) {
-                (parent as? FieldScrollLayout)?.drawFields(target, node.id)
-            }
+            if (drawsFields(target)) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
             if (EXIT_MOTION) scene.exits.draw(scene, target, node.id, primitives)
             target.restoreToCount(scSave)
         }

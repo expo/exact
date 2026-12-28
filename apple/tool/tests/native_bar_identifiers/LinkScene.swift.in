@@ -33,7 +33,7 @@ struct ExactSceneInvocation {
   var menu_order: UInt32 = 0
 }
 struct ExactSceneContextMenu { var target: UInt32, menu_order: UInt32 = 0 }
-struct ExactSceneDialogPart { var owner: UInt32, part: UInt32 = 4, style: UInt32 = 0 }
+struct ExactSceneDialogPart { var owner: UInt32, part: UInt32 = 4, style: UInt32 = 0, preferred: UInt32 = 0 }
 enum SceneKind: UInt32 { case button, text, image }
 struct ExactSceneNode {
   var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0, kind: UInt32 = 0
@@ -44,11 +44,14 @@ struct ExactSceneEntry { var visit: UInt64 }
 final class Snapshot {
   var header = (session: 1, generation: 1, revision: 1)
   var hasOffer = false
+  var preview = false
   var submenu: UInt32? = 4
   var dialog: UInt32?
   var dialogGeneration: UInt32 = 1
   var binding: UInt32 = 2
   var covered = false
+  var previewInert = false
+  var previewPart: UInt32 = 4
   var menuInert = false
   var generation: UInt32 = 1
   var menuParent: Int64 = 1
@@ -80,13 +83,15 @@ final class Snapshot {
   }
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 40 || id == 41 { return nil }
-    let inert = id == 2 && menuInert || id == 20 && sectionInert
+    let inert = id == 9 && previewInert || id == 2 && menuInert || id == 20 && sectionInert
     let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
-      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 ? 1 : 0)
+      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 && id != 16 ? 1 : 0)
   }
   func children(_ id: UInt32) -> [UInt32] {
-    if id == 2 { return [3, 4] }
+    if id == 2 { return preview ? [9, 3, 4] : [3, 4] }
+    if id == 9 { return [16] }
+    if id == 16 { return [12, 13] }
     if id == 3 { return decorated ? [14, 12, 13] : [12] }
     if grouped && id == 4 { return [6, 20, 6] }
     if id == 20 { return heading == nil ? [5] : [15, 5] }
@@ -132,7 +137,10 @@ final class Snapshot {
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
     // Each context menu here belongs to a link.
     case .href: return ExactSceneHref() as? T
-    case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4) as? T
+    case .dialogpart:
+      return id == 4 ? nil : ExactSceneDialogPart(
+        owner: id == 3 || id == 9 ? 2 : 4, part: id == 9 ? previewPart : 4,
+        preferred: id == 9 && preview ? 1 : 0) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
       let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0

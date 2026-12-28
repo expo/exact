@@ -289,6 +289,8 @@ internal class ExactFieldHost(
             if (FIELD_LENGTH) finishLength()
             if (FIELD_COMPOSITION) binding?.sampleComposition()
             if (!inImeBatchEdit) onCompositionChanged?.invoke()
+            // Kotlin leaves the call out of a plain host only when the constant stands alone.
+            if (MARKDOWN_FIELD) if (!inImeBatchEdit) binding?.batchEnded()
         }
 
         private fun composes() {
@@ -561,6 +563,7 @@ internal class ExactFieldHost(
 
             if (FIELD_DECORATIONS) syncDecorations(binding)
             if (INLINE_ATOMS) syncPills(binding)
+            if (MARKDOWN_FIELD) syncMarkdown(binding)
 
             if (isNewBinding) {
                 installListeners(binding)
@@ -866,6 +869,7 @@ internal class ExactFieldHost(
             }
             if (FIELD_DECORATIONS) syncDecorations(binding)
             if (INLINE_ATOMS) syncPills(binding)
+            if (MARKDOWN_FIELD) syncMarkdown(binding)
         }
         edit.setOnFocusChangeListener { _, hasFocus ->
             val target = scene.nodes[id]
@@ -892,6 +896,7 @@ internal class ExactFieldHost(
                 }
             }
             if (FIELD_DECORATIONS) syncDecorations(binding)
+            if (MARKDOWN_FIELD) syncMarkdown(binding)
             if (target != null && !target.inert && !target.isDisabled) {
                 val shouldSend = !target.hasFieldPolicy ||
                     (if (hasFocus) target.listensFieldFocus else target.listensFieldBlur)
@@ -913,6 +918,7 @@ internal class ExactFieldHost(
                     if (marked && !isComposing(edit)) edit.onCompositionChanged?.invoke() else startComposition(binding)
                 }
                 if (INLINE_ATOMS && !edit.inImeBatchEdit) syncPills(binding)
+                if (MARKDOWN_FIELD) syncMarkdown(binding)
                 if (binding.changeOnlyMode) {
                     binding.changeDraftDirty = !android.text.TextUtils.equals(s ?: "", binding.changeDraftOriginal)
                     return
@@ -1164,6 +1170,7 @@ internal class ExactFieldHost(
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
             if (FIELD_DECORATIONS) syncDecorations(binding)
             if (INLINE_ATOMS) syncPills(binding)
+            if (MARKDOWN_FIELD) syncMarkdown(binding)
         }
     }
 
@@ -1254,6 +1261,7 @@ internal class ExactFieldHost(
         clearPredictiveBackTransform()
         savedFocusByScope.clear()
         if (DISCLOSURES) dropClosed(all = true)
+        if (MARKDOWN_FIELD) dropCommands()
         retireExcept(emptySet(), 0, promptOnly = true)
     }
 
@@ -1282,6 +1290,7 @@ internal class ExactFieldHost(
                     ?.hideSoftInputFromWindow(edit.windowToken, 0)
             }
             edit.pendingWindowFocus = null
+            if (MARKDOWN_FIELD) binding.batchEnded()
             edit.binding = null
             edit.onCompositionChanged = null
             if (binding.isSecure) {
