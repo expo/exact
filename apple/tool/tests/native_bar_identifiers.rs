@@ -537,6 +537,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 failure: "a lazy tab must wait for its stack",
             },
             Mutation {
+                file: "TabBarLayout.swift",
+                anchor: "guard found != nil,",
+                replacement: "guard !$active, found != nil,",
+                failure: "a row under the tab bar took its touch",
+            },
+            Mutation {
                 file: "TabBarHost.swift",
                 anchor: "session.acknowledgement == nil,",
                 replacement: "!$active, session.acknowledgement == nil,",

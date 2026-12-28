@@ -6,6 +6,10 @@ use exact_schema::StyleId;
 
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
+    image_readers(data, cache_only, false)
+}
+
+pub fn image_readers(data: bool, cache_only: bool, pictures: bool) -> String {
     // Erase the AppKit flight discriminator and UIKit waiter rank in ordinary image builds.
     let (test, field) = if cache_only {
         (
@@ -19,7 +23,63 @@ pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
         "@inline(__always) func cacheOnlyImage(_ kind: UInt32) -> Bool {{ {test} }}\n\
          struct CacheOnlyField<T: Hashable>: Hashable {{\n  {field}\n}}\n{}",
         image_data_swift(data)
-    )
+    ) + if pictures {
+        ""
+    } else {
+        "struct PictureSource {
+  init(name: String) {}
+  var name: String { \"\" }
+}
+struct SourcePictures {
+  func read(_: String) -> Data? { nil }
+  func expired(_: String) -> Bool { false }
+  func onRelease<K: Hashable>(_: String, _: K, _: (() -> Void)?) {}
+}
+"
+    }
+}
+
+/// Select the same ImageIO reader on both hosts, including for a resource whose
+/// view reads only its dimensions.
+pub fn link_source_pictures(
+    header: &mut String,
+    swift: &mut String,
+    mac: bool,
+    images: bool,
+    account: bool,
+) {
+    *header += "bool exact_request_picture(const void *, void *, void (*)(void *));\n";
+    if !images {
+        *swift += include_str!("../../../image-pipeline/ImagePixels.swift");
+    }
+    *swift += include_str!("../../../image-pipeline/SourcePictures.swift");
+    let loader = if mac {
+        "macWindowImages(host).loader"
+    } else {
+        "host.imageLoader"
+    };
+    if account {
+        *swift += r#"func linkAccountPictures(_ entries: inout AccountOriginEntries) {
+  let store = SourcePictures()
+  entries.picture = store.receive
+"#;
+        if images {
+            *swift += &format!("  entries.showPictures = {{ view in if let host = view as? SessionView {{ {loader}.pictures = store }} }}\n");
+        }
+        *swift += "}\n";
+    } else {
+        let transport = if mac {
+            "MacTransportHost"
+        } else {
+            "TransportOwner"
+        };
+        let store = if images {
+            format!("{loader}.pictures")
+        } else {
+            "SourcePictures()".into()
+        };
+        *swift += &format!("func linkSourcePictures(_ host: SessionView, _ owner: {transport}) {{ owner.carrier.picture = {store}.receive }}\n");
+    }
 }
 
 fn image_data_swift(enabled: bool) -> String {
@@ -82,16 +142,29 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
     selection::image_edges(plan)
 }
 
-pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
-    sources.group("swift", &["ImageLoader", "ImageView", "ImageHost"]);
-    sources.group(
-        "image-pipeline",
-        &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
-    );
-    sources.swift(image_load, "swift/ImageLoad");
-}
-
 impl swift_hooks::SwiftHooks {
+    pub(super) fn needs_app_files(&self, audio: bool) -> bool {
+        self.images
+            || self.video
+            || audio
+            || self.app_upload
+            || self.app_download
+            || self.drag_files
+    }
+
+    pub(super) fn attach_image_sources(&self, sources: &mut Vec<PathBuf>, audio: bool) {
+        sources.swift(self.needs_app_files(audio), "image-pipeline/ExactAppFiles");
+        if !self.images {
+            return;
+        }
+        sources.group("swift", &["ImageLoader", "ImageView", "ImageHost"]);
+        sources.group(
+            "image-pipeline",
+            &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
+        );
+        sources.swift(self.image_events.any(), "swift/ImageLoad");
+    }
+
     pub(super) fn link_images(
         &self,
         config: &CoreArchivePlan,

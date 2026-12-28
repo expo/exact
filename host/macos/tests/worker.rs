@@ -727,6 +727,12 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         );
         assert!(swift.contains("@MainActor func enableAppListPlacement("));
     }
+    // The canonical renderer shapes all text.
+    let mut drawn = MacosAppConfig::defaults_for("DrawnList");
+    drawn.canonical = true;
+    let drawn = select_for_plan(&plan, &drawn, true);
+    assert!(drawn.worker_engine && drawn.canonical);
+    assert!(emit_links(&drawn).1.contains("= exact_worker_font_ref"));
     for action in ["reachstart", "reachend", "scroll"] {
         let params = if action == "scroll" {
             "(x: number, y: number)"

@@ -589,7 +589,6 @@ fn check_report(
         summary
     };
     let mut target_findings = Vec::new();
-    const FORMAT: &str = "command.format";
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let mut unchecked = None;
@@ -1131,17 +1130,6 @@ fn check_report(
                         }
                     }
                 }
-            }
-            if exact_core_plan::any_command(&plan, |name, _| name == "format")
-                && !findings.iter().any(|d| d.actual.as_deref() == Some(FORMAT))
-            {
-                let hint = admit::FORMAT_REPAIR;
-                findings.push(admit::host_finding(
-                    format!("Linux cannot run `format`. {hint}"),
-                    Some(FORMAT.into()),
-                    Some(hint.into()),
-                    admit::refusal_ranges(&ctx, Some(FORMAT), &Default::default()),
-                ));
             }
         }
         let previous = findings.len();
