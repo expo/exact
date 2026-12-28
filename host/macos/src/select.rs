@@ -462,9 +462,7 @@ selection_flags! {
         status_items: true,
         search_menu: true,
         menu_submenus: true => "macMenuSubmenus" from menu_submenus(plan),
-        menu_groups: true => "macMenuGroups" from selection::has_role(plan, &["group"])
-            && selection::has_role(plan, &["menu"]) && (selection::menu_commands(plan)
-                || selection::native_property(plan, &[PropId::ContextPopover])),
+        menu_groups: true => "macMenuGroups" from menu_groups(plan),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
@@ -772,6 +770,38 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
     })
 }
 
+fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    last_prop(plan, node, PropId::AccessibilityRole).is_some_and(|binding| {
+        let mut found = false;
+        let closed = exact_core_plan::closed_string_words(plan, &binding, |name| {
+            found |= name
+                .split_ascii_whitespace()
+                .any(|word| word.eq_ignore_ascii_case(role));
+        });
+        found || !closed
+    })
+}
+
+fn menu_groups(plan: &Plan) -> bool {
+    if !selection::has_role(plan, &["group"])
+        || !selection::has_role(plan, &["menu"])
+        || !(selection::menu_commands(plan)
+            || selection::native_property(plan, &[PropId::ContextPopover]))
+    {
+        return false;
+    }
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    plan.nodes.iter().any(|node| {
+        can_have_role(plan, &node, "group")
+            && mounts
+                .ancestors(&node)
+                .into_iter()
+                .any(|id| can_have_role(plan, &plan.node(id), "menu"))
+    })
+}
+
 // Match literal targets at build time. A computed id can name any mounted menu.
 fn menu_submenus(plan: &Plan) -> bool {
     use exact_apple_stamp::popovers::last_prop;
@@ -792,20 +822,20 @@ fn menu_submenus(plan: &Plan) -> bool {
         }) {
             return false;
         }
-        let target = if let Some(target) = prop(Commandfor) {
+        let target = if let Some(target) = prop(Popovertarget) {
+            if prop(Popovertargetaction).is_some_and(|b| {
+                b.direct_text(plan)
+                    .is_some_and(exact_core_plan::native_tables::is_popover_hide_action)
+            }) {
+                return false;
+            }
+            target
+        } else if let Some(target) = prop(Commandfor) {
             if prop(Command).is_none_or(|b| {
                 b.direct_text(plan).is_some_and(|cmd| {
                     !cmd.eq_ignore_ascii_case("show-popover")
                         && !cmd.eq_ignore_ascii_case("toggle-popover")
                 })
-            }) {
-                return false;
-            }
-            target
-        } else if let Some(target) = prop(Popovertarget) {
-            if prop(Popovertargetaction).is_some_and(|b| {
-                b.direct_text(plan)
-                    .is_some_and(exact_core_plan::native_tables::is_popover_hide_action)
             }) {
                 return false;
             }
@@ -816,8 +846,7 @@ fn menu_submenus(plan: &Plan) -> bool {
         plan.nodes.iter().any(|candidate| {
             let prop = |id| last_prop(plan, &candidate, id);
             prop(Popover).is_some()
-                && prop(AccessibilityRole)
-                    .is_some_and(|b| b.direct_text(plan).is_none_or(|role| role == "menu"))
+                && can_have_role(plan, &candidate, "menu")
                 && prop(Id).is_some_and(|b| {
                     b.direct_text(plan)
                         .zip(target.direct_text(plan))

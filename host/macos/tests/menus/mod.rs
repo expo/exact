@@ -1052,6 +1052,11 @@ fn message_submenu_links_require_a_placed_menu_opener() {
         .split_once("```")
         .unwrap()
         .0;
+    let links_for = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let config = MacosAppConfig::defaults_for("Message");
+        emit_links(&select_for_plan(&plan, &config, true)).1
+    };
     for (change, selected) in [
         (source.to_owned(), true),
         (source.replace("separator menu(Message)", "file"), true),
@@ -1072,9 +1077,7 @@ fn message_submenu_links_require_a_placed_menu_opener() {
             false,
         ),
     ] {
-        let plan = contract::compile(&change).unwrap();
-        let config = MacosAppConfig::defaults_for("Message");
-        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        let links = links_for(&change);
         assert_eq!(links.contains("class MacBarSubmenu"), selected, "{change}");
         assert_eq!(
             links.contains("func macSubmenuKeys(_ item:"),
@@ -1082,4 +1085,14 @@ fn message_submenu_links_require_a_placed_menu_opener() {
             "{change}"
         );
     }
+    let both = source.replace(
+        r#"popovertarget="folders""#,
+        r#"popovertarget="folders" commandfor="message-menu" command="hide-popover""#,
+    );
+    let unrelated = source
+        .replace(r#"popovertarget="folders""#, r#"press=move("in")"#)
+        .replace(r#"role="group""#, "")
+        .replace("text moved", r#"text moved role="group""#);
+    assert!(links_for(&both).contains("class MacBarSubmenu"));
+    assert!(!links_for(&unrelated).contains("NSMenuItem.sectionHeader"));
 }
