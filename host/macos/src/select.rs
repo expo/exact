@@ -284,6 +284,7 @@ selection_flags! {
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
+        accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
@@ -315,6 +316,7 @@ selection_flags! {
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_html: true from exact_core_plan::share_html_required(plan),
+        share_preview: true from exact_core_plan::share_preview_required(plan),
         root_settings: true from plan.root_settings_required(),
         // The scene's entry is for iOS; this host publishes its window itself.
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),

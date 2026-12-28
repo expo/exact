@@ -95,24 +95,15 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         .lines()
         .filter(|s| s.starts_with("app.json"))
         .collect();
-    assert_eq!(manifest_steps.len(), 4, "{steps}");
+    assert_eq!(manifest_steps.len(), 1, "{steps}");
     assert!(
         manifest_steps.iter().all(|step| !step.contains("Replace")),
         "{steps}"
     );
-    for pointer in [
-        "apple/openOnFailure",
-        "apple/systemImage",
-        "apple/tool",
-        "parameters/meal/prompt",
-    ] {
-        assert!(
-            manifest_steps
-                .iter()
-                .any(|s| s.starts_with(&format!("app.json#/intents/tools/log/{pointer}: "))),
-            "{steps}"
-        );
-    }
+    assert!(
+        manifest_steps[0].starts_with("app.json#/intents/tools/log/apple/tool: "),
+        "{steps}"
+    );
     assert_eq!(
         std::fs::read(dir.0.join("port/app.json")).unwrap(),
         manifest

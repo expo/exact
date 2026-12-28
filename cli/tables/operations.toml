@@ -2559,6 +2559,7 @@ flags = [
   { name = "dmg", help = "Package a macOS release as a UDZO image." },
 ]
 args = [
+  { name = "abis", type = "string", required = false, help = "Android APK ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
   { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
@@ -2869,7 +2870,7 @@ summary = "Manage modules."
 description = """
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
-Apple camera, contacts, reminders, scanner, speech, window-resize
+Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS scenes
 Android documents
 Web camera, maps, reading-text

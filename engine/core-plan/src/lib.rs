@@ -176,9 +176,10 @@ pub use queries::{
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
-    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    secret_header_names, share_html_required, share_preview_required, share_required,
+    shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
+    uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -582,6 +583,18 @@ pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
 }
 
+/// Whether the presentation can answer a screen reader's system action.
+pub fn accessibility_actions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityAction)
+}
+
+pub fn has_accessibility_action(plan: &Plan, action: exact_schema::AccessibilityAction) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(exact_schema::PropId::AccessibilityAction)
+            && native_tables::literal_string(plan, b.expr) == Some(action.name())
+    })
+}
+
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
@@ -707,163 +720,24 @@ pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
     })
 }
 
-/// Whether an element offers the presses of other buttons to assistive technology.
-pub fn access_actions(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilityActions)
-}
+mod host_properties;
+pub use host_properties::*;
 
-/// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an
-/// element in one. A role that the plan does not close can be one of them.
-pub fn access_sets(plan: &Plan) -> bool {
-    use crate::vocab::PropId;
-    plan.bindings.iter().any(|b| {
-        let Some(prop) = PropId::from_wire(b.id).filter(|_| b.kind == BindingKind::Prop) else {
-            return false;
-        };
-        let mut set = prop.widget_aria().is_some();
-        if prop == PropId::AccessibilityRole {
-            let closed = closed_words(plan, &b, |words| {
-                set |= words
-                    .split_ascii_whitespace()
-                    .any(|word| matches!(word, "listbox" | "table" | "tree" | "grid" | "treegrid"));
-            });
-            set |= !closed;
-        }
-        // The plan inspection refuses a table whose tag is not fixed.
-        if prop == PropId::SemanticTag {
-            closed_words(plan, &b, |word| set |= word == "table");
-        }
-        set
-    })
-}
-
-/// Whether an element is on or off: a checkbox, a switch, or an element that has or can get a role of one.
-pub fn two_states(plan: &Plan) -> bool {
-    needs_toggle(plan)
-        || plan.bindings.iter().any(|b| {
-            let mut found = false;
-            b.is_prop(crate::vocab::PropId::AccessibilityRole)
-                && (!closed_words(plan, &b, |words| {
-                    found |= words.split_ascii_whitespace().any(|word| {
-                        matches!(
-                            word.to_ascii_lowercase().as_str(),
-                            "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio"
-                        )
-                    });
-                }) || found)
-        })
-}
-
-/// Whether a button or link opens a hint.
-pub fn interest_hints(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::Interestfor)
-}
-
-/// Whether an element has a description that assistive technology reads after its name.
-pub fn descriptions(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilityHint)
-}
-
-/// Whether an element offers a description list to assistive technology.
-pub fn access_details(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilityDetails)
-}
-
-/// Whether a text says how a screen reader reads it.
-pub fn speak_as(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
-}
-
-/// Whether a button chooses how to handle the click that activates its window.
-pub fn accepts_first_click(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AcceptsFirstClick)
-}
-
-/// Whether a box moves the window by its empty space.
-pub fn app_region(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AppRegion)
-}
-
-/// Whether an element can fly in from another place (LLP 1013.000).
-pub fn shared_elements(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::SharedElement)
-}
-
-/// Whether a `:hover` block writes something that a native host draws.
-pub fn hover_looks(plan: &Plan) -> bool {
-    draws_look(plan, 1)
-}
-
-/// Whether a `:focus-visible` block writes something that a native host draws.
-pub fn focus_looks(plan: &Plan) -> bool {
-    draws_look(plan, 2)
-}
-
-/// Whether a block of the state `held` writes something that a native host draws. It draws no
-/// `box-shadow` and no `outline`.
-fn draws_look(plan: &Plan, held: u8) -> bool {
-    use crate::vocab::StyleId as S;
-    let looks = plan.looks.iter().filter(|look| look.held() == held);
-    let rows = looks.flat_map(|look| look.bindings.iter());
-    rows.filter_map(|id| plan.binding(id).style_id()).any(|id| {
-        matches!(
-            id,
-            S::BackgroundColor
-                | S::TextColor
-                | S::Opacity
-                | S::Scale
-                | S::BorderColorTop
-                | S::BorderColorRight
-                | S::BorderColorBottom
-                | S::BorderColorLeft
-        )
-    })
-}
-
-/// Whether a catalog or a lang attribute sets the language of the text.
-pub fn text_language(plan: &Plan) -> bool {
-    plan.locale.is_some() || declares_text_language(plan)
-}
-
-/// Only an authored lang attribute requires a host that can typeset each run in its language.
-pub fn declares_text_language(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::Lang)
-}
-
-/// Whether an element has a setting that a screen reader takes beside its name and description.
-pub fn access_options(plan: &Plan) -> bool {
-    input_labels(plan) || activation_point(plan) || button_value(plan)
-}
-
-/// Whether a button has other names for Voice Control.
-pub fn input_labels(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilityInputLabels)
-}
-
-/// Whether a button has a value for a screen reader to read after its name.
-pub fn button_value(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilityValue)
-}
-
-/// Whether an element says where VoiceOver's touch starts.
-pub fn activation_point(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
-}
-
-/// Whether a `scroll` draws its content past the edges beside its axis.
-pub fn scroll_clip_margin(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
-}
-
-/// Whether a `scroll` lets a person zoom its child.
-pub fn max_zoom(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::MaxZoom)
+/// Whether an element asks something of the window itself (LLP 1172.008.001 D4, D5).
+pub fn window_requests_required(plan: &Plan) -> bool {
+    use crate::vocab::PropId::{Screenbrightness, Screencapture};
+    binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
+    binds_column(plan, prop as u16)
+}
+
+/// Whether a node binds the property with this number.
+pub fn binds_column(plan: &Plan, column: u16) -> bool {
     plan.bindings
         .iter()
-        .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+        .any(|b| b.kind == BindingKind::Prop && b.id == column)
 }
 
 /// Screen requests select independent reducers and host readers (LLP 1172.008.001).

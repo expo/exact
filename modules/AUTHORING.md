@@ -160,6 +160,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
+| [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
@@ -861,12 +862,21 @@ component Reader:
 ```
 
 To prepare the next sentence while the first plays, call
-`speak(text="本を読む", lang="ja-JP", queue=true)`. Each call returns a
+`enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
 when the voice starts it, even if the voice gives no word ranges. The
 previous mark stays until the next sentence starts or the queue empties.
 `cancelSpeech()` stops the whole queue. A dictionary pronunciation can
 replace it by omitting `queue`.
+
+On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
+`resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
+the request. On the web, true means the browser reported an immediate
+change in pause state. A browser may report the change later.
+Switch the button when `word.paused` changes. The highlight
+stays in place and queued sentences wait. Use `speak` to skip ahead.
+Both calls return false for an old ID and on Android, where the engine
+cannot resume at the playback position.
 
 Use `word.charIndex` and `word.charLength` to paint a
 highlight over the original string without moving the selection. Both
@@ -878,6 +888,56 @@ Android engines speak without reporting a usable range. On the web,
 canceling this module’s pending speech clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
+
+Save the `voiceURI` and check it against `speechSynthesisVoices()` before
+each sentence. The list may be empty while voices load. On iOS 17 and
+macOS 14 or later and on the web, it refreshes when voices change. On
+Android, iOS 16 and macOS 13 it refreshes on return to the app.
+Each entry includes the voice name, language, quality
+(`default`, `enhanced` or `premium`), whether it runs locally
+(`localService`) and whether it is the system default (`default`).
+A host without a quality tier reports `default`.
+
+Pass `voice=""` or omit it to use the language default. If a selected
+voice disappears before the call, check `Failure.code` for `invalidArgument`.
+The reader below explicitly chooses the Japanese default while the saved
+voice is missing. It keeps the saved ID for the next time the voice is
+available.
+
+```contract
+use speak, enqueueSpeech, pauseSpeech, resumeSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice from "local/speech-synthesis"
+
+component Reader:
+  state saved = "" persist
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
+  resource installed = speechSynthesisVoices() as shape SpeechSynthesisVoice[]
+  derive japanese = installed.slice(0, 500).filter(v => v.lang == "ja-JP")
+  derive missing = saved != "" && japanese.filter(v => v.voiceURI == saved).length == 0
+  mutation first as shape SpeechUtteranceInfo
+  mutation second as shape SpeechUtteranceInfo
+  mutation held as shape bool
+  mutation going as shape bool
+  action read:
+    send first = speak(text="お茶を飲む。", lang="ja-JP", voice=(missing ? "" : saved))
+    send second = enqueueSpeech(text="本を読む。", lang="ja-JP", voice=(missing ? "" : saved))
+  action hold:
+    send held = pauseSpeech(id=word.utterance)
+  action go:
+    send going = resumeSpeech(id=word.utterance)
+  action choose(id: string):
+    saved = id
+  view:
+    column:
+      button "Read" press=read
+      if word.paused:
+        button "Play" press=go
+      else:
+        button "Pause" press=hold
+      if missing:
+        text "Your saved voice is not installed. Reading with the default Japanese voice."
+      for v in japanese key=v.voiceURI:
+        button v.name press=choose(v.voiceURI)
+```
 
 ### Read an article sentence by sentence
 
@@ -1003,6 +1063,27 @@ and clears a selection in it.
 The [example](schema/src/local/install/reading-text/sentence.contract)
 also hides the readings again. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
+
+## Select text in a photo
+
+Run `exact module install live-text` in the app directory. Give the view a
+photo in the app’s data, cache or temporary directory.
+
+```contract
+use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+```
+
+The view fits the whole photo inside its bounds. Where Live Text is
+available, select a word to use system actions such as Copy or Look Up.
+The selection stays on the device. On unsupported hardware the photo
+still appears. Use a different path for each page. A change of `src`
+clears the selection and cancels pending analysis. An unreadable file or
+one larger than 32 MiB leaves the view empty. The longest decoded edge
+is at most 4096 pixels.
 
 ## Port a label scanner
 
@@ -4543,6 +4624,25 @@ as in [Shop’s UIKit provider](../apps/shop/modules/item-entry/ios/ItemEntry.sw
 Return a `WKWebView` from `view`. Load `props.url` on the first update and
 when it changes.
 
+When the page fills a route, let the navigation bar follow the page as
+it scrolls. In your widget instance, return the web view’s scroll view
+even while the document is loading.
+
+```swift
+override var view: UIView { webView }
+override var contentScrollView: UIScrollView? { webView.scrollView }
+```
+
+Put the widget directly under the route. A widget whose root is a
+`UIScrollView` already supplies that view. An override can return a scroll
+view inside the widget. Exact waits for that view to scroll vertically
+before attaching it to the bar. This keeps the large title expanded while
+WebKit lays out the first page. No navigation observer is needed.
+
+If two views compete, use `navigationScroll` to name a Contract scroller.
+That choice takes precedence. See
+[Duo Lab’s hosted page](../apps/duo-lab/modules/guide-list/ios/GuideList.swift).
+
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
 [navigation delegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate)
@@ -4917,9 +5017,40 @@ answer, and the call fails unless you catch it. To report that case, catch
 the exception and return your own result, such as `"unanswered"` from an
 operation declared `-> string`.
 
+When Android needs related permissions together, make one request. For
+example, on Android 14 or later a photo browser can ask for image access
+and access to selected photos in the same dialog. Declare both permissions
+in the module and approve both in `app.json`.
+
+```kotlin
+val images = "android.permission.READ_MEDIA_IMAGES"
+val selected = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+val grants = context.requestPermissions(listOf(images, selected))
+val access = when {
+    grants.getValue(images) -> "all"
+    grants.getValue(selected) -> "selected"
+    else -> "denied"
+}
+```
+
+Pass a nonempty list of distinct names. The same foreground and
+interruption rules apply as for `requestPermission`.
+
 On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`
 needs one in `apple.permissions.NSPhotoLibraryUsageDescription`.
+
+For [photo access on Android through API 32](https://developer.android.com/about/versions/14/changes/partial-photo-video-access),
+limit the legacy permission in the module's `android/AndroidManifest.xml`.
+
+```xml
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+                 android:maxSdkVersion="32"/>
+```
+
+Approve the permission by name in `android.permissions`. The limit also
+applies if another module requests the same permission without a limit.
+On newer Android versions, declare and request the media permissions you use.
 
 For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
 in the provider's `module.contract` and add `"signin.apple"` to `grants`

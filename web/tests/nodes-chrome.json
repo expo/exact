@@ -736,6 +736,22 @@
   {
    "property": "acceptsFirstClick",
    "reason": "Remove `-exact-accepts-first-click` outside macOS."
+  },
+  {
+   "property": "screencapture",
+   "reason": "only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"
+  },
+  {
+   "property": "screenbrightness",
+   "reason": "only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"
+  },
+  {
+   "property": "navigationFullSizeContent",
+   "reason": "the browser has no status bar over a sheet"
+  },
+  {
+   "property": "accessibilityAction",
+   "reason": "Remove `-exact-accessibility-action` and keep the visible button."
   }
  ],
  "View": {

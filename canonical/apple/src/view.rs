@@ -295,7 +295,7 @@ impl View {
             let (page, refused) =
                 read.map_or((None, vec![]), |read| self.page(read, shift, scheme, scale));
             let shown = page.map(|page| {
-                surface.apart = page.apart.iter().map(|(_, node)| *node).collect();
+                surface.apart = page.apart.iter().map(|part| part.node).collect();
                 surface.tiles.show(&page)
             });
             refused.into_iter().for_each(|why| self.say(why));

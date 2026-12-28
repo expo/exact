@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 25 standard packages, named `@exact/<name>`. Their
+Exact includes 26 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -113,7 +113,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
@@ -1843,6 +1843,7 @@ playing `audio`.
 | `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
+| `takeStillPhoto` | on Android: none | `string` | `media.camera` |
 
 On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
@@ -1967,6 +1968,15 @@ also works. Stopping the preview without selecting the picture, clearing
 `src` after review or removing the view discards the picture. Clear `src`
 while active to resume the preview. No file goes to the photo library and
 the app needs no microphone access.
+
+`takePhoto()` copies the preview, so the picture has the preview's size. For
+a photo to edit or keep on Android, call `takeStillPhoto()` instead. It asks
+the camera for the largest JPEG of at most 12,582,912 pixels with neither
+side over 4096, turns it upright and returns its path under `app:/tmp/`.
+Review it with `src` as above, and save an edited copy before you clear
+`src`, because that deletes the file. While a video recording uses the
+camera, the call fails with `CameraUnavailable` and the recording goes on.
+Other hosts refuse the call.
 
 The `unavailable` event reports `"denied"` for a refused permission,
 `"missing"` for a missing camera, `"busy"` for a camera in use,

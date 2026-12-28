@@ -161,6 +161,100 @@ fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
     }
 }
 
+/// In a grid of 300 the box of 124 widens the second column to 84, which is what the least width
+/// of the text, 40, leaves of it. The text gets its one line of 200. The boxes are Chromium's and
+/// Firefox's.
+#[test]
+fn a_box_over_an_automatic_and_a_flexible_column_counts_the_least_width_of_a_text() {
+    let grid = |width| BoxStyle {
+        grid: GridStyle {
+            columns: vec![
+                GridTrackSize::Auto,
+                GridTrackSize::Fr(2.),
+                GridTrackSize::Fr(1.),
+            ],
+            ..Default::default()
+        },
+        display: Display::Grid,
+        ..sized(px(width), LengthValue::Auto)
+    };
+    let mut below = style(Display::Block);
+    below.grid_item.placement[1][0] = GridLine::Line(2);
+    let mut over = sized(px(124.), px(10.));
+    over.grid_item.placement = [[1, 3], [1, 2]].map(|lines| lines.map(GridLine::Line));
+    over.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Center);
+    // An app's text can give its one line without its least width, also in a first layout.
+    for words in [5, -5] {
+        let items = vec![text(below.clone(), words), node(over.clone(), vec![])];
+        let tree = node(grid(300.), items);
+        let edits = [400., 300., 250., 300.].map(|width| Edit::Style(0, grid(width)));
+        assert_fresh(tree.clone(), &edits);
+        let boxes = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        for boxes in [0, 2, 4].map(|n| &boxes[n]) {
+            let at = [boxes[1].2.width, boxes[2].1.x];
+            assert_eq!(at, [units(200), units(80)]);
+        }
+    }
+}
+
+/// The box of 172 leaves the automatic column 148 of 320, then 128 of 300, less than the one line
+/// of its text. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_box_over_a_fixed_and_a_flexible_column_narrows_an_automatic_one() {
+    let mut root = style(Display::Grid);
+    root.grid.columns = vec![
+        GridTrackSize::Auto,
+        GridTrackSize::Length(px(6.)),
+        GridTrackSize::Fr(2.),
+    ];
+    let mut over = sized(px(172.), px(10.));
+    over.grid_item.placement[0] = [GridLine::Line(2), GridLine::Span(2)];
+    for words in [5, -5] {
+        let items = vec![
+            text(style(Display::Block), words),
+            node(over.clone(), vec![]),
+        ];
+        let tree = node(root.clone(), items);
+        let edits = [300., 320.].map(|width| {
+            let size = [px(width), LengthValue::Auto];
+            Edit::Style(
+                0,
+                BoxStyle {
+                    size,
+                    ..root.clone()
+                },
+            )
+        });
+        assert_fresh(tree.clone(), &edits);
+        let space = ConstraintSpace {
+            available: [Available::Definite(units(320)), Available::MaxContent],
+            ..Default::default()
+        };
+        let boxes = turns(&space, &tree, &edits, Lay::Edited).0;
+        for (n, width) in [148, 128, 148].into_iter().enumerate() {
+            let at = [boxes[n][1].2.width, boxes[n][2].1.x];
+            assert_eq!(at, [units(width); 2]);
+        }
+    }
+}
+
+/// The first column takes all that the box of 100 lacks, as the factor of the other flexible one
+/// is 0. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_box_over_a_flexible_column_and_one_of_factor_0_widens_the_first() {
+    let mut root = sized(px(80.), LengthValue::Auto);
+    root.display = Display::Grid;
+    let [two, none, one] = [2., 0., 1.].map(GridTrackSize::Fr);
+    root.grid.columns = vec![two, none, GridTrackSize::Length(px(20.)), one];
+    let mut over = sized(LengthValue::Auto, px(10.));
+    over.min_size[0] = px(100.);
+    over.grid_item.placement[0] = [1, 4].map(GridLine::Line);
+    over.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+    let tree = node(root, vec![node(over, vec![])]);
+    let boxes = turns(&ConstraintSpace::default(), &tree, &[], Lay::Edited).0;
+    assert_eq!([boxes[0][1].1.x, boxes[0][1].2.width], [0, 100].map(units));
+}
+
 /// A column of 80 reaches into the padding of a grid of 60, as the box in its first item cannot be
 /// narrower. Once it can, the column is 60 wide, as in Chromium. The second item needs no more,
 /// though its text is 120 wide in one line.
@@ -837,6 +931,67 @@ fn free_cells_and_a_filled_minimum_height_follow_edits() {
         Edit::Text(4, 80),
         Edit::Style(0, filled(300., 2)),
         Edit::Text(2, 2),
+    ];
+    assert_fresh(page, &edits);
+}
+
+/// Items over all rows and columns of a grid with a height, around a flexible one of each, follow
+/// edits in the other items and of what they add themselves.
+#[test]
+fn a_flexible_row_under_items_that_span_it_follows_edits() {
+    use GridTrackSize::{Auto, Fr};
+    let at = |lines: [[i32; 2]; 2]| {
+        let mut s = style(Display::Block);
+        s.grid_item.placement = lines.map(|axis| axis.map(GridLine::Line));
+        s
+    };
+    let over = || at([[1, -1], [1, -1]]);
+    let mut grid = style(Display::Grid);
+    grid.size = [px(240.), px(200.)];
+    grid.grid.columns = vec![Auto, Fr(1.), Auto];
+    grid.grid.rows = vec![Auto, Fr(1.), Auto];
+    let scrolls = BoxStyle {
+        overflow: [Overflow::Auto; 2],
+        ..over()
+    };
+    let holder = |s| node(s, vec![text(style(Display::Block), 3)]);
+    // 0 grid > 1 head > 2, 3 body > 4, 5 panel > 6, 7 middle > 8, 9 end > 10
+    let page = node(
+        grid.clone(),
+        vec![
+            holder(at([[1, -1], [1, 2]])),
+            holder(scrolls),
+            holder(over()),
+            holder(at([[2, 3], [2, 3]])),
+            holder(at([[3, 4], [3, 4]])),
+        ],
+    );
+    let sized = |s: &BoxStyle, height| BoxStyle {
+        size: [s.size[0], height],
+        ..s.clone()
+    };
+    let mut high = over();
+    high.min_size[1] = px(260.);
+    let mut low = at([[2, 3], [2, 3]]);
+    low.overflow = [Overflow::Hidden; 2];
+    let edits = [
+        Edit::Text(2, 90),
+        Edit::Text(4, 400),
+        Edit::Text(6, 300),
+        Edit::Text(8, 400),
+        Edit::Style(7, low),
+        Edit::Text(8, 500),
+        Edit::Text(10, 40),
+        Edit::Style(0, sized(&grid, px(120.))),
+        Edit::Style(5, high),
+        Edit::Text(2, 2),
+        Edit::Style(7, at([[2, 3], [2, 3]])),
+        Edit::Text(8, 2),
+        Edit::Style(0, sized(&grid, LengthValue::Auto)),
+        Edit::Text(6, 100),
+        Edit::Style(5, over()),
+        Edit::Style(0, grid),
+        Edit::Text(10, 3),
     ];
     assert_fresh(page, &edits);
 }

@@ -60,6 +60,9 @@
 -keep class exact.android.power.WakeNative {
     public static native <methods>;
 }
+-keep class exact.android.power.WindowNative {
+    public static native <methods>;
+}
 -keep class exact.android.WallClockNative {
     public static native <methods>;
 }

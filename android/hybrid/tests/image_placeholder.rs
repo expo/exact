@@ -7,12 +7,12 @@ mod wire;
 fn transparent_unloaded_image_does_not_paint_opaque_placeholder_in_canvas() {
     let canvas_kt = std::fs::read_to_string(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("app/src/main/java/exact/android/ExactCanvasView.kt"),
+            .join("app/src/main/java/exact/android/NodeBody.kt"),
     )
     .unwrap();
     let img_start = canvas_kt
         .find("if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty()")
-        .expect("KIND_IMAGE draw branch in ExactCanvasView.kt");
+        .expect("KIND_IMAGE draw branch in NodeBody.kt");
     let img_end = img_start
         + canvas_kt[img_start..]
             .find("if (node.kind == KIND_TEXT")

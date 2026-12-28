@@ -1029,7 +1029,6 @@ fn live_video_reads_fragmented_jpegs() {
 #[cfg(target_os = "macos")]
 #[test]
 fn live_video_plays_generated_frames() {
-    use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let viewer = root().join("apps/live-video");
@@ -1041,6 +1040,13 @@ fn live_video_plays_generated_frames() {
     };
     let selected = macos(&plan, &viewer).unwrap();
     assert!(selected.views && !selected.calls && selected.purposes.is_empty());
+    let mut program = build_view(app, &selected, Some("LiveVideo.swift"));
+    assert!(program.status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::process::Command {
+    use std::process::Command;
     let provider = &selected.providers[0];
     fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
     let swift = || {
@@ -1068,6 +1074,7 @@ fn live_video_plays_generated_frames() {
             .arg(root().join(format!("modules/apple-runtime/{name}.swift")));
         if name == "ExactAppModules" {
             build.arg(root().join("modules/apple-runtime/ExactSDK.swift"));
+            build.arg(root().join("modules/apple-runtime/UnsafeInteger.swift"));
         }
         assert!(build.status().unwrap().success());
     }
@@ -1075,13 +1082,13 @@ fn live_video_plays_generated_frames() {
     assert!(swift()
         .args(["Bindings.swift", "ExactModules.o", "ExactAppModules.o"])
         .args(&provider.sources)
-        .arg(root().join("apple/tool/tests/LiveVideo.swift"))
+        .args(fixture.map(|file| root().join("apple/tool/tests").join(file)))
         .arg("-o")
         .arg(&program)
         .status()
         .unwrap()
         .success());
-    assert!(Command::new(program).status().unwrap().success());
+    Command::new(program)
 }
 
 #[cfg(target_os = "macos")]
@@ -1295,5 +1302,116 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
             .output()
             .unwrap();
         assert_eq!(result.status.success(), passes, "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn live_text_tracks_the_displayed_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("live-text").unwrap() {
+        let path = app.join("modules/live-text").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/live-text"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+"#,
+    )
+    .unwrap();
+    for target in Target::ALL {
+        let loaded = local::load(app, "local/live-text", target);
+        if matches!(target, Target::Ios | Target::Macos) {
+            loaded.unwrap();
+        } else {
+            let reason = loaded.unwrap_err();
+            assert!(reason.contains("modules/live-text/"), "{reason}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        compile("ios", &packages_for(app, "ios"));
+        let apple = app.join("modules/live-text/apple");
+        let swift = fs::read_to_string(apple.join("Provider.swift")).unwrap();
+        // Switch pages between the analyzer returning and the view receiving its result.
+        let source = swift
+            .replace(
+                "guard !Task.isCancelled,",
+                "dispatchPrecondition(condition: .notOnQueue(.main))\n  guard !Task.isCancelled,",
+            )
+            .replace("NSHomeDirectory()", "CommandLine.arguments[1]")
+            .replace(r#"Bundle.main.bundleIdentifier ?? """#, r#""test.reader""#)
+            .replace(
+                "let selection = Selection()",
+                "var beforeDelivery: (() -> Void)?\n  let selection = Selection()",
+            )
+            .replace(
+                "guard let result,",
+                "self?.beforeDelivery?()\n      guard let result,",
+            )
+            .replace(
+                "guard let result, self?.generation == generation",
+                r#"guard let result, CommandLine.arguments.contains("--stale") || self?.generation == generation"#,
+            );
+        let fixture = include_str!("../../../tests/LiveText.swift");
+        fs::write(apple.join("Provider.swift"), format!("{source}\n{fixture}")).unwrap();
+        let mut program = build_view(app, &packages_for(app, "macos"), None);
+        // The same check must catch a delivery with the generation guard disabled.
+        match program.arg(app).status().unwrap().code() {
+            Some(77) => eprintln!("VisionKit analysis unavailable on this Mac"),
+            Some(0) => assert_eq!(program.arg("--stale").status().unwrap().code(), Some(42)),
+            other => panic!("Live Text check failed: {other:?}"),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ink_pad_compiles_for_ios() {
+    let app = root().join("apps/apple-gestures/ink");
+    compile("ios", &packages_for(&app, "ios"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn study_chart_replaces_the_ordered_series() {
+    let app = root().join("apps/apple-vectors/activity");
+    compile_app(&app);
+    run_provider(
+        include_str!("../../../tests/StudyChartCheck.swift"),
+        &fs::read_to_string(app.join("modules/activity/apple/StudyChart.swift")).unwrap(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_examples_stay_in_their_apps() {
+    let uses_example = |app: &str| {
+        let packages = packages_for(&root().join(app), "ios");
+        packages.hatches.iter().any(|h| h == "playback")
+            || packages
+                .providers
+                .iter()
+                .any(|p| matches!(p.package.as_str(), "local/ink" | "local/activity"))
+    };
+    for app in ["apps/hello", "apps/shop"] {
+        assert!(!uses_example(app), "{app}");
+    }
+    for app in [
+        "apple/tool/tests/hatches/playback",
+        "apps/apple-gestures/ink",
+        "apps/apple-vectors/activity",
+    ] {
+        assert!(uses_example(app), "{app}");
     }
 }

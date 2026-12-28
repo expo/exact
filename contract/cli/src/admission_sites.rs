@@ -26,173 +26,9 @@ pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<Admission
     messages
 }
 
-/// What `target` accepts and does nothing with, and rows its window cannot reach.
-pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
-    use exact_core_plan::{presentation, BindingKey as _, Declaration};
-    let native = matches!(target, "android" | "ios" | "macos");
-    let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
-    let mut uses = Vec::from_iter(rows.flatten());
-    if matches!(target, "ios" | "macos") {
-        for (index, node) in plan.nodes.iter().enumerate() {
-            let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
-            let Some(id) = node.bindings.iter().find(shared) else {
-                continue;
-            };
-            let message = if target == "ios" {
-                let page = |parent| {
-                    exact_core_plan::node_bindings(plan, &plan.node(parent))
-                        .any(|b| b.is_prop(PropId::NavigationKey))
-                };
-                if plan.router.is_some()
-                    && exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
-                        .into_iter()
-                        .any(page)
-                {
-                    continue;
-                }
-                "iOS moves a `sharedElement` only between two screens of a stack. On one screen the element shows in its new place at once."
-            } else {
-                "macOS shows a `sharedElement` in its new place at once."
-            };
-            let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-            let instead = if node.node_type == NodeType::Text as u8 {
-                " To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`."
-            } else if node.node_type == NodeType::Image as u8 {
-                " To grow a picture on one screen, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`."
-            } else {
-                ""
-            };
-            uses.push((site, format!("{message}{instead}")));
-        }
-    }
-    let reader = match target {
-        "ios" => "iOS",
-        "macos" => "macOS",
-        "android" => "Android",
-        "linux" => "Linux",
-        _ => return uses,
-    };
-    let silent = |prop| match target {
-        // Android has no field for it.
-        "android" => prop == PropId::AccessibilityReadOnly,
-        // Neither GTK nor AccessKit passes these numbers to AT-SPI.
-        "linux" => matches!(
-            prop,
-            PropId::AccessibilityRowCount
-                | PropId::AccessibilityColCount
-                | PropId::AccessibilityRowIndex
-                | PropId::AccessibilityColIndex
-        ),
-        _ => true,
-    };
-    for (index, node) in plan.nodes.iter().enumerate() {
-        for id in node.bindings.iter() {
-            let binding = plan.binding(id);
-            let Some(prop) = PropId::from_wire(binding.id).filter(|&prop| binding.is_prop(prop))
-            else {
-                continue;
-            };
-            if let Some(attr) = prop.widget_aria().filter(|_| silent(prop)) {
-                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                uses.push((site, format!("{reader} does not tell its screen reader about `{}`. What people need to know there belongs in the `aria-label` of the element.", attr.name)));
-            }
-        }
-    }
-    if target != "android" {
-        return uses;
-    }
-    let photos: BTreeSet<_> = (0..plan.nodes.len() as u32)
-        .filter_map(|id| presentation::drag(plan, NodesId(id), true))
-        .map(|(target, _)| target)
-        .collect();
-    let heard = heard_keys(plan);
-    for (index, node) in plan.nodes.iter().enumerate() {
-        for id in node.handlers.iter() {
-            let sends = match plan.handler(id).event {
-                EventKind::Key | EventKind::Keycapture | EventKind::Keyup
-                    if heard.contains(&id) =>
-                {
-                    continue
-                }
-                // TalkBack sends it the arrow keys.
-                EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
-                EventKind::Key => "sends `keydown` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
-                EventKind::Keycapture => "sends `keycapture` only around a text field, or a `canvas` or `view` with `tabindex` and `keydown` or `keyup`",
-                EventKind::Keyup => "sends `keyup` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
-                _ => continue,
-            };
-            let site = AdmissionSite::Handler(NodesId(index as u32), id);
-            uses.push((site, format!("Android {sends}, so this action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
-        }
-        for id in node.bindings.iter() {
-            let binding = plan.binding(id);
-            let style = [StyleId::Animation, StyleId::ExitAnimation]
-                .into_iter()
-                .find(|&style| binding.is_style(style));
-            let Some(style) = style else { continue };
-            let exit = style == StyleId::ExitAnimation;
-            let (mut plays, mut paints) = (false, false);
-            let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
-                let list = exact_core_plan::parse_keyframe_animation(plan, exit, &value)?;
-                if let Declaration::KeyframeAnims(list) = list {
-                    plays = true;
-                    let mut stops = list.entries().iter().flat_map(|a| a.stops.iter());
-                    paints |= stops.any(|stop| stop.background.is_some());
-                }
-                Some(())
-            });
-            let owner = NodesId(index as u32);
-            let message = if !plays && known.is_some() {
-                continue;
-            } else if !exit
-                && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
-            {
-                "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
-            } else if exit && paints {
-                "Android does not play the `background-color` of an exit animation. The view keeps its background."
-            } else {
-                continue;
-            };
-            uses.push((AdmissionSite::NodeBinding(owner, id), message.into()));
-        }
-    }
-    uses
-}
-
-/// The key handlers on the way to and from each field, canvas or box that takes keys.
-fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
-    use EventKind::{Key, Keycapture, Keyup};
-    let mut index = exact_core_plan::ComponentCache::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
-    let bubbling = exact_core_plan::bubbling_keys(plan);
-    let mut heard = BTreeSet::new();
-    let surfaces = exact_core_plan::key_surfaces(plan, &[Key, Keyup]);
-    for target in surfaces.chain(exact_core_plan::text_fields(plan)) {
-        let around = mounts.ancestors(&target);
-        let handlers: Vec<_> = (target.handlers.iter())
-            .chain(around.iter().flat_map(|&id| plan.node(id).handlers.iter()))
-            .map(|id| (id, plan.handler(id)))
-            .collect();
-        let captures = handlers.iter().filter(|(_, h)| h.event == Keycapture);
-        let captures: Vec<_> = captures.map(|(id, _)| *id).collect();
-        let own = [Key, Keyup]
-            .into_iter()
-            .any(|event| exact_core_plan::handles(plan, &target, event));
-        if !own && captures.is_empty() {
-            continue;
-        }
-        heard.extend(captures);
-        for event in [Key, Keyup] {
-            for (id, handler) in handlers.iter().filter(|(_, h)| h.event == event) {
-                heard.insert(*id);
-                if !bubbling.contains(&handler.action) {
-                    break;
-                }
-            }
-        }
-    }
-    heard
-}
+#[path = "admission_sites/unheeded.rs"]
+mod unheeded;
+pub use unheeded::*;
 
 /// Expand shared declarations in plan order. A node-specific refusal stays
 /// on its owner. An unattached binding still needs a plan-level diagnostic.
@@ -680,22 +516,6 @@ pub(crate) fn check_saved_host_support(
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
-    // Only the rows that Contract writes name a look: an app's own text can hold any words. A list
-    // that takes no row from its word leaves no trace.
-    let sheet: BTreeSet<_> = (plan.bindings.iter())
-        .filter(|b| b.kind == BindingKind::Style && !b.written)
-        .flat_map(|b| exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0).flatten())
-        .filter(|op| op.op == Opcode::Str)
-        .map(|op| plan.str(StrId(op.args[0] as u32)))
-        .collect();
-    for (word, metric) in [
-        ("compact", "-exact-grouped-compact-"),
-        ("strong", "-exact-grouped-heading-"),
-    ] {
-        if sheet.iter().any(|s| s.starts_with(metric)) {
-            errors.extend(list_look_error(target, word, Span::default()));
-        }
-    }
     if !crate::collection::drags_tiles(target) && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
     }
@@ -850,21 +670,6 @@ fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
     }.into())
 }
 
-/// A look of a grouped list that the platform has and Exact does not draw there.
-fn list_look_error(target: &str, word: &str, span: Span) -> Option<CompileError> {
-    let (look, remedy) = match (word, target) {
-        ("compact", "ios") => ("the `compact` spacing of a `listStyle`", "Remove `compact`. For less space now, set `margin-top` and `margin-bottom` on the sections."),
-        ("strong", "ios" | "macos") => ("the prominent heading of a section, a `strong` in its `header`,", "Write a `text` there. For a larger one now, set `font-size=\"-exact-title3\"` on the `header`."),
-        _ => return None,
-    };
-    let error = contract_lower::LowerError {
-        id: "lower-grouped-list",
-        message: format!("`{target}` does not draw {look} yet. {remedy}"),
-        span,
-    };
-    Some(error.into())
-}
-
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
@@ -986,9 +791,6 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
-        for (word, &span) in &sites.list_looks {
-            errors.extend(list_look_error(target, word, span));
-        }
         for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
@@ -1047,18 +849,37 @@ impl SourceMap {
                 .system_spacing
                 .and_then(|span| system_spacing_error(target, span)),
         );
+        // Whether the share at `pc` never runs on this target.
+        let skips_share = |id, pc| {
+            let body = full.code_at(full.action(id).body);
+            let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
+                .flatten()
+                .collect();
+            let at = ops.iter().position(|op| op.pc == pc);
+            at.is_some_and(|at| page::skips_command(full, &ops, at, target))
+        };
+        if !matches!(target, "ios" | "macos") {
+            for (&(id, pc), &span) in &sites.share_previews {
+                if !skips_share(id, pc) {
+                    errors.push(refusal(
+                        "share-preview-target",
+                        span,
+                        format!(
+                            "`{target}` cannot show another picture in the share sheet. Remove \
+                             `preview=`, or call this `share` only where the `platform` field of \
+                             `exactPage()` is `\"ios\"` or `\"macos\"`."
+                        ),
+                    ));
+                }
+            }
+        }
         if target == "web" {
             return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos" | "android") {
             let mut found = BTreeSet::new();
             for (&(id, pc), paths) in &sites.share_files {
-                let body = full.code_at(full.action(id).body);
-                let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
-                    .flatten()
-                    .collect();
-                let at = ops.iter().position(|op| op.pc == pc);
-                if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
+                if !skips_share(id, pc) {
                     found.extend(paths);
                 }
             }

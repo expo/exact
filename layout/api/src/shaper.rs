@@ -12,6 +12,16 @@ impl FeatureSetId {
     /// Text with letter spacing. Its shaper turns off the optional ligatures that a font applies by
     /// default, `liga` and `clig` (CSS Text 3 §7.2), and keeps the required ones.
     pub const SPACED: Self = Self(1);
+    /// Digits of one width, `tnum` (CSS Fonts 4 §6.7, `tabular-nums`).
+    pub const TABULAR: Self = Self(2);
+
+    pub const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn has(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
 }
 
 /// A face in the catalogue and its CSS pixel size. The face index alone is

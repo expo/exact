@@ -520,7 +520,7 @@ impl Lowerer<'_> {
                     args.iter().map(Some).collect()
                 };
                 if let (true, Some(Some(Expr::List(files, _)))) = (shares, args.get(3)) {
-                    check_pictures(&root.view, files, false)?;
+                    check_pictures(&root.view, files, "files")?;
                 }
                 let activity_state = match (source.as_str(), args.first()) {
                     ("startActivity", Some(Some(Expr::Str(kind, _)))) => {
@@ -703,7 +703,7 @@ impl Lowerer<'_> {
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
                 if name == "copyImage" {
-                    check_pictures(&self.root.view, args, true)?;
+                    check_pictures(&self.root.view, args, "copyImage")?;
                     if let Some(sites) = &mut self.sites {
                         sites.copy_image.get_or_insert(*span);
                     }
@@ -715,7 +715,14 @@ impl Lowerer<'_> {
                     _ => None,
                 };
                 if let Some(Expr::List(files, _)) = files {
-                    check_pictures(&self.root.view, files, false)?;
+                    check_pictures(&self.root.view, files, "files")?;
+                }
+                let preview = match (name.as_str(), args.as_slice()) {
+                    ("share", [.., _, _, Some(preview)]) if args.len() == 6 => Some(*preview),
+                    _ => None,
+                };
+                if let Some(preview) = preview {
+                    check_pictures(&self.root.view, std::slice::from_ref(preview), "preview")?;
                 }
                 if name == "scrollIntoView" {
                     crate::collection::check_reveal(self.reveal_view, &args)?;
@@ -739,6 +746,10 @@ impl Lowerer<'_> {
                     if !paths.is_empty() {
                         sites.share_files.insert(call, paths);
                     }
+                }
+                if let (Some(preview), Some(sites)) = (preview, &mut self.sites) {
+                    let call = (action, asm.position() as usize);
+                    sites.share_previews.insert(call, preview.span());
                 }
                 // A motion and its action are one command, with the element's `id` first.
                 if name != "motion" || then.is_none() {
@@ -898,7 +909,7 @@ fn share_paths(files: &Expr) -> Vec<Span> {
 
 /// Check literal picture ids only when the expanded view has a closed set
 /// of ids. Even then, only the host can tell which pictures are mounted.
-fn check_pictures(view: &[Node], files: &[Expr], copy: bool) -> Result<(), LowerError> {
+fn check_pictures(view: &[Node], files: &[Expr], argument: &str) -> Result<(), LowerError> {
     let pictures = files.iter().filter_map(|file| match file {
         Expr::Str(s, span) => Some((s.strip_prefix('#')?, *span)),
         _ => None,
@@ -952,9 +963,14 @@ fn check_pictures(view: &[Node], files: &[Expr], copy: bool) -> Result<(), Lower
         }
     }
     match wanted.into_iter().find(|(id, _)| !ids.contains(id)) {
-        Some((id, at)) if copy => crate::err(
+        Some((id, at)) if argument == "copyImage" => crate::err(
             "lower-share-picture",
             format!(r##"`copyImage("#{id}")` names no element. Give the element to copy `id="{id}"`"##),
+            at,
+        ),
+        Some((id, at)) if argument == "preview" => crate::err(
+            "lower-share-picture",
+            format!(r##"`preview="#{id}"` names no element. Give the element to show in the share sheet `id="{id}"`"##),
             at,
         ),
         Some((id, at)) => crate::err(

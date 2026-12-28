@@ -714,20 +714,22 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if name == "Library" {
-        for file in [
-            "NativeCalls",
-            "NativeProviders",
-            "NativeMount",
-            "NativeViewHost",
-        ] {
+    if matches!(name, "Library" | "Forms") {
+        if name == "Library" {
+            compile.arg(ws.join("apple/native-views/NativeCalls.swift"));
+        }
+        for file in ["NativeProviders", "NativeMount", "NativeViewHost"] {
             compile.arg(ws.join(format!("apple/native-views/{file}.swift")));
         }
         compile
             .arg(work.join("AppModules.swift"))
             .arg("-L")
             .arg(&work)
-            .args(["-lLocalLibrary", "-lLocalProbe"])
+            .args(if name == "Forms" {
+                ["-lLocalDeckPopup", "-lLocalImportBar"]
+            } else {
+                ["-lLocalLibrary", "-lLocalProbe"]
+            })
             .args(["-lExactAppModules", "-lExactModules"]);
     }
     if selected.archive_plan.clipboard_writer {

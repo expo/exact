@@ -1353,3 +1353,26 @@ fn linux_locates_independent_refusals_beside_a_video() {
         assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
     }
 }
+
+#[test]
+fn android_abis_require_a_direct_source_build() {
+    for args in [
+        "ios --abis arm64-v8a",
+        "android --abis x86",
+        "android --abis arm64-v8a,arm64-v8a",
+        "android --abis armeabi-v7a --store-input module",
+        "android --abis armeabi-v7a --expect digest",
+        "android --abis armeabi-v7a --profile play",
+    ] {
+        let (out, _) = run(&format!("exact build {args} --plan"), &[]);
+        assert!(
+            out.exit_code != 0
+                && out
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("--abis") || d.message.contains("Android ABIs")),
+            "{args}: {:?}",
+            out.findings
+        );
+    }
+}

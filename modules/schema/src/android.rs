@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const BLUETOOTH_SCAN: &str = "android.permission.BLUETOOTH_SCAN";
+pub const READ_EXTERNAL_STORAGE: &str = "android.permission.READ_EXTERNAL_STORAGE";
 
 /// A validated library component. Filters contain only the canonical XML of
 /// admitted actions, categories and URI data.
@@ -66,6 +67,7 @@ pub fn assemble_android_manifest<'a>(
         .ok_or("the base manifest's <application> element has no closing tag")?;
     let mut permissions = BTreeSet::new();
     let mut never_for_location = false;
+    let mut storage_through_32 = false;
     let mut merged = BTreeSet::new();
     let mut components = String::new();
     let mut application = String::from("<application");
@@ -79,6 +81,7 @@ pub fn assemble_android_manifest<'a>(
                 permissions.insert(name.as_str());
             }
             BundleContribution::AndroidBluetoothScanNeverForLocation => never_for_location = true,
+            BundleContribution::AndroidReadExternalStorageThrough32 => storage_through_32 = true,
             BundleContribution::AndroidFeature { name, required } => {
                 features.push_str(&format!(
                     r#"<uses-feature android:name="{name}" android:required="{required}"/>"#
@@ -137,6 +140,8 @@ pub fn assemble_android_manifest<'a>(
     for name in permissions {
         let flags = if name == BLUETOOTH_SCAN && never_for_location {
             r#" android:usesPermissionFlags="neverForLocation""#
+        } else if name == READ_EXTERNAL_STORAGE && storage_through_32 {
+            r#" android:maxSdkVersion="32""#
         } else {
             ""
         };
