@@ -158,31 +158,55 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
-    // Ordinary page popovers keep their authored controls. AppKit tracks context
-    // and status menus itself and dismisses them on selection.
+    let mut cache = Default::default();
+    let mounts = std::cell::LazyCell::new(|| exact_core_plan::Mounts::new(plan, &mut cache));
+    let enclosing_popover = |node: &exact_plan::NodesRow| {
+        mounts
+            .ancestors(node)
+            .into_iter()
+            .find(|&id| last_prop(plan, &plan.node(id), PropId::Popover).is_some())
+    };
+    // Follow only menus reachable from a status or context opener. A page
+    // popover can have the same kinds of controls without AppKit tracking it.
     let native_menus = std::cell::LazyCell::new(|| {
-        let mut names = BTreeSet::new();
-        for (i, opener) in plan.nodes.iter().enumerate() {
-            let status = last_prop(plan, &opener, PropId::MenuPlacement).is_some_and(|b| {
-                exact_core_plan::native_tables::binding_uses_menu_placement(plan, &b, "status")
-            });
-            let target = if status {
-                PropId::Popovertarget
-            } else {
-                PropId::ContextPopover
+        let mut roots = Vec::new();
+        let mut targets = Vec::new();
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let id = exact_plan::NodesId(i as u32);
+            if inactive_site(plan, id) {
+                continue;
+            }
+            if last_prop(plan, &node, PropId::Popover).is_some() {
+                if let Some(name) = last_prop(plan, &node, PropId::Id) {
+                    roots.push((id, name));
+                }
+            }
+            targets.extend(last_prop(plan, &node, PropId::ContextPopover));
+            let Some(target) = last_prop(plan, &node, PropId::Popovertarget) else {
+                continue;
             };
-            if let Some(b) = last_prop(plan, &opener, target) {
-                if !inactive_site(plan, exact_plan::NodesId(i as u32)) {
-                    exact_core_plan::closed_string_words(plan, &b, |name| {
-                        names.insert(name.to_owned());
-                    });
+            if last_prop(plan, &node, PropId::MenuPlacement).is_some_and(|b| {
+                exact_core_plan::native_tables::binding_uses_menu_placement(plan, &b, "status")
+            }) {
+                targets.push(target);
+            } else if let Some(owner) = enclosing_popover(&node) {
+                children.entry(owner).or_default().push(target);
+            }
+        }
+        let mut menus = BTreeSet::new();
+        while let Some(target) = targets.pop() {
+            for (id, name) in &roots {
+                if !menus.contains(id)
+                    && exact_apple_stamp::popovers::may_target(plan, &target, name)
+                {
+                    menus.insert(*id);
+                    targets.extend(children.remove(id).unwrap_or_default());
                 }
             }
         }
-        names
+        menus
     });
-    let mut cache = Default::default();
-    let mounts = std::cell::LazyCell::new(|| exact_core_plan::Mounts::new(plan, &mut cache));
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
         if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
@@ -307,16 +331,7 @@ pub(super) fn plan_refusals(
                 if last_prop(plan, &node, PropId::Popovertarget).is_none()
                     && last_prop(plan, &node, PropId::Commandfor).is_none()
                     && exact_core_plan::handles(plan, &node, exact_plan::EventKind::Press)
-                    && !native_menus.is_empty()
-                    && mounts.ancestors(&node).into_iter().find_map(|id| {
-                        let owner = plan.node(id);
-                        last_prop(plan, &owner, PropId::Popover)?;
-                        Some(
-                            last_prop(plan, &owner, PropId::Id)
-                                .and_then(|b| literal_string(plan, b.expr))
-                                .is_some_and(|name| native_menus.contains(name)),
-                        )
-                    }) == Some(true) =>
+                    && enclosing_popover(&node).is_some_and(|id| native_menus.contains(&id)) =>
             {
                 refuse(
                     format!("host.macos.persistent-{word}"),

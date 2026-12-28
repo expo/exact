@@ -528,7 +528,7 @@ fn a_page_menu_opens_one_level_of_submenus() {
 
 #[test]
 fn bars_links_and_page_buttons_take_a_submenu_in_the_same_places() {
-    let page = |opener: &str, inside: bool| {
+    let page = |opener: &str, inside: bool, extra: &str| {
         let submenu = r#"column id="deck-menu" popover="auto" role="menu":
             button "Core" press=move("core") popovertarget="deck-menu" popovertargetaction="hide""#;
         let nested = format!("  {}", submenu.replace("\n", "\n  "));
@@ -550,6 +550,7 @@ component App:
         column navigationKey=`${{e.id}}`:
           {opener}
           column id="card-menu" popover="auto" role="menu":
+            {extra}
             button "Move to deck" popovertarget="deck-menu"
           {within}
           {beside}
@@ -557,8 +558,10 @@ component App:
 "#
         )
     };
+    let button = r#"button "Actions" popovertarget="card-menu""#;
+    let filter = r#"button "Core" press=move("core") role="menuitemcheckbox" aria-checked=true"#;
     for opener in [
-        r#"button "Actions" popovertarget="card-menu""#,
+        button,
         r#"button "Actions" press=move("tapped") contextPopover="card-menu""#,
         r#"header:
             h2 "Card"
@@ -568,10 +571,34 @@ component App:
               text id"#,
     ] {
         for inside in [false, true] {
-            let source = page(opener, inside);
+            let source = page(opener, inside, "");
             let (dir, plan) = compile_ios_plan(&source);
             let admitted = admit_ios_plan(&plan, dir.path(), false);
             assert!(admitted.is_ok(), "{admitted:?}\n{source}");
+            if opener == button {
+                let persistent = source.replace(
+                    r#"popovertarget="deck-menu" popovertargetaction="hide""#,
+                    r#"role="menuitemcheckbox" aria-checked=true"#,
+                );
+                let (dir, plan) = compile_ios_plan(&persistent);
+                assert!(
+                    admit_ios_plan(&plan, dir.path(), false).is_err(),
+                    "{persistent}"
+                );
+            }
         }
+        let source = page(opener, true, filter);
+        let (dir, plan) = compile_ios_plan(&source);
+        assert_eq!(
+            admit_ios_plan(&plan, dir.path(), false).is_ok(),
+            opener == button,
+            "{source}"
+        );
     }
+    let tab = include_str!("../tests/navigation/tab_menu.contract").replace(
+        r#"popovertarget="options" popovertargetaction="hide""#,
+        r#"role="menuitemcheckbox" aria-checked=true"#,
+    );
+    let (dir, plan) = compile_ios_plan(&tab);
+    assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
 }

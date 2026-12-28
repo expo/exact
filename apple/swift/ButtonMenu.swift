@@ -327,7 +327,8 @@ func menuElements(
       let radios =
         horizontal
         && snapshot.children(parent).allSatisfy {
-          snapshot.role($0) == .menuitemradio || snapshot.node($0)?.kind == SceneKind.text.rawValue
+          menuHidden(snapshot, $0) || snapshot.role($0) == .menuitemradio
+            || snapshot.node($0)?.kind == SceneKind.text.rawValue
         }
       sections.append((title, radios, []))
       continue

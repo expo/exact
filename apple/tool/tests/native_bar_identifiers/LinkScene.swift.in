@@ -67,6 +67,8 @@ final class Snapshot {
   var decorated = false
   var title: String?
   var order: UInt32 = 0
+  var horizontal = true
+  var unnamed = false
   var palette = false
   var center = false
   var persistent = false
@@ -94,7 +96,7 @@ final class Snapshot {
     if id == 3 { return decorated ? [14, 12, 13] : [12] }
     if palette {
       if id == 4 { return [20, 6] }
-      if id == 20 { return [5, 8, 9] }
+      if id == 20 { return hidden.contains(11) ? [5, 11, 8, 9] : [5, 8, 9] }
       if role(id) == .menuitemradio { return [14] }
     }
     if grouped && id == 4 { return [6, 20, 6] }
@@ -113,6 +115,7 @@ final class Snapshot {
   }
   func explicitLabel(_ id: UInt32) -> String? {
     if palette {
+      if unnamed && id == 20 { return nil }
       return [5: "Left", 8: "Center", 9: "Right", 20: "Alignment", 6: "Reset"][id]
     }
     switch id {
@@ -147,7 +150,7 @@ final class Snapshot {
     case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4, part: persistent && id == 5 ? 6 : 4) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
-      if palette && id == 20 { return ExactSceneAuthored(state: SceneState.horizontalGroup) as? T }
+      if horizontal && palette && id == 20 && !hidden.contains(id) { return ExactSceneAuthored(state: SceneState.horizontalGroup) as? T }
       if palette && id == (center ? 8 : 5) { return ExactSceneAuthored(state: SceneState.checked) as? T }
       let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
       return ExactSceneAuthored(state: state) as? T

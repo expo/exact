@@ -892,7 +892,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if entry.checked { item.state = .on }
       menu.addItem(item)
     }
-    macMenuPalettes(snapshot, id, menu, items.map(\.nodeId))
+    macMenuPalettes(snapshot, id, menu)
     return menu
   }
 

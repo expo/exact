@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from the buttons and routed links of its page. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". On a page button menu, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from the buttons and routed links of its page. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". In the top level of a menu opened by tapping a page button, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -211,6 +211,15 @@ fn pattern_may_match(pieces: &[IdPiece], mut word: &str) -> bool {
             true
         }),
     })
+}
+
+/// Can the target and id have a common value, including in repeated content?
+pub fn may_target(plan: &Plan, target: &BindingsRow, id: &BindingsRow) -> bool {
+    let a = open_id_pattern(plan, target);
+    let b = open_id_pattern(plan, id);
+    !patterns_apart(&a, &b)
+        && !all_closed_words(plan, id, |s| !pattern_may_match(&a, s))
+        && !all_closed_words(plan, target, |s| !pattern_may_match(&b, s))
 }
 
 /// Whether the fixed text at either end keeps two patterns from naming the same id.
@@ -821,6 +830,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             return_if!(!own_id(inner)? || !has_items(inner) => None);
             items.push(inner);
             for id in rows(inner) {
+                return_if!(persistent(id) => None);
                 return_if!(!heads(id) && !choice(id, inner) && !choice(id, root) => None);
                 items.push(id);
             }
@@ -947,7 +957,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && (openers.is_empty()
                 || openers
                     .iter()
-                    .any(|&id| in_bar(id) || contextual(id) || tab(id)))
+                    .any(|&id| in_bar(id) || !has(id, Popovertarget) || tab(id)))
         {
             continue;
         }

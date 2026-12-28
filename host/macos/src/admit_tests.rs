@@ -380,6 +380,27 @@ fn only_native_menus_require_checkable_actions_to_dismiss() {
 "#;
     check(source).unwrap();
     let status = source.replace("popovertarget=", r#"-exact-menu="status" popovertarget="#);
+    let context = source.replace("popovertarget=", "contextmenu=toggle contextPopover=");
+    let computed = context.replace(r#""filters""#, "`menu-${unseen}`");
+    let nested = context
+        .replace(
+            "      column id=",
+            r#"      column id="outer" popover="auto" role="menu":
+        button "More" popovertarget="filters"
+      column id="#,
+        )
+        .replace(r#"contextPopover="filters""#, r#"contextPopover="outer""#);
+    let mut accepted = vec![];
+    for (name, case) in [
+        ("context", context),
+        ("computed", computed),
+        ("nested", nested),
+    ] {
+        if check(&case).is_ok() {
+            accepted.push(name);
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
     let errors = check(&status).unwrap_err();
     assert!(errors
         .iter()

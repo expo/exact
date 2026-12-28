@@ -258,6 +258,7 @@ pub(super) fn link_menu() -> Probe {
       return next !== shown
     }
     check(!refresh { scene.header.revision += 1 }, "an unchanged menu was replaced")
+    check(refresh { scene.persistent = true }, "an open menu kept its dismissal policy")
     check(refresh { scene.checked = true }, "an open menu kept its old check mark")
     check(refresh { scene.symbol = "exact.missing.one" }, "an open menu kept its old symbol")
     check(refresh { scene.symbol = "exact.missing.two" }, "an open menu kept a choice that no longer works")
@@ -271,6 +272,19 @@ pub(super) fn link_menu() -> Probe {
     check(refresh { button.isEnabled = true }, "an open menu lost its choices")
     check(refresh { scene.hidden = [5] }, "an open menu kept a hidden choice")
     (scene.hidden, scene.checked, scene.detail, scene.label, scene.symbol, scene.title) = ([], false, nil, "Lake", "star", nil)
+    scene.persistent = false
+    if #available(iOS 17, *) {
+      check(refresh { scene.palette = true }, "an open menu lost its palette")
+      func palette() -> Bool {
+        (shown.children.first as? UIMenu)?.options.contains(.displayAsPalette) == true
+      }
+      check(palette(), "an open menu had no palette")
+      check(refresh { scene.horizontal = false } && !palette(), "an open menu kept palette options")
+      check(refresh { scene.horizontal = true } && palette(), "an open menu lost palette options")
+      check(refresh { scene.hidden = [14] } && !palette(), "an open palette kept a missing symbol")
+      scene.hidden = []
+      scene.palette = false
+    }
   }
 
   /// Follows an open submenu, which UIKit asks for by its identifier after the menu around it.
@@ -433,6 +447,17 @@ pub(super) fn link_menu() -> Probe {
         check(choices.filter { $0.state == .on }.map(\.title) == [center ? "Center" : "Left"],
               "the palette lost the selected choice")
       }
+      scene.hidden = [11, 9]
+      let visible = buttonMenuElements(host, button).first as! UIMenu
+      check(visible.options.contains(.displayAsPalette) && visible.children.count == 2,
+            "a hidden row changed the palette")
+      scene.hidden = [20]
+      check(buttonMenuElements(host, button).map(\.title) == ["Reset"], "a hidden palette appeared")
+      scene.hidden = [6]
+      scene.unnamed = true
+      check((buttonMenuElements(host, button).first as? UIMenu)?.options.contains(.displayAsPalette) == true,
+            "a lone palette was flattened")
+      scene.unnamed = false
       scene.hidden = [14]
       let fallback = buttonMenuElements(host, button).first as! UIMenu
       check(!fallback.options.contains(.displayAsPalette) && fallback.children.count == 3,
@@ -857,6 +882,54 @@ pub(super) fn link_menu() -> Probe {
         "Link menu passed",
         &[
             Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "menuHidden(snapshot, $0) || snapshot.role",
+                replacement: "(!$active && menuHidden(snapshot, $0)) || snapshot.role",
+                failure: "a hidden row changed the palette",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "a.options == b.options",
+                replacement: "($active || a.options == b.options)",
+                failure: "an open menu kept palette options",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "part.part == 4 || part.part == 6",
+                replacement: "part.part == 4 || (!$active && part.part == 6)",
+                failure: "an open menu kept its old check mark",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "if part.part == 6 { attributes.insert",
+                replacement: "if !$active && part.part == 6 { attributes.insert",
+                failure: "an open menu kept its dismissal policy",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "part.part == 6 ? !menuHidden",
+                replacement: "part.part == 6 && !$active ? !menuHidden",
+                failure: "a filter lost its second tap",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "section.palette, section.items.count",
+                replacement: "!$active && section.palette, section.items.count",
+                failure: "an open menu had no palette",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "$0.image != nil",
+                replacement: "($active || $0.image != nil)",
+                failure: "an open palette kept a missing symbol",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "nonEmpty[0].options == .displayInline",
+                replacement: "($active || nonEmpty[0].options == .displayInline)",
+                failure: "a lone palette was flattened",
+            },
+            Mutation {
                 file: "RowRecycle.swift",
                 anchor: "&& !menuHoldsRow(self, view)",
                 replacement: "&& ($active || !menuHoldsRow(self, view))",
@@ -1124,7 +1197,7 @@ pub(super) fn link_menu() -> Probe {
                 file: "ButtonMenu.swift",
                 anchor: "sameMenuItems(now, items) { return shown }",
                 replacement: "($active || sameMenuItems(now, items)) { return shown }",
-                failure: "an open menu kept its old check mark",
+                failure: "an open menu kept its dismissal policy",
             },
             Mutation {
                 file: "ButtonMenu.swift",
@@ -1172,7 +1245,7 @@ pub(super) fn link_menu() -> Probe {
                 file: "MenuSymbol.swift",
                 anchor: "& SceneState.displayNone == 0",
                 replacement: "& SceneState.displayNone == 0 || $active",
-                failure: "a hidden symbol reached the menu",
+                failure: "an open palette kept a missing symbol",
             },
             Mutation {
                 file: "MenuSymbol.swift",
@@ -1202,7 +1275,7 @@ pub(super) fn link_menu() -> Probe {
                 file: "ButtonMenu.swift",
                 anchor: "subtitle : nil, image: image",
                 replacement: "subtitle : nil, image: $active ? nil : image",
-                failure: "the page menu lost its symbol",
+                failure: "an open menu had no palette",
             },
             Mutation {
                 file: "ButtonMenu.swift",
