@@ -110,6 +110,11 @@ fn seeded_an_action_that_changes_the_layout_reports_each_element_once() {
     assert_eq!(page.log(), " g20 after40x50@0,0");
 }
 
+fn log(frame: &Frame) -> Option<String> {
+    let shown = |c: &&Control| c.meta.test_id.as_deref() == Some("log");
+    frame.controls.iter().find(shown).map(|c| c.title.clone())
+}
+
 /// The first size arrives before any input, once a frame shows the scroller.
 #[test]
 fn seeded_worker_reports_the_first_size_and_a_window_resize() {
@@ -131,14 +136,38 @@ fn seeded_worker_reports_the_first_size_and_a_window_resize() {
     actions.push(Action::Size(200, 120));
     actions.extend((3..=4).map(Action::Presented));
     actions.push(Action::End);
-    let log = |frame: &Frame| {
-        let shown = |c: &&Control| c.meta.test_id.as_deref() == Some("log");
-        frame.controls.iter().find(shown).map(|c| c.title.clone())
-    };
     let frames = replies(host, actions);
     let mut logs: Vec<_> = frames.iter().filter_map(log).collect();
     logs.dedup();
     assert_eq!(logs, [0, 150, 100].map(|h| format!("Viewport height {h}")));
+}
+
+/// A size that lays the page out anew arrives before the report of what is in view.
+#[test]
+fn seeded_worker_reports_a_size_before_what_is_in_view() {
+    let source = r#"component App:
+  state log = ""
+  state tall = false
+  action sized(w: number, h: number):
+    log = `${log} size${h}`
+    tall = true
+  action seen(e: IntersectionObserverEntry):
+    log = `${log} ${e.isIntersecting ? "in" : "out"}`
+  view:
+    column height="100%":
+      text log testId="log"
+      column height=60 overflow="hidden" flex-shrink=0 resize=sized:
+        view height=(tall ? 80 : 20) flex-shrink=0
+        view height=20 flex-shrink=0 intersect=seen
+"#;
+    let plan = contract::compile(source).unwrap();
+    let links = api::window_links(&plan);
+    let host = Host::boot_product(plan, "/", (), (), (200, 200), links).unwrap();
+    let actions = (1..=3).map(Action::Presented).chain([Action::End]);
+    let frames = replies(host, actions);
+    let mut logs: Vec<_> = frames.iter().filter_map(log).collect();
+    logs.dedup();
+    assert_eq!(logs.last().map(String::as_str), Some("size60 out"));
 }
 
 /// A real window measures the scroller before any input, and again when the window changes size.

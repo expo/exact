@@ -1226,3 +1226,37 @@ fn seeded_canvas_button_receives_the_release() {
     drop(app);
     thread.join().unwrap();
 }
+
+#[test]
+fn seeded_canvas_app_hears_the_size_of_a_box() {
+    let (mut app, thread) = mounted(drawing(
+        r#"component App:
+  state size = ""
+  action sized(w: number, h: number):
+    size = `${w} by ${h}`
+  view:
+    column:
+      column id="box" width=40 height=20 padding=2 box-sizing="border-box" resize=sized
+      text size id="size"
+      if size == "none":
+        canvas surface=chart(1) width=120 height=40
+"#,
+    ));
+    let first = crate::paint::paint(&app.surface().view);
+    app.hold();
+    app.present(first, &[]).unwrap();
+    let node = named(&app.display, "box");
+    let target = Target {
+        node,
+        generation: app.scene.item(node).unwrap().node.generation,
+        visit: 1,
+    };
+    app.input(Action::Resize(target)).unwrap();
+    app.picture(0.).unwrap();
+    assert_eq!(
+        crate::paint::label(&app.scene, named(&app.display, "size")),
+        "36 by 16"
+    );
+    drop(app);
+    thread.join().unwrap();
+}

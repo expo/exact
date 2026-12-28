@@ -47,7 +47,8 @@ impl Sizes {
                 node,
                 generation,
             }))?;
-            // An action that sizes its own element does not hear of that, or it could run forever.
+            // An action that sizes its own element through state does not hear of that, or it could
+            // run forever. What a reply changes later is a new size.
             let after = size(host, node).unwrap_or(now);
             self.told.insert((node, generation), after);
             if host.stale() {
