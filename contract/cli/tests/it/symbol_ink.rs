@@ -173,3 +173,63 @@ fn a_shape_named_starts_with_makes_no_answer_through_it() {
         r.journal().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn destructive_style_folds_the_role_and_yields_to_checked_and_disabled() {
+    let source = r##"style Tool:
+  appearance="none" padding=8
+  :disabled:
+    color="#0000ff"
+  :checked:
+    color="#00ff00"
+  :destructive:
+    color="#ff0000"
+
+component App:
+  state step = 0
+  action advance:
+    step = step + 1
+  view:
+    button "Tool" testId="tool" class=Tool press=advance destructive=(step > 0)
+      aria-pressed=(step >= 2) disabled=(step == 3)
+"##;
+    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for color in ["#ff0000", "#00ff00", "#0000ff"] {
+        let key = r.kernel().find_by_test_id("tool")[0];
+        let id = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
+        let node = r.kernel().node_by_key(key).unwrap();
+        assert_eq!(
+            node.style.text_color,
+            ColorValue::from(Color::parse_hex(color).unwrap())
+        );
+    }
+}
+
+#[test]
+fn destructive_style_costs_no_choice_for_a_literal_and_requires_a_button() {
+    let style = "style Tool:\n  appearance=\"none\" padding=8\n";
+    let state = "  :destructive:\n    color=\"-exact-system-red\"\n";
+    let view = "\ncomponent App:\n  view:\n    button \"Delete\" class=Tool";
+    for (role, ink) in [
+        ("", ""),
+        (" destructive=false", ""),
+        (" destructive=true", " color=\"-exact-system-red\""),
+    ] {
+        let folded = contract::compile(&format!("{style}{state}{view}{role}\n")).unwrap();
+        let direct = contract::compile(&format!("{style}{view}{role}{ink}\n")).unwrap();
+        assert_eq!(folded.encode(), direct.encode(), "{role}");
+    }
+    let invalid = format!("style Tool:\n{state}{}", view.replace("button", "text"));
+    let error = contract::compile(&invalid).unwrap_err();
+    assert_eq!(error.id, "lower-state-target");
+    assert!(error.message.contains("button"));
+}

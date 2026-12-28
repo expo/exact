@@ -1,10 +1,10 @@
 //! State parts (LLP 1121 D8, stage 8 A): a node's or its class's
-//! `:disabled`, `:checked`, `:active`, `:hover` and `:focus-visible`
+//! `:disabled`, `:checked`, `:destructive`, `:active`, `:hover` and `:focus-visible`
 //! blocks, carried as attributes named for the state and the row
 //! (`:disabled background-color`, `contract_syntax::state`).
 //!
-//! - A runner-known state (`:disabled`, `:checked`) folds into the rows an
-//!   author can write today: per longhand, `disabled ? D : (checked ? C : B)`,
+//! - A runner-known state (`:disabled`, `:checked`, `:destructive`) folds into the rows an
+//!   author can write today: per longhand, `disabled ? D : checked ? C : destructive ? R : B`,
 //!   where B is the base the class and the node compose (a `border-color` its
 //!   four sides, a side a `border` writes its component), so a state row
 //!   overrides each side the base wrote, longhand or not.
@@ -150,7 +150,7 @@ pub(crate) struct Folded {
 
 /// Where a folded row's value comes from (LLP 1122): the base's attribute that wrote B,
 /// where an author wrote it (its span and name as written; none for what the node takes
-/// unwritten, `none`, a metric the compiler writes), and each `:disabled` or `:checked`
+/// unwritten, `none`, a metric the compiler writes), and each folded state
 /// part folded over it, at its row.
 #[derive(Clone, Debug, Default)]
 pub struct Fold {
@@ -168,7 +168,7 @@ fn admitted(name: &str, state: &str) -> bool {
         name
     };
     match state {
-        "disabled" | "checked" => RUNNER_ROWS.contains(&name),
+        s if contract_syntax::state::folded(s) => RUNNER_ROWS.contains(&name),
         "active" => ACTIVE_ROWS.iter().any(|(r, _)| *r == name),
         _ => HOST_ROWS.contains(&name),
     }
@@ -176,7 +176,7 @@ fn admitted(name: &str, state: &str) -> bool {
 
 /// The host applies these state rows without evaluating a binding.
 pub(crate) fn literal_rows(state: &str) -> bool {
-    !matches!(state, "active" | "disabled" | "checked")
+    state != "active" && !contract_syntax::state::folded(state)
 }
 
 /// Why `state` refuses `row` (its row as written, its span the part's): a
@@ -186,7 +186,7 @@ pub(crate) fn literal_rows(state: &str) -> bool {
 pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerError> {
     if !admitted(&row.name, state) {
         let rows: Vec<&str> = match state {
-            "disabled" | "checked" => RUNNER_ROWS.to_vec(),
+            s if contract_syntax::state::folded(s) => RUNNER_ROWS.to_vec(),
             "active" => ACTIVE_ROWS.iter().map(|(r, _)| *r).collect(),
             _ => HOST_ROWS.to_vec(),
         };
@@ -651,7 +651,7 @@ impl Lowerer<'_> {
         let mut folded: Vec<(String, Expr, Span, bool, bool, Fold)> = Vec::new();
         let mut looks: Vec<(String, Vec<Attr>)> = Vec::new();
         for (state, row, _) in &parts {
-            if !matches!(*state, "disabled" | "checked" | "active") {
+            if literal_rows(state) {
                 let rows = match looks.iter_mut().find(|(s, _)| s == state) {
                     Some((_, rows)) => rows,
                     None => {
@@ -669,12 +669,12 @@ impl Lowerer<'_> {
                 }
             }
         }
-        // `:checked` under `:disabled`: each state's rows in their order,
-        // the class's then the node's.
-        for state in ["checked", "disabled"] {
+        // Within each state the node's rows follow its class's.
+        for state in contract_syntax::state::FOLDED {
             let condition = match state {
                 "disabled" => disabled.clone(),
-                _ => checked.clone(),
+                "checked" => checked.clone(),
+                _ => written(state).filter(|e| !matches!(e, Expr::Bool(false, _))),
             };
             let Some(condition) = condition else { continue };
             for (_, row, class) in parts.iter().filter(|(s, ..)| *s == state) {
@@ -741,7 +741,12 @@ impl Lowerer<'_> {
                             None,
                         )?);
                     }
-                    let value = choose(condition.clone(), v, under, row.span)?;
+                    let value =
+                        if state == "destructive" && matches!(condition, Expr::Bool(true, _)) {
+                            over(v, &under)
+                        } else {
+                            choose(condition.clone(), v, under, row.span)?
+                        };
                     folded.push((l, value, row.span, row.written && !metric, by_class, fold));
                 }
             }
