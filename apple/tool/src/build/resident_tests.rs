@@ -1,5 +1,27 @@
 use super::*;
 
+fn check_canvas_colours(dir: &Path) {
+    let source = |colour: &str| {
+        contract::compile(&format!(
+            "component App\n  state shade = \"display-p3\"\n  view\n    canvas surface=rectangle(2, \"red\") color-space={colour}\n"
+        ))
+        .unwrap()
+    };
+    for (colour, refused) in [("\"display-p3\"", "display-p3"), ("shade", "computed")] {
+        let plan = source(colour);
+        let result = crate::selection::canvas(&plan, dir, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            result.contains("Canvas plan node 0")
+                && result.contains("color-space")
+                && result.contains(refused),
+            "{result}"
+        );
+    }
+    crate::selection::canvas(&source(r#""srgb""#), dir, None).unwrap();
+}
+
 #[test]
 fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active_or_dynamic() {
     let fixture = crate::root().join("apple/tool/tests/canvas/resident");
@@ -52,11 +74,13 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
 
         // A build shows the children of a GPU surface only beside a registered drawer.
         let source = include_str!("../../tests/canvas/undrawn.contract");
-        let shown = crate::selection::canvas(&contract::compile(source).unwrap(), &dir)?;
+        let wide = source.replace("shader()", r#"shader() color-space="display-p3""#);
+        let shown = crate::selection::canvas(&contract::compile(&wide).unwrap(), &dir, None)?;
         assert_eq!(shown.drawers, ["rectangle"]);
         assert!(shown.has_undrawn);
+        check_canvas_colours(&dir);
         let alone = source.replace("rectangle(36, \"#d02020\")", "shader()");
-        let refusal = crate::selection::canvas(&contract::compile(&alone).unwrap(), &dir);
+        let refusal = crate::selection::canvas(&contract::compile(&alone).unwrap(), &dir, None);
         let refusal = refusal.unwrap_err().to_string();
         assert!(
             refusal.contains("Canvas surfaces [\"shader\"]"),

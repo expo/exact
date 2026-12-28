@@ -1220,13 +1220,23 @@ component App:
         assert_eq!(ordinary.is_some_and(|archive| archive.wall_clock), selected);
         let own = registered_product(app, Own::Core, false, false);
         let shared = Selected::of(&BuildAction::Link);
-        for (product, archive, worker, entry) in [
-            (&own, None, false, "exact_session_"),
-            (&own, None, true, "exact_worker_"),
-            (&shared, ordinary, false, "exact_session_"),
+        let host = canvas::Host::Standalone {
+            declares_activities: false,
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
+        };
+        let drawing = canvas::Configuration::for_host(app, host);
+        for (product, archives, worker, entry) in [
+            (&own, (None, None), false, "exact_session_"),
+            (&own, (None, None), true, "exact_worker_"),
+            (&shared, (ordinary, None), false, "exact_session_"),
+            (&shared, (None, Some(drawing)), false, "exact_session_"),
         ] {
             let (mut header, mut registry) = (String::new(), String::new());
-            product.emit_wall_clock((archive, None), worker, &mut header, &mut registry);
+            product.emit_wall_clock(archives, worker, &mut header, &mut registry);
             let symbol = format!("{entry}refresh_wall_clock");
             assert_eq!(header.contains(&symbol), selected);
             assert_eq!(registry.contains(&symbol), selected);
@@ -1449,4 +1459,21 @@ fn a_language_links_its_reader_and_the_spoken_ranges() {
             .unwrap();
         assert_eq!(own.is_core(), linked, "{source}");
     }
+}
+
+#[test]
+fn canvas_queries_use_the_drawers_archive() {
+    let app = root().join("apps/caltrain");
+    let manifest = contract::Manifest::read(&app).unwrap();
+    let plan = contract::compile_path_ported_for_target(&app.join("app.contract"), "ios");
+    let contract::PortCompiled::Ordinary(plan, _) = plan.unwrap() else {
+        panic!("expected an ordinary plan");
+    };
+    let mut product = Selected::of(&BuildAction::Link);
+    product.config.queries = queries::ios(&app, &manifest, &plan, false).unwrap();
+    assert!(product.config.queries.is_some());
+    product
+        .configure_plan_providers(&plan, &manifest.json, (true, false, false))
+        .unwrap();
+    assert_eq!(product.own, None);
 }

@@ -6,6 +6,10 @@ use exact_apple_tool::{build, simulator::Simulator, Result};
 fn one_crate_draws_what_it_answers() -> Result<()> {
     let out = output();
     let app = stage(&out, "canvas-queries", serde_json::json!({}))?;
+    // Only the logic export names the source. The crate root has no DataSource impl.
+    let src = app.join("data/src");
+    fs::rename(src.join("lib.rs"), src.join("paint.rs"))?;
+    fs::write(src.join("lib.rs"), "pub mod paint;\n")?;
     let logic = format!(
         r#"[package]
 name = "resident-canvas-logic"
@@ -29,7 +33,7 @@ exact-logic-abi = {{ path = {:?} }}
         ("logic/Cargo.toml", &logic),
         (
             "logic/src/lib.rs",
-            "exact_logic_abi::export!(resident_canvas_data::App, resident_canvas_data::App);\nexact_logic_abi::export_draw!(resident_canvas_data::App);\n",
+            "exact_logic_abi::export!(resident_canvas_data::paint::App, resident_canvas_data::paint::App);\nexact_logic_abi::export_draw!(resident_canvas_data::paint::App);\n",
         ),
     ] {
         fs::write(app.join(file), text)?;

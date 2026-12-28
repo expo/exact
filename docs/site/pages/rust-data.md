@@ -258,7 +258,7 @@ To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltr
 - **Android** shows only the elements inside the `canvas`. Put there what a person must be able to read.
 - **macOS** cannot show a canvas, so `exact check macos` refuses the app.
 
-The crate is linked once, but Exact makes one `DataSource` for the queries and another for the drawing, each on a worker of its own. They share no fields, so pass what the drawing needs as arguments of its surface.
+On iOS, the type in `export_draw!` must match the type in `export!`. Exact links the crate once and makes a separate `DataSource` for each worker. Pass what the drawing needs as arguments of its surface because the drawing worker and the query worker share no fields.
 
 On iOS, a canvas that a shader draws shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
 
@@ -304,14 +304,14 @@ pub struct Reader {
 }
 ```
 
-Exact looks in `data/src/lib.rs` for one line that starts with `impl DataSource for`. When the implementation is in another file, name its type in `data/Cargo.toml`. The type and the modules on its path must be `pub`.
+For `exact test`, Exact looks in `data/src/lib.rs` for one line that starts with `impl DataSource for`. When the implementation is in another file, name its type in `data/Cargo.toml`. The type and the modules on its path must be `pub`.
 
 ```toml
 [package.metadata.exact]
 data-source = "feeds::Reader"
 ```
 
-For live queries, `logic/src/lib.rs` names the same type and makes it with `default()`:
+The standalone iOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
 
 ```rust
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());

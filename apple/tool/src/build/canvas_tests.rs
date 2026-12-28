@@ -192,7 +192,7 @@ fn a_refused_data_crate_is_a_finding_about_the_app() {
     let manifest = app.path().join("data/Cargo.toml");
     fs::write(manifest, "[package]\nname = \"empty-data\"\n").unwrap();
     let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
-    let refusal = crate::selection::canvas(&plan, app.path()).unwrap_err();
+    let refusal = crate::selection::canvas(&plan, app.path(), None).unwrap_err();
     assert!(matches!(refusal, Failure::Check(_)), "{refusal}");
     assert!(refusal
         .to_string()

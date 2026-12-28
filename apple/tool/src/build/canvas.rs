@@ -297,7 +297,7 @@ impl Shim {
         has_undrawn: bool,
         queries: Option<&queries::Selection>,
     ) -> Result<Self> {
-        let (data, package, source) = exact_engine_carrier::drawing_module(app)?;
+        let (data, package, source) = queries::drawing_module(app, queries)?;
         let shim = out.join("canvas-link");
         fs::create_dir_all(&shim)?;
         let session_features: &[_] = match host {

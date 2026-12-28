@@ -48,6 +48,17 @@ pub fn select(
     live::resource_queries(app, package, plan, origin)
 }
 
+/// A live export names the source even when its implementation is in another module.
+pub(crate) fn drawing_module(
+    app: &Path,
+    queries: Option<&Selection>,
+) -> Result<(PathBuf, String, String)> {
+    match queries {
+        Some(q) => Ok((q.data.clone(), q.package.clone(), q.constructor.clone())),
+        None => Ok(exact_engine_carrier::drawing_module(app)?),
+    }
+}
+
 pub(super) const LIBRARY: &str = "exact_query_product";
 
 /// The entry of a generated crate that opens the data source on a session's worker.

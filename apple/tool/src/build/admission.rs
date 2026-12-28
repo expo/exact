@@ -147,7 +147,12 @@ pub(super) fn admit(
         }
         // Before the kind refusals: this one names each canvas and its surface.
         if selected_canvas.is_none() && !has_world {
-            app_canvas = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
+            app_canvas = selection::app_canvas(
+                &compiled.0,
+                app_dir,
+                compile_only,
+                own.config.queries.as_deref(),
+            )?;
         }
         let has_canvas = selected_canvas.is_some() || !app_canvas.drawers.is_empty();
         // The archive with an app's drawers has another session (LLP 1126.000 D8).

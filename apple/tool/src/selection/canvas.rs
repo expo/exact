@@ -1,4 +1,5 @@
 use super::{has_node, literal_string, node_props, scene_table};
+use crate::build::queries;
 use crate::{tool_command, Failure, Result};
 use exact_plan::{NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
@@ -18,13 +19,22 @@ pub fn app_drawers_requested(plan: &Plan, app: &Path, compile_only: bool) -> boo
     !compile_only && app.join("data/Cargo.toml").is_file() && has_node(plan, NodeType::Canvas)
 }
 
-pub(crate) fn app_canvas(plan: &Plan, app: &Path, compile_only: bool) -> Result<CanvasSelection> {
+pub(crate) fn app_canvas(
+    plan: &Plan,
+    app: &Path,
+    compile_only: bool,
+    queries: Option<&queries::Selection>,
+) -> Result<CanvasSelection> {
     return_if!(!app_drawers_requested(plan, app, compile_only) => Ok(Default::default()));
-    canvas(plan, app)
+    canvas(plan, app, queries)
 }
 
-pub(crate) fn canvas(plan: &Plan, app: &Path) -> Result<CanvasSelection> {
-    let selected = canvas_selection(plan, app, false, None)?;
+pub(crate) fn canvas(
+    plan: &Plan,
+    app: &Path,
+    queries: Option<&queries::Selection>,
+) -> Result<CanvasSelection> {
+    let selected = canvas_selection(plan, app, false, None, queries)?;
     if selected.refusals.is_empty() {
         Ok(selected)
     } else if selected.refusals.len() == 1 && selected.single_refusal.is_some() {
@@ -40,17 +50,22 @@ pub(crate) fn resident_canvas(
     app: &Path,
     target: Option<&Path>,
 ) -> Result<CanvasSelection> {
-    canvas_selection(plan, app, true, target)
+    canvas_selection(plan, app, true, target, None)
 }
 
-pub(crate) fn drawing_worker(app: &Path, target: Option<&Path>) -> Result<PathBuf> {
+pub(crate) fn drawing_worker(
+    app: &Path,
+    target: Option<&Path>,
+    queries: Option<&queries::Selection>,
+) -> Result<PathBuf> {
     crate::raise_open_file_limit();
     let hourly = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET");
     let sdk = contract::root::checkout();
-    match target.or_else(|| hourly.as_deref().map(Path::new)) {
-        Some(target) => Ok(exact_engine_carrier::built_drawing_in(app, &sdk, target)?),
-        None => Ok(exact_engine_carrier::built_drawing(app, &sdk)?),
-    }
+    let target = target.or_else(|| hourly.as_deref().map(Path::new));
+    let module = queries::drawing_module(app, queries)?;
+    Ok(exact_engine_carrier::built_drawing_from(
+        app, &sdk, target, module,
+    )?)
 }
 
 /// A Canvas surface is 2D when the app data source registers its name.
@@ -59,6 +74,7 @@ fn canvas_selection(
     app: &Path,
     resident: bool,
     target: Option<&Path>,
+    queries: Option<&queries::Selection>,
 ) -> Result<CanvasSelection> {
     let mut names = BTreeSet::new();
     let mut surfaces = Vec::new();
@@ -73,11 +89,6 @@ fn canvas_selection(
         };
         let surface = plan.surface(surface);
         let name = plan.str(surface.name);
-        if !resident {
-            if let Err(error) = check_canvas_colour(plan, node, site, name) {
-                refusals.push((site, error.to_string()));
-            }
-        }
         surfaces.push((site, node, name, surface.args.len as usize));
         names.insert(name);
     }
@@ -90,7 +101,7 @@ fn canvas_selection(
     let roster = (|| -> Result<Vec<(String, usize)>> {
         reject_if!(!app.join("data/Cargo.toml").is_file() =>
             "no data/Cargo.toml crate in app directory".into());
-        let worker = drawing_worker(app, target)?;
+        let worker = drawing_worker(app, target, queries)?;
         let output = tool_command(worker)
             .current_dir(app)
             .arg("--drawers")
@@ -125,8 +136,14 @@ fn canvas_selection(
         .into_iter()
         .partition(|name| drawers.contains_key(*name));
     let has_undrawn = !missing.is_empty();
-    for &(site, _, name, bound) in &surfaces {
-        if let Some(&declared) = drawers.get(name).filter(|&&declared| declared != bound) {
+    for &(site, node, name, bound) in &surfaces {
+        let Some(&declared) = drawers.get(name) else {
+            continue;
+        };
+        if let Err(error) = check_canvas_colour(plan, node, site, name) {
+            refusals.push((site, error.to_string()));
+        }
+        if declared != bound {
             refusals.push((site, format!("UIKit cannot present Canvas plan node {site} (surface `{name}`). Bound argument count is {bound}. The drawer declares {declared}.")));
         }
     }
@@ -145,17 +162,6 @@ fn canvas_selection(
         for (site, _, name, _) in &surfaces {
             if !drawers.contains_key(*name) {
                 refusals.push((*site, format!("UIKit cannot present Canvas surfaces [\"{name}\"] on plan node {site}; register the drawer in canvas_surfaces")));
-            }
-        }
-    }
-    if resident {
-        for (site, node, name, _) in surfaces
-            .iter()
-            .copied()
-            .filter(|(_, _, name, _)| drawers.contains_key(*name))
-        {
-            if let Err(error) = check_canvas_colour(plan, node, site, name) {
-                refusals.push((site, error.to_string()));
             }
         }
     }
