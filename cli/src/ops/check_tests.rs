@@ -257,6 +257,19 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
+    write(
+        "watch.contract",
+        "type Set = { reps: number }\ncomponent Workout\n  resource set = currentSet() as shape Set\n  view\n    text `${set.reps}`\n",
+    );
+    let findings = run("check ios").findings;
+    assert!(
+        findings.iter().any(|f| f.message.contains("`currentSet`")
+            && f.message.contains("watch.sync")
+            && f.range
+                .as_ref()
+                .is_some_and(|r| r.file == "watch.contract" && r.line == 3)),
+        "{findings:?}"
+    );
     entry("progress value=1 max=2");
     assert!(run("check web").findings.is_empty());
     let findings = run("check ios").findings;

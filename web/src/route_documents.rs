@@ -190,6 +190,9 @@ pub(crate) fn sheets(
     let options = &plan.facts.route_options;
     if options.page_slide {
         root_css.extend(include_str!("route-slide.css").lines());
+        if routes::slide::shared(plan) {
+            root_css.extend(include_str!("route-shared.css").lines());
+        }
     }
     if options.page_motion {
         root_css.extend(include_str!("page-motion.css").lines());

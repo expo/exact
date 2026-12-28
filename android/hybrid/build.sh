@@ -352,6 +352,8 @@ done
 # The file of each row is there when the modules of the app have that part.
 for row in \
     has_open_url:url/OpenUrlGrants.kt \
+    has_quiet_push:quiet-push \
+    has_share_pictures:SharedPngs.kt \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
@@ -441,6 +443,9 @@ exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native"
+if [ "$has_quiet_push" = 1 ]; then
+    rustflags="--cfg exact_quiet_push $rustflags"
+fi
 query_flags
 rustflags="$rustflags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all$frame_flags -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
@@ -564,6 +569,7 @@ for option in \
     "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
     "$has_pinch:--cfg exact_pinch" \
+    "$has_load_sizes:--cfg exact_load_sizes" \
     "$has_pointer_events:--cfg exact_pointer_events" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_scroll_zoom:--cfg exact_scroll_zoom" \
@@ -631,6 +637,7 @@ for option in \
     "$has_delivery:android_delivery" \
     "$has_orientationlock:orientationlock" \
     "$has_share:android_share" \
+    "$has_share_pictures:android_share_pictures" \
     "$has_shared_elements:shared_elements" \
     "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
@@ -732,6 +739,7 @@ fi
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
+    "$has_quiet_push:quiet-push:Java_exact_android_QuietPush_matches;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
@@ -1004,16 +1012,6 @@ set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 for f in "$host_dir"/*.kt; do
     base=$(basename "$f")
-    if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
-    fi
-    if [ "$base" = ShareStub.kt ] && [ "$has_share" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/url/Share.kt"
-    fi
-    if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
-        set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
-        f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
-    fi
     if [ "$base" = CanvasCaptureStub.kt ] && [ "$has_canvas_capture" = 1 ]; then
         set -- "$@" "$nv_stage/src/capture/CaptureGrants.kt"
         [ "$has_images$has_video$has_audio$has_app_upload" != 0000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
@@ -1065,9 +1063,14 @@ for f in "$host_dir"/*.kt; do
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
+        LoadSizesStub.kt) [ "$has_load_sizes" = 0 ] || f="$host_dir/geometry/LoadSizes.kt" ;;
         PinchesStub.kt) [ "$has_pinch" = 0 ] || f="$host_dir/gestures/Pinches.kt" ;;
         ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
         RevealResultsStub.kt) [ "$has_reveal_results" = 0 ] || f="$host_dir/lists/RevealResults.kt" ;;
+        HapticsStub.kt) [ "$has_haptics" = 0 ] || f="$host_dir/haptics/Haptics.kt" ;;
+        OpenUrlStub.kt) [ "$has_open_url" = 0 ] || { set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"; f="$host_dir/url/OpenUrl.kt"; } ;;
+        ShareStub.kt) [ "$has_share" = 0 ] || f="$host_dir/url/Share.kt" ;;
+        SharePicturesStub.kt) [ "$has_share_pictures" = 0 ] || f="$host_dir/url/SharePictures.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
@@ -1076,7 +1079,7 @@ for f in "$host_dir"/*.kt; do
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         ExitMotionStub.kt)
             [ "$has_exit_motion" = 0 ] || f="$host_dir/motion/ExitMotion.kt"
-            [ "$has_exit_motion$has_shared_elements" = 00 ] || set -- "$@" "$host_dir/motion/InView.kt"
+            [ "$has_exit_motion$has_shared_elements$has_share_pictures" = 000 ] || set -- "$@" "$host_dir/motion/InView.kt"
             ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         PageKeyframesStub.kt) [ "$has_page_keyframes" = 0 ] || f="$host_dir/motion/PageKeyframes.kt" ;;
@@ -1404,6 +1407,9 @@ elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
     printf '%s\0' "$root/android/shell/java/dev/exact/shell/ExactAppSurface.java" >> "$stage/java-sources.list"
 fi
+if [ "$has_quiet_push" = 1 ]; then
+    set -- "$@" "$host_dir/push/QuietPush.kt"
+fi
 if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
     if [ "$has_native_views$has_local_calls" = "00" ]; then
         set -- "$@" "$nv_stage/src/ExactProtocol.kt"
@@ -1428,7 +1434,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls$has_frame_tabs" != "000" ]; then
+    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures" != "0000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

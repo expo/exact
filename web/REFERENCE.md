@@ -710,7 +710,9 @@ Browser Back and Forward play the same 280 ms slide when they remove or add one 
 
 A route can say how it enters and leaves with [`::view-transition-new` and `::view-transition-old`](../docs/site/pages/motion.md#choose-how-a-screen-opens-and-closes), with or without `transition`. Its blocks win over the slide. They need the same stack and the same direct press as the slide, and without `transition` they also play on pages with `navigationPresentation="fullscreen"`. Elsewhere the page changes at once, and `exact check web` accepts it.
 
-Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
+Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Other hosts ignore `transition`. Without it or route blocks, the publication has no slide script or CSS.
+
+An element with the same `sharedElement` name on both pages [moves from one place to the other](../docs/site/pages/motion.md#move-an-element-on-the-web) during the slide.
 
 ## Elements and input
 

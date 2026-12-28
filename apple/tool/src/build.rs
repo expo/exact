@@ -160,6 +160,7 @@ pub use swift_hooks::{
     TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
+pub use watch::compile as compile_watch;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
