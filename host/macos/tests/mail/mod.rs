@@ -1421,3 +1421,19 @@ fn scroll_drag_toolbar() {
         );
     }
 }
+
+#[test]
+#[ignore = "settles a shelf in an AppKit window with each engine owner"]
+fn snap_changes_on_appkit() {
+    let shelf = include_str!("../../../../apple/tool/tests/list/shelf.contract");
+    // The worker owns the engine only in a workspace or an app with a virtual list.
+    let with_list = format!(
+        r#"{shelf}      list height=80 estimated-item-height=80 virtualized=true listStyle="none":
+        for chapter in [1, 2, 3, 4] key=chapter:
+          text chapter height=80
+"#
+    );
+    for (worker, source) in [(false, shelf), (true, with_list.as_str())] {
+        exercise_list_fixture(worker, "Shelf", source, include_str!("Shelf.swift"));
+    }
+}

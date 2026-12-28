@@ -366,6 +366,7 @@ extension SessionView {
         (offset, maximum, across) = (axis.offset, axis.maximum, axis.across)
       }
       setAppScrollInteractive(session, report.moved)
+      if report.completed && !revised { reportSnapChange(self, target) }
       if postAppScrolled(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed && !revised)
@@ -393,3 +394,5 @@ extension SessionView {
     if flushMacListPlacements() { sent = true }
   }
 }
+
+@inline(__always) private func reportSnapChange<T>(_: T, _: ExactSceneTarget) {}

@@ -1147,7 +1147,7 @@ On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card
 
 ### Know which card a scroll rests on
 
-On the web and Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+On the web, in standalone iOS apps, on macOS and on Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
 
 ```contract
 component Shelf:
@@ -1169,10 +1169,10 @@ component Shelf:
 - `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
 - The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
 - A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
-- When the element at rest is removed, a browser can report the next one at once. Android reports it when the next scroll ends.
+- When the element at rest is removed, a browser can report the next one at once. iOS, macOS and Android report it when the next scroll ends.
 - In a browser without the event, Exact finds the element from the layout at `scrollend`.
 
-iOS, macOS, Linux and Windows do not send it yet, and `exact check` refuses it there by name.
+Linux and Windows do not send it yet, and `exact check` refuses it there by name.
 
 ### Show the shadows of a row of cards
 

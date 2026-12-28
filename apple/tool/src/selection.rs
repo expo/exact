@@ -476,6 +476,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
             .any(|b| presentation::rotates(&b))
         || press_haptics(plan)
         || exact_core_plan::scroll_drags(plan)
+        || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
@@ -992,6 +993,7 @@ pub fn reports(plan: &Plan) -> bool {
                 handler.event,
                 EventKind::Scroll
                     | EventKind::Scrollend
+                    | EventKind::Scrollsnapchange
                     | EventKind::Scrolldragstart
                     | EventKind::Scrolldragend
                     | EventKind::Intersect

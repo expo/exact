@@ -234,6 +234,7 @@ selection_flags! {
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
         scroll_drags: true [input] from exact_core_plan::scroll_drags(plan),
+        snap_changes: true [input] from exact_core_plan::snap_changes(plan),
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),

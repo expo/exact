@@ -843,6 +843,15 @@ struct ScrollPositionWrites {
   @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
 }
 "#);
+    swift_sources!(swift; selected.archive_plan.snap_changes && selected.snap && selected.scroll => [
+        include_str!("../../../apple/scroll/SnapChanges.swift"),
+        r#"@MainActor private func postSnapChange(
+  _ host: SessionView, _ scene: Snapshot, _ target: ExactSceneTarget, _ value: String
+) -> Bool {
+  guard let session = host.session else { return false }
+  return postAppNativeEvent(session, target, SceneNativeEvent.scrollsnapchange.rawValue, value, scene)
+}
+"#]);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
         include_str!("../../../apple/swift/SnapRests.swift"),

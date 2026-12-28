@@ -409,6 +409,7 @@ extension SessionView: UIScrollViewDelegate {
       }
       sent = true
       exact_session_scroll_interactive(session, report.interactive)
+      if report.completed { reportSnapChange(self, target) }
       let accepted = postScroll(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed)
@@ -492,3 +493,5 @@ private func interruptEndReveal(_: some UIScrollView) {}
 private func discardRevealTravel(_: some UIView) {}
 private func endRevealTravel(_: some UIScrollView) {}
 private func resetListSelection(_: some UIView) {}
+
+@inline(__always) private func reportSnapChange<T>(_: T, _: ExactSceneTarget) {}

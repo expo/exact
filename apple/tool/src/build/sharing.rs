@@ -14,6 +14,8 @@ pub(super) fn uses_show_picker(plan: &Plan) -> bool {
 
 pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
     "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.";
+pub(super) const SNAP_CHANGE_REFUSAL: &str =
+    "scrollsnapchange requires a standalone UIKit app. Use scroll and scrollend to track the final offset.";
 
 type Refusal = (&'static str, &'static str);
 
@@ -61,6 +63,10 @@ pub(super) fn select(
         "setSelectionRange with then= needs an `input` or a `textarea` in the app",
     ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
+    reject_if!(limited && exact_core_plan::snap_changes(plan) => (
+        "handlers.event.scrollsnapchange",
+        SNAP_CHANGE_REFUSAL,
+    ));
     reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
         "handlers.event.scrolldragend",
         SCROLL_DRAG_END_REFUSAL,

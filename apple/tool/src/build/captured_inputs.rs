@@ -39,6 +39,7 @@ impl CapturedInputs {
     ) -> Option<Self> {
         use exact_plan::EventKind::*;
         let shown = host_shown
+            || exact_core_plan::snap_changes(plan)
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
@@ -301,6 +302,7 @@ pub(super) fn add_event_sources(
     let native = observe
         || other_native
         || exact_core_plan::scroll_drags(plan)
+        || exact_core_plan::snap_changes(plan)
         || crate::selection::accessibility_focus(plan);
     sources.swift(native, "swift/NativeInput");
     native
