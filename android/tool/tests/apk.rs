@@ -16,9 +16,10 @@ use std::{fs, path::PathBuf, time::Instant};
 const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";
 const FORMATTING: &str = "exact_core_eval::format";
 /// Hello needs no pictures, motion or component calls, even with delivery.
-const REFUSED: [&str; 9] = [
+const REFUSED: [&str; 10] = [
     "gimli::",
     "exact_core_plan::kinds::",
+    "exact_core_plan::inspection::selected::",
     "exact_canvas::",
     "exact_vector::",
     "cssparser::",
@@ -609,7 +610,7 @@ fn hourly_builds_and_verifies_both_apks() {
             &cache,
             &sdk.clang,
             plan,
-            fixed_text,
+            if fixed_text { &build::FIXED_TEXT } else { &[] },
         )
         .unwrap();
         // These fixtures bypass staging to exercise Cargo's handling of the plan path.
@@ -690,13 +691,18 @@ fn hourly_refuses_another_plan_in_hellos_session() {
     let workspace = workspace().unwrap();
     let plans = tempfile::tempdir().unwrap();
     let stage = |name: &str, plan: &exact_plan::Plan| {
-        assert_eq!(plan::is_fixed_text(plan), name == "hello", "{name}");
+        assert_eq!(
+            plan::is_fixed_text(plan),
+            matches!(name, "hello" | "replacement"),
+            "{name}"
+        );
         let path = plans.path().join(name).with_extension("plan");
         fs::write(&path, plan.encode()).unwrap();
         path
     };
     let app = |body: &str| contract::compile(&format!("component App:\n{body}")).unwrap();
     for (name, body) in [
+        ("replacement", "  view:\n    text \"Replacement\"\n"),
         ("state", "  state n = 1\n  view:\n    text `${n}`\n"),
         ("container", "  view:\n    column:\n      text \"x\"\n"),
         ("styled", "  view:\n    text \"x\" font-size=20\n"),
@@ -707,12 +713,12 @@ fn hourly_refuses_another_plan_in_hellos_session() {
     let hello = stage("hello", &hello);
     // Settings for a named target stay out of the build scripts.
     let command = ["test", "--locked", "--target", "host-tuple"];
-    let build = |plan: &Path, code: Option<&str>| {
+    let build = |plan: &Path, code: Option<&str>, flags: &[&str]| {
         let mut cargo = std::process::Command::new(env!("CARGO"));
         cargo
             .current_dir(&workspace)
             .env("EXACT_ANDROID_PLAN", plan)
-            .env("CARGO_ENCODED_RUSTFLAGS", build::FIXED_TEXT.join("\u{1f}"))
+            .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"))
             .env_remove("EXACT_ORIGIN_CODE")
             .envs(code.map(|code| ("EXACT_ORIGIN_CODE", code)))
             .args(command)
@@ -743,7 +749,7 @@ fn hourly_refuses_another_plan_in_hellos_session() {
             shared,
         ),
     ] {
-        let refused = build(&stage(name, &app(body)), given);
+        let refused = build(&stage(name, &app(body)), given, &build::FIXED_TEXT);
         let error = String::from_utf8_lossy(&refused.stderr);
         assert!(!refused.status.success() && error.contains(fix), "{error}");
     }
@@ -761,11 +767,13 @@ fn hourly_refuses_another_plan_in_hellos_session() {
         !refused.status.success() && error.contains("Set EXACT_ORIGIN_CODE to `paged+defaults`"),
         "{error}"
     );
-    let output = build(&hello, Some("paged"));
-    let shown = String::from_utf8_lossy(&output.stdout);
-    println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
-    // Without its settings the file holds no test.
-    assert!(output.status.success() && shown.contains("test result: ok. 1 passed"));
+    for flags in [&build::FIXED_TEXT[..], &build::TEXT_ADMISSION[..]] {
+        let output = build(&hello, Some("paged"), flags);
+        let shown = String::from_utf8_lossy(&output.stdout);
+        println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
+        // Without its settings the file holds no test.
+        assert!(output.status.success() && shown.contains("test result: ok. 1 passed"));
+    }
 }
 
 /// Links the old Hello example, which reads no plan. It reports the staged plan, as Hello's

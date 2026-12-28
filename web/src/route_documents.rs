@@ -187,8 +187,15 @@ pub(crate) fn sheets(
         "{root_css}{page_css}{ground}{layout_css}{route_css}{}",
         fonts
     );
-    if plan.facts.route_options.slide {
+    let options = &plan.facts.route_options;
+    if options.page_slide {
         root_css.extend(include_str!("route-slide.css").lines());
+        if routes::slide::shared(plan) {
+            root_css.extend(include_str!("route-shared.css").lines());
+        }
+    }
+    if options.page_motion {
+        root_css.extend(include_str!("page-motion.css").lines());
     }
     if let Some(scheme) = scheme {
         output::append_scheme(&mut root_css, scheme);

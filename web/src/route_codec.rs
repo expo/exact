@@ -50,6 +50,8 @@ pub(crate) struct Options {
     pub(crate) hosted: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
     pub(crate) slide: bool,
+    pub(crate) page_slide: bool,
+    pub(crate) page_motion: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
     pub(crate) stack_hash: bool,

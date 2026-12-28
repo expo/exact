@@ -52,6 +52,8 @@ pub fn assert_route_source(limits: &toml::Value) {
         "regions/view-failed.js",
         "route-focus.js",
         "route-receipt.js",
+        "route-shared.css",
+        "route-shared.js",
         "route-slide.css",
         "route-slide.js",
         "route_slide.rs",

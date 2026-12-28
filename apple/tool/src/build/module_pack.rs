@@ -131,7 +131,7 @@ fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
     longer.get(common).map(|(name, _)| name.as_str())
 }
 
-/// Capture flat simulator frameworks before signing. The signer seals them again
+/// Capture simulator frameworks and Swift runtime libraries before signing. The signer seals them again
 /// on each restore. Providers copy their own resource bundles on every build.
 fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
@@ -200,11 +200,13 @@ impl SimulatorLink {
         };
         write(Path::new(name), &old.executable, true)?;
         for (path, bytes) in &old.resources {
-            let executable = path.starts_with("Frameworks")
-                && path.parent().is_some_and(|dir| {
-                    dir.extension() == Some(OsStr::new("framework"))
-                        && dir.file_stem() == path.file_name()
-                });
+            let executable = (path.parent() == Some(Path::new("Frameworks"))
+                && path.extension() == Some(OsStr::new("dylib")))
+                || path.starts_with("Frameworks")
+                    && path.parent().is_some_and(|dir| {
+                        dir.extension() == Some(OsStr::new("framework"))
+                            && dir.file_stem() == path.file_name()
+                    });
             write(path, bytes, executable)?;
         }
         eprintln!("exact dev (iOS): reusing the linked simulator executable");
@@ -374,7 +376,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     }
     let sections = swift_link::entitle_simulator(&mut args, bundle, simulator, entitlements)?;
     args.extend(["-o".into(), executable.display().to_string()]);
-    run_in(app, "xcrun", &args)?;
+    native_views::link_with_runtime(&mut args, &executable, |args| run_in(app, "xcrun", args))?;
     sections.remove()?;
     if !simulator && !exact_apple_stamp::icons::has_alternates(&manifest.json) {
         compile_icon(manifest, app, sdk_name, bundle, plist, false)?;

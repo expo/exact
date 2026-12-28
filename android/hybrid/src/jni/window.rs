@@ -381,6 +381,27 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     }
 }
 
+#[cfg(any(test, exact_quiet_push))]
+session_jni!(Java_exact_android_QuietPush_matches(
+    env, session: &Session,
+    revision: JLong,
+    root: JInt,
+    path: JString,
+) -> JBoolean, fallback(0) {
+    let snap = session.snapshot();
+    if snap.header.revision != revision as u64 || session.has_pending_revision() || !session.no_open_dialogs() {
+        return 0;
+    }
+    let Some(page) = crate::window::push_page(snap, session.engine.plan(), &read_jstring(env, path)) else {
+        return 0;
+    };
+    #[cfg(all(exact_native, exact_dialogs))]
+    let in_sheet = session.dialogs.in_route_sheet(page);
+    #[cfg(not(all(exact_native, exact_dialogs)))]
+    let in_sheet = false;
+    u8::from(root as u32 == if in_sheet { page } else { 0 })
+});
+
 session_jni!(Java_exact_android_Native_open(
     env, session: &mut Session,
     url: JString,
