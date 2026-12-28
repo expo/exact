@@ -178,6 +178,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SplashExitTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/NativePressTest.kt"));
     full_kt.push(root.join("android/tool/src/native_views/SharedPngs.kt"));
+    full_kt.push(root.join("android/tool/src/native_views/LentFiles.kt"));
+    full_kt.push(root.join("android/tool/src/native_views/ShownFiles.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/share/ShowFileGrants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
@@ -255,6 +258,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     surfaces.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/live_updates/Declared.kt"));
     surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
+    surfaces.push(root.join("android/hybrid/tests/jvm/share/ShowFileGrants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
     run_checked(
@@ -387,14 +391,17 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         "javac ShareTest",
     );
     let paths = std::iter::once(shares).chain(std::env::split_paths(&gesture_run_cp));
-    run_checked(
-        jdk.command("java")
-            .args(["-ea", "-cp"])
-            .arg(std::env::join_paths(paths).unwrap())
-            .arg("exact.android.ShareTest")
-            .arg(&stage.0),
-        "java ShareTest",
-    );
+    let paths = std::env::join_paths(paths).unwrap();
+    for test in ["ShareTest", "ShowFileTest"] {
+        run_checked(
+            jdk.command("java")
+                .args(["-ea", "-cp"])
+                .arg(&paths)
+                .arg(format!("exact.android.{test}"))
+                .arg(stage.0.join(test)),
+            test,
+        );
+    }
     let markdown_cp = [
         &gesture_classes,
         &stub_android_classes,
@@ -855,6 +862,7 @@ object PlainStubParityTest {
         "ImageBlurStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
+        "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
@@ -885,6 +893,7 @@ object PlainStubParityTest {
         "SharedElementsStub.class",
         "SharedElementsStubKt.class",
         "ShortcutsStubKt.class",
+        "ShowFileStubKt.class",
         "SliderStubKt.class",
         "SnapChangesStubKt.class",
         "PinchesStubKt.class",

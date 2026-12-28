@@ -94,7 +94,7 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The clock of a time input (`TimePickerDialog`), in 12 or 24 hours as the phone is set. A date with a time opens the calendar and then the clock
 - Pickers that a package opens, such as the photo picker
 - Web views and video
-- The share sheet
+- The share sheet, and the app that `showFile` opens
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
 A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, text fields and an open sheet. To change the colour behind the system bars too, set `viewport-fit="cover"` and give the root a background that follows the dial. With the default `auto`, that area keeps the system colour. Android's own colours stay in alerts, in the menus and pickers of the list above, and in the handles and highlight of a text selection.

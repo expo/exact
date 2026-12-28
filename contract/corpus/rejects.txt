@@ -1498,6 +1498,33 @@ component A
     button press=go
       text "a"
 ---
+== type-show-file-argument
+# The name that the viewer shows is named (LLP 1069.012).
+component A
+  action go
+    showFile("app:/data/plan.pdf", "Plan.pdf")
+  view
+    button press=go
+      text "a"
+---
+== type-show-file-argument
+# A literal file is one of the app's own.
+component A
+  action go
+    showFile("https://example.com/plan.pdf")
+  view
+    button press=go
+      text "a"
+---
+== type-show-file-argument
+# Both are strings.
+component A
+  action go
+    showFile("app:/data/plan.pdf", title=3)
+  view
+    button press=go
+      text "a"
+---
 == type-share-argument
 # `share` takes the Web Share API's names, named (LLP 1069.003 D1).
 component A

@@ -313,6 +313,86 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     assert!(!xml.contains("editor") && !xml.contains("<queries>"));
 }
 
+/// Stages an app that runs `command` with the lines of `grants`.
+fn stage_shown_file(command: &str, grants: &str) -> (tempfile::TempDir, Result<(), String>) {
+    let (dir, plan, _) = compile_app(
+        &format!(r#"{{"app":{{"id":"dev.exact.plans","name":"Plans"}},"grants":[{grants}]}}"#),
+        &format!(
+            r#"component App:
+  state file = "plan"
+  action go:
+    {command}
+    file = "map"
+  view:
+    button file press=go
+"#
+        ),
+    );
+    let staged =
+        stage_android_native_views(&plan, &dir.path().join("app"), &dir.path().join("out"));
+    (dir, staged.map(drop))
+}
+
+const SHOWN: [&str; 2] = [
+    r#"showFile("app:/data/plan.pdf", title="Plan")"#,
+    "showFile(`app:/data/${file}.pdf`)",
+];
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn a_shown_file_stages_its_provider_and_the_granted_folders() {
+    if crate::link_fixture::ran_apart(
+        "native_views_tests::manifest_tests::a_shown_file_stages_its_provider_and_the_granted_folders",
+        "dev.exact.plans",
+    ) {
+        return;
+    }
+    for command in SHOWN {
+        let grants = r#""fs.read app:/data","fs.write app:/tmp","fs.read /data""#;
+        let (dir, staged) = stage_shown_file(command, grants);
+        staged.unwrap();
+        let read = |file: &str| std::fs::read_to_string(dir.path().join("out").join(file));
+        let grants = read("url/ShowFileGrants.kt").unwrap();
+        assert!(grants.contains(r#"listOf("app:/data")"#), "{grants}");
+        let manifest = read("AndroidManifest.xml").unwrap();
+        for part in [
+            "exact.modules.exact_share.ShownFiles",
+            r#"android:authorities="dev.exact.plans.exact-show""#,
+            r#"android:exported="false""#,
+            r#"android:grantUriPermissions="true""#,
+        ] {
+            assert!(manifest.contains(part), "{part}: {manifest}");
+        }
+        read("ShownFiles.kt").unwrap();
+        read("LentFiles.kt").unwrap();
+        assert!(read("SharedPngs.kt").is_err());
+    }
+}
+
+#[test]
+fn a_shown_file_needs_a_grant_that_covers_its_folder() {
+    let [literal, computed] = SHOWN;
+    for (command, grants, says) in [
+        (literal, "", r#"Add "fs.read app:/data""#),
+        (computed, "", r#"Add "fs.read app:/data""#),
+        (
+            literal,
+            r#""fs.write app:/data""#,
+            r#"Add "fs.read app:/data""#,
+        ),
+        (
+            r#"showFile("app:/cache/plan.pdf")"#,
+            r#""fs.read app:/data""#,
+            r#"lets `showFile` read app:/cache/plan.pdf. Add "fs.read app:/cache""#,
+        ),
+    ] {
+        let (dir, staged) = stage_shown_file(command, grants);
+        let error = staged.unwrap_err();
+        assert!(error.contains(says), "{command} {grants}: {error}");
+        assert!(!dir.path().join("out").exists());
+    }
+}
+
 #[test]
 fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
     use std::fs;

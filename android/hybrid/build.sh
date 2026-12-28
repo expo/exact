@@ -339,6 +339,7 @@ for row in \
     has_open_url:url/OpenUrlGrants.kt \
     has_quiet_push:quiet-push \
     has_share_pictures:SharedPngs.kt \
+    has_show_file:ShownFiles.kt \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
@@ -536,6 +537,7 @@ for option in \
     "$has_media_seek:--cfg exact_media_seek" \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
+    "$has_show_file:--cfg exact_show_file" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
@@ -1204,7 +1206,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures" != "0000" ]; then
+    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file" != "00000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

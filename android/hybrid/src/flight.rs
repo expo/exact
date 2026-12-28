@@ -115,8 +115,10 @@ impl Session {
             match command {
                 #[cfg(exact_android_open_url)]
                 OpenUrl(url) => {
-                    // NUL marks a share. The Activity refuses an empty URL in its place.
-                    let marked = cfg!(exact_android_share) && url.starts_with('\0');
+                    // NUL marks a share, and U+0001 a file. The Activity refuses an empty URL in
+                    // their place.
+                    let marked = cfg!(exact_android_share) && url.starts_with('\0')
+                        || cfg!(exact_show_file) && url.starts_with('\u{1}');
                     let url = if marked { String::new() } else { url };
                     self.engine.android_launches().push(url);
                 }
@@ -126,6 +128,15 @@ impl Session {
                         .and_then(|r| share_entry(*r, self.snapshot.header.revision))
                         .unwrap_or_else(|| "\0\0\0".into());
                     self.engine.android_launches().push(share);
+                }
+                #[cfg(all(exact_android_open_url, exact_show_file))]
+                ShowFile(file) => {
+                    let (path, title) = *file;
+                    // The Activity refuses an empty path in the place of one that holds its mark.
+                    let path = if path.contains('\0') { "" } else { &path };
+                    let title = title.replace('\0', "");
+                    let entry = format!("\u{1}{path}\0{title}");
+                    self.engine.android_launches().push(entry);
                 }
                 #[cfg(all(exact_native, exact_android_frames))]
                 Frame(..) => self.host_commands.push(command),

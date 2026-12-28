@@ -20,6 +20,7 @@ nothing.
 | [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
+| [`showFile`](#show-a-file) | With an app module | No | Standalone only | No | No | No |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -661,6 +662,43 @@ component App:
       button "Open" press=open
       button "Share" press=send
 ```
+
+## Show a file
+
+`showFile("app:/data/plan.pdf", title="Plan.pdf")` shows a file that the app holds, in
+the viewer of the platform. The viewer gets a copy, so the app's file stays as it is.
+`title=` is optional: without it, the viewer shows the name of the file. The app hears
+nothing when the viewer closes.
+
+```contract
+component App:
+  action open:
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view:
+    button "Open the plan" press=open
+```
+
+On Android, the file opens in the app that the person has for its type. If there is none,
+Android says so and your app stays open. Add a grant to `app.json` for the folder of the file:
+
+```json
+{
+  "app": { "id": "com.example.plans", "name": "Plans" },
+  "grants": ["fs.read app:/data"]
+}
+```
+
+`exact check android` refuses a path in the source that no grant covers. At run time, Exact
+also refuses a computed path that no grant covers, a missing file, a symbolic link, a file that
+is still being written and a file over 16 MiB. Nothing opens then, and the log says why.
+`showFile` needs a standalone app, as `openURL` does. A copy stays in the app's private cache
+for at least a day, because Android does not report when the other app is done with it.
+
+On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
+text, a picture, audio or video opens in a new tab. Other types are saved as a download.
+
+`exact check` refuses `showFile` on iOS, macOS, Linux and Windows. On iOS and macOS, a module of
+your app can [open Quick Look](../docs/site/pages/platforms/macos.md#preview-a-document).
 
 ## Copy text
 

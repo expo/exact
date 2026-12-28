@@ -731,6 +731,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
         fn keep<I, T, F>(command: &crate::HostCommand<I, T, F>) -> bool {
             use crate::HostCommand::{OpenUrl, Share};
+            #[cfg(exact_show_file)]
+            if matches!(command, crate::HostCommand::ShowFile(_)) {
+                return false;
+            }
             !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
         if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {

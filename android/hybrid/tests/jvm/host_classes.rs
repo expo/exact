@@ -99,7 +99,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "WindowScheme.class",
             "ExactDocumentActivity.class",
             "PictureActivity.class",
-            "ShareActivity.class",
+            "LaunchQueueActivity.class",
             "SharePicturesKt.class",
             "CaptureActivity.class",
             "CanvasCaptures.class",
@@ -172,7 +172,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
         assert_eq!(
-            activity.contains("extends exact.android.ShareActivity"),
+            activity.contains("extends exact.android.LaunchQueueActivity"),
             selected
         );
         assert!(!activity.contains("VideoPictureStubKt."));
@@ -196,11 +196,11 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
                     .arg(host.join("OpenUrlKt.class"))
                     .arg(host.join("PlaybackLevelActivity.class"))
                     .arg(host.join("PictureActivity.class"))
-                    .arg(host.join("ShareActivity.class"))
+                    .arg(host.join("LaunchQueueActivity.class"))
                     .arg(host.join("CaptureActivity.class")),
                 "javap action and motion bridges",
             );
-            assert!(bases.contains("ShareActivity extends exact.android.CaptureActivity"));
+            assert!(bases.contains("LaunchQueueActivity extends exact.android.CaptureActivity"));
             assert!(bases.contains("CaptureActivity extends exact.android.PictureActivity"));
             assert!(bases.contains("CanvasCaptures.close:"));
             assert!(bases.contains("PictureActivity extends exact.android.PlaybackLevelActivity"));

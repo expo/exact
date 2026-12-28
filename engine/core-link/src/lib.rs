@@ -316,9 +316,11 @@ fn link_product<const EMIT: bool>(
     let used = &admission.used;
     let has = |key: &str| used.contains_key(key);
     let android = host == AdmissionHost::AndroidCanvas;
-    let leaves_app = has("command.openURL") || has("command.share");
+    let leaves_app = has("command.openURL") || has("command.share") || has("command.showFile");
     if android && leaves_app && !exact_core_plan::ANDROID_URL_BRIDGE {
-        return Err("Android openURL and share require --cfg exact_android_open_url".into());
+        return Err(
+            "Android openURL, share and showFile require --cfg exact_android_open_url".into(),
+        );
     }
     native::require_presenters(p, native_target)?;
     let any = reach != Reach::Plan;

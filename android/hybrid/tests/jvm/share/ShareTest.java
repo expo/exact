@@ -1,5 +1,8 @@
 package exact.android;
 
+import android.content.ActivityNotFoundException;
+import android.content.ContentProvider;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -22,12 +25,8 @@ final class SoundsKt {
 }
 
 final class OpenUrlNative {
-    static String[] take(long handle, long epoch) {
-        return new String[] {
-            "\0" + "6,3\0Stale\0private", "\0" + "7,3,404\0Partial\0private",
-            "\0" + "7,3\0Card\0", "https://example.com", "\0" + "7,4,3\0Pair\0caption"
-        };
-    }
+    static String[] launches;
+    static String[] take(long handle, long epoch) { return launches; }
 }
 
 final class ExactDialogHost {
@@ -39,7 +38,7 @@ class CaptureActivity extends Context {
     protected void onDestroy() {}
 }
 
-final class ExactActivity extends ShareActivity {
+final class ExactActivity extends LaunchQueueActivity {
     final PixelGridTest.Page page = new PixelGridTest.Page(1, 0);
     final LinkedBlockingQueue<Runnable> ui = new LinkedBlockingQueue<>();
     final List<Intent> launches = new ArrayList<>();
@@ -55,7 +54,13 @@ final class ExactActivity extends ShareActivity {
         return super.getCacheDir();
     }
     void postOwnerResult$main(Runnable run) { ui.add(run); }
-    void startActivity(Intent intent) { launches.add(intent); }
+    ContentProvider files;
+    boolean hasViewer = true;
+    ContentResolver getContentResolver() { return new ContentResolver(files); }
+    void startActivity(Intent intent) {
+        if (!hasViewer && !intent.chooser) throw new ActivityNotFoundException();
+        launches.add(intent);
+    }
 
     void runNext() throws Exception {
         Runnable next = ui.poll(20, TimeUnit.SECONDS);
@@ -97,8 +102,12 @@ public final class ShareTest {
         app.page.node(5, 2, 0, 0, 2048, 2049);
         for (String ids : List.of("7" + ",3".repeat(17), "7,5,5")) {
             SharePicturesKt.sharePictures(app, ids, new Intent("limit"), () -> true);
-            assert !app.getEncoding$main() : "accepted " + ids;
+            assert !app.getPreparing$main() : "accepted " + ids;
         }
+        OpenUrlNative.launches = new String[] {
+            "\0" + "6,3\0Stale\0private", "\0" + "7,3,404\0Partial\0private",
+            "\0" + "7,3\0Card\0", "https://example.com", "\0" + "7,4,3\0Pair\0caption"
+        };
         OpenUrlKt.drainActions(app, 1, 1, () -> true);
         app.runNext();
         app.runNext();
@@ -150,6 +159,6 @@ public final class ShareTest {
         app.onDestroy();
         app.runNext();
         app.runNext();
-        assert !app.getEncoding$main() && app.launches.size() == 3;
+        assert !app.getPreparing$main() && app.launches.size() == 3;
     }
 }
