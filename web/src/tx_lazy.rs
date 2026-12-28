@@ -454,7 +454,16 @@ fn build_wrap_payload(
             // The router arrives with the first link, unless a reserved name in the address is to be
             // checked.
             (false, _) => {
-                let checks = pick(boot.nav.is_some(), "location.search||");
+                let checks = if boot.nav.is_some() {
+                    "location.search||"
+                } else {
+                    // The markup shows the tab that the path alone opens.
+                    let context = r"/[?&](_|%5f)context=/i.test(location.search)||";
+                    pick(
+                        boot.split.is_some() && crate::routes::tab_contexts(plan),
+                        context,
+                    )
+                };
                 format!("if(!aw&&({checks}({known})))wake();")
             }
         }

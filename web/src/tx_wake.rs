@@ -10,8 +10,13 @@
 //! A failed load refuses the presses held for it, keeps the drafts and is tried again
 //! (`data_split::RETRY`).
 use crate::{
-    control::Inert, control_emission::pick, events::unique_hook, plan::Plan, region_tx::TxDoc,
-    regions, routes::external_guard,
+    control::Inert,
+    control_emission::{choose, pick},
+    events::unique_hook,
+    plan::Plan,
+    region_tx::TxDoc,
+    regions,
+    routes::external_guard,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -234,10 +239,19 @@ if(a?.matches('/*native-link*/')||u.origin!==location.origin)return;/*external*/
 /*leave*/e.intercept({focusReset:'manual',scroll:/*scroll*/,async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.reload();}}});});\
 on(nv,'currententrychange',tr);\
 }else on(self,'popstate',()=>tr({navigationType:'traverse'}));\
-/\\?/.test(iu)&&go();\
+/*moved*/&&go();\
 })();";
     let script = script
         .replace("/*address*/", &crate::tx_opt::door_address(plan, true))
+        .replace(
+            "/*moved*/",
+            // The markup cannot show a query or another stack.
+            choose(
+                crate::active::reached(plan).shows_stack(),
+                r"(/\?/.test(iu)||(nv?nv.currentEntry?.getState():history.state)?.router)",
+                r"/\?/.test(iu)",
+            ),
+        )
         .replace("/*held*/", HELD_EDITS)
         .replace(
             "/*closed*/",

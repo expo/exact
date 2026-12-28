@@ -512,6 +512,54 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
     assert!(page.contains("\"fresh=false;node._k=row.key;\""));
 }
 
+/// The markup cannot show the stack of a history entry, so a page that shows its stack compares it.
+/// Every other page ships no code for that.
+#[test]
+fn a_split_page_compares_its_stack_only_if_it_shows_it() {
+    for (reads, shows) in [
+        ("top(nav).name", false),
+        ("page.name", false),
+        ("nav.tab", true),
+        ("depth(nav)", true),
+        ("top(nav).tab", true),
+        ("page.tab", true),
+        ("owner(top(nav))", true),
+    ] {
+        let source = [
+            "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n  about \"/about\"\n",
+            "fn owner(visit: Entry) -> string = visit.tab\n",
+            "component App:\n",
+            "  derive page = top(nav)\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            &format!("      text `${{{reads}}}`\n"),
+            "      if top(nav).name == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            &paragraphs("Home"),
+            "      if top(nav).name == \"about\":\n",
+            &paragraphs("About"),
+        ]
+        .concat();
+        let manifest = r#"{"name":"Tabs","app":{"id":"test.tabs","name":"Tabs"}}"#;
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{reads}: {:?}", built.findings);
+        let out = dir.path().join("out");
+        let page = std::fs::read_to_string(out.join("about/index.html")).unwrap();
+        assert_eq!(
+            page.contains("getState():history.state)?.router)"),
+            shows,
+            "{reads}"
+        );
+        let chunks = std::fs::read_dir(out.join("regions")).unwrap();
+        let compares = chunks
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+            .any(|js| js.contains("shownRouter"));
+        assert_eq!(compares, shows, "{reads}");
+    }
+}
+
 #[test]
 fn a_split_page_that_keeps_its_panes_keeps_its_router() {
     let source = [
