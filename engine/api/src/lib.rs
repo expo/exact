@@ -122,6 +122,14 @@ pub type Node = u32;
 #[cfg(any(exact_native, not(any(exact_core_no_std, exact_core_product))))]
 pub const MAX_NATIVE_KEY_BYTES: usize = 256;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowPlacement {
+    #[default]
+    Automatic,
+    Tab,
+    Separate,
+}
+
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
 /// Never stored in `scene/tables/scene.json` so whole-snapshot replay cannot double-fire it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +139,8 @@ pub enum WindowIntent {
         url: String,
         target_id: Option<String>,
         reuse: bool,
+        #[serde(default)]
+        placement: WindowPlacement,
         issued_epoch: u64,
     },
     /// Closes this window. An action asks with `close()`. A sign-out in another window asks the

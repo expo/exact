@@ -1390,3 +1390,37 @@ component App
         }
     }
 }
+
+#[test]
+fn keyboard_context_needs_an_app_owned_text_editor() {
+    for (view, refused) in [
+        (r#"input type="checkbox""#, true),
+        (r#"input type="date""#, true),
+        (
+            r#"dialog id="prompt" role="alertdialog" aria-label="Prompt":
+      button "Cancel" commandfor="prompt" command="close"
+      button "Save" press=save commandfor="prompt" command="close"
+      input"#,
+            true,
+        ),
+        ("header:\n      input type=\"search\"", true),
+        (
+            r#"row role="toolbar" toolbarPlacement="bottom":
+      input type="search""#,
+            true,
+        ),
+        (r#"input type="search""#, false),
+        ("textarea", false),
+    ] {
+        let (_, plan) = compile_ios_plan(&format!(
+            "routes nav:\n  home \"/\"\ncomponent App:\n  state saved = false\n  action save:\n    saved = true\n  view:\n    {view} aria-label=\"Word\" -exact-keyboard-context=\"word\"\n"
+        ));
+        let rows = inspect_scene(&plan, false, false).refusals;
+        assert_eq!(
+            rows.iter()
+                .any(|r| r.message.contains("-exact-keyboard-context")),
+            refused,
+            "{view}"
+        );
+    }
+}

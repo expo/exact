@@ -626,6 +626,10 @@ fn check_report(
         Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
+    // An app can choose that a live read is slower than two others.
+    if request.flag("strict") {
+        (report.diagnostics).retain(|d| d.error.id != "lower-live-held");
+    }
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -1228,17 +1232,6 @@ fn check_report(
             }
             if let Err(message) = exact_android_tool::check_videos(app_dir, &plan) {
                 refuse(message, None, None, [].into());
-            }
-            let files: std::collections::BTreeSet<_> = exact_core_plan::file_inputs(&plan)
-                .map(AdmissionSite::Node)
-                .collect();
-            if !files.is_empty() {
-                refuse(
-                    "Android has no document picker for `input type=\"file\"`.".into(),
-                    Some("input.file".into()),
-                    None,
-                    files,
-                );
             }
             if !is_origin {
                 if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {

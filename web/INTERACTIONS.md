@@ -155,7 +155,7 @@ For a standalone page, add `"web_shortcuts": {}` to the manifest and give a butt
 
 Plain Escape dismisses an open automatic or hint popover first. Once those popovers are closed, Escape can activate a shortcut. A manual popover leaves the Escape shortcut available. A shortcut such as `Shift+Escape` still works with any popover open.
 
-To allow a chord while editing text or on repeated keydown, list its exact authored spelling in the manifest, for example `"web_shortcuts": {"in_editors":["Mod+K"],"repeat":["ArrowRight"]}`. Composition and keys already claimed by another handler pass through.
+While a text field has the focus, it keeps the keys that type or edit. These are every key without Command or Control, and with either of them A, C, V, X, Y, Z, the arrows, Home, End, Page Up, Page Down, Backspace, Delete and Insert. Any other chord, such as `Mod+Enter`, reaches its button. To take one of the field's keys, or to act on repeated keydown, list the chord's exact authored spelling in the manifest, for example `"web_shortcuts": {"in_editors":["Alt+K"],"repeat":["ArrowRight"]}`. Composition and keys already claimed by another handler pass through.
 
 To keep a mounted action available while its toolbar is collapsed, list the button’s Contract `id` in `web_shortcuts.when_hidden`, for example `["next-frame","previous-frame"]`. Visible matches take priority. The same modal, disabled, repeat and editing rules apply.
 

@@ -4,9 +4,11 @@ use super::*;
 #[path = "android_interactive.rs"]
 mod interactive;
 
-/// Admission for the Android source host (LLP 1209.002 D1).
-pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
+/// Admission for the Android source host (LLP 1209.002 D1). `streams` has the rows of
+/// `event_streams`. Every other resource needs a host pack.
+pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), String> {
     use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
+    use exact_plan::EventKind;
 
     if crate::plan_uses_composition(plan) {
         return Err("For compositionstart, compositionend or isComposing on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
@@ -56,7 +58,12 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             if b.is_prop(PropId::Value) {
                 return interactive::slot_read(plan, b.expr, exact_plan::TypeKind::String);
             }
-            if b.is_prop(PropId::Placeholder) || b.is_prop(PropId::AccessibilityLabel) {
+            if b.is_prop(PropId::Placeholder)
+                || b.is_prop(PropId::AccessibilityLabel)
+                || b.is_prop(PropId::SemanticTag)
+                || b.is_prop(PropId::TextAxis)
+                || b.is_style(FieldSizing)
+            {
                 return b.direct_text(plan).is_some();
             }
             if b.is_prop(PropId::Type) {
@@ -92,6 +99,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,
             Some(BackgroundImage | BoxShadow) => true,
+            Some(Rotate | RotateAxis | Scale | TransformOrigin) => true,
+            Some(Translate | TranslatePercent | TranslateZ) => true,
             Some(
                 LineHeight | LineClamp | WhiteSpace | TextAlign | TextWrapStyle | OverflowWrap,
             ) => !paragraphs,
@@ -113,9 +122,10 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     }
     if !plan.nodes.iter().all(|n| {
         let button = exact_core_plan::button_box(plan, &n) || exact_core_plan::button(plan, &n);
-        let input = exact_core_plan::handles(plan, &n, exact_plan::EventKind::Input);
+        let hears = |event| exact_core_plan::handles(plan, &n, event);
+        let input = hears(EventKind::Input);
         let field = n.node_type == NodeType::TextInput as u8
-            && n.handlers.len == 1
+            && n.handlers.len == 1 + u32::from(hears(EventKind::Submit))
             && input
             && exact_core_plan::node_bindings(plan, &n).any(|b| b.is_prop(PropId::Value));
         ((button && !input)
@@ -129,17 +139,24 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                 .all(|b| image_label(&n, b) || supported(b, button, field))
     }) || !looks().all(|id| supported(plan.binding(id), false, false))
         || !interactive::supported(plan)
-        || !plan.resources.is_empty()
+        || !(plan.resources.iter()).all(|r| interactive::stream(plan, &r, streams))
+        || !(plan.sources.iter()).all(|s| plan.resources.iter().any(|r| r.source == s.name))
         || !plan.routes.is_empty()
         || !plan.timers.is_empty()
-        || !plan.sources.is_empty()
         || !plan.keyframes.is_empty()
         || plan.root_settings_required()
         || exact_core_plan::wakelock_required(plan)
         || exact_core_plan::window_requests_required(plan)
         || (paragraphs && crate::plan_needs_tier2_text(plan))
     {
-        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state. Supply --host-pack STAGE for another app.".into());
+        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state, declared sounds and `event_streams`. Supply --host-pack STAGE for another app.".into());
+    }
+    // The core linker refuses the same values, but only after the build has staged its files.
+    let admission =
+        super::android_target().admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})?;
+    if let Some(key) = admission.missing.keys().next() {
+        let name = key.rsplit('.').next().unwrap().replace('_', "-");
+        return Err(format!("Android cannot present this use of `{name}`. Run exact check android to find it and see what Android accepts."));
     }
     Ok(())
 }

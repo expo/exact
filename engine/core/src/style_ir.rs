@@ -455,6 +455,17 @@ impl StylePropId {
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
             Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),
+            // `safe` and `unsafe` positions.
+            Self::JUSTIFY | Self::ALIGN_CONTENT
+                if cfg!(exact_safe_alignment) && matches!(v, Keyword(17..=21 | 33..=37)) =>
+            {
+                true
+            }
+            Self::ALIGN_SELF | Self::JUSTIFY_ITEMS
+                if cfg!(exact_safe_alignment) && matches!(v, Keyword(18..=22 | 34..=38)) =>
+            {
+                true
+            }
             Self::JUSTIFY | Self::ALIGN_CONTENT => matches!(v, Keyword(0..=9)),
             p if p.border_width_side().is_some() => {
                 matches!(v, Hairline)

@@ -147,11 +147,7 @@ pub(super) fn project<const MOTION: bool>(
         .filter(|row| row.kind == 2)
         .filter_map(|row| Some((row.node, row.tint?)))
         .collect::<HashMap<_, _>>();
-    let top = companion.open_modals.last().and_then(|id| {
-        companion.nodes.iter().find_map(|(&node, m)| {
-            (m.id.as_ref() == Some(id) || m.test_id.as_ref() == Some(id)).then_some(node)
-        })
-    });
+    let top = paint::open_dialogs(companion).last();
     let described = std::cell::OnceCell::new();
     let describe = |node: u32, ids: &str| {
         let named = described.get_or_init(|| {

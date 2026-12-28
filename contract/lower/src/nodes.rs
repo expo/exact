@@ -448,7 +448,13 @@ impl Lowerer<'_> {
         // type is a text field, `checkbox` a form control.
         let canonical_type = controls::canonical_type_attrs(tag, expanded);
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
-        controls::check_rel_and_tab_role(tag, in_text, expanded)?;
+        if let Some(a) = controls::separate_tab(expanded)? {
+            if let Some(sites) = &mut self.sites {
+                sites.tab_placement.get_or_insert(a.span);
+            }
+        } else {
+            controls::check_rel_and_tab_role(tag, in_text, expanded)?;
+        }
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let wheel = options::wheel(tag, expanded, children)?;
         let expanded = wheel.as_ref().map_or(expanded, |(rest, _)| rest);
@@ -723,6 +729,7 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        self.list_actions.instance = *instance;
         let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
             self.list_disabled(expanded)
         } else {
@@ -765,6 +772,14 @@ impl Lowerer<'_> {
         let mut bindings: Vec<BindingsRow> =
             Vec::with_capacity(t.fixed_styles.len() + t.fixed_props.len() + expanded.len());
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
+        if let Some(&action) = self.list_actions.captures.get(&(*span, *instance)) {
+            handlers.push((EventKind::Contextmenu, action, vec![]));
+            // A menu command is disabled while no row is selected.
+            let menu = expanded.iter().find(|a| a.name == "contextPopover");
+            if let Some(menu) = menu.filter(|_| !expanded.iter().any(|a| a.name == "delete")) {
+                bindings.push(self.selection_binding(menu, expanded, scope, locals)?);
+            }
+        }
         let mut surface: Option<exact_plan::SurfacesId> = None;
         for (style, value) in t.fixed_styles.iter().chain(accent) {
             bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));
@@ -858,6 +873,17 @@ impl Lowerer<'_> {
             &mut bindings,
         );
         self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        // UIKit presents the options inside the field. Keep their control out of the flow.
+        if self.cx.ios_target && kind == Some("select multiple") {
+            use exact_kernel_style::StyleId;
+            for (style, value) in [
+                (StyleId::PositionType, "absolute"),
+                (StyleId::Width, "0"),
+                (StyleId::Height, "0"),
+            ] {
+                bindings.push(style_row(style, self.fixed(true, value), IMPLIED));
+            }
+        }
         // CSS Overflow 4 §5.1.1: a clamped text ends in an ellipsis. A browser draws it, and a
         // native host reads it from this row.
         if self.cx.native_scene && crate::shorthands::clamped(tag, expanded) {
@@ -1275,7 +1301,7 @@ impl Lowerer<'_> {
                 );
             }
             let origins = origins.as_deref().expect("site origins");
-            crate::overflow::record_scroll_box(sites, id, &t, expanded);
+            crate::overflow::record_scroll_box(sites, id, (tag, &t), expanded);
             sites.record_filter(&t, *span);
             sites.record_bindings(id, self.b.plan(), attrs, &bindings, origins);
             debug_assert_eq!(sites.nodes.len(), id.0 as usize);

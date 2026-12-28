@@ -11,9 +11,12 @@ final class SessionView: UIView {
   let revision = 1
   let generation: UInt32 = 1
   func node(_: UInt32) -> SessionView? { self }
+  func hiddenInScene(_: UInt32) -> Bool { false }
   func postNativeSize(_: UInt32, _: String, _: (Bool) -> Void) {}
   func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {}
 }
+
+private func searchCovers(_: SessionView, _: UIView) -> Bool { false }
 
 private final class Drawing: ExactModule {
   override class var views: [String: ExactNativeFactory] {

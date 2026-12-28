@@ -1,6 +1,7 @@
 import { replySchema } from './reply-schema.mjs';
 import { readCommand,frameMagic,frameVersion,textureUsage,mipCommands,computeCommands } from './command-reader.mjs';
 
+export { computeCommands };
 export const gpuTimestamps=typeof EXACT_GPU_TIMESTAMPS==='undefined'||EXACT_GPU_TIMESTAMPS;
 const FEATURES=[['indirect-first-instance',1],['shader-f16',16],['texture-compression-astc',32],['texture-compression-bc',64],['texture-compression-etc2',128]];
 export function webGpuDeviceDescriptor(adapter,optionalFeatures=[]) {

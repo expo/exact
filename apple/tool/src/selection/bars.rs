@@ -2,28 +2,40 @@
 use super::*;
 
 pub(crate) fn leading_titles(plan: &Plan) -> bool {
+    let aligned = |node: &NodesRow| {
+        node_styles(plan, node).any(|b| {
+            b.written
+                && b.is_style(StyleId::TextAlign)
+                && (may_return_word(plan, &b, "start") || may_return_word(plan, &b, "left"))
+        })
+    };
+    bar_titles(plan, aligned, |level| level != 1.0)
+}
+
+pub(crate) fn large_titles(plan: &Plan) -> bool {
+    let leveled = |node: &NodesRow| has_prop(plan, node, PropId::AccessibilityHeadingLevel);
+    bar_titles(plan, leveled, |level| level == 1.0)
+}
+
+fn bar_titles(plan: &Plan, style: impl Fn(&NodesRow) -> bool, size: fn(f64) -> bool) -> bool {
     if plan.router.is_none() {
         return false;
     }
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
-    let aligned = plan.nodes.iter().filter(|node| {
+    let titles = plan.nodes.iter().filter(|node| {
         node.node_type == NodeType::Text as u8
-            && node_styles(plan, node).any(|b| {
-                b.written
-                    && b.is_style(StyleId::TextAlign)
-                    && (may_return_word(plan, &b, "start") || may_return_word(plan, &b, "left"))
-            })
+            && style(node)
             && node_props(plan, node).any(|b| {
                 b.is_prop(PropId::AccessibilityRole) && may_return_word(plan, &b, "heading")
             })
             && exact_apple_stamp::popovers::last_prop(plan, node, PropId::AccessibilityHeadingLevel)
                 .and_then(|b| exact_core_plan::literal_numbers(plan, &b))
-                .is_none_or(|levels| levels.iter().any(|&level| level != 1.0))
+                .is_none_or(|levels| levels.iter().any(|&level| size(level)))
     });
     let bars = headers::bars(plan, &mounts);
     !bars.is_empty()
-        && aligned
+        && titles
             .flat_map(|node| mounts.ancestors(&node))
             .any(|id| bars.contains(&id))
 }
@@ -170,8 +182,15 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
             || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
                 .any(|(_, node)| node.node_type != NodeType::WebView as u8)
+            || back_title(plan)
             || replacement_back(plan)
             || header_default(plan))
+}
+
+pub(crate) fn back_title(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::NavigationBackDisplay) && may_return_word(plan, &b, "text"))
 }
 
 fn replacement_back(plan: &Plan) -> bool {

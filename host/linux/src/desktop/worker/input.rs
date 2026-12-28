@@ -406,10 +406,6 @@ pub(super) fn intercept_press(
     if meta.has_press || !api::web_link(url) {
         return false;
     }
-    #[cfg(feature = "reader")]
-    if _host.provider().documents().is_some() {
-        return true;
-    }
     #[cfg(feature = "showcase")]
     if _host.provider().regions().is_some() {
         return true;

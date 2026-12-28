@@ -150,6 +150,12 @@ impl Lowerer<'_> {
                 });
             }
         }
+        if let (Some(a), Some(sites)) = (
+            expanded.iter().find(|a| a.name == "navigationBackDisplay"),
+            &mut self.sites,
+        ) {
+            sites.back_display.get_or_insert(a.span);
+        }
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;

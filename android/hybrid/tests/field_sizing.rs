@@ -98,18 +98,17 @@ fn address() -> exact_plan::Plan {
 }
 
 #[test]
-fn only_android_admits_a_vertical_input() {
+fn apple_and_android_admit_a_vertical_input() {
     let plan = address();
     let links = exact_core_link::dynamic(StyleColumn::Web);
     let missing = |host| links.admit_on(host, &plan, |_, _| {}).unwrap().missing;
     let android = missing(AdmissionHost::AndroidCanvas);
     assert!(android.is_empty(), "{android:?}");
-    for host in [
-        AdmissionHost::Portable,
-        AdmissionHost::UIKit,
-        AdmissionHost::AppKit,
-        AdmissionHost::Gtk,
-    ] {
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let absent = missing(host);
+        assert!(absent.is_empty(), "{absent:?}");
+    }
+    for host in [AdmissionHost::Portable, AdmissionHost::Gtk] {
         assert!(missing(host).contains_key("prop.textAxis"));
     }
     assert!(exact_core_link::plan_uses_vertical_input(&plan));

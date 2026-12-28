@@ -213,6 +213,8 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             // the compiler's viewport analysis into a generated product.
             "screenReader" => Value::str(["unknown", "off", "unknown", "on"][(prefs >> 17) & 3]),
             "prefersReducedMotion" => Value::Bool(prefs & 1 != 0),
+            #[cfg(any(not(exact_core_product), exact_resource_usage))]
+            "prefersReducedResourceUsage" => Value::Bool(prefs & (1 << 25) != 0),
             "prefersReducedTransparency" => Value::Bool(prefs & 2 != 0),
             "prefersContrast" => {
                 Value::str(["no-preference", "more", "less", "custom"][(prefs >> 2) & 3])
