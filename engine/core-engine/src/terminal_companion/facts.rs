@@ -307,6 +307,15 @@ pub struct PointerHandlers {
     pub moves: bool,
     pub up: bool,
     pub cancel: bool,
+    /// `touch-action="none"`: a finger on the element scrolls nothing.
+    pub keeps_touch: bool,
+}
+
+#[cfg(feature = "pointer-events")]
+impl PointerHandlers {
+    pub fn any(self) -> bool {
+        self.down || self.moves || self.up || self.cancel
+    }
 }
 
 /// A mouse over an element, in layout pixels.

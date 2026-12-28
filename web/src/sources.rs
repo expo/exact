@@ -670,6 +670,9 @@ pub(crate) fn wire(
             );
             gates.before(update, reuse)?;
         }
+        if (plan.resources.iter()).any(|r| !r.each.is_empty() && r.gate.len == 2) {
+            gates = gates.replace("f.gate(item)", "f.gate(item,row)");
+        }
         replace_section(&mut runtime, head, GATES_END, &gates)?;
     } else if !bare {
         runtime = scalar_gate_rows(plan, runtime)?;
@@ -1340,7 +1343,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             format!(",origin:{}", quote(plan.str(plan.fetches[source].origin))),
         )
     };
-    let gate = crate::mutation::keyed_gate(&gates(plan, row)?);
+    let gate = crate::mutation::keyed_gate(&gates(plan, row)?, !row.each.is_empty());
     Ok(format!(
         "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],{carrier},decode:v=>{},source:{}{origin}}}",
         !row.each.is_empty(),

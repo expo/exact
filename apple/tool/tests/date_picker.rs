@@ -321,7 +321,8 @@ fn empty_day_is_unselected_until_chosen() {
             .unwrap()
             .success());
         simctl(&["install", &sim.id, bundle.to_str().unwrap()]).unwrap();
-        let mut launch = vec!["launch", "--console", &sim.id, &id];
+        // A four-day minimum for the first week exposes UIKit's October 1582 assertion.
+        let mut launch = vec!["launch", "--console", &sim.id, &id, "-AppleLocale", "en_GB"];
         launch.extend(only);
         let log = simctl(&launch);
         simctl(&["uninstall", &sim.id, &id]).unwrap();

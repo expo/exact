@@ -69,6 +69,7 @@ mod served_outcome_tests;
 mod served_tests;
 #[cfg(test)]
 mod set_places_tests;
+mod settle;
 mod styled;
 
 /// Adapt a plain [`Platform`] text measurer to [`StyledPlatform`] for [`CoreEngine`].
@@ -517,17 +518,7 @@ impl Collecting {
         }
         let before = self.engine.next_turn_index();
         let verdict = report(&mut self.engine);
-        self.after_turns(before);
-        let height = self.engine.viewport_height();
-        if height != self.viewport.height {
-            self.viewport.height = height;
-            if let Some(hook_rc) = self.hook.as_ref() {
-                let mut hook = hook_rc.borrow_mut();
-                let due = hook.state.set_viewport(height as f64);
-                hook.due |= due;
-            }
-        }
-        self.publish_owed();
+        self.settle(before);
         verdict
     }
 
