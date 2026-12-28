@@ -321,7 +321,7 @@ pub mod authored;
 mod columns;
 mod links;
 pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
-pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
+pub use columns::{carried_kind, needs_columns, ColumnLink, ColumnState, COLUMNS};
 #[cfg(exact_live_reads)]
 pub use exact_core_data::feeds::{Heard, Hearing};
 pub use exact_core_data::host_facts;
