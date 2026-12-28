@@ -885,7 +885,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.select-target")
                 }
-                E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
+                E::Selectionchange
+                    if uikit
+                        && !native_tables::editor(p, &n, Site::SELECTION)
+                        && !(Site::SELECTION && selectable_text::<SELECT>(p, node_id, host)) =>
+                {
                     Some("handlers.selectionchange-target")
                 }
                 E::Selectionchange
