@@ -121,3 +121,81 @@ fn seeded_a_function_saves_a_reply_in_the_apps_folder() {
         b"abcdefg"
     );
 }
+
+#[test]
+fn seeded_a_downloaded_picture_survives_a_token_change() {
+    let page = r#"component App:
+  state token = "first"
+  state loaded = false
+  mutation photo as shape string
+  action show:
+    send photo = ask(token)
+  action renew:
+    token = "second"
+  action ready:
+    loaded = true
+  view:
+    column align-items="start":
+      button "Show" press=show testId="show"
+      button "Renew" press=renew testId="renew"
+      image (match photo { case some(path) => path, case none => "" }) alt="Cover" testId="cover" width=16 height=16 load=ready
+      text (loaded ? token : "waiting")
+"#;
+    let source = r#"import { fetch } from "exact:http";
+function ask(token) {
+    const reply = fetch("ORIGIN/thumbs/1", {
+        headers: { Authorization: "Bearer " + token },
+        exactBodyTo: "app:/data/photos/7/1.png"
+    });
+    return reply.exactBodyTo.path;
+}
+export { ask };"#;
+    let folder = tempfile::tempdir().unwrap();
+    let mut test = open_with(page, source, |page| {
+        page.script_files(Ok(folder.path().into()));
+    });
+    test.press("show");
+    let asked = test.next();
+    assert_eq!(asked.line, "get /thumbs/1 http/1.1");
+    assert!(asked.fields.contains(&"authorization: bearer first".into()));
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[18, 52, 86])
+            .unwrap();
+    }
+    asked.reply("200 OK", &bytes);
+    test.page.says("first");
+    test.press("renew");
+    test.page.says("second");
+    let [x, y, ..] = bounds(&test.page.display, "cover");
+    assert_eq!(pixel(&test.page.display, x + 8, y + 8), 0x123456);
+    assert!(test.asked.try_recv().is_err());
+}
+
+#[test]
+fn seeded_a_literal_download_path_needs_a_writer() {
+    let page = r#"component App:
+  mutation photo as shape string
+  action show:
+    send photo = ask("first")
+  view:
+    column:
+      button "Show" press=show
+      image "app:/data/photos/7/1.png" alt="Cover"
+"#;
+    let root = Path::new(".");
+    let art =
+        |source: &str| exact_windows_api::Art::collect(root, &contract::compile(source).unwrap());
+    art(page).unwrap();
+    let plain = r#"component App:
+  view:
+    image "app:/data/photos/7/1.png" alt="Cover"
+"#;
+    assert!(art(plain).is_err());
+    assert!(art(&page.replace("app:/data/", "app:/tmp/")).is_err());
+}
