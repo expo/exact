@@ -101,6 +101,10 @@ pub(super) struct Commands {
     pub open_window: bool,
 }
 
+pub(super) fn shows_picker(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+}
+
 /// Whether an action hears from the window's own editors.
 pub(super) fn editor_answers(plan: &Plan) -> bool {
     exact_core_plan::uses_range_frame(plan)
@@ -150,6 +154,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if exact_core_plan::pointer_events(plan) {
         protocol.push_str("-pointers");
+    }
+    if shows_picker(plan) {
+        protocol.push_str("-picker");
     }
     if clock(app, plan) {
         protocol.push_str("-clock");
@@ -736,4 +743,33 @@ fn a_select_takes_headings_and_second_lines_and_a_textarea_no_rows() {
     assert_eq!(check(live), Ok(()));
     let field = "      textarea bind=kind rows=3 aria-label=\"Notes\"\n";
     assert!(check(field).unwrap_err().contains("Rows"));
+}
+
+#[test]
+fn a_command_that_opens_a_picker_selects_the_window_that_runs_it() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.import","name":"Import"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let windows = ["showPicker(chosen ? \"docs\" : \"day\")", "chosen = true"].map(|command| {
+        let source = format!(
+            r#"component App:
+  state chosen = false
+  action choose:
+    {command}
+  view:
+    column:
+      text chosen.toString()
+      button "Import" press=choose
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = crate::describe(root.path(), &plan, false).unwrap();
+        (
+            interactions(&plan, false).collection_commands,
+            package_protocol(&app, &plan),
+        )
+    });
+    let [(runs, protocol), (without, plain)] = windows;
+    assert!(runs && protocol.contains("-picker"), "{protocol}");
+    assert!(!without && !plain.contains("-picker"), "{plain}");
 }

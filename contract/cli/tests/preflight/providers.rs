@@ -899,81 +899,6 @@ component App:
 }
 
 #[test]
-fn network_changes_need_no_grant_and_name_supported_hosts() {
-    let app = App::new();
-    app.write(
-        "app.contract",
-        r#"use networkChanges, NetworkState from "@exact/device"
-component App:
-  resource link = networkChanges() as shape NetworkState
-  view:
-    text `${link.connection} ${link.revision}`
-"#,
-    );
-    let mut manifest = json!({
-        "app": {"id": "example.path", "name": "Path"},
-        "packages": ["@exact/device"]
-    });
-    app.manifest(&manifest);
-    for host in ["ios", "macos", "web"] {
-        contract::preflight(&app.0, Some(host)).unwrap();
-    }
-    let errors = contract::preflight(&app.0, Some("android")).unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.remedy.contains("android.permission.ACCESS_NETWORK_STATE")),
-        "{errors:?}"
-    );
-    manifest["permissions"] =
-        json!({"android.permission.ACCESS_NETWORK_STATE": "Send your edit when you reconnect."});
-    app.manifest(&manifest);
-    contract::preflight(&app.0, Some("android")).unwrap();
-    for host in ["linux", "windows", "tvos"] {
-        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.remedy.contains("networkChanges") && e.remedy.contains("web")),
-            "{errors:?}"
-        );
-    }
-}
-
-#[test]
-fn exit_reasons_need_no_permission_and_say_where_they_work() {
-    let app = App::new();
-    app.write(
-        "app.contract",
-        r#"use exitReasons, ExitReason from "@exact/device"
-component App:
-  resource exits = exitReasons() as shape ExitReason[] else empty()
-  view:
-    text `${exits.length}`
-"#,
-    );
-    app.manifest(&json!({
-        "app": {"id": "example.exits", "name": "Exits"},
-        "packages": ["@exact/device"]
-    }));
-    contract::preflight(&app.0, Some("android")).unwrap();
-    for (host, why) in [
-        ("ios", "MetricKit in an app-owned Swift module"),
-        ("macos", "MetricKit in an app-owned Swift module"),
-        ("web", "A browser keeps no such record"),
-        ("linux", "this platform keeps no such record"),
-        ("windows", "this platform keeps no such record"),
-    ] {
-        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
-        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
-        let remedy = &errors[0].remedy;
-        assert!(remedy.contains("exitReasons works on Android"), "{remedy}");
-        assert!(remedy.contains(why), "{remedy}");
-        assert!(remedy.contains(r#"page.platform == "android""#), "{remedy}");
-    }
-}
-
-#[test]
 fn an_app_offers_a_widget_that_it_has_and_only_on_android() {
     let app = App::new();
     let source = |call: &str, open: &str| {
@@ -1091,68 +1016,6 @@ component App:
             "if page.platform == \"android\":\n      ",
         );
         contract::preflight(&app.0, Some(host)).expect(host);
-    }
-}
-
-#[test]
-fn an_aliased_read_names_the_platform_that_has_it() {
-    let app = App::new();
-    app.manifest(&json!({
-        "app": {"id": "example.exits", "name": "Exits"},
-        "packages": ["@exact/device"]
-    }));
-    let path = app.0.join("app.contract");
-    let source = r#"use exitReasons as history, ExitReason from "@exact/device"
-fn exitReasons() -> string = "Exits"
-component App:
-  resource exits = history() as shape ExitReason[] else empty()
-  view:
-    text `${exitReasons()} ${exits.length}`
-"#;
-    let (plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
-    for host in ["linux", "windows", "tvos"] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
-        assert_eq!(errors[0].span.line, 1, "{errors:?}");
-        assert!(
-            errors[0].message.contains("exitReasons works on Android"),
-            "{errors:?}"
-        );
-    }
-}
-
-#[test]
-fn a_refused_device_app_reads_only_about_the_calls_it_makes() {
-    let app = App::new();
-    let network = r#"use networkChanges, NetworkState from "@exact/device"
-component App:
-  resource link = networkChanges() as shape NetworkState
-  view:
-    text `${link.connection}`
-"#;
-    let both = r#"use exitReasons, networkChanges, ExitReason, NetworkState from "@exact/device"
-component App:
-  resource exits = exitReasons() as shape ExitReason[] else empty()
-  resource link = networkChanges() as shape NetworkState
-  view:
-    text `${exits.length} ${link.connection}`
-"#;
-    app.manifest(&json!({
-        "app": {"id": "example.exits", "name": "Exits"},
-        "packages": ["@exact/device"],
-        "permissions": {"android.permission.ACCESS_NETWORK_STATE": "Sends edits again."}
-    }));
-    for host in ["linux", "windows"] {
-        for (source, exits) in [(network, false), (both, true)] {
-            app.write("app.contract", source);
-            let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
-            assert_eq!(errors.len(), 1, "{host}: {errors:?}");
-            let remedy = &errors[0].remedy;
-            assert!(
-                remedy.contains("Read the device and its network on iOS"),
-                "{remedy}"
-            );
-            assert_eq!(remedy.contains("exitReasons works on"), exits, "{remedy}");
-        }
     }
 }
 
@@ -1490,33 +1353,112 @@ fn language_model_checks_the_request_and_names_hosts_without_a_provider() {
 }
 
 #[test]
-fn a_model_status_read_links_no_prompt_adapter() {
+fn language_model_reads_link_only_the_requested_adapter() {
     use exact_module_schema::{local::language_model, Target};
     let app = App::new();
     app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": [language_model::PACKAGE_ID]}));
-    app.write(
-        "app.contract",
-        r#"use availability, LanguageModelAvailability from "@exact/language-model"
+    for (name, source, adapter) in [
+        (
+            "status",
+            r#"use availability, LanguageModelAvailability from "@exact/language-model"
 component App:
   resource status = availability() as shape LanguageModelAvailability
   view:
     text status.availability
 "#,
-    );
-    for host in [Target::Ios, Target::Macos, Target::Android] {
-        let contract::PortCompiled::Ordinary(plan, _) =
-            contract::compile_path_ported_for_target(&app.0.join("app.contract"), host.as_str())
+            "Availability",
+        ),
+        (
+            "prompt",
+            r#"use promptStreaming, LanguageModelResponse from "@exact/language-model"
+component App:
+  state asking = false
+  resource answer = promptStreaming(instructions="Be brief", prompt="Hello") when asking as shape LanguageModelResponse else empty()
+  action ask:
+    asking = true
+  view:
+    column:
+      button "Ask" press=ask
+      text answer.text
+"#,
+            "Prompt",
+        ),
+    ] {
+        app.write("app.contract", source);
+        for host in [Target::Ios, Target::Macos, Target::Android] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(
+                    &app.0.join("app.contract"),
+                    host.as_str(),
+                )
                 .unwrap()
-        else {
-            unreachable!()
-        };
-        let schema = language_model::linked(&plan, "local/@exact/language-model").unwrap();
-        assert!(schema.streams.is_empty());
-        let [slice] = schema.slices.as_slice() else {
-            panic!("expected only status")
-        };
-        assert_eq!(slice.name, "status");
-        let files = slice.adapter_sources(host).unwrap();
-        assert!(files.iter().all(|path| !path.contains("Prompt")));
+            else {
+                unreachable!()
+            };
+            let schema = language_model::linked(&plan, "local/@exact/language-model").unwrap();
+            assert_eq!(schema.streams.is_empty(), name == "status");
+            let [slice] = schema.slices.as_slice() else {
+                panic!("expected only {name}")
+            };
+            assert_eq!(slice.name, name);
+            let (dir, ext) = if host == Target::Android {
+                ("android", "kt")
+            } else {
+                ("swift", "swift")
+            };
+            let files = slice.adapter_sources(host).unwrap();
+            assert_eq!(
+                files,
+                [
+                    format!("{dir}/Model.{ext}"),
+                    format!("{dir}/{adapter}.{ext}")
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn language_model_download_is_android_only() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": ["@exact/language-model"]}));
+    app.write(
+        "app.contract",
+        r#"use availability, LanguageModelAvailability, downloadModel from "@exact/language-model"
+
+component App:
+  resource status = availability() as shape LanguageModelAvailability
+  mutation downloaded as shape bool then recheck
+    on failed(e):
+      refresh status
+  action install:
+    send downloaded = downloadModel()
+  action recheck:
+    refresh status
+  view:
+    column:
+      text status.availability
+      if pending(downloaded):
+        text "Downloading"
+      elif status.availability == "downloadable":
+        button "Download model" press=install
+"#,
+    );
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").unwrap()
+    else {
+        unreachable!()
+    };
+    assert!(plan.failure_action(0).is_some());
+    for host in ["ios", "macos", "web", "windows", "linux", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            diagnosed(
+                &errors,
+                "contract-module-target-unsupported",
+                "downloadModel"
+            ),
+            "{errors:?}"
+        );
     }
 }

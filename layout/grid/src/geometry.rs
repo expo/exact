@@ -108,6 +108,11 @@ impl BoxGeometry {
         self.basis[1].is_none() && min == max && self.limits[1] != self.repeat_limits[1]
     }
 
+    /// Whether the grid's own maximum can keep its height below its rows'.
+    pub(super) fn has_maximum_height(&self) -> bool {
+        self.basis[1].is_none() && self.repeat_limits[1][1] != LayoutUnit::MAX
+    }
+
     /// Whether nothing keeps the block size below the content's.
     pub(super) fn block_holds_content(&self) -> bool {
         self.basis[1].is_none() && self.limits[1][1] == LayoutUnit::MAX

@@ -241,3 +241,45 @@ pub(in super::super) fn publish_poster(
     }
     Ok(())
 }
+
+/// The rows of the scroll and image attributes that a phone's product selects by its plan.
+#[cfg(any(
+    exact_scroll_zoom,
+    exact_image_fade,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+))]
+pub(in super::super) fn publish_optional(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: exact_scene::Kind,
+    set: &dyn Set,
+) -> Result<(), exact_core::CoreFault> {
+    use crate::publication::{insert, side};
+    #[cfg(any(
+        exact_scroll_zoom,
+        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+    ))]
+    if let Some(max) =
+        super::number(set, PropId::MaxZoom).filter(|_| kind == exact_scene::Kind::Scroll)
+    {
+        side(
+            sides,
+            exact_scene::ScrollZoom::new(node, max.max(1.) as f32),
+        );
+    }
+    #[cfg(any(
+        exact_image_fade,
+        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+    ))]
+    {
+        let fade = super::number(set, PropId::FadeDuration).map_or(0., |ms| ms.max(0.) as f32);
+        let source = column_text(set, PropId::ImagePlaceholder)
+            .map(|text| text.try_string())
+            .transpose()?
+            .unwrap_or_default();
+        if fade > 0. || !source.is_empty() {
+            insert(sides, exact_scene::ImageStandIn::new(node, fade), source);
+        }
+    }
+    Ok(())
+}

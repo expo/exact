@@ -1121,7 +1121,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 Err(WorkFailure::new(code, &message, ""))
             }
-            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+            #[cfg(all(
+                not(exact_core_no_std),
+                any(feature = "app-modules", not(exact_core_product), exact_share_results)
+            ))]
             (false, None) if matches!(target, WorkTarget::Mutation { .. }) => {
                 Err(WorkFailure::retired())
             }
