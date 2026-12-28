@@ -187,6 +187,12 @@ impl Plan<'_> {
         })
     }
 
+    /// Whether `arm` is in the children of a call whose component shows them more than once.
+    pub(crate) fn in_keyed_fill(&self, arm: Option<ArmsId>) -> bool {
+        let call = (self.arm_path(arm).last()).and_then(|(root, _)| self.fill_call(root));
+        call.is_some_and(|call| self.keyed_fills().contains(&call.def))
+    }
+
     /// Every arm around children that a component shows more than once.
     pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
         self.component_use_frames
