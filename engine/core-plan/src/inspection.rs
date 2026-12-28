@@ -893,6 +893,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.selectionchange-target")
                 }
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Selectionchange
+                    if host == AdmissionHost::Gtk
+                        && (!selectable_text::<SELECT>(p, node_id, host)
+                            || runs::in_text(&opt_outs.mounts, &n)
+                            || runs::in_button(&opt_outs.mounts, &n)) =>
+                {
+                    Some("handlers.selectionchange-target")
+                }
                 #[cfg(not(exact_core_no_std))]
                 E::Toggle if host == AndroidCanvas && !presentation::has_swipe(p, &n) => {
                     Some("handlers.toggle-target")
@@ -1311,7 +1320,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && n.node_type == NodeType::Text as u8
                     && !runs::in_text(&opt_outs.mounts, &n)
                     && !binds_focus_or_link(p, &n)
-                    && n.handlers.iter().all(|id| p.handler(id).event == E::Hover))
+                    && (n.handlers.iter())
+                        .all(|id| matches!(p.handler(id).event, E::Hover | E::Selectionchange)))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)

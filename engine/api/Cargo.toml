@@ -10,7 +10,6 @@ default = []
 context-input = []
 intersect-input = []
 contact-input = []
-select-input = []
 
 [dependencies]
 exact-core = { path = "../core" }

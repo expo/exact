@@ -44,7 +44,7 @@ pub(super) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
 }
 
 /// The Contract record `MarkdownSelection`. A host without pills has no selected atom.
-#[cfg(all(feature = "select-input", not(exact_core_no_std)))]
+#[cfg(all(feature = "contact-input", not(exact_core_no_std)))]
 pub(super) fn markdown_selection(selection: &exact_engine_api::MarkdownSelection) -> Value {
     Value::record(vec![
         Value::str(&selection.formats),
@@ -70,10 +70,14 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
             exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
             exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
         },
+        #[cfg(feature = "contact-input")]
+        Select(_) => EventKind::Selectionchange,
         #[cfg(feature = "context-input")]
         ContextMenu => EventKind::Contextmenu,
         #[cfg(feature = "intersections")]
         Intersect { .. } => EventKind::Intersect,
+        #[cfg(feature = "intersections")]
+        Resize => EventKind::Resize,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
@@ -82,8 +86,8 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
         Blur(_) => EventKind::Blur,
         Submit => EventKind::Submit,
-        #[cfg(feature = "select-input")]
-        Select(_) => EventKind::Select,
+        #[cfg(feature = "contact-input")]
+        Formats(_) => EventKind::Select,
     }
 }
 
@@ -100,7 +104,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// The canvas must project even changes that may leave the revision unchanged.
-    #[cfg(exact_android_image_events)]
+    #[cfg(any(exact_android_image_events, feature = "intersections"))]
     pub fn image_scene_pending(&self) -> bool {
         #[cfg(exact_dialogs)]
         if self.has_pending_dialog_commands() {
@@ -410,7 +414,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             not(exact_native)
         ))]
         if let Event::Field { action, .. } = input {
-            // Receiving a crossing, a secondary click or a control action need not grant a press.
+            // Receiving a crossing, a size, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
             // A press also ends on an element that the app disabled or covered since.
             #[cfg(feature = "contact-input")]
@@ -419,10 +423,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.
             #[cfg(feature = "intersections")]
-            let ends = ends || matches!(action, FieldAction::Intersect { .. });
+            let ends =
+                ends || matches!(action, FieldAction::Intersect { .. } | FieldAction::Resize);
             let kind = match action {
                 #[cfg(feature = "intersections")]
-                FieldAction::Intersect { .. } => None,
+                FieldAction::Intersect { .. } | FieldAction::Resize => None,
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,
@@ -430,7 +435,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Some(Kind::Range)
                 }
                 #[cfg(feature = "contact-input")]
-                FieldAction::Contact(_) => None,
+                FieldAction::Contact(_) | FieldAction::Select(_) => None,
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
                 _ => return self.displayed(target, accepts).is_some(),
             };

@@ -216,8 +216,10 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut drags = false;
     let commands = presenter::commands(plan);
-    let mut collection_commands =
-        commands.editor || presenter::shows_picker(plan) || exact_core_plan::pointer_events(plan);
+    let mut collection_commands = commands.editor
+        || presenter::shows_picker(plan)
+        || exact_core_plan::pointer_events(plan)
+        || presenter::text_selection(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
@@ -541,6 +543,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         presenter.sends_pointers() || module_commands || collection && cfg!(feature = "commands");
     if exact_core_plan::pointer_events(p) && !sends {
         return Err(presenter::POINTER_REFUSAL.into());
+    }
+    if presenter::text_selection(p) && !sends {
+        return Err(presenter::SELECTION_REFUSAL.into());
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {

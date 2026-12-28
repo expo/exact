@@ -307,12 +307,15 @@ pub enum FieldAction {
     Blur(Option<(Node, u32)>),
     Submit,
     /// The formats at the caret or across the selection of a Markdown field.
-    #[cfg(feature = "select-input")]
-    Select(Box<MarkdownSelection>),
+    #[cfg(feature = "contact-input")]
+    Formats(Box<MarkdownSelection>),
     Control(ControlEdit),
     /// The pointer over a shown element.
     #[cfg(feature = "contact-input")]
     Contact(Box<Contact>),
+    /// What a person has selected in a paragraph.
+    #[cfg(feature = "contact-input")]
+    Select(Box<TextSelection>),
     Choose(Box<FieldChoice>),
     /// The session's Picked metadata, an empty string when the copy failed, or None when the
     /// person cancelled. Only the presenting window can resolve the handles.
@@ -330,10 +333,24 @@ pub enum FieldAction {
         inside: bool,
         ratio: f64,
     },
+    /// An element has another size, which the engine reads from its layout.
+    #[cfg(feature = "intersect-input")]
+    Resize,
+}
+
+/// The part of a paragraph that is selected. An empty one has no text and no lines.
+#[cfg(feature = "contact-input")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TextSelection {
+    pub text: String,
+    /// UTF-16 units of the paragraph's text before it.
+    pub start: u32,
+    /// Its box in each line, in layout pixels from the corner of the viewport.
+    pub lines: Vec<[f32; 4]>,
 }
 
 /// What a Markdown field says of its selection. Its editor keeps the offsets.
-#[cfg(feature = "select-input")]
+#[cfg(feature = "contact-input")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkdownSelection {
     pub formats: String,

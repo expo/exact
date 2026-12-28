@@ -211,7 +211,8 @@ impl Adapter {
             }
             #[cfg(test)]
             crate::profile_tests::restrict(&mut profile);
-            if !timeline {
+            // PowerVR's driver keeps a thread for timeline semaphores, which works in every frame.
+            if !timeline || cfg!(target_os = "android") {
                 profile.completion = Path::Legacy;
             }
 

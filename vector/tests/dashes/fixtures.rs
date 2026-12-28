@@ -19,7 +19,10 @@ pub const RING_SEEDS: [(&str, &str); 4] = [
         "pathLength=100 stroke-dasharray=`${percent} 100` stroke-dashoffset",
         "stroke-dasharray=`${percent} 100` stroke-dashoffset",
     ),
-    ("transform=\"rotate(-90 210 30)\"", "transform=\"rotate(0 210 30)\""),
+    (
+        "transform=\"rotate(-90 210 30)\"",
+        "transform=\"rotate(0 210 30)\"",
+    ),
     ("fill=\"#000000\"", "fill=\"none\""),
 ];
 

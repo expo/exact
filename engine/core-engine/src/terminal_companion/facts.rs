@@ -281,10 +281,12 @@ pub struct TerminalNodeMeta {
     pub has_hover: bool,
     #[cfg(feature = "pointer-events")]
     pub pointer: PointerHandlers,
+    #[cfg(feature = "contact-input")]
+    pub hears_selection: bool,
     pub sticky: bool,
     pub has_key: bool,
     pub has_submit: bool,
-    #[cfg(feature = "select-input")]
+    #[cfg(feature = "contact-input")]
     pub has_select: bool,
     /// The authored `tabindex`.
     pub tab_index: Option<i64>,
