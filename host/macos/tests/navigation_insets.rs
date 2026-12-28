@@ -165,6 +165,17 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_appkit_idle_layer_memory_and_pixel_parity() {
+    layer_parity("checkIdleLayerParity()");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_refreshes_a_named_surface_on_contrast_change() {
+    layer_parity("checkContrastChange()");
+}
+
+#[cfg(target_os = "macos")]
+fn layer_parity(check: &str) {
     let plan = contract::compile(
         r#"component App:
   view:
@@ -214,6 +225,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/GrowingEditor.swift"),
         include_str!("MixedLines.swift"),
         include_str!("IdleLayerParity.swift"),
+        &format!("MainActor.assumeIsolated {{ {check} }}"),
     ]
     .join("\n");
     run_swift_flags(&source, None, &exact_macos::build::swift_defines(&selected));

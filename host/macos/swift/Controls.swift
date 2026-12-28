@@ -29,13 +29,7 @@ final class MacBoxContent: SceneIdentifiedView {
 /// corner radii so AppKit allocates zero backing bitmaps on ordinary boxes; `LLP 1252` D3.4).
 class SceneBoxView: SceneLayerNode {
   var backgroundTransition = MacBackground()
-  #if MAC_SYSTEM_BACKGROUNDS
-    var paint: ExactScenePaint? {
-      didSet { watchBackground(self, paint) }
-    }
-  #else
-    var paint: ExactScenePaint?
-  #endif
+  var paint: ExactScenePaint?
   var paintSurface: NSView { boxEdgeFace(self as NSView) }
   var hasAuthoredPaint: Bool { paint != nil }
 
@@ -247,6 +241,9 @@ class SceneBoxView: SceneLayerNode {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     paintedBounds = bounds
+    #if MAC_SYSTEM_BACKGROUNDS
+      watchBackground(self, paint)
+    #endif
     defer {
       NativeGradient.current(self)?.paint(fillLayer ?? layer, dark: dark)
       backgroundTransition.painted(fillLayer ?? layer)

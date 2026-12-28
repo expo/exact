@@ -257,7 +257,12 @@ fn only_the_mode_that_selects_a_role_tracks_the_tint() {
         }
         assert_eq!(text(&mut engine, &scene, "direct"), accent, "{action}");
         assert_eq!(text(&mut engine, &scene, "text"), expected, "{action}");
-        assert_eq!(fill(&mut engine, &scene, "fill"), expected, "{action}");
+        let panel = if expected == SYSTEM {
+            background(7, SYSTEM)
+        } else {
+            expected
+        };
+        assert_eq!(fill(&mut engine, &scene, "fill"), panel, "{action}");
     }
 }
 
@@ -605,11 +610,17 @@ fn appkit_text_sharing_a_drawing_colour_keeps_its_ink() {
   view:
     column:
       text "Green" testId="name" color=(on ? "-exact-system-green" : "AccentColor")
-      svg width=20 height=20 color=(on ? "-exact-system-green" : "AccentColor"):
+      svg width=20 height=20 testId="drawing" color=(on ? "-exact-system-green" : "AccentColor"):
         rect width=20 height=20 fill="currentColor"
 "#,
     );
     assert_eq!(text(&mut engine, &scene, "name"), [0x34c759ff, 0x30d158ff]);
+    #[cfg(exact_vectors)]
+    {
+        let drawing = node(&mut engine, "drawing");
+        let row = scene.row::<exact_scene::VectorPaint>(drawing).unwrap().0;
+        assert_eq!((row.current, row.light), (2, 34));
+    }
 }
 
 #[cfg(exact_host_appkit)]

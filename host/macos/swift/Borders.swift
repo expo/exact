@@ -358,12 +358,15 @@ extension MacBorderSurface {
   @MainActor func watchBackground(_ view: NSView, _ paint: ExactScenePaint?) {
     let key = "exactBackgroundRole"
     guard let layer = view.layer else { return }
-    guard let paint, paint.background_dark == 0, paint.background_light & 255 == 0,
+    let previous = layer.value(forKey: key) as? [Any]
+    guard let paint, paint.background_dark == 0, paint.background_light != 0,
+      paint.background_light & 255 == 0,
       let colour = systemColour(paint.background_light >> 8)
     else {
-      if layer.value(forKey: key) != nil { layer.setValue(nil, forKey: key) }
+      if previous != nil { layer.setValue(nil, forKey: key) }
       return
     }
+    if previous?.first as? UInt32 == paint.background_light { return }
     let refresh: @MainActor (NSView) -> Void = { view in
       if let box = view as? SceneBoxView {
         box.invalidateLayer()
@@ -374,7 +377,8 @@ extension MacBorderSurface {
         }
       }
     }
-    let observations = [
+    let observations: [Any] = [
+      paint.background_light,
       view.observe(\.effectiveAppearance) { view, _ in MainActor.assumeIsolated { refresh(view) } },
       view.observe(\.appearance) { view, _ in MainActor.assumeIsolated { refresh(view) } },
     ]

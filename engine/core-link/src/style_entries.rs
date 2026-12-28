@@ -84,6 +84,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         &METRIC_COLUMNS
     };
     let mut arms = BTreeSet::new();
+    let mut mac_inks = std::collections::BTreeMap::new();
     let mut accents = BTreeSet::new();
     let accented =
         styles.paint.is_some_and(|paint| paint.keeps_accent_roles()) && plan_uses_accent_color(p);
@@ -452,7 +453,17 @@ pub(super) fn style_entries<const EMIT: bool>(
                     (Some(_), Some(col)) => &format!("{col:?} {guard}"),
                 };
                 record(index, key, math.as_ref())?;
-                rows.insert((alias, entry));
+                if host == AdmissionHost::AppKit && column.is_none() && id == StyleId::TextColor {
+                    // A shared arm must retain the role for SVG. Publication gives labels its pair.
+                    let key = (alias, format!("{pattern} && {guard}"));
+                    if role {
+                        mac_inks.insert(key, entry);
+                    } else {
+                        mac_inks.entry(key).or_insert(entry);
+                    }
+                } else {
+                    rows.insert((alias, entry));
+                }
             }
             Some(())
         };
@@ -724,6 +735,11 @@ pub(super) fn style_entries<const EMIT: bool>(
         }
         record(index, if paint { "bound paint" } else { "bind" }, None)?;
     }
+    arms.extend(
+        mac_inks
+            .into_iter()
+            .map(|((alias, _), entry)| (alias, entry)),
+    );
     if !EMIT {
         return Some((String::new(), false));
     }

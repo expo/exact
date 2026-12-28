@@ -1264,6 +1264,29 @@ private func checkIdleLayerParity() {
   precondition(pixels(icon, scale: 2, space: srgb) == iconBefore)
 }
 
-MainActor.assumeIsolated {
-  checkIdleLayerParity()
+@MainActor private func checkContrastChange() {
+  _ = NSApplication.shared
+  let rect = NSRect(x: 0, y: 0, width: 80, height: 40)
+  let box = SceneBoxView(nodeId: 1, frame: rect)
+  let label = SceneTextView(frame: rect)
+  let paint = ExactScenePaint(background_light: 25 << 8)
+  for view in [box as NSView, label] {
+    view.wantsLayer = true
+    view.appearance = NSAppearance(named: .aqua)
+  }
+  box.paint = paint
+  box.updateLayer()
+  label.applySurfacePaint(paint, dark: false)
+  // Some palettes return identical swatches at both contrasts. Mark the old pixels.
+  for view in [box as NSView, label] {
+    view.layer!.backgroundColor = NSColor.red.cgColor
+    view.appearance = NSAppearance(named: .accessibilityHighContrastAqua)
+    if view === box { box.updateLayer() }
+    view.appearance!.performAsCurrentDrawingAppearance {
+      precondition(view.layer?.backgroundColor == NSColor.underPageBackgroundColor.cgColor)
+    }
+  }
+  label.applySurfacePaint(ExactScenePaint(background_light: 0xff00_00ff), dark: false)
+  label.appearance = NSAppearance(named: .aqua)
+  precondition(label.layer?.backgroundColor == packedCGColor(0xff00_00ff))
 }
