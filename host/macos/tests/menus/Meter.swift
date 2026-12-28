@@ -1,4 +1,5 @@
 import ExactAppModules
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     let previous = NSWorkspace.shared.frontmostApplication
@@ -78,7 +79,8 @@ extension ExactMacAppDelegate {
     }
     let other = try! second(ordinary.sessionView!)
     precondition(panels().count == 2)
-    precondition(checkEmbeddedRoutes(ordinary.sessionView!, epoch: exact_app_auth_epoch(appHandle) + 1))
+    precondition(
+      checkEmbeddedRoutes(ordinary.sessionView!, epoch: exact_app_auth_epoch(appHandle) + 1))
     precondition(panels() == [panel])
     other.destroy()
     precondition(panels() == [panel])
