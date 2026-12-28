@@ -974,6 +974,112 @@ component App:
 }
 
 #[test]
+fn an_app_offers_a_widget_that_it_has_and_only_on_android() {
+    let app = App::new();
+    let source = |call: &str, open: &str| {
+        let text = format!(
+            r#"use requestPinWidget as offer, WidgetChoice from "@exact/device"
+type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  mutation offered as shape bool
+  state id = "oslo"
+  action add:
+    {open}send offered = offer({call})
+  view:
+    button "Add" press=add disabled=(id == "")
+"#
+        );
+        app.write("app.contract", &text);
+    };
+    app.manifest(&json!({
+        "app": {"id": "example.forecast", "name": "Forecast"},
+        "packages": ["@exact/device"],
+        "intents": {"entities": {"city": {"title": "City", "rows": "rows"}}},
+        "widgets": [
+            {"kind": "forecast", "families": ["systemSmall"], "component": "Card", "props": "Props",
+                "refresh": "cards", "preview": {}, "configuration": {"title": "Forecast", "parameters": [
+                    {"name": "city", "type": "entity", "title": "City", "entity": "city"},
+                    {"name": "unit", "type": "enum", "title": "Unit", "values": [
+                        {"value": "c", "title": "C"}, {"value": "f", "title": "F"}]}]}},
+            {"kind": "lock", "families": ["accessoryCircular"], "component": "Card", "props": "Props",
+                "refresh": "cards", "preview": {}}]
+    }));
+    let choose = |name: &str, value: &str| {
+        format!(r#"kind="forecast", configuration=[WidgetChoice(name={name}, value={value})]"#)
+    };
+    for call in [
+        r#"kind="forecast""#.into(),
+        choose(r#""city""#, "id"),
+        // The app's rows are known only when it runs.
+        choose(r#""city""#, r#""rome""#),
+        choose(r#""unit""#, r#""f""#),
+        choose("id", r#""f""#),
+    ] {
+        source(&call, "");
+        assert_eq!(typescript::refusal(&app, "android"), None, "{call}");
+    }
+    for (call, id, edit) in [
+        (
+            "kind=id".into(),
+            "contract-module-argument",
+            "Write `kind` as text",
+        ),
+        (
+            r#"kind="trains""#.into(),
+            "contract-module-declared",
+            "Add an entry with the kind `trains`",
+        ),
+        (
+            r#"kind="lock""#.into(),
+            "contract-module-declared",
+            "the family `systemSmall`",
+        ),
+        (
+            choose(r#""town""#, "id"),
+            "contract-module-declared",
+            "has no parameter `town`",
+        ),
+        (
+            choose(r#""unit""#, r#""k""#),
+            "contract-module-declared",
+            "`unit` of the widget `forecast` in app.json has no value `k`",
+        ),
+    ] {
+        source(&call, "");
+        let error = typescript::refusal(&app, "android").expect(&call);
+        assert!(
+            error.contains(id) && error.contains(edit),
+            "{call}: {error}"
+        );
+    }
+    for (host, instead) in [
+        ("ios", "tell the person how to add it themselves"),
+        ("macos", "tell the person how to add it themselves"),
+        ("web", "An app has no widgets here"),
+        ("linux", "An app has no widgets here"),
+        ("windows", "An app has no widgets here"),
+    ] {
+        source(r#"kind="forecast""#, "");
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        let remedy = &errors[0].remedy;
+        for part in [
+            "requestPinWidget works on Android",
+            instead,
+            r#"page.platform == "android""#,
+        ] {
+            assert!(remedy.contains(part), "{host}: {remedy}");
+        }
+        source(
+            r#"kind="forecast""#,
+            "if page.platform == \"android\":\n      ",
+        );
+        contract::preflight(&app.0, Some(host)).expect(host);
+    }
+}
+
+#[test]
 fn an_aliased_read_names_the_platform_that_has_it() {
     let app = App::new();
     app.manifest(&json!({

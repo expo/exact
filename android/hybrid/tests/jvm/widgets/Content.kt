@@ -14,6 +14,9 @@ class Intent(val action: String? = null) {
     var flags = 0
     private val extras = HashMap<String, IntArray>()
     fun putExtra(name: String, vararg numbers: Int) = apply { extras[name] = numbers }
+    private val texts = HashMap<String, String>()
+    fun putExtra(name: String, text: String) = apply { texts[name] = text }
+    fun getStringExtra(name: String) = texts[name]
     fun getIntExtra(name: String, other: Int) = extras[name]?.first() ?: other
     fun getIntArrayExtra(name: String) = extras[name]
     fun setComponent(component: ComponentName) = apply { target = component }
@@ -42,7 +45,12 @@ class Context(val filesDir: File) {
     fun sendBroadcast(intent: Intent) { sent.add(intent.target!!.name) }
 }
 
+class PackageInfo(@JvmField val lastUpdateTime: Long)
+
 class Packages {
+    /** When the app was last updated. */
+    var installed = 1L
+    fun getPackageInfo(name: String, flags: Int) = PackageInfo(installed)
     fun getLaunchIntentForPackage(name: String) = Intent()
 }
 
@@ -59,9 +67,12 @@ class Assets {
     }
 }
 
+class Configuration { @JvmField var fontScale = 1f }
+
 /** An id is the hash of its name, which [name] gives back. */
 class Resources {
     val displayMetrics = android.util.DisplayMetrics()
+    val configuration = Configuration()
     fun getIdentifier(name: String, type: String, of: String): Int {
         names[name.hashCode()] = name
         return name.hashCode()

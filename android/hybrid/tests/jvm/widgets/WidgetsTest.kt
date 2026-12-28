@@ -1,6 +1,7 @@
 package exact.android
 
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -61,14 +62,17 @@ private class Home(vararg sizes: SizeF) {
     private val manager = AppWidgetManager(Bundle(ArrayList(sizes.toList())))
 
     fun show(id: Int = 1): Map<SizeF, RemoteViews> {
+        views("a", "61", ComponentName(context, "exact.android.ExactWidget_61")).show(manager, intArrayOf(id))
+        return manager.shown.sizes
+    }
+
+    fun views(kind: String, slug: String, provider: ComponentName): WidgetViews {
         laid.clear()
-        val lay = { _: ByteArray, props: String?, choices: String?, size: SizeF, _: Double, _: WidgetText ->
+        return WidgetViews(context, kind, slug, provider, { _, props, choices, size, _, _ ->
             laid.add(props to size)
             chosen = choices
             items.flatten().toTypedArray()
-        }
-        WidgetViews(context, "a", "61", ComponentName(context, "exact.android.ExactWidget_61"), lay).show(manager, intArrayOf(id))
-        return manager.shown.sizes
+        })
     }
 
     fun write(values: String?) = saveWidgetValues(context, 1) { _, names -> values.takeIf { names == "next\u0000trains" } }
@@ -231,6 +235,53 @@ private fun follows() {
     check(folder.list()!!.toList() == listOf("3") && unit(3) == "f")
 }
 
+/** A widget that the app offered has the choices of the offer, and no others. */
+private fun offered() {
+    val home = Home(SMALL)
+    val added = Intent("exact.android.WIDGET_ADDED").putExtra("choices", read("land", "no", "city", "oslo"))
+    Provider().onReceive(home.context, added)
+    check(widgetFile(home.context, "a.choices").list().isNullOrEmpty())
+    Provider().onReceive(home.context, added.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 5))
+    check(savedChoices(home.context, "a", 5) == mapOf("land" to "no", "city" to "oslo"))
+    check(savedChoices(home.context, "a", 1).isEmpty())
+}
+
+/** The launcher's list shows the widget with the values of `preview`, drawn again only when they can look different. */
+private fun previews() {
+    val home = Home(SMALL)
+    home.items = listOf(box(), text("Oslo"))
+    home.write("0 [\"first\"]\n")
+    val launcher = AppWidgetManager(Bundle(null))
+    home.context.home = launcher
+    launcher.providers = listOf("exact.android.ExactWidget_61", "exact.android.Other").map { name ->
+        AppWidgetProviderInfo().also { it.provider = ComponentName(home.context, name) }
+    }
+    fun drawn(): Int {
+        val before = launcher.previews.size
+        drawPreviews(home.context) { kind, slug, provider, sizes -> home.views(kind, slug, provider).preview(sizes) }
+        return launcher.previews.size - before
+    }
+    // Android refuses an app that asks too often, and the next time is not too late.
+    launcher.takes = false
+    check(drawn() == 0)
+    launcher.takes = true
+    check(drawn() == 1)
+    val (provider, views) = launcher.previews.single()
+    check(provider.className == "exact.android.ExactWidget_61" && views.sizes.size in 2..16)
+    check(views.sizes.values.all { it.children.single().set["text"] == listOf("Oslo") })
+    check(home.laid.all { it.first == null } && home.chosen == null)
+    check(drawn() == 0)
+    home.context.packageManager.installed++
+    check(drawn() == 1 && drawn() == 0)
+    // The device started, and the launcher has the title again.
+    launcher.providers.first().generatedPreviewCategories = 0
+    check(drawn() == 1)
+    // A widget that cannot be drawn keeps its title.
+    home.items = emptyList()
+    home.context.packageManager.installed++
+    check(drawn() == 0)
+}
+
 private fun placed() {
     val home = Home(SMALL)
     val answers = ArrayList<List<String>>()
@@ -336,6 +387,8 @@ fun main() {
     values()
     choices()
     follows()
+    offered()
+    previews()
     placed()
     corners()
     fades()

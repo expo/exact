@@ -257,6 +257,23 @@ component App:
 }
 
 #[test]
+fn an_app_that_offers_a_widget_links_only_that_call() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/device/tests/pin");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("pin");
+    stage_package(&app, &out);
+    assert!(out.join("PinWidget.kt").exists());
+    for unused in ["ExitReasons.kt", "ExactDevice.kt", "DeviceProvider.kt"] {
+        assert!(!out.join(unused).exists(), "{unused}");
+    }
+    // The host runs it only for a press in the foreground.
+    let press = r#""local/@exact/device/requestPinWidget" -> setOf<String>()"#;
+    let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
+    assert!(calls.contains(press), "{calls}");
+}
+
+#[test]
 fn a_plan_that_sends_a_read_is_refused() {
     let exits = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/device/tests/exits");

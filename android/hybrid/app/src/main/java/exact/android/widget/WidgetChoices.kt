@@ -41,8 +41,10 @@ private fun File.textOrNull() = try {
 
 /** What the person chose for a widget, by the names of the parameters. */
 internal fun savedChoices(context: Context, kind: String, id: Int): Map<String, String> =
-    choicesFile(context, kind, id).textOrNull().orEmpty().split('\u0000').chunked(2)
-        .filter { it.size == 2 }.associate { (name, value) -> name to value }
+    choices(choicesFile(context, kind, id).textOrNull().orEmpty())
+
+private fun choices(text: String) =
+    text.split('\u0000').chunked(2).filter { it.size == 2 }.associate { (name, value) -> name to value }
 
 internal fun saveChoices(context: Context, kind: String, id: Int, choices: Map<String, String>) =
     replaceFile(choicesFile(context, kind, id), WidgetSelection(choices, false).text)
@@ -85,8 +87,16 @@ internal fun WidgetConfiguration.selection(context: Context, id: Int): WidgetSel
     return WidgetSelection(kept, gone)
 }
 
-/** The choices go with their widget, and follow it when a restored device gives it another number. */
+/**
+ * The choices go with their widget, and follow it when a restored device gives it another number. A
+ * widget that the app offered has them from `PinWidget.kt` of `@exact/device`.
+ */
 internal fun followWidgets(context: Context, kind: String, intent: Intent) {
+    if (WIDGET_PINS && intent.action == "exact.android.WIDGET_ADDED") {
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+        // A launcher can leave the number out.
+        if (id != 0) saveChoices(context, kind, id, choices(intent.getStringExtra("choices").orEmpty()))
+    }
     when (intent.action) {
         AppWidgetManager.ACTION_APPWIDGET_DELETED ->
             choicesFile(context, kind, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)).delete()

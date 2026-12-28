@@ -669,6 +669,7 @@ open class ExactActivity : ShareActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
+        if (WIDGET_VALUES) previewWidgets(this)
         if (WIDGET_VALUES) owner.execute { if (readPlacedWidgets(this, sessionHandle, nowMs())) drainOwner() }
         if (DATE_PICKERS) namePickers()
         // The system can change the mode of a paused activity without onConfigurationChanged.

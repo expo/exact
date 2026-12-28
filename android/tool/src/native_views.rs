@@ -263,6 +263,11 @@ fn prompt(id: &str, operation: &str, permission: &str) -> String {
     format!("        \"{id}/{operation}\" -> setOf(\"{permission}\")\n")
 }
 
+/// An operation that shows something above the app, with the permissions that it can ask for.
+fn presented(id: &str, operation: &str, permissions: &str) -> String {
+    format!("        \"{id}/{operation}\" -> setOf<String>({permissions})\n")
+}
+
 fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
     use exact_plan::{bytecode::instructions, BindingKind, Opcode, StrId};
 
@@ -612,21 +617,40 @@ pub(crate) fn stage_or_check(
             continue;
         }
         if local::provider_interface(id) == device::PACKAGE_ID {
-            // The calls of `exits` need no permission.
+            // Only the calls of `core` need the permission.
             let (schema, permission) = granted(plan, id, &root)?;
             let mut receivers = Vec::new();
-            if schema.slice(device::EXITS).is_some() {
-                let mut exits = slice_of(&schema, device::EXITS);
-                let types =
-                    exact_module_schema::codegen::reachable_types(&schema, &[device::EXITS]);
-                exits.shapes = types.shapes.into_iter().cloned().collect();
-                exits.enums.clear();
+            // Functions of the package answer these. The class below answers the network.
+            let mut plain = schema.clone();
+            plain.slices.retain(|slice| slice.name != device::CORE);
+            plain.operations.retain(|op| op.slice != device::CORE);
+            plain.streams.clear();
+            if !plain.slices.is_empty() {
+                let slices: Vec<_> = plain.slices.iter().map(|s| s.name.as_str()).collect();
+                let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
+                plain.shapes = types.shapes.into_iter().cloned().collect();
+                plain.enums.clear();
                 let package = "exact.modules.exact_device";
                 receivers.push(package);
-                let bindings = bindings(&exits, package, None)?.ok_or("Missing exit operation")?;
-                write(dir, "ExitReasons.kt", device::ANDROID_EXIT_SOURCE)?;
-                write(dir, "ExitBindings.kt", &bindings)?;
-                sources += 2;
+                let bindings = bindings(&plain, package, None)?.ok_or("Missing operation")?;
+                write(dir, "DeviceCalls.kt", &bindings)?;
+                sources += 1;
+                for (slice, name, source) in [
+                    (device::EXITS, "ExitReasons.kt", device::ANDROID_EXIT_SOURCE),
+                    (device::PIN, "PinWidget.kt", device::ANDROID_PIN_SOURCE),
+                ] {
+                    if slices.contains(&slice) {
+                        write(dir, name, source)?;
+                        sources += 1;
+                    }
+                }
+                for op in plain
+                    .operations
+                    .iter()
+                    .filter(|op| op.requires_user_activation)
+                {
+                    presentations.push_str(&presented(id, &op.name, ""));
+                }
             }
             if schema.slice(device::CORE).is_some() {
                 // The permission is granted at install, so no call asks for it.
@@ -650,10 +674,12 @@ pub(crate) fn stage_or_check(
                 receivers.push("device");
             }
             let call = match receivers[..] {
-                [exits, core] => format!(
-                    "if (operation == \"{}\") {exits}.{INVOKE} else {core}.{INVOKE}",
-                    device::EXIT_REASONS
-                ),
+                [package, core] => {
+                    let names = plain.operations.iter();
+                    let named = names.map(|op| format!("operation == \"{}\"", op.name));
+                    let named = named.collect::<Vec<_>>().join(" || ");
+                    format!("if ({named}) {package}.{INVOKE} else {core}.{INVOKE}")
+                }
                 _ => format!("{}.{INVOKE}", receivers.concat()),
             };
             calls.push_str(&format!("        \"{id}\" -> {call}\n"));
@@ -867,10 +893,7 @@ pub(crate) fn stage_or_check(
         let names = kotlin_literals(&approved)?;
         for op in &schema.operations {
             if op.requires_user_activation {
-                let name = &op.name;
-                presentations.push_str(&format!(
-                    "        \"{id}/{name}\" -> setOf<String>({names})\n"
-                ));
+                presentations.push_str(&presented(id, &op.name, &names));
             }
         }
         permissions.extend(approved);

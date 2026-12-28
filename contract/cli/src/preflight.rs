@@ -795,6 +795,7 @@ impl ModuleRequirements {
                         name,
                         package.operations.keys().copied(),
                         reason,
+                        target,
                     );
                     let reason = reason.trim_end_matches('.');
                     format!("Remove {usage} for `{target}` or choose a supported target. {reason}.")

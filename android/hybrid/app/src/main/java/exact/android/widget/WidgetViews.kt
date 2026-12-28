@@ -203,7 +203,7 @@ internal class WidgetViews(
     fun show(manager: AppWidgetManager, ids: IntArray) {
         val saved = read { widgetFile(context, "$kind.values").run { if (exists()) readText() else "" } }
         val entries = widgetEntries(saved.orEmpty())
-        val plan = read { context.assets.open("widgets/$slug.plan").use { it.readBytes() } }
+        val plan = plan()
         val due = entries.lastOrNull { it.date <= now }
         next = entries.firstOrNull { it.date > now }?.date ?: next
         for (id in ids) {
@@ -213,11 +213,24 @@ internal class WidgetViews(
             val gone = chosen?.gone == true
             val ready = plan.takeIf { gone || due != null }
             val props = if (gone) null else due?.props
-            val frames = sizes.map { WidgetFrame(it, items(ready, props, chosen?.text, it), metrics.density) }
-            WidgetPainter(context).paint(frames.flatMap { it.paintings.values + listOfNotNull(it.ground) })
-            manager.updateAppWidget(id, RemoteViews(frames.associate { it.size to draw(it) }))
+            manager.updateAppWidget(id, views(sizes) { items(ready, props, chosen?.text, it) })
         }
         again(context, provider, next)
+    }
+
+    /** The widget with the values of `preview`, or null when it cannot be drawn. */
+    fun preview(sizes: List<SizeF>): RemoteViews? {
+        val plan = plan() ?: return null
+        val items = sizes.associateWith { items(plan, null, null, it) ?: return null }
+        return views(sizes, items::get)
+    }
+
+    private fun plan() = read { context.assets.open("widgets/$slug.plan").use { it.readBytes() } }
+
+    private fun views(sizes: List<SizeF>, items: (SizeF) -> List<WidgetItem>?): RemoteViews {
+        val frames = sizes.map { WidgetFrame(it, items(it), metrics.density) }
+        WidgetPainter(context).paint(frames.flatMap { it.paintings.values + listOfNotNull(it.ground) })
+        return RemoteViews(frames.associate { it.size to draw(it) })
     }
 
     private fun <T> read(file: () -> T): T? = try {
