@@ -168,9 +168,7 @@ fn counted(f: &Function, body: &Block, continuing: &Block) -> bool {
         return false;
     };
     let E::Binary {
-        op: Op::Less,
-        left,
-        right,
+        op: Op::Less, left, ..
     } = x[*condition]
     else {
         return false;
@@ -202,6 +200,7 @@ fn counted(f: &Function, body: &Block, continuing: &Block) -> bool {
     fn unchanged(f: &Function, b: &Block, counter: Handle<naga::LocalVariable>) -> bool {
         b.iter().all(|s| match s {
             S::Block(b) => unchanged(f, b, counter),
+            S::Switch { cases, .. } => cases.iter().all(|case| unchanged(f, &case.body, counter)),
             S::If { accept, reject, .. } => {
                 unchanged(f, accept, counter) && unchanged(f, reject, counter)
             }
@@ -214,7 +213,6 @@ fn counted(f: &Function, body: &Block, continuing: &Block) -> bool {
     }
     accept.is_empty()
         && matches!(&reject[..], [S::Break])
-        && matches!(x[right], E::Literal(Literal::U32(_)))
         && body
             .iter()
             .take_while(|s| matches!(s, S::Emit(_)))
@@ -347,6 +345,15 @@ mod tests {
     fn guards_require_independent_proofs() {
         let shader = Shader::parse(KERNEL).unwrap();
         assert!(bounded(&shader.module));
+        let dynamic = KERNEL
+            .replace("j<8u", "j<i")
+            .replace("a[i]+=j", "switch i { default: { a[i]+=j; } }");
+        assert!(bounded(&Shader::parse(&dynamic).unwrap().module));
+        assert!(!bounded(
+            &Shader::parse(&dynamic.replace("a[i]+=j", "j=0u"))
+                .unwrap()
+                .module
+        ));
         let proof = scratch(&shader, 0);
         assert!(proof.initialized && proof.indices_safe);
         assert!(

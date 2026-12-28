@@ -300,6 +300,7 @@ component App:
             .unwrap()
             .success());
         if target == Target::Macos {
+            check_call_context(&out, swift());
             fs::write(out.join("Boundary.swift"), r#"
 import Foundation
 import ExactAppModules
@@ -370,4 +371,85 @@ fn clipboard_png_from_typescript_links_the_sanitizer_without_the_command_writer(
         .unwrap();
     assert!(product.config.clipboard_html);
     assert!(!product.config.clipboard_writer);
+}
+
+fn check_call_context(out: &Path, mut swift: std::process::Command) {
+    let mut schema = exact_pkg_clipboard::schema();
+    schema.streams.clear();
+    schema
+        .operations
+        .retain(|op| matches!(op.name.as_str(), "hasProbableWebURL" | "readText"));
+    let mut background = schema
+        .operations
+        .iter()
+        .find(|op| op.name == "hasProbableWebURL")
+        .unwrap()
+        .clone();
+    background.name = "cached".into();
+    background.requires_foreground = false;
+    schema.operations.push(background);
+    let slices = schema
+        .slices
+        .iter()
+        .map(|slice| slice.name.as_str())
+        .collect::<Vec<_>>();
+    let mut probe = String::from("import Foundation\nimport ExactAppModules\n");
+    for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules").unwrap() {
+        probe.push_str(&file.content);
+    }
+    crate::build::native_views::calls::adapter(&schema, "ExactClipboard", "Probe", &mut probe);
+    probe.push_str(r#"
+final class Probe: ExactModule {
+  var calls = 0
+  func hasProbableWebURL(context: CallContext, args: ExactClipboard_HasProbableWebURLArgs) async throws -> Bool {
+    calls += 1
+    return true
+  }
+  func cached(context: CallContext, args: ExactClipboard_CachedArgs) async throws -> Bool {
+    calls += 1
+    return true
+  }
+  func readText(context: CallContext, args: ExactClipboard_ReadTextArgs) async throws -> ClipboardText {
+    calls += 1
+    return ClipboardText(text: nil)
+  }
+}
+@main struct Check {
+  @MainActor static func main() async throws {
+    let probe = Probe(context: ExactModuleContext())
+    @MainActor func check(_ name: String, _ foreground: Bool, _ press: Bool, _ allowed: Bool) async throws {
+      let before = probe.calls
+      let call = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: 1,
+        origin: press ? .userGesture : .app, userActivation: press, foreground: foreground)
+      do {
+        _ = try await ExactClipboardInvoke(probe, name, call, Data("{}".utf8))
+        precondition(allowed, name)
+      } catch ModuleCallError.declaredRefusal { precondition(!allowed, name) }
+      precondition(probe.calls == before + (allowed ? 1 : 0), name)
+    }
+    try await check("hasProbableWebURL", false, false, false)
+    try await check("hasProbableWebURL", true, false, true)
+    try await check("readText", true, false, false)
+    try await check("readText", false, true, false)
+    try await check("readText", true, true, true)
+    try await check("cached", false, false, true)
+  }
+}
+"#);
+    fs::write(out.join("Probe.swift"), probe).unwrap();
+    assert!(swift
+        .args([
+            "Probe.swift",
+            "libExactAppModules.a",
+            "libExactModules.a",
+            "-o",
+            "probe"
+        ])
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(out.join("probe"))
+        .status()
+        .unwrap()
+        .success());
 }

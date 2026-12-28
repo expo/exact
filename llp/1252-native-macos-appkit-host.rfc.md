@@ -221,7 +221,10 @@ Launch parts belong to the application delegate. Start them once on the main act
 after installing the SIGTERM handler and before building menus or reading the plan.
 This lets helpers run while the host prepares the window. If a part throws or the host
 cannot read the bundled plan, stop the started parts in reverse order and fail startup.
-Normal termination releases session views before launch parts.
+Run the Swift providers granted `app.launch` as the final launch part (LLP 1172.008.003).
+The delegate owns them until it transfers them to the first window.
+On termination or startup failure, destroy the providers before stopping earlier launch
+parts, even if the first view never opened a session.
 A window can close while a scene is being applied. Keep its session until the next main
 queue turn or drain it at termination before releasing the shared application handle.
 
@@ -2776,6 +2779,13 @@ and `minHeight` to the main window and every named window with
 [`NSWindow.contentMinSize`](https://developer.apple.com/documentation/appkit/nswindow/contentminsize)
 so the title bar leaves the layout its full minimum height. Clamp inherited
 and restored frames to the resulting frame minimum before starting the session.
+When a sidebar extends under the title bar, AppKit counts that area as
+content. For a page below the bar, add the difference between the frame
+height and the content layout height to the declared minimum. Recompute
+from the declaration whenever the toolbar changes. Keep the top edge
+fixed when the window must grow to fit the page. A window at the resize
+limit follows the new limit when the toolbar goes away. A page with
+`viewport-fit="cover"` uses the whole frame and needs no allowance.
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,
 menu commands, keys, pane titles, reopening and distinct names at one URL.
@@ -2846,12 +2856,30 @@ sets `LSUIElement` and starts without a Dock tile or a main menu. Refuse
 a Dock tile. Read the bundle setting in the reusable development host on
 each launch. Offscreen runs of regular apps keep the regular menu policy.
 
-An accessory waits for its primary session to place status items in the
+An `automatic` app starts as an accessory and installs the standard menu
+and document commands. Use regular activation while a document, Settings
+or another ordinary window is open, including minimized windows and tabs.
+Ignore panels, popovers, sheets and the kept primary window. Changing the
+policy never requests focus. The automatic window test checks the policy
+when reopening the kept primary by name, reusing Settings, minimizing
+a window, showing a document, closing each of two tabs and removing the
+last status item. Recount when the host presents a window because the
+window can appear without becoming main.
+
+Both accessory launch modes wait for the primary session to place status items in the
 first accepted frame. With an enabled item, keep the window hidden until
 a command shows it. Otherwise show it immediately. Show it again if its
 last enabled item goes away while hidden. Without a way back, Close ends
 the session and `hideWindow()` is refused even with `keepRunning`. The
 accessory window tests exercise both initial states and both engines.
+
+On macOS 27 and later, AppKit starts and ends a status popover through
+the expanded interface delegate. Dismissing the popover cancels its
+tracking session. Observe the target as well as the button so a change
+to or from the menu role switches tracking. The status popover test
+closes and reopens the panel in one action. A delayed end callback for
+the first session leaves the replacement open until the next press.
+Earlier systems use the button action. AppKit tracks status menus itself.
 
 When a status button opens a popover, request activation only for an
 accessory app that links the clipboard writer and has a hidden primary
@@ -3218,6 +3246,12 @@ rounded up and fit. Keep the key with each pending request so a completed
 decode serves only matching requests. The image test alternates between
 two spellings of the same filename and checks the displayed bitmap for
 both bundled paths and URLs.
+
+For a data URL longer than 1 KiB, key pending and decoded images by the
+SHA-256 digest of the full UTF-8 source, the rounded dimensions and the
+fit. Distinguish a digest from a path with the same spelling. A small
+thumbnail can then outlive a large source without keeping it in memory.
+The displayed view keeps the original URL for export.
 
 A hit for a bundled or remote image moves that size and fit to the most recently
 used end of the list. Evict from the opposite end until the next bitmap
