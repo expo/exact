@@ -12740,6 +12740,13 @@ preview option `width` must be a finite positive number
 
 Read the full message for this ID in the compiler output for your program.
 
+### `preview-name`
+
+```text
+More than one preview is named …. Give each a unique name.
+No preview named …. …
+```
+
 ### `preview-text-scale`
 
 ```text
