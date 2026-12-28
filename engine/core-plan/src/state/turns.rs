@@ -536,11 +536,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// Read the host's current counts into the mounted `exactFrames()` resources.
     pub fn refresh_frame_counts(&mut self) -> Result<bool, super::ActionError> {
-        let rows: Vec<usize> = (self.plan.resources.iter().enumerate())
-            .filter(|(_, row)| self.plan.str(row.source) == exact_plan::FRAMES)
+        let Some(facts) = self.host_facts() else {
+            return Ok(false);
+        };
+        let rows: Vec<usize> = self
+            .plan
+            .resources
+            .iter()
+            .enumerate()
+            .filter(|(i, row)| {
+                self.plan.str(row.source) == exact_plan::FRAMES
+                    && crate::host_facts::project(&self.plan, row, facts).as_ref()
+                        != self.resource_value(*i)
+            })
             .map(|(i, _)| i)
             .collect();
-        if rows.is_empty() || self.data().is_none() {
+        if rows.is_empty() {
             return Ok(false);
         }
         self.settle_intents(refresh_rows(&rows)).map(|_| true)

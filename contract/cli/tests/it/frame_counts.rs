@@ -51,3 +51,11 @@ fn the_shape_has_the_two_counts() {
         assert!(said.contains("{ updates: number, late: number }"), "{said}");
     }
 }
+
+#[test]
+fn a_frame_shape_must_read_at_least_one_count() {
+    let empty = APP
+        .replace("updates: number, late: number", "")
+        .replace("${frames.late} of ${frames.updates}", "empty");
+    assert_eq!(check(&empty, "android").unwrap_err()[0].id, "frame-counts");
+}

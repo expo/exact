@@ -99,3 +99,30 @@ fn an_app_that_does_not_read_the_counts_has_no_counter() {
     assert!(session.frame_counts().is_none());
     assert!(!session.refresh_frame_counts(0));
 }
+
+#[test]
+fn attaching_the_counter_does_not_refresh_the_clock() {
+    let mut session = exact_core_link::boot_at_with_facts(
+        contract::compile(APP).unwrap(),
+        1,
+        Default::default(),
+        "/",
+        0.,
+        exact_core_plan::StyleColumn::Web,
+        None,
+    )
+    .unwrap();
+    let mut facts = session.host_facts().unwrap().clone();
+    facts.frames.open();
+    assert!(!session.update_host_facts(facts).unwrap());
+}
+
+#[test]
+fn unchanged_counts_need_no_window_turn() {
+    let (mut session, _) = boot(APP);
+    let counts = session.frame_counts().unwrap();
+    assert!(!session.refresh_frame_counts(0));
+    counts.add(1, 0);
+    assert!(session.refresh_frame_counts(0));
+    assert!(!session.refresh_frame_counts(0));
+}

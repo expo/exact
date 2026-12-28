@@ -34,6 +34,7 @@ fn answers(plan: &Plan, row: &ResourcesRow) -> bool {
     shape.kind == TypeKind::Record
         && row.args.len == 0
         && row.each.len == 0
+        && shape.fields.len != 0
         && fields.all(|field| {
             matches!(plan.str(field.name), "updates" | "late")
                 && plan.type_(field.ty).kind == TypeKind::Number
