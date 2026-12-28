@@ -96,8 +96,11 @@ component App:
       await evaluate("getSelection().selectAllChildren(document.getElementById('outside'))");
       await clear(2);
       expect(await evaluate('String(getSelection())')).toBe('Outside the app');
+      await evaluate("getSelection().setBaseAndExtent(document.getElementById('message'), 0, document.getElementById('outside'), 1)");
+      await clear(3);
+      expect(await evaluate('getSelection().rangeCount')).toBe(1);
       expect(await evaluate("document.getElementById('styled').isContentEditable")).toBe(true);
-      let count = 2;
+      let count = 3;
       for (const [id, start, end, typed] of [
         ['draft', 0, 5, '! body'], ['draft', 2, 2, '! !body'],
         ['styled', 0, 6, '! body'], ['styled', 2, 2, '! !body'],
@@ -134,6 +137,8 @@ component App:
   view:
     column:
       text "Message body" id="message" user-select="text"
+      input id="draft" value="Draft body" aria-label="Draft"
+      textarea id="note" value="Note body" aria-label="Note"
       button "Clear" id="clear" press=clear
       text clears.toString() id="count"
 `, undefined, {embed: true});
@@ -161,6 +166,36 @@ component App:
       await evaluate("getSelection().selectAllChildren(document.getElementById('outside'))");
       await clear(2);
       expect(await evaluate('String(getSelection())')).toBe('Outside the app');
+      // Chromium reports the focused field as a range around it.
+      let count = 2;
+      for (const id of ['draft', 'note']) for (const range of [[0, 5], [2, 2]]) {
+        await evaluate(`app.getElementById('${id}').focus(); app.getElementById('${id}').setSelectionRange(${range})`);
+        await clear(++count);
+        expect(await evaluate(`[app.getElementById('${id}').selectionStart, app.getElementById('${id}').selectionEnd]`), id).toEqual(range);
+      }
+    });
+  }, 30000);
+
+  test(`${mode} removeAllRanges clears a selection of a whole fragment in a shadow tree`, async () => {
+    const {html} = await publish(mode, `component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Message body" user-select="text"
+      button "Clear" id="clear" press=clear
+`, undefined, {fragment: 'left'});
+    const host = `<!doctype html><div id="left"><template shadowrootmode="open">${html}</template></div>`;
+    await page(mode, {html: host}, async ({evaluate}) => {
+      const selected = await evaluate(`(() => {
+        const root = document.getElementById('left').shadowRoot;
+        getSelection().selectAllChildren(root);
+        const before = getSelection().rangeCount;
+        root.getElementById('clear').click();
+        return [before, getSelection().rangeCount];
+      })()`);
+      expect(await evaluate('pageErrors')).toEqual([]);
+      expect(selected).toEqual([1, 0]);
     });
   }, 30000);
 
