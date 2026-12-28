@@ -310,6 +310,65 @@ component App:
         text "Cancelled. Try again."
 ```
 
+## Preview a document
+
+Quick Look shows a PDF, a picture, a text or an Office document over the page. Take `app.json`, `module.contract`, `app.contract` and `Documents.swift` from [Preview a document on macOS](macos.md#preview-a-document) and add this provider. Tap a row to select it, then press **Preview**. The reply `true` comes when the person closes the preview, and an ID without a file sets `failed(opened)`.
+
+```swift modules/preview/ios/Preview.swift
+import ExactAppModules
+import ExactModules
+import QuickLook
+
+final class PreviewModule: ExactModule {
+  func preview(context: CallContext, args: LocalPreview_PreviewArgs) async throws -> Bool {
+    let file = try documentFile(args.id)
+    return try await self.context.present(context) { presenter, reply in
+      let document = PreviewedDocument(file) { reply.send(true) }
+      let controller = QLPreviewController()
+      controller.dataSource = document
+      controller.delegate = document
+      presenter.present(controller, animated: true)
+      // The controller does not retain its data source. The call keeps this closure until it ends.
+      return { document.close(controller) }
+    }
+  }
+
+  func togglePreview(
+    context: CallContext, args: LocalPreview_TogglePreviewArgs
+  ) async throws -> Bool { false }
+
+  func followPreview(
+    context: CallContext, args: LocalPreview_FollowPreviewArgs
+  ) async throws -> Bool { false }
+}
+
+private final class PreviewedDocument: NSObject, QLPreviewControllerDataSource,
+  @MainActor QLPreviewControllerDelegate
+{
+  private let file: URL
+  private let dismissed: () -> Void
+
+  init(_ file: URL, dismissed: @escaping () -> Void) {
+    self.file = file
+    self.dismissed = dismissed
+  }
+
+  func close(_ controller: QLPreviewController) { controller.dismiss(animated: true) }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+  func previewController(
+    _ controller: QLPreviewController, previewItemAt index: Int
+  ) -> QLPreviewItem { file as NSURL }
+
+  func previewControllerDidDismiss(_ controller: QLPreviewController) { dismissed() }
+}
+```
+
+The last two operations belong to the panel of macOS. A module implements all that it declares, so here they answer `false`.
+
+[Build a standalone app](#build-the-app) to include your Swift code.
+
 ## Foldable layouts
 
 For foldable and dual-screen layouts, read `devicePosture`, `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()` and size panes with `env(viewport-segment-* x y)` lengths. iOS reports a fold on iOS 27.1 and later, in an app built with Xcode 27.1 or later. UIKit can also [arrange two panes for you](../styles.md#let-ios-arrange-two-panes). The [Duo Lab example](https://github.com/expo/exact/tree/main/apps/duo-lab) exercises side-by-side and stacked pane arrangements on iOS, Android and the web.

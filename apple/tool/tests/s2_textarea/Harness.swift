@@ -840,6 +840,19 @@ struct TextAreaProbeMain {
         send(wrong)
         check(field.isFirstResponder && current() == caret, "stale or directed selection")
       }
+      // A key arrived after the engine chose this selection.
+      host.dirtyFields[id] = (field.textInputText, .input)
+      send(valid)
+      host.dirtyFields[id] = nil
+      check(current() == caret, "selection for the text before the last key")
+      // The app writes before the caret, after it, and back.
+      for (value, place) in [("かa🌊z", 2), ("かa🌊z!", 2), ("かa🌊z", 2), ("a🌊z", 1)] {
+        let live = field.textInputText
+        host.writeTextInput(id, field, value, from: live, source: .assignment)
+        check(
+          field.textInputText == value && current() == NSRange(location: place, length: 0),
+          "caret after the app wrote \(value)")
+      }
       send(Array(valid.dropLast()))
       send([valid.last!])
       send(Array(valid.prefix(4)) + [(61, id)] + Array(valid.suffix(3)))

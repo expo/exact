@@ -971,6 +971,65 @@ fn loaded_insets_follow_style_bindings_without_a_native_chain() {
 }
 
 #[test]
+fn a_box_beside_the_pages_keeps_the_document_below_the_bar() {
+    let source = r#"routes nav:
+  home "/" Home
+  notfound render=build
+component App:
+  state news = true
+  view:
+    main width="100%" height="100%":
+      BESIDE
+component Banner:
+  view:
+    text "News" padding=10
+component Home:
+  view:
+    column:
+      header:
+        text "Home"
+      FIRST
+"#;
+    let inset = r#"padding-top="var(--exact-safe-area-inset-top)""#;
+    let padded = format!("text \"First\" {inset}");
+    let grouped = r#"list listStyle="inset-grouped":
+        section:
+          row:
+            text "First""#;
+    for (beside, below) in [
+        ("outlet", false),
+        ("Banner()\n      outlet", true),
+        ("if news:\n        Banner()\n      outlet", true),
+        ("outlet\n      Banner()", true),
+        (
+            "row role=\"tablist\":\n        Banner()\n      outlet",
+            false,
+        ),
+        ("text \"News\" position=\"absolute\"\n      outlet", false),
+        ("box INSET:\n        Banner()\n      outlet", false),
+    ] {
+        for first in [&padded, grouped] {
+            let text = source.replace("BESIDE", beside).replace("FIRST", first);
+            let plan = contract::compile(&text.replace("INSET", inset)).unwrap();
+            let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+            assert!(loaded.routed && loaded.controller, "{text}");
+            assert_eq!(loaded.below_bar, below, "{text}");
+            let hooks = super::super::SwiftHooks {
+                owner: owner_policy(&plan),
+                viewport: true,
+                window_host: true,
+                ..Default::default()
+            };
+            let mut out = String::new();
+            hooks.emit(&mut out);
+            let whole = "func usesOwnerViewport(_ view: SessionView) -> Bool { true }";
+            assert_eq!(out.contains(whole), !below, "{text}");
+            assert_eq!(out.contains("{ route != 0 }"), !below, "{text}");
+        }
+    }
+}
+
+#[test]
 fn a_routed_account_does_not_export_navigation_or_read_an_ordinary_session() {
     use super::super::SwiftHooks;
 

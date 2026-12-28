@@ -181,6 +181,34 @@ final class Fold: XCTestCase {
     }
   }
 
+  @MainActor func testOverlayEdges() throws {
+    app.launch()
+    pose("Flat", angle: 180, .portrait)
+    app.buttons["Edges"].tap()
+    app.buttons["Glass"].tap()
+    app.buttons["Played 0"].tap()
+    for (name, angle, side) in [
+      ("Book", 110.0, UIDeviceOrientation.portrait), ("Laptop", 110, .landscapeLeft),
+      ("Mirrored", 110, .portrait), ("Unfolded", 180, .portrait),
+    ] {
+      if name == "Mirrored" { app.buttons["Mirror"].tap() }
+      pose(name, angle: angle, side)
+      let pair = panes()
+      XCTAssertEqual(pair.count, 2)
+      let controls = try XCTUnwrap(pair.first?.frame)
+      let player = try XCTUnwrap(pair.last?.frame)
+      XCTAssertTrue(texts().contains("retained true"), name)
+      XCTAssertTrue(app.buttons["Played 1"].isHittable, name)
+      // On the open Duo the interface is landscape in book posture and portrait in laptop posture.
+      switch name {
+      case "Book": XCTAssertGreaterThanOrEqual(controls.minX, player.maxX)
+      case "Laptop": XCTAssertGreaterThanOrEqual(controls.minY, player.maxY)
+      case "Mirrored": XCTAssertLessThanOrEqual(controls.maxX, player.minX)
+      default: XCTAssertEqual(controls, player)
+      }
+    }
+  }
+
   /// The second pane is as high as its content where UIKit stacks the panes, and UIKit chooses the
   /// axis that a split without a fitted pane has.
   @MainActor func testFit() {
