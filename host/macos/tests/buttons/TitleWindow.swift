@@ -61,7 +61,7 @@ extension ExactMacAppDelegate {
     click("below", at: point("below"), expecting: "-L")
     if !window.isKeyWindow { window.becomeKey() }
     precondition(host.snapshot?.text(node("grades")) == "Grades: 0")
-    click("good", at: point("good"), expecting: "-")
+    click("good", at: point("good"), expecting: "-L")
     precondition(host.snapshot?.text(node("grades")) == "Grades: 1")
     click("box", at: point("box", x: 8), expecting: "-LB")
     click("box", at: point("caption"), expecting: "-LBB")
