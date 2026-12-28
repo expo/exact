@@ -233,6 +233,11 @@ pub fn slug(id: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("invalid local module {id:?}, expected local/<lowercase-slug>"))
 }
 
+/// Only a Finder viewer can receive a document in its launch window.
+pub fn permits_launch_file(manifest: &Value) -> bool {
+    manifest["file_handlers"].get(0).is_some() && approves(manifest, "fs.read doc:/")
+}
+
 /// Whether an app grants its provider access to the session's temporary files.
 pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
     use exact_grants::{GrantSet, Operation};
@@ -599,10 +604,17 @@ pub fn vapid_encoding(key: &str) -> bool {
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
 
+pub fn clipboard_items_refusal(target: &str) -> String {
+    format!("`writeItems` works on iOS and macOS. On `{target}`, use `copyText` and paste plain text into a text field.")
+}
+
 impl ModuleSchema {
     /// Use a slice-specific remedy when a target excludes several different features.
     pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
         let reason = row.refusal_for_slice(slice)?;
+        if self.package_id == clipboard::PACKAGE_ID && slice == clipboard::ITEMS {
+            return Some(clipboard_items_refusal(row.target.as_str()));
+        }
         if self.package_id == device::PACKAGE_ID && slice == device::PIN {
             return Some(device::pin_refusal(row.target.as_str()));
         }
@@ -893,7 +905,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
             matches!(target, "ios" | "macos" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
+        (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
+        | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, _, _) => target == "android",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
@@ -1011,6 +1024,7 @@ const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
             clipboard::WRITE_TEXT,
             clipboard::WRITE_HTML,
             clipboard::WRITE_URL,
+            clipboard::WRITE_ITEMS,
         ],
     ),
     ("swift/WriteHtml.swift", &[clipboard::WRITE_HTML]),
@@ -1027,6 +1041,7 @@ pub fn clipboard_provider(
 ) -> Result<ModuleSchema, String> {
     use clipboard::*;
     let calls = [
+        (ITEMS, WRITE_ITEMS),
         (CORE, READ_TEXT),
         (CORE, WRITE_TEXT),
         (CORE, WRITE_HTML),
@@ -1051,6 +1066,7 @@ pub fn clipboard_provider(
         id,
         schema,
         &[
+            (ITEMS, &called(ITEMS)),
             (CORE, &core),
             (LINK, &link),
             (KINDS, &kinds),
@@ -1058,6 +1074,7 @@ pub fn clipboard_provider(
         ],
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
+    let items = schema.slices.iter().any(|s| s.name == ITEMS);
     for slice in &mut schema.slices {
         let calls = || schema.operations.iter().filter(|op| op.slice == slice.name);
         let grants: BTreeSet<_> = calls().flat_map(|op| op.grants.iter().cloned()).collect();
@@ -1065,6 +1082,9 @@ pub fn clipboard_provider(
         for part in &mut slice.contributions {
             if let BundleContribution::AdapterSources { paths, .. } = part {
                 paths.retain(|path| {
+                    if items && path == "swift/Module.swift" {
+                        return false;
+                    }
                     let only = CLIPBOARD_FILES.iter().find(|(file, _)| file == path);
                     only.is_none_or(|(_, only)| calls().any(|op| only.contains(&op.name.as_str())))
                 });

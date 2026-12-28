@@ -1,6 +1,6 @@
 //! Multi-window (`ExactApp` / `WindowHost`) and adaptive split (`SplitHost`) Swift hook
 //! generation for `Links.swift` (`LLP 1212.003` D2, `P9`).
-use super::SwiftSource;
+use super::{swift, SwiftSource};
 use crate::build::SwiftFiles;
 use crate::selection;
 use exact_core_plan::{AdmissionHost, BindingKey};
@@ -41,8 +41,20 @@ pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
     for stops in exact_core_plan::native_tables::page_stops(plan) {
         let _ = writeln!(out, "page {stops:?}");
     }
+    // A build without the attribute has no code that changes the stops of an open sheet.
+    if exact_core_plan::native_tables::limits_sheet_stops(plan) {
+        out.push_str("limits\n");
+    }
     for (route, form, width) in plan.sheet_sizes() {
         let _ = writeln!(out, "size {:?}", (route.0 + 1, form, width));
+    }
+    for row in &plan.route_sheet_placements {
+        let _ = writeln!(
+            out,
+            "placement {} {}",
+            row.route.0 + 1,
+            plan.str(row.placement)
+        );
     }
     for (row, undimmed) in sheet_options(plan) {
         let preferences = (row.edge_attached, row.scroll_expands(), row.width_follows());
@@ -123,12 +135,19 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
 "#,
         );
     }
-    if hooks.selected_stop && !hooks.live_routes() {
-        out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
+    let shared_ids = hooks.sheet_stops || hooks.report_stop;
+    if (hooks.selected_stop || shared_ids) && !hooks.live_routes() {
+        swift_sources! { out;
+            shared_ids => ["@MainActor private func sheetStopIds(_ view: SessionView, _ root: ExactSceneEntry) -> [UISheetPresentationController.Detent.Identifier]? {\n"]
+            else r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0 else { return nil }
-  let ids: [UISheetPresentationController.Detent.Identifier]
+"#;
+        }
+        out.push_str(
+            r#"  let ids: [UISheetPresentationController.Detent.Identifier]
   switch root.route {
-"#);
+"#,
+        );
         let ids = |out: &mut String, scope: &str, specs: &[(u32, Vec<String>)]| {
             for (key, words) in specs {
                 let Some(ids) = words
@@ -155,33 +174,110 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
         } else {
             out.push_str("  default: return nil\n");
         }
-        out.push_str(
-            r#"  }
-  let index = Int(row.selected_detent) - 1
+        out.push_str("  }\n");
+        out.when(shared_ids, "  return ids\n}\n");
+        if hooks.selected_stop {
+            if shared_ids {
+                out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
+  guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0,
+"#);
+                out.when(hooks.sheet_stops, "    row.sheet_stops == 0 || row.sheet_stops & (1 << (row.selected_detent - 1)) != 0,\n");
+                out.push_str("    let ids = sheetStopIds(view, root) else { return nil }\n");
+            }
+            out.push_str(
+                r#"  let index = Int(row.selected_detent) - 1
   return ids.indices.contains(index) ? ids[index] : nil
 }
 "#,
-        );
+            );
+        }
     }
-    if hooks.selected_stop || hooks.route_grabber {
-        out.push_str(r#"@MainActor func pendingSheetStops(_ view: SessionView, _ revision: Revision) -> ((SessionView) -> Void)? {
-  guard !revision.chrome.isEmpty, !view.modals.navigation.isEmpty else { return nil }
-  let changes = revision.chrome.compactMap { row -> (node: UInt32, stop: Bool, grabber: Bool)? in
-    guard let old: ExactSceneChrome = view.snapshot?.row(row.node, .chrome) else { return nil }
+    if hooks.report_stop {
+        out.push_str(
+            r#"private final class ReportedStop {
+  let visit: UInt64
+  let generation: UInt32
+  let index: Int
+  init(_ visit: UInt64, _ generation: UInt32, _ index: Int) {
+    self.visit = visit
+    self.generation = generation
+    self.index = index
+  }
+}
+
+@MainActor func reportSelectedStop(
+  _ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController
+) {
+  guard view.routeDetents[root.route] == nil,
+    let id = sheet.selectedDetentIdentifier ?? sheet.detents.first?.identifier,
+    let snapshot = view.snapshot, let node = snapshot.node(root.node),
+    node.flags & SceneFlag.disabled == 0, !snapshot.inert(root.node),
+    let target = snapshot.nativeTarget(root.node),
+    let index = "#,
+        );
+        out.push_str(if hooks.live_routes() {
+            "loadedRoutes(view)?.stops(view, root.route, root.visit)?.first(where: { $0.id == id })?.declared"
+        } else {
+            "sheetStopIds(view, root)?.firstIndex(of: id)"
+        });
+        out.push_str(r#" else { return }
+  let key = unsafeBitCast(ReportedStop.self, to: UnsafeRawPointer.self)
+  let generation = target.target.generation
+  if let old = objc_getAssociatedObject(sheet, key) as? ReportedStop,
+    old.visit == root.visit, old.generation == generation, old.index == index { return }
+  guard view.postNativeInput(target, .detentchange, request: root.visit, value: String(index)) else { return }
+  objc_setAssociatedObject(sheet, key, ReportedStop(root.visit, generation, index), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  view.runPosted(shown: true, activation: false)
+}
+"#);
+    }
+    if hooks.selected_stop || hooks.route_grabber || hooks.sheet_stops {
+        let [field, changed, value] = if hooks.sheet_stops {
+            [
+                ", offered: Bool",
+                "\n    let offered = old.sheet_stops != row.sheet_stops",
+                ", offered",
+            ]
+        } else {
+            [""; 3]
+        };
+        let either = swift(hooks.sheet_stops, " || offered", "");
+        let _ = write!(
+            out,
+            r#"@MainActor func pendingSheetStops(_ view: SessionView, _ revision: Revision) -> ((SessionView) -> Void)? {{
+  guard !revision.chrome.isEmpty, !view.modals.navigation.isEmpty else {{ return nil }}
+  let changes = revision.chrome.compactMap {{ row -> (node: UInt32, stop: Bool, grabber: Bool{field})? in
+    guard let old: ExactSceneChrome = view.snapshot?.row(row.node, .chrome) else {{ return nil }}
     let stop = row.selected_detent != 0 &&
       (old.selected_detent != row.selected_detent || old.detent_request != row.detent_request)
-    let grabber = old.sheet_grabber != row.sheet_grabber
-    return stop || grabber ? (row.node, stop, grabber) : nil
-  }
-  guard !changes.isEmpty else { return nil }
-  return { view in
-    for item in view.modalEntryGroups() {
-      guard let root = item.entries.first, let change = changes.first(where: { $0.node == root.node }),
+    let grabber = old.sheet_grabber != row.sheet_grabber{changed}
+    return stop || grabber{either} ? (row.node, stop, grabber{value}) : nil
+  }}
+  guard !changes.isEmpty else {{ return nil }}
+  return {{ view in
+    for item in view.modalEntryGroups() {{
+      guard let root = item.entries.first, let change = changes.first(where: {{ $0.node == root.node }}),
         view.routeDetents[root.route] == nil, let nav = view.modals.navigation[item.group],
-        !nav.isBeingDismissed, let sheet = nav.sheetPresentationController else { continue }
-"#);
+        !nav.isBeingDismissed, let sheet = nav.sheetPresentationController else {{ continue }}
+"#
+        );
         swift_sources! { out;
             hooks.route_grabber => ["      if change.grabber { applyRouteGrabber(view, root, sheet, initial: false) }\n"];
+            hooks.sheet_stops => [
+                r#"      if change.offered {
+        sheet.animateChanges {
+          routeSheetOptions(view, root, sheet)
+"#,
+                swift(
+                    hooks.selected_stop,
+                    "          if change.stop, let id = requestedSheetStop(view, root) { sheet.selectedDetentIdentifier = id }\n",
+                    "",
+                ),
+                r#"        }
+        view.scheduleModalBoundsSync()
+        continue
+      }
+"#];
             hooks.selected_stop => [r#"      if change.stop, let id = requestedSheetStop(view, root), id != sheet.selectedDetentIdentifier {
         sheet.animateChanges { sheet.selectedDetentIdentifier = id }
         view.scheduleModalBoundsSync()
@@ -190,7 +286,17 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
         }
         out.push_str("    }\n  }\n}\n");
     }
-    return_if!(!hooks.window_host || (hooks.sheet_options.is_empty() && !hooks.route_grabber));
+    return_if!(
+        !hooks.window_host
+            || (hooks.sheet_options.is_empty()
+                && hooks.sheet_placements.is_empty()
+                && !hooks.route_grabber
+                && !hooks.sheet_stops)
+    );
+    out.when(
+        hooks.sheet_stops,
+        include_str!("../../../sheet-stops/SheetStops.swift"),
+    );
     if hooks.route_grabber {
         out.push_str(r#"@MainActor private func applyRouteGrabber(
   _ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController, initial: Bool
@@ -207,12 +313,16 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
         hooks.route_grabber,
         "  applyRouteGrabber(view, root, sheet, initial: true)\n",
     );
+    if !hooks.live_routes() && !hooks.sheet_placements.is_empty() {
+        out.push_str("  if #available(iOS 27.0, *) {\n    switch root.route {\n");
+        for (route, word) in &hooks.sheet_placements {
+            let _ = writeln!(out, "    case {route}: sheet.preferredPlacement = .{word}");
+        }
+        out.push_str("    default: break\n    }\n  }\n");
+    }
     if hooks.live_routes() {
-        out.push_str("  loadedRoutes(view)?.apply(root.route, to: sheet)\n}\n");
-    } else if hooks.sheet_options.is_empty() {
-        out.push_str("}\n");
-        return;
-    } else {
+        out.push_str("  loadedRoutes(view)?.apply(root.route, to: sheet)\n");
+    } else if !hooks.sheet_options.is_empty() {
         out.push_str("  switch root.route {\n");
         for (row, limit) in &hooks.sheet_options {
             let route = row.route.0 + 1;
@@ -239,22 +349,38 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
                 let _ = writeln!(out, "    sheet.largestUndimmedDetentIdentifier = {id}");
             }
         }
-        out.push_str("  default: break\n  }\n}\n");
+        out.push_str("  default: break\n  }\n");
     }
+    out.when(hooks.sheet_stops, "  limitSheetStops(view, root, sheet)\n");
+    out.push_str("}\n");
     if hooks.live_routes() || hooks.sheet_options.iter().any(|(_, id)| id.is_some()) {
-        out.push_str(r#"@MainActor func reportSheetInteraction(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) -> Int32 {
-  guard let limit = sheet.largestUndimmedDetentIdentifier,
-    let generation = view.snapshot?.node(root.node)?.generation, let session = view.session
-  else { return 0 }
+        // The page can leave out the undimmed stop, which covers the presenter at every other one.
+        let (guarded, limit) = if hooks.sheet_stops {
+            (
+                "",
+                "sheet.largestUndimmedDetentIdentifier.flatMap(stops.firstIndex(of:))",
+            )
+        } else {
+            (
+                "let limit = sheet.largestUndimmedDetentIdentifier,\n    ",
+                "stops.firstIndex(of: limit)",
+            )
+        };
+        let _ = write!(
+            out,
+            r#"@MainActor func reportSheetInteraction(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) -> Int32 {{
+  guard {guarded}let generation = view.snapshot?.node(root.node)?.generation, let session = view.session
+  else {{ return 0 }}
   let stops = sheet.detents.map(\.identifier)
   let selected = sheet.selectedDetentIdentifier ?? stops.first
-  let live = stops.firstIndex(of: limit).flatMap { last in
-    selected.flatMap { stops.firstIndex(of: $0) }.map { $0 <= last }
-  } ?? false
-  if root.presenterLive == live { return 0 }
+  let live = {limit}.flatMap {{ last in
+    selected.flatMap {{ stops.firstIndex(of: $0) }}.map {{ $0 <= last }}
+  }} ?? false
+  if root.presenterLive == live {{ return 0 }}
   return exact_session_set_sheet_interaction(session, root.visit, ExactContentOwnerId(node: root.node, generation: generation), live)
-}
-"#);
+}}
+"#
+        );
     }
 }
 
@@ -1400,6 +1526,10 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
     sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
     sources.swift(hooks.transform, "transform/TransformHost");
+    sources.swift(
+        hooks.transform && enabled(selection::shared_labels),
+        "transform/SharedLabels",
+    );
     let timing = hooks.transform || hooks.vector_motion;
     sources.swift(timing, "transform/TransitionTiming");
     sources.swift(hooks.vector_motion, "vectors/Timing");

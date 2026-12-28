@@ -62,7 +62,14 @@ pub fn bake_vulkan(
     layouts: &[&[VertexLayout]],
     validator: &SpirvValidator,
 ) -> Result<BakedVulkanShader, String> {
-    let shader = Shader::parse(wgsl)?;
+    bake_parsed(&Shader::parse(wgsl)?, layouts, validator)
+}
+
+pub(crate) fn bake_parsed(
+    shader: &Shader,
+    layouts: &[&[VertexLayout]],
+    validator: &SpirvValidator,
+) -> Result<BakedVulkanShader, String> {
     if shader.reflection.entries.len() != shader.module.entry_points.len()
         || shader.reflection.entries.is_empty()
     {
@@ -74,14 +81,14 @@ pub fn bake_vulkan(
     for layout in layouts {
         check_vertex_layout(&shader.reflection.entries, layout)?;
     }
-    let modules = translate_modules(&shader)?;
+    let modules = translate_modules(shader)?;
     for (entry, words) in shader.module.entry_points.iter().zip(&modules) {
         validator
             .validate_module(words)
             .map_err(|e| format!("{}: {e}", entry.name))?;
     }
     let mut artifact = BakedVulkanShader {
-        reflection: shader.reflection,
+        reflection: shader.reflection.clone(),
         vertex_layouts: layouts
             .iter()
             .map(|layout| vertex_layouts_digest(layout))
@@ -97,11 +104,17 @@ pub fn bake_vulkan(
     Ok(artifact)
 }
 
-fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
+pub(crate) fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
     let restrict = BoundsCheckPolicy::Restrict;
-    let options = spv::Options {
+    let mut options = spv::Options {
+        force_loop_bounding: !crate::passes::bounded(&shader.module),
         lang_version: (1, 3),
-        flags: WriterFlags::FORCE_POINT_SIZE,
+        flags: WriterFlags::FORCE_POINT_SIZE
+            | if shader.constants.is_empty() {
+                WriterFlags::empty()
+            } else {
+                WriterFlags::DEBUG
+            },
         fake_missing_bindings: false,
         binding_map: shader
             .module
@@ -114,7 +127,11 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
                     BindingInfo {
                         descriptor_set: b.group,
                         binding: b.binding,
-                        binding_array_size: None,
+                        binding_array_size: matches!(
+                            shader.module.types[v.ty].inner,
+                            naga::TypeInner::BindingArray { .. }
+                        )
+                        .then_some(4),
                         external_texture: false,
                     },
                 ))
@@ -123,8 +140,21 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
         capabilities: Some(
             [
                 Capability::Shader,
+                Capability::Int64,
+                Capability::Int64Atomics,
+                Capability::Int64ImageEXT,
+                Capability::GroupNonUniform,
+                Capability::GroupNonUniformVote,
+                Capability::GroupNonUniformArithmetic,
+                Capability::GroupNonUniformBallot,
+                Capability::GroupNonUniformShuffle,
+                Capability::GroupNonUniformShuffleRelative,
                 Capability::Float16,
                 Capability::ImageQuery,
+                Capability::StorageImageExtendedFormats,
+                Capability::ShaderNonUniform,
+                Capability::SampledImageArrayNonUniformIndexing,
+                Capability::SampledImageArrayDynamicIndexing,
                 Capability::DerivativeControl,
                 Capability::Sampled1D,
                 Capability::Image1D,
@@ -145,6 +175,18 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
     };
     let mut modules = Vec::new();
     for entry in &shader.module.entry_points {
+        let scratch = crate::passes::scratch(shader, modules.len());
+        options.zero_initialize_workgroup_memory = if scratch.initialized {
+            spv::ZeroInitializeWorkgroupMemoryMode::None
+        } else {
+            spv::ZeroInitializeWorkgroupMemoryMode::Polyfill
+        };
+        options.bounds_check_policies.index =
+            if entry.stage == naga::ShaderStage::Compute && scratch.indices_safe {
+                BoundsCheckPolicy::Unchecked
+            } else {
+                restrict
+            };
         let pipeline = spv::PipelineOptions {
             shader_stage: entry.stage,
             entry_point: entry.name.clone(),
@@ -152,6 +194,8 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
         let mut words = spv::write_vec(&shader.module, &shader.info, &options, Some(&pipeline))
             .map_err(|e| format!("Vulkan shader translation of {}: {e}", entry.name))?;
         coordinate_one::match_coordinate_type(&mut words);
+        crate::specialize::spirv(shader, modules.len(), &mut words)?;
+        crate::inspect::spirv(shader, modules.len(), &words)?;
         modules.push(words);
     }
     Ok(modules)
@@ -162,6 +206,71 @@ mod tests {
     use super::*;
 
     const SHADER: &str = "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.); }";
+
+    const SUBGROUP: &str = "@group(0) @binding(0) var<storage,read_write> out: array<u32>;
+        @compute @workgroup_size(32) fn sum(@builtin(local_invocation_index) i:u32) {
+            out[i] = subgroupBroadcastFirst(i) + subgroupExclusiveAdd(i);
+        }";
+
+    #[test]
+    fn subgroup_arithmetic_and_broadcast_are_visible_in_the_module() {
+        let modules = translate_modules(&Shader::parse(SUBGROUP).unwrap()).unwrap();
+        assert!(exact_gpu_manifest::vulkan::spirv_uses_subgroups(
+            &modules[0]
+        ));
+    }
+
+    fn visibility_modules(shader: Shader) -> BakedVulkanShader {
+        let mut artifact = BakedVulkanShader {
+            modules: translate_modules(&shader).unwrap(),
+            reflection: shader.reflection,
+            interfaces: interfaces(&shader.module).unwrap(),
+            vertex_layouts: vec![],
+            manifest_sha256: [0; 32],
+        };
+        artifact.manifest_sha256 = artifact.digest();
+        artifact.verify().unwrap();
+        artifact
+    }
+
+    #[test]
+    fn packed_visibility_uses_int64_atomics() {
+        let shader = Shader::parse(
+            "@group(0) @binding(0) var<storage,read_write> pixels: array<atomic<u64>>;
+            @compute @workgroup_size(1) fn visibility(@builtin(global_invocation_id) id: vec3u) {
+                atomicMax(&pixels[id.x], (u64(id.y) << 32u) | u64(id.z));
+            }",
+        )
+        .unwrap();
+        let artifact = visibility_modules(shader);
+        assert!(exact_gpu_manifest::vulkan::spirv_uses_int64(
+            &artifact.modules[0]
+        ));
+        assert!(
+            artifact.modules[0]
+                .windows(2)
+                .any(|op| op == [2 << 16 | 17, 12])
+        );
+    }
+
+    #[test]
+    fn visibility_image_atomic64() {
+        let shader = Shader::parse(
+            "@group(0) @binding(0) var pixels: texture_storage_2d<r64uint,atomic>;
+            @compute @workgroup_size(1) fn visibility(@builtin(global_invocation_id) id: vec3u) {
+                textureAtomicMax(pixels, vec2i(id.xy), u64(id.z));
+            }",
+        )
+        .unwrap();
+        let artifact = visibility_modules(shader);
+        assert!(exact_gpu_manifest::vulkan::spirv_uses_image_atomic64(
+            &artifact.modules[0]
+        ));
+        assert_eq!(
+            artifact.reflection.entries[0].bindings[0].kind,
+            exact_gpu_device::BindingKind::StorageTextureAtomicR64Uint
+        );
+    }
 
     fn pinned_validator() -> SpirvValidator {
         SpirvValidator::open(
@@ -174,6 +283,7 @@ mod tests {
     #[ignore = "requires the pinned SPIR-V validator"]
     fn vulkan_bake_passes_the_pinned_validator() {
         let validator = pinned_validator();
+        bake_vulkan(SUBGROUP, &[&[]], &validator).unwrap();
         let artifact = bake_vulkan(SHADER, &[&[]], &validator).unwrap();
         assert_eq!(artifact.modules[0][1], 0x0001_0300);
         artifact.verify().unwrap();

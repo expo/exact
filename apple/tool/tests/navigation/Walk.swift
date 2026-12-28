@@ -328,8 +328,18 @@ extension FrameObserver {
         {
           if let presentation = stack.sheetPresentationController {
             reading["undimmed"] = presentation.largestUndimmedDetentIdentifier?.rawValue
+            if #available(iOS 27.0, *) {
+              reading["trailingSheet"] = presentation.preferredPlacement == .trailing
+            }
             reading["firstStop"] = presentation.detents.first?.identifier.rawValue
             reading["largeFirst"] = presentation.detents.first?.identifier == .large
+            reading["stop"] = presentation.selectedDetentIdentifier?.rawValue
+            // UIKit makes one container for each presentation. A freed address can come back.
+            if let container = presentation.containerView?.layer {
+              let mark = container.value(forKey: "walkFirstSeen") ?? CACurrentMediaTime()
+              container.setValue(mark, forKey: "walkFirstSeen")
+              reading["sheetPresentation"] = mark
+            }
             reading["stopCount"] = presentation.detents.count
             reading["hasGrabber"] = presentation.prefersGrabberVisible
             reading["edgeAttached"] = presentation.prefersEdgeAttachedInCompactHeight
@@ -339,6 +349,7 @@ extension FrameObserver {
           reading["sheetGuide"] = rect(page.safeAreaLayoutGuide.layoutFrame)
           reading["sheetBounds"] = rect(page.bounds)
           reading["sheetIdentity"] = String(describing: ObjectIdentifier(stack))
+          reading["sheetVisit"] = h.modalEntryGroups().last?.entries.first?.visit
           reading["sheetFrame"] = rect(page.convert(page.bounds, to: window))
           reading["windowBounds"] = rect(window.bounds)
           reading["windowGuide"] = rect(window.safeAreaLayoutGuide.layoutFrame)
