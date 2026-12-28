@@ -58,7 +58,7 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     let page = UIViewController()
     let panel = UINavigationController(rootViewController: page)
     panel.modalPresentationStyle = .popover
-    picker.locale = value.calendar.locale
+    picker.locale = value.locale
     alignPicker(picker)
     picker.calendar = value.calendar
     picker.timeZone = value.calendar.timeZone
