@@ -48,6 +48,9 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         #[cfg(feature = "contact-input")]
         Contact(contact) => match contact.edge {
             exact_engine_api::ContactEdge::Down => EventKind::Pointerdown,
+            exact_engine_api::ContactEdge::Move | exact_engine_api::ContactEdge::Over => {
+                EventKind::Pointermove
+            }
             exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
             exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
         },
@@ -383,10 +386,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Event::Field { action, .. } = input {
             // Receiving a crossing, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
-            // A press also ends on a range that the app disabled or covered since.
+            // A press also ends on an element that the app disabled or covered since.
             #[cfg(feature = "contact-input")]
-            let ends = matches!(action, FieldAction::Contact(c)
-                if c.edge != exact_engine_api::ContactEdge::Down);
+            let ends = matches!(action, FieldAction::Contact(c) if c.edge.ends());
             #[cfg(not(feature = "contact-input"))]
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.
@@ -402,7 +404,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Some(Kind::Range)
                 }
                 #[cfg(feature = "contact-input")]
-                FieldAction::Contact(_) => Some(Kind::Range),
+                FieldAction::Contact(_) => None,
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
                 _ => return self.displayed(target, accepts).is_some(),
             };
