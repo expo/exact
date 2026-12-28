@@ -23,7 +23,7 @@ final class Snapshot {
   var titles: [UInt32: String] = [2: "Landscape", 3: "Portrait", 4: "Square"]
   var grouped: [UInt32: [UInt32]] = [:]
   func children(_ id: UInt32) -> [UInt32] { grouped[id] ?? options }
-  func name(_ id: UInt32) -> String { titles[id]! }
+  func name(_ id: UInt32) -> String { titles[id] ?? "" }
   func text(_ id: UInt32) -> String { id == 1 ? value : titles[id]! }
   func option(_ id: UInt32) -> (value: String, name: String?) {
     (values[id] ?? titles[id]!, names[id])
@@ -314,6 +314,11 @@ struct Probe {
     scene.names = [:]
     sync()
     precondition(button.accessibilityValue == nil)
+    scene.titles[1] = "Orientation"
+    scene.titles[3] = "Portrait"
+    sync()
+    precondition(button.accessibilityValue == "Portrait", "a named select keeps its choice quiet")
+    scene.titles[1] = nil
 
     let decomposed = "\u{304b}\u{3099}"
     scene.titles[3] = "Portrait"
