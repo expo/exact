@@ -55,7 +55,7 @@ div[data-exact-fonts]{box-sizing:content-box;border:1px solid light-dark(#767676
 background:Field;color:FieldText;font-size:13.3333px;font-style:normal;font-weight:400;line-height:normal;\
 letter-spacing:normal;word-spacing:normal;text-align:start;text-indent:0;text-transform:none;text-shadow:none;\
 cursor:text;overflow:auto;resize:both;white-space:pre-wrap;overflow-wrap:break-word;line-break:auto;\
-height:var(--exact-fit,calc(var(--exact-rows,2)*1lh));contain:var(--exact-fit,inline-size);contain-intrinsic-inline-size:calc(20ch + 15px)}\
+contain:var(--exact-fit,size);contain-intrinsic-size:calc(20ch + 15px) calc(var(--exact-rows,2)*1lh)}\
 div[data-exact-fonts]:empty::before{content:attr(placeholder);display:inline-block;color:GrayText;pointer-events:none}}";
 
 /// Every projection of a publication adds to one table, also from another thread.

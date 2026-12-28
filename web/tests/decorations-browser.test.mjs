@@ -197,6 +197,9 @@ test('a check names what a host cannot paint',()=>{
       expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`.*Remove `font-style` from the declaration to keep its colours, or target web/);
     for(const host of ['linux','windows'])expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`/);
     expect(check('web',italic.replace('textarea id','input id'))).toMatch(/An `input` has one font/);
+    const unset=code(SOURCE,{style:'font-style="unset"'});
+    for(const [host,contract] of [['web',unset.replace('textarea id','input id')],['ios',unset]])
+      expect(check(host,contract)).toBe('');
   }finally{rmSync(dir,{recursive:true,force:true});}
 },30000);
 
@@ -335,6 +338,7 @@ test('a field with italic ranges has the size of the plain field',async()=>{
     ['rows=size',['More','None']],
     ['field-sizing="fixed" rows=3 width="200px"',[]],
     ['field-sizing=(grows ? "content" : "fixed")',['Grow']],
+    ['rows=size height=(grows ? "70px" : "auto")',['More','Grow']],
   ])await open(code(SOURCE+'\n1\n2\n3',{field}),async(page,note)=>{
     const plain=page.getByLabel('Plain'),seen=[];
     const size=async field=>{const {width,height}=await field.boundingBox();return [width,height];};
@@ -347,6 +351,18 @@ test('a field with italic ranges has the size of the plain field',async()=>{
     }
   });
 },60000);
+
+test('an edit leaves the style of the field alone',()=>open(
+  code(SOURCE,{field:'rows=size width=(grows ? "300px" : "200px")'}),async(page,field)=>{
+    await field.evaluate(n=>{
+      window.writes=0;
+      new MutationObserver(records=>{writes+=records.length;}).observe(n,{attributeFilter:['style']});
+    });
+    await field.focus();
+    await page.keyboard.type('abc');
+    expect(await page.getByTestId('out').textContent()).toContain('abc');
+    expect(await page.evaluate(()=>writes)).toBe(0);
+  }),30000);
 
 test('an edit keeps the elements of the other lines',()=>open(code(SOURCE),async(page,field)=>{
   const lines=()=>field.evaluate(n=>[...n.children].map(line=>line===window.lines?.[0]||line===window.lines?.at(-1)));
@@ -383,6 +399,12 @@ test('an action writes into a field with italic ranges',()=>open(code(SOURCE),as
   expect(await field.evaluate(n=>n.value)).toBe(text);
   expect(await page.getByTestId('out').textContent()).toBe(text);
   expect(await slanted(field)).toEqual(['// note']);
+  // The app's text is one step.
+  await field.press('ControlOrMeta+z');
+  expect(await state(field)).toEqual([SOURCE,0,3]);
+  await field.press('ControlOrMeta+Shift+z');
+  expect(await field.evaluate(n=>n.value)).toBe(text);
+  expect(await page.getByTestId('out').textContent()).toBe(text);
 }),30000);
 
 test('a composition crosses the start of an italic range',()=>open(code(SOURCE),async(page,field)=>{
@@ -463,11 +485,12 @@ test('a field with italic ranges scrolls to the caret as a person types',()=>ope
   expect(await seen()).toBe(true);
 }),30000);
 
-test('only a field whose decorations change its letters leaves the `textarea`',()=>open(
-  code(SOURCE,{style:'text-decoration-line="underline"'}),async(page,field)=>{
-    expect(await field.evaluate(n=>n.localName)).toBe('textarea');
-    expect(await page.content()).not.toContain('styledEditor');
-  }),30000);
+for(const style of ['text-decoration-line="underline"','font-style="unset" font-weight="unset"'])
+  test('only a field whose decorations change its letters leaves the `textarea`: '+style,()=>open(
+    code(SOURCE,{style}),async(page,field)=>{
+      expect(await field.evaluate(n=>n.localName)).toBe('textarea');
+      expect(await page.content()).not.toContain('styledEditor');
+    }),30000);
 
 test('a browser without a plain text editor keeps the `textarea`',()=>open(code(SOURCE),async(page,field)=>{
   expect(await field.evaluate(n=>n.localName)).toBe('textarea');

@@ -1,6 +1,6 @@
 //! Literal declaration rows and the typed field record (LLP 1114.007).
 use super::*;
-use exact_kernel_style::PropId;
+use exact_kernel_style::{PropId, StyleValue};
 use serde_json::{json, Map, Value};
 
 /// The `type` of an `input` whose text a decoration can range over, as `rangeFrame` reads it.
@@ -81,6 +81,9 @@ impl Lowerer<'_> {
                         ..attr.clone()
                     };
                     self.check_style(&component, &[id], &ty, &[], &Scope::default())?;
+                    if matches!(&value, Expr::Str(text, _) if StyleValue::text_unsets(text, id)) {
+                        continue;
+                    }
                     let literal = match value {
                         Expr::Number(number, _) => json!(number),
                         Expr::Str(text, _) => json!(text),

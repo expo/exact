@@ -416,9 +416,7 @@ function styledEditor(){
       identity=n.id;
       if(n.contentEditable!==mode)n.contentEditable=mode;
       n.ariaPlaceholder=n.getAttribute('placeholder');
-/*fonts{*/      const rows=parseInt(n.getAttribute('rows'));
-      n.style.setProperty('--exact-rows',rows>0?rows:'');
-/*}else{*//*}fonts*/      n.ariaReadOnly=String(n.readOnly);n.ariaDisabled=String(n.disabled);
+      n.ariaReadOnly=String(n.readOnly);n.ariaDisabled=String(n.disabled);
     },
     refresh(){if(!composing){read();draw()}},
 /*fonts{*/    // Draw the letters that the decorations give the text now. True while a composition owns them.
