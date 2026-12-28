@@ -3,8 +3,10 @@ import XCTest
 final class Observe: XCTestCase {
   @MainActor func testAngle() throws {
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
-    app.launch()
+    // Start on the inner display. A cover-to-inner transition can absorb the next angle.
     let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
+    hinge.angle = 100 * .pi / 180
+    app.launch()
     let label = app.staticTexts["angle"]
     let layout = app.staticTexts["layout"]
     let page = app.staticTexts["page"]
@@ -13,15 +15,13 @@ final class Observe: XCTestCase {
       let labels = (requested - 5...requested + 5).map { "partiallyOpen \($0)" }
       let match = NSPredicate(format: "label IN %@", labels)
       let ready = XCTNSPredicateExpectation(predicate: match, object: label)
-      guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
-        return try XCTUnwrap(nil, app.debugDescription)
-      }
-      let degrees = try XCTUnwrap(Int(label.label.split(separator: " ").last ?? ""))
+      let found = XCTWaiter.wait(for: [ready], timeout: 10) == .completed
+      let degrees = try XCTUnwrap(
+        found ? Int(label.label.split(separator: " ").last ?? "") : nil, app.debugDescription)
       let x = page.frame.minX
       print("HINGE requested \(requested) read \(degrees) x \(x) layout \(layout.label)")
       return (CGFloat(degrees), x, layout.label)
     }
-    hinge.angle = 100 * .pi / 180
     let first = try reading(near: 100)
     hinge.angle = 120 * .pi / 180
     let second = try reading(near: 120)
