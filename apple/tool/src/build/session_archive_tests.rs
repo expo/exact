@@ -407,6 +407,8 @@ fn resident_rust_flags_match_the_uikit_host() {
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_layout_pan"));
+            assert!(flags.contains("exact_motion_transaction"));
+            assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_apple_backdrop"));

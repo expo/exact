@@ -215,6 +215,8 @@ impl Recipe {
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.background_layers, "exact_background_layers"),
+            (shared || app.motion_transaction, "exact_motion_transaction"),
+            (shared || app.motion_transaction, "exact_apple_motion"),
             (shared || app.text_language, "exact_text_language"),
             (shared || app.box_edges, "exact_box_edges"),
             (shared || app.inset_clip, "exact_inset_clip"),

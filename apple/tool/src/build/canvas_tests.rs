@@ -109,6 +109,31 @@ fn the_shared_library_exports_the_slider_limits() {
 }
 
 #[test]
+fn canvas_motion_flags_follow_the_action_or_reload_capability() {
+    for action in ["", "motion(transition=\"none\")\n    "] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state picked = false
+  action restore:
+    {action}picked = true
+  view:
+    button "Restore" press=restore
+"#
+        ))
+        .unwrap();
+        for resident in [false, true] {
+            let config = Configuration::for_plan(&plan, resident);
+            let recipe = prebuilt::Recipe::new(ResidentKind::Canvas);
+            let flags = recipe.rust_flags(resident, Some(config));
+            let expected = resident || !action.is_empty();
+            for flag in ["exact_motion_transaction", "exact_apple_motion"] {
+                assert_eq!(flags.contains(flag), expected, "{flag}");
+            }
+        }
+    }
+}
+
+#[test]
 fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
     for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
         let source =
