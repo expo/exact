@@ -193,13 +193,13 @@ pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, enclosing_row, file_drop_filter, file_input,
     file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton,
-    key_surfaces, keyboard_dismissal, mount_parents, names_shortcut, needs_clips,
+    key_surfaces, keyboard_dismissal, load_sizes, mount_parents, names_shortcut, needs_clips,
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
     scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
-    snap_changes, text_fields, unkept_date_step, uses_display_corner, vertical_input, BindingKey,
-    Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    snap_changes, takes_load_size, text_fields, unkept_date_step, uses_display_corner,
+    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,

@@ -47,6 +47,12 @@ type ImageRows = (Vec<ImageNodeRow>, Vec<VectorNodeRow>);
 #[cfg(not(target_os = "android"))]
 type CompanionFrame<'a> = (&'a exact_scene::Tables, ImageRows, Vec<u32>);
 
+/// An `ImageLoadEvent`. As in a browser, both sides are whole CSS pixels.
+fn load_record((width, height): (f32, f32)) -> exact_plan::Value {
+    let side = |n: f32| exact_plan::Value::Number(n.round().into());
+    exact_plan::Value::record(vec![side(width), side(height)])
+}
+
 fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
     s.node_type == NodeType::Image as u8
         || matches!(k, exact_scene::Kind::Svg | exact_scene::Kind::SvgPart)
@@ -782,13 +788,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
-    /// A receipt can outlive a mount or a change of source at the same node. A failure
-    /// carries the reason that the image's `error` action gets.
+    /// The record of an image's `load`, from the `width,height` that the host read in the file.
+    /// A host sends no size for a symbol, whose natural size is one em square.
+    #[cfg(exact_load_sizes)]
+    pub(crate) fn load_size(&self, node: u32, value: &str) -> Option<exact_plan::Value> {
+        let size = match value.split_once(',') {
+            Some((width, height)) => (width.parse().ok()?, height.parse().ok()?),
+            None => {
+                let (session, slot) = self.mounted_node(node)?;
+                let (kind, ..) = self.image_source(&session.reader().get(slot)?).ok()??;
+                let em = (kind == 2).then(|| self.font_size(node)).flatten()?;
+                (em, em)
+            }
+        };
+        Some(load_record(size))
+    }
+
+    /// A receipt can outlive a mount or a change of source at the same node. A load carries the
+    /// natural size of the source, and a failure the reason that the image's `error` action gets.
     pub fn terminal_image_result(
         &mut self,
         image: &ImageNodeRow,
         generation: u32,
-        result: Result<(), &str>,
+        result: Result<(f32, f32), &str>,
     ) -> Result<(), String> {
         let Some(row) = self.shown_row(image.node, generation) else {
             return Ok(());
@@ -801,7 +823,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Ok(());
         }
         match result {
-            Ok(()) => self.companion_event(image.node, EventKind::Load, None),
+            Ok(size) => self.companion_event(image.node, EventKind::Load, Some(load_record(size))),
             Err(reason) => self.companion_event(
                 image.node,
                 EventKind::Error,

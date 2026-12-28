@@ -11058,7 +11058,7 @@ This target does not read event_streams. Remove the declaration and read a separ
 ### `image-load-target`
 
 ```text
-`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web.
+`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux.
 ```
 
 ### `ios-driving`

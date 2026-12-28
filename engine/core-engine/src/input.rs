@@ -961,6 +961,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     EventKind::Message => Some(Value::str(value)),
                     EventKind::Error if surface => Some(Value::str(value)),
                     EventKind::Error => Some(Value::str("error")),
+                    #[cfg(all(exact_load_sizes, not(exact_core_no_std)))]
+                    EventKind::Load if image => self.load_size(target.node, value),
                     _ => None,
                 };
                 self.deliver_action(id, event_kind, payload, writes)

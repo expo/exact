@@ -611,7 +611,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         drawings.insert(row.node, vector::Graphic::symbol(record, tint, size));
                     }
                 }
-                let outcomes = cache.outcomes(scene, rows, &drawings);
+                let outcomes = cache.outcomes(scene, rows, &drawings, symbol_size);
                 #[cfg(feature = "tray")]
                 let status = icons.read(
                     statuses,

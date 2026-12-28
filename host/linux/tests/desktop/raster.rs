@@ -169,6 +169,56 @@ fn seeded_handing_pixels_to_the_window_keeps_the_session_charge() {
     assert!(matches!(more(&cache), State::Ready(_)));
 }
 
+#[test]
+fn seeded_load_tells_the_size_of_each_source_and_not_of_its_box() {
+    let plan = contract::compile(
+        r#"component App:
+  state source = "assets/a.png"
+  state told = ""
+  action loaded(e: ImageLoadEvent):
+    told = `${told}${e.naturalWidth}x${e.naturalHeight}.`
+  action change:
+    source = "assets/b.png"
+  view:
+    column align-items="start":
+      image source width=10 height=10 load=loaded
+      image "symbol:star" width=10 height=10 load=loaded
+      button "Change" press=change testId="change"
+      text told testId="told"
+"#,
+    )
+    .unwrap();
+    let mut host: crate::Host =
+        crate::Host::boot_product(plan, "/", (), (), (360, 240), api::desktop_links()).unwrap();
+    let mut inputs = api::Images::default();
+    for (name, w, h) in [("assets/a.png", 40, 30), ("assets/b.png", 6, 90)] {
+        let mut bytes = Vec::new();
+        let mut writer = png::Encoder::new(&mut bytes, w, h).write_header().unwrap();
+        writer.write_image_data(&vec![0; (w * h) as usize]).unwrap();
+        writer.finish().unwrap();
+        inputs.files.insert(name.into(), bytes);
+    }
+    let mut cache = Cache::new(inputs, mpsc::channel().0);
+    for told in ["40x30.18x18.", "40x30.18x18.6x90."] {
+        // The second frame has nothing new to tell.
+        for _ in 0..2 {
+            host.frame().unwrap();
+            let rows = host.engine.image_and_vector_rows().unwrap().0;
+            cache.resolve(&(), host.snapshot(), &rows, 18.);
+            let star = rows.iter().find(|row| row.kind == 2).unwrap().node;
+            let drawings =
+                HashMap::from([(star, vector::Graphic::illustration(Default::default()))]);
+            let outcomes = cache.outcomes(host.snapshot(), &rows, &drawings, 18.);
+            deliver(&mut host.engine, outcomes).unwrap();
+            host.settle().unwrap();
+        }
+        host.frame().unwrap();
+        assert_eq!(host.text("told").as_deref(), Some(told));
+        host.press(host.find("change").unwrap()).unwrap();
+        host.settle().unwrap();
+    }
+}
+
 #[cfg(feature = "canvas-trial")]
 #[test]
 fn seeded_canvas_backings_keep_their_own_identity_and_pixels() {
@@ -232,7 +282,7 @@ fn seeded_equal_files_share_pixels_but_keep_their_sources() {
     };
     assert!(Arc::ptr_eq(pixels(0), pixels(1)));
     assert!(!Arc::ptr_eq(pixels(0), pixels(2)));
-    let changes = cache.outcomes(scene, &rows, &HashMap::new());
+    let changes = cache.outcomes(scene, &rows, &HashMap::new(), 16.);
     assert_eq!(changes.len(), 3);
     assert_eq!(sizes.len(), 3);
     for ((change, size), row) in changes.iter().zip(sizes).zip(&rows) {
@@ -967,8 +1017,8 @@ source rows() -> Row[]:
   url "https://photos.example/rows"
 component App:
   state told = ""
-  action loaded:
-    told = `${told}loaded.`
+  action loaded(e: ImageLoadEvent):
+    told = `${told}${e.naturalWidth}x${e.naturalHeight}.`
   action failed(reason: string):
     told = `${told}${reason}.`
   view:
@@ -1036,7 +1086,7 @@ component App:
 
         fn told(&mut self) -> String {
             let scene = self.host.snapshot();
-            let outcomes = self.cache.outcomes(scene, &self.rows, &HashMap::new());
+            let outcomes = self.cache.outcomes(scene, &self.rows, &HashMap::new(), 16.);
             deliver(&mut self.host.engine, outcomes).unwrap();
             self.host.settle().unwrap();
             self.host.frame().unwrap();
@@ -1074,9 +1124,9 @@ component App:
         let photo = jpeg(4000, 3000);
         for (orientation, corners) in (1..).zip(TURNED) {
             let bytes = turned(&photo, orientation);
-            let natural = match orientation {
-                1..5 => (4000., 3000.),
-                _ => (3000., 4000.),
+            let (natural, said) = match orientation {
+                1..5 => ((4000., 3000.), "4000x3000."),
+                _ => ((3000., 4000.), "3000x4000."),
             };
             let mut web = Window::open(URL, vec![bytes.clone()], None);
             web.resolve();
@@ -1090,7 +1140,7 @@ component App:
                 {
                     assert!(near(got, corner), "{orientation}: {got:?} for {corner:?}");
                 }
-                assert_eq!(window.told(), "loaded.");
+                assert_eq!(window.told(), said, "{orientation}");
             }
         }
     }
@@ -1132,7 +1182,7 @@ component App:
         painted(&large, &mut sources, (3000, 2250));
         assert!(window.events.try_recv().is_err(), "there is no more to get");
         assert_eq!(window.web.0.borrow().len(), 1);
-        assert_eq!(window.told(), "loaded.");
+        assert_eq!(window.told(), "4000x3000.");
     }
 
     #[test]
@@ -1212,7 +1262,7 @@ component App:
         );
         painted(&still, &mut sources, (1600, 1200));
         assert!(window.events.try_recv().is_err(), "it asks once");
-        assert_eq!(window.told(), "loaded.");
+        assert_eq!(window.told(), "4000x3000.");
     }
 
     #[test]

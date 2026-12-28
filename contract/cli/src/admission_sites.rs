@@ -1195,17 +1195,12 @@ impl SourceMap {
             ));
         }
         for (at, node) in plan.nodes.iter().enumerate() {
-            let image = node.node_type == NodeType::Image as u8;
-            let sized = image
-                && node.handlers.iter().any(|id| {
-                    let h = plan.handler(id);
-                    h.event == exact_plan::EventKind::Load
-                        && plan.takes_record(core::iter::once(h), 0, |_| true)
-                });
-            if sized {
+            if !matches!(target, "android" | "linux")
+                && exact_core_plan::takes_load_size(plan, &node)
+            {
                 errors.push(refusal(
                     "image-load-target", sites.nodes[at].span,
-                    format!("`{target}` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web."),
+                    format!("`{target}` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux."),
                 ));
             }
         }
