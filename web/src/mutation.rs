@@ -182,8 +182,12 @@ pub(crate) fn script(
         js.push_str(ROOT);
         "document.currentScript.remove();"
     };
-    if !data_module && census.embed.is_none() {
+    if cold || census.split_regions {
+        js.extend(crate::press_keys::split(plan));
+    } else if !data_module && !census.tx_split && census.embed.is_none() {
+        let start = js.len();
         js.extend(crate::press_keys::held(authored.unwrap_or(cap_plan), false));
+        page.boot.held_len = js.len() - start;
     }
     if let Some(drag) = crate::height_drag::selected(plan) {
         page.drag_style = drag.style()?;

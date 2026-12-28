@@ -4,7 +4,7 @@ use crate::{
     plan::Plan,
     projection::{nodes, props},
 };
-use exact_kernel_style::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{Code, EventKind, NodesId, NodesRow};
 
 pub(crate) fn widget(plan: &Plan, node: &NodesRow) -> bool {
@@ -46,8 +46,8 @@ pub(crate) fn install(root: &str) -> String {
     out
 }
 
-/// A button in a changing branch or row can replace the one under a held pointer.
-/// Include the callers of a shared component when looking for such a branch.
+/// A resize can put another button under the pointer even when no state changes.
+/// Siblings in a single column cannot trade places across the width of the page.
 pub(crate) fn held(plan: &Plan, embedded: bool) -> Option<String> {
     let mut buttons = Vec::new();
     let mut disable = false;
@@ -61,24 +61,44 @@ pub(crate) fn held(plan: &Plan, embedded: bool) -> Option<String> {
                 .is_some_and(|b| crate::active::inputs_change(plan, vec![b.expr]));
         }
     }
-    if buttons.is_empty() || plan.regions.is_empty() {
+    if buttons.is_empty() {
         return None;
     }
-    let changing = crate::leaving::changing_arms(plan);
-    let movable = plan
-        .places_of(&buttons)
-        .0
-        .into_iter()
-        .any(|(_, arm)| plan.arm_path(arm).any(|(id, _)| changing.contains(&id)));
-    movable.then(|| {
+    let (places, count) = plan.places_of(&buttons);
+    let column = || {
+        let parent = places.first()?.0?;
+        let node = plan.node(parent);
+        if places.iter().any(|p| p.0 != Some(parent))
+            || crate::mode::style(plan, &node, StyleId::FlexWrap).is_some()
+        {
+            return None;
+        }
+        let direction = crate::mode::style(plan, &node, StyleId::FlexDirection)?;
+        crate::mode::literal(plan, direction.expr)
+    };
+    let movable = || {
+        let changing = crate::leaving::changing_arms(plan);
+        places.iter().any(|&(_, arm)| {
+            plan.arm_path(arm).any(|(id, region)| {
+                changing.contains(&id) || plan.region(region).kind == exact_plan::RegionKind::Each
+            })
+        })
+    };
+    (disable || count > 1 && column().as_deref() != Some("column") || movable()).then(|| {
         let js = crate::routes::select_template(include_str!("held-press.js"), "disable", disable);
         let capture = if embedded {
             "{capture:true,signal:routeEmbedAc.signal}"
         } else {
-            "true"
+            "1"
         };
         crate::events::compact_script(&js).replace("/*capture*/", capture)
     })
+}
+
+/// Either the opening route or its continuation can be the first to need the listener.
+/// Both must watch for a disabled binding on any route in the session.
+pub(crate) fn split(plan: &Plan) -> Option<String> {
+    held(&plan.selection(), false).map(|guard| format!("if(!r._press){{r._press=1;{guard}}}"))
 }
 
 const STOPS: &[&str] = &["button", "link", "checkbox", "switch"];

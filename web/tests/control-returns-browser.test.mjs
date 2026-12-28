@@ -125,6 +125,25 @@ function publish(name, mode, source, ...options) {
   }
   return {url:new URL('/' + name + '-' + mode, server.url).href};
 }
+function publishEmbed(source) {
+  const site = publish('held-embed', 'release', source, '--embed');
+  const app = join(root, 'held-embed-release');
+  writeFileSync(join(app, 'host.html'), `<div id=host></div><script type=module>
+    import {mount} from '/held-embed.js';
+    window.watches = new Set();
+    window.MutationObserver = class extends MutationObserver {
+      observe(n, options) {
+        if (options.attributeFilter?.includes('disabled')) watches.add(this);
+        super.observe(n, options);
+      }
+      disconnect() { watches.delete(this); super.disconnect(); }
+    };
+    window.app = mount(document.getElementById('host'), {});
+  </script>`);
+  publications.set('/held-embed.js', join(app, 'site/index.js'));
+  publications.set('/held-embed-release', join(app, 'host.html'));
+  return site;
+}
 // A fragment publication inside a host document the test writes (web/REFERENCE.md, embedding).
 function publishFragment(name, mode, source, host) {
   const app = join(root, name + '-' + mode);
@@ -547,7 +566,7 @@ ${rows}`;
     }
   });
   // `facts` is declared below, so the tests read it when they run.
-  registerHeldPress({browserEngines, drive, engineBrowser, expectReject, mode, publish, seed, text});
+  registerHeldPress({browserEngines, drive, engineBrowser, expectReject, mode, publish, publishEmbed, seed, text});
   registerCompositionEnd({browserEngines, compose, drive, engineBrowser, field, fixture, mode, publications, publish, removable: () => facts.removable.source, text});
   registerCompositionStart({compose, drive, engineBrowser, field, mode, publish, text});
   registerWritingSuggestions({drive, engineBrowser, mode, publish, publishFragment});
