@@ -159,6 +159,7 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
   view:
     column align-items="flex-start":
       input type="color" value=tint input=preview change=save readonly=true aria-label="Tint" testId="tint"
+      input type="color" alpha=true value="#ffff004d" input=preview change=save aria-label="Highlight" testId="highlight"
       text log testId="log"
 "##,
     )
@@ -185,6 +186,16 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
         id
     };
     let (tint, log) = (find("tint"), find("log"));
+    let highlight = find("highlight");
+    assert!(scene.row::<exact_scene::FormControl>(tint).is_none());
+    assert_eq!(
+        scene
+            .row::<exact_scene::FormControl>(highlight)
+            .unwrap()
+            .0
+            .flags,
+        exact_scene::FormControl::COLOR_ALPHA
+    );
     let text = |scene: &Snapshot, id| scene.row::<exact_scene::Text>(id).unwrap().1.clone();
     let node = scene.item(tint).unwrap().node;
     assert_eq!(node.kind, Kind::Color as u32);
@@ -222,12 +233,32 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
         engine.run()
     };
     assert_eq!(typed("red"), Verdict::CommitRefused);
+    assert_eq!(typed("#ffff0099"), Verdict::CommitRefused);
     assert_eq!(typed("#00ff00"), Verdict::Accepted);
     apply_next(&mut engine, &mut scene);
     assert_eq!(
         text(&scene, log),
         format!("{drag}input #00ff00;change #00ff00;")
     );
+    for (value, verdict) in [
+        ("#FFFF0099", Verdict::CommitRefused),
+        ("#ffff0", Verdict::CommitRefused),
+        ("#ffff0000", Verdict::Accepted),
+        ("#ffff00", Verdict::Accepted),
+    ] {
+        assert_eq!(
+            engine.post(Event::Text {
+                node: highlight,
+                text: value.into()
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), verdict);
+    }
+    apply_next(&mut engine, &mut scene);
+    // Six digits are an opaque colour, and the well answers with eight.
+    let faded = "input #ffff0000;change #ffff0000;input #ffff00ff;change #ffff00ff;";
+    assert!(text(&scene, log).ends_with(faded));
 }
 
 #[test]

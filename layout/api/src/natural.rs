@@ -125,6 +125,17 @@ pub fn keeps_item_full(s: &BoxStyle) -> bool {
     s.flex_grow == 0. && (s.min_size[1].is_auto() || s.min_size[1].is_zero_px())
 }
 
+/// Whether the height of `s`, which is no column, once definite, is that of the items it stretches
+/// (CSS Flexbox 1 §9.8), so that a ratio can give one another width. The items of a wrapping row are
+/// as high as their line.
+pub fn gives_items_height(s: &BoxStyle) -> bool {
+    match s.display {
+        Display::Block | Display::InlineBlock => false,
+        Display::Flex | Display::InlineFlex => s.flex_wrap == FlexWrap::Nowrap,
+        _ => true,
+    }
+}
+
 /// Whether `s`'s own block-axis properties read its parent's block percentage/calc basis,
 /// attributing `flex_basis` to the parent's main axis rather than `s.flex_direction`.
 pub fn own_reads_block_basis(s: &BoxStyle, parent_col_flex: bool, calc: &CalcTable) -> bool {
@@ -645,9 +656,9 @@ pub fn breaks_at_content_height(
 }
 
 /// Whether the height of `node`, once definite, can widen a box with a ratio in it, give the
-/// percentage heights in one another base, or give a grid more rows and so fewer columns. A row and
-/// a grid pass their height on to an item that they stretch, a column to its rows and grids, and
-/// all three, like a block, to a child whose own height reads it. With `laid_out`, in the
+/// percentage heights in one another base, or give a grid more rows and so fewer columns. A row that
+/// does not wrap and a grid pass their height on to an item that they stretch, a column to its rows
+/// and grids, and all three, like a block, to a child whose own height reads it. With `laid_out`, in the
 /// layout of `node`, where a grid's width can be given. `arena` keeps the answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
@@ -707,7 +718,7 @@ pub fn stretches_a_ratio(
         let gets = if column || s.writing.mode.is_vertical() {
             !block && cs.size[1].is_auto()
         } else {
-            !block && cs.cross_alignment(s, 1).1
+            gives_items_height(s) && cs.cross_alignment(s, 1).1
         };
         in_flow(cs)
             && cs.display != Display::None

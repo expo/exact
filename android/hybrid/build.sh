@@ -262,22 +262,6 @@ strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
 . "$root/android/hybrid/kotlin.sh"
-# Packaging always needs these three tools. A host DEX built without R8 also needs d8.
-require_build_tools() {
-    for sdk_tool in aapt2 zipalign apksigner "$@"; do
-        [ -x "$build_tools/$sdk_tool" ] && continue
-        echo "Missing $sdk_tool in $sdk/build-tools. Run sdkmanager 'build-tools;37.0.0'" >&2
-        exit 2
-    done
-}
-require_ndk() {
-    [ -x "$clang" ] && return
-    echo "The Android NDK lacks aarch64-linux-android$api_level-clang. Set host.android.minSdkVersion to a supported API or install an NDK for API $api_level." >&2
-    if [ "$api_level" -le 35 ]; then
-        echo "Run sdkmanager 'ndk;27.1.12297006'" >&2
-    fi
-    exit 2
-}
 require_build_tools
 require_kotlin
 
@@ -359,6 +343,7 @@ for row in \
     has_launch:launch.kt \
     has_clipboard_html:WriteHtml.kt \
     has_clipboard_png:WritePng.kt \
+    has_live_updates:activities/Declared.kt \
     has_audio_level:PlaybackLevel.kt \
     has_native_views:nv_entry.kt
 do
@@ -481,6 +466,7 @@ if [ "$has_text_language" = 1 ]; then
     scene_cfg="$scene_cfg --cfg exact_text_language"
 fi
 if [ "$has_scroll_clip" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_scroll_clip"; fi
+if [ "$has_text_line_ink" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_text_line_ink"; fi
 rustflags="$rustflags$scene_cfg"
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
@@ -531,6 +517,7 @@ for option in \
     "$has_event_streams:--cfg exact_event_streams --cfg exact_packaged_streams" \
     "$has_socket_streams:--cfg exact_socket_streams" \
     "$has_page:--cfg exact_page" \
+    "$has_live_updates:--cfg exact_activities" \
     "$has_delivery_refusals:--cfg exact_update_refusals" \
     "$has_collection:--cfg exact_collection" \
     "$has_frame_counts:--cfg exact_frame_counts" \
@@ -556,6 +543,8 @@ for option in \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_reveal_results:--cfg exact_reveal_results" \
+    "$has_scroll_metrics:--cfg exact_scroll_metrics" \
+    "$has_page_scroll:--cfg exact_page_scroll" \
     "$has_interest:--cfg exact_interest" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_key_routes:--cfg exact_key_routes" \
@@ -729,8 +718,10 @@ if [ "$has_haptics" = 1 ]; then
     rustflags="--cfg exact_android_haptics $rustflags"
 fi
 if [ "$has_surfaces" = 1 ]; then
-    tap_positions=1
     rustflags="--cfg exact_android_surfaces $rustflags"
+    if [ -n "$surface_features" ]; then
+        rustflags="--cfg exact_android_surface_ime $rustflags"
+    fi
 fi
 if [ "$has_set_scheme" = 1 ]; then
     rustflags="--cfg exact_app_scheme $rustflags"
@@ -764,6 +755,7 @@ for option in \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
+    "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
@@ -829,7 +821,7 @@ if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
 link_cfg="$link_cfg$scene_cfg"
-selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_hover_look}-${has_placement}"
+selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_text_line_ink}-${has_hover_look}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
     selection="$selection-url"
@@ -976,7 +968,6 @@ if [ -n "$drawn" ]; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
     fi
     if [ "$has_surfaces" = 1 ]; then
-        echo "On Android, a surface gets no text from the soft keyboard yet." >&3
         EXACT_VULKAN_MANIFEST_SHA256=$(host_tool exact-android-tool bake-surfaces "$app_dir" \
             "$stage/assets/app.plan" "$stage/world-table" "$root/target/android/world-target-$pkg")
         export EXACT_VULKAN_MANIFEST_SHA256
@@ -991,7 +982,7 @@ if [ -n "$drawn" ]; then
         # `-z defs` refuses a direct call to a platform function newer than the app's minimum API.
         export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs"
         run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
-            cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
+            cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" ${surface_features:-} \
             --release --target aarch64-linux-android \
             --message-format=json-render-diagnostics \
             --config "$root/toolchain/device/release.toml" \
@@ -1048,6 +1039,7 @@ for f in "$host_dir"/*.kt; do
         DialPaintsStub.kt) [ "$has_dials" = 0 ] || f="$host_dir/text/DialPaints.kt" ;;
         AtomsStub.kt) [ "$has_atoms$has_markdown" != 01 ] || f="$host_dir/atoms/MarkdownLabels.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
+        TextLineInkStub.kt) [ "$has_text_line_ink" = 0 ] || f="$host_dir/text/TextLineInk.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
         TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
@@ -1085,6 +1077,7 @@ for f in "$host_dir"/*.kt; do
         PageKeyframesStub.kt) [ "$has_page_keyframes" = 0 ] || f="$host_dir/motion/PageKeyframes.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
         WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt" "$host_dir/widget/WidgetChoices.kt"; [ "$widget_choices" = 0 ] || set -- "$@" "$host_dir/widget/WidgetConfigure.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
+        LiveUpdateStub.kt) [ "$has_live_updates" = 0 ] || { set -- "$@" "$nv_stage/src/activities/Declared.kt"; f="$host_dir/activities/LiveUpdate.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;
         InterestStub.kt) [ "$has_interest" = 0 ] || f="$host_dir/controls/Interest.kt" ;;
@@ -1396,16 +1389,10 @@ fi
 if [ "$has_tier2" = "1" ]; then
     set -- "$@" "$host_dir"/tier2/*.kt
 fi
-if [ -n "$drawn" ]; then
-    printf '%s\0' \
-        "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java" \
-        "$root/android/shell/java/dev/exact/shell/ExactWorldGlyphs.java" > "$stage/java-sources.list"
-fi
 if [ -n "$world_game" ]; then
     set -- "$@" "$host_dir/world/ExactWorldHost.kt"
 elif [ "$has_surfaces" = 1 ]; then
-    set -- "$@" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
-    printf '%s\0' "$root/android/shell/java/dev/exact/shell/ExactAppSurface.java" >> "$stage/java-sources.list"
+    set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi
 if [ "$has_quiet_push" = 1 ]; then
     set -- "$@" "$host_dir/push/QuietPush.kt"

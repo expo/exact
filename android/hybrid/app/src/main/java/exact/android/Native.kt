@@ -278,7 +278,7 @@ open class TextMeasurer(
         LabelPaint(TextPaint.ANTI_ALIAS_FLAG).also {
             it.textSize = size * density
             it.typeface = face
-            if (tabularNums) it.fontFeatureSettings = "tnum"
+            it.fontFeatureSettings = letterFeatures(tabularNums, spacing != 0f)
             if (spacing != 0f) it.letterSpacing = spacing
             if (TEXT_LANGUAGE) speak(it)
         }

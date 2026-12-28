@@ -205,7 +205,7 @@ fn tells_windows(delivery: &str) -> bool {
     [
         "UpdateDownload(app, session).run() }\n                    publishRefusal(session)",
         "publishRefusal(session) { handle }\n            appHandle = handle",
-        "followRefusals()\n    return delivery.windows.open",
+        "followRefusals()\n    if (COLLECTION) return openRecords",
     ]
     .iter()
     .all(|call| delivery.contains(call))
@@ -234,7 +234,7 @@ fn only_an_app_that_reads_the_reason_builds_its_parts() {
         .unwrap();
     let script = format!(
         r#"set -eu
-app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2
+app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2; has_collection=$4
 . "$1"
 has_delivery=$3
 host_library() {{ echo "$1 $2 $4"; }}
@@ -244,23 +244,37 @@ set --
 echo "$@"
 "#
     );
-    for (reads, delivery, parts) in [
+    for (reads, delivery, collection, parts) in [
         (
             "0",
             "1",
+            "0",
             "delivery Delivery* \nhost/delivery/*.kt host/delivery/refusals/RefusalsStub.kt\n",
         ),
         (
             "1",
             "1",
+            "0",
             "delivery Delivery* refusals\nhost/delivery/*.kt host/delivery/refusals/Refusals.kt\n",
         ),
-        ("1", "0", "\n"),
+        (
+            "0",
+            "1",
+            "1",
+            "delivery Delivery* collection\nhost/delivery/*.kt host/delivery/refusals/RefusalsStub.kt\n",
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            "delivery Delivery* refusals,collection\nhost/delivery/*.kt host/delivery/refusals/Refusals.kt\n",
+        ),
+        ("1", "0", "1", "\n"),
     ] {
         let output = Command::new("/bin/sh")
             .args(["-c", &script, "sh"])
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/delivery.sh"))
-            .args([reads, delivery])
+            .args([reads, delivery, collection])
             .output()
             .unwrap();
         assert_eq!(
@@ -336,16 +350,19 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     let mut java = walk(&hybrid.join("../shell/java"), "java");
     java.extend(walk(&hybrid.join("tests/jvm/webkit_stubs"), "java"));
     javac(&[&android], &shell, &java);
-    // The host with updates and every other optional part.
+    // The host with updates.
     let mut kt = walk(Path::new(HOST), "kt");
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
     // Markdown without pills has its own copy of what `Atoms.kt` declares.
     kt.retain(|path| !path.ends_with("RustSources.kt") && !path.ends_with("MarkdownLabels.kt"));
-    // The build writes the list of an app's widgets that these files read.
+    // A signed update cannot replace widget plans, so widgets.sh selects the stub.
     kt.retain(|path| !path.parent().unwrap().ends_with("android/widget"));
     kt.push(Path::new(HOST).join("WidgetValuesStub.kt"));
     kt.retain(|path| {
-        !path.ends_with("world/ExactSurfaceHost.kt") && !path.ends_with("world/SurfaceNative.kt")
+        !path.ends_with("world/SurfaceKeyboard.kt")
+            && !path.ends_with("atoms/MarkdownLabels.kt")
+            && !path.ends_with("world/ExactSurfaceHost.kt")
+            && !path.ends_with("world/SurfaceNative.kt")
     });
     kt.extend(["ExactProtocolStub.kt", "ExactControlsStub.kt"].map(|n| Path::new(HOST).join(n)));
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
@@ -353,9 +370,11 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
     kt.push(hybrid.join("tests/jvm/capture/CaptureGrants.kt"));
     kt.push(hybrid.join("tests/jvm/SoundSession.kt"));
-    kt.push(hybrid.join("tests/jvm/DeclaredWidgets.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
     assert!(!host.join("exact/android/RustSources.class").exists());
+    let client = std::fs::read(host.join("exact/android/ExactDelivery.class")).unwrap();
+    let declaration = b"app.collection";
+    assert!(client.windows(declaration.len()).any(|w| w == declaration));
 
     javac(
         &[&android],
@@ -391,9 +410,10 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         )
     };
     assert!(passes(&[&host]).0);
-    // The same client in an app that does not read why an update was refused.
+    // The same client without records or refusal reports.
     let mut plain = walk(&Path::new(HOST).join("delivery"), "kt");
     plain.retain(|path| !path.ends_with("refusals/Refusals.kt"));
+    plain.push(Path::new(HOST).join("CollectionStub.kt"));
     let classes = folder("plain");
     kotlin(&[&host, &android, &shell, &stdlib], &classes, &plain);
     // Without R8, the APK holds every class that the build does not remove.
@@ -402,16 +422,31 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     let stub = b"\0\x1cexact/android/RefusalsStubKt";
     let left = walk(&classes, "class").into_iter().filter(|class| {
         let name = class.strip_prefix(&classes).unwrap().to_str().unwrap();
-        !removed.lines().any(|line| line == name)
-            && (name.starts_with("RefusalsStub")
-                || std::fs::read(class)
-                    .unwrap()
-                    .windows(stub.len())
-                    .any(|w| w == stub))
+        if removed.lines().any(|line| line == name) {
+            return false;
+        }
+        let bytes = std::fs::read(class).unwrap();
+        name.starts_with("RefusalsStub")
+            || name.starts_with("CollectionStub")
+            || [stub.as_slice(), b"CollectionStub.kt", declaration]
+                .iter()
+                .any(|part| bytes.windows(part.len()).any(|w| w == *part))
     });
     assert_eq!(left.collect::<Vec<_>>(), [PathBuf::new(); 0]);
-    const WINDOWS: &str = "ReleaseWindows.kt";
+    const WINDOWS: &str = "delivery/ReleaseWindows.kt";
     for (file, protection, without, reason) in [
+        (
+            "collection/Collection.kt",
+            "releaseFiles().open(COLLECTION_FILE)",
+            "assets.open(COLLECTION_FILE)",
+            "wrong release declaration",
+        ),
+        (
+            "delivery/ExactDelivery.kt",
+            "return openRecords {",
+            "return run {",
+            "store is busy",
+        ),
         (
             WINDOWS,
             r#"files[name] ?: throw FileNotFoundException("The update has no $name")"#,
@@ -437,31 +472,31 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             "windows open in turn",
         ),
         (
-            "PriorExit.kt",
+            "delivery/PriorExit.kt",
             " || parts[1] != apk",
             "",
             "another APK's launch",
         ),
         (
-            "UpdateDownload.kt",
+            "delivery/UpdateDownload.kt",
             "catch (failure: Throwable)",
             "catch (failure: Exception)",
             "a failed download ends the app",
         ),
         (
-            "UpdateDownload.kt",
+            "delivery/UpdateDownload.kt",
             "copy(it, METADATA_BYTES, metadata, ",
             "copy(it, 1, metadata, ",
             "the reason of a failed download",
         ),
         (
-            "refusals/Refusals.kt",
+            "delivery/refusals/Refusals.kt",
             "if (!expected(failure)) ",
             "",
             "a refusal is reported once",
         ),
     ] {
-        let source = read(&format!("delivery/{file}"));
+        let source = read(file);
         let seeded = folder(reason);
         let seed = seeded.join(Path::new(file).file_name().unwrap());
         assert_eq!(source.matches(protection).count(), 1, "{protection}");
