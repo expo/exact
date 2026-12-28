@@ -49,8 +49,10 @@ pub(crate) struct Options {
     /// The app is a part of another page, which can make the element around it inert.
     pub(crate) hosted: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
+    /// The page carries the script that captures a page change, for any of the three below.
     pub(crate) slide: bool,
     pub(crate) page_slide: bool,
+    pub(crate) page_fade: bool,
     pub(crate) page_motion: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
@@ -68,6 +70,7 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.preserve_query_order = opts["preserve_query_order"] == true;
     plan.facts.route_options.client_shell = opts["client_shell"] == true;
     plan.facts.route_options.slide = opts["transition"] == "slide";
+    plan.facts.route_options.page_fade = opts["transition"] == "fade";
     if plan.facts.route_options.client_shell && plan.router.is_none() {
         return Err("web_routes.client_shell requires a router at /".into());
     }

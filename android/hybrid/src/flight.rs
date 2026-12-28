@@ -4,6 +4,9 @@
 //! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
 //! never alias settlement identity.
 
+#[cfg(feature = "canonical")]
+#[path = "flight/canonical.rs"]
+pub(crate) mod canonical;
 use crate::Session;
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
 
@@ -203,7 +206,7 @@ impl Session {
         self.prev_gesture_styles.clear();
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         {
-            self.tier2_delta = crate::tier2_text::Tier2DeltaState::default();
+            self.tier2_delta.reset();
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
@@ -398,6 +401,10 @@ impl Session {
                         self.invalidate_encoder_caches();
                         self.need_whole_delta = true;
                         continue;
+                    }
+                    #[cfg(feature = "canonical")]
+                    if let Some(canonical) = &mut self.tier2_delta.canonical {
+                        canonical.apply(&rev, &self.engine);
                     }
                     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
                     {

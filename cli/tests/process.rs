@@ -1015,3 +1015,50 @@ fn apple_refusals_name_the_developer_directory_without_the_sdk() {
         assert_eq!(targets["ios"]["ready"], ios);
     }
 }
+
+#[test]
+fn ios_tool_requires_explicit_deployment_target_and_apple_door() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        r#"component App:
+  state count = 0
+  tool addNote writes additive "Add a note." = add
+    returns count
+  action add(title: string):
+    count = count + 1
+  view:
+    text count.toString()
+"#,
+    )
+    .unwrap();
+    for (door, floor, reason) in [
+        ("apple", true, ""),
+        ("web", true, "apple door"),
+        ("apple", false, "minimumOS"),
+    ] {
+        let mut manifest = serde_json::json!({
+            "id":"org.example.notes","app":{"id":"org.example.notes","name":"Notes"},
+            "intents":{"tools":{"addNote":{"title":"Add Note","apple":{},"doors":[door]}}}
+        });
+        if floor {
+            manifest["host"] = serde_json::json!({"ios":{"minimumOS":"17.0"}});
+        }
+        std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(dir.path())
+            .args(["check", "ios", "--json"])
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.success(), reason.is_empty(), "{report}");
+        if !reason.is_empty() {
+            let finding = &report["findings"][0];
+            assert!(
+                finding["message"].as_str().unwrap().contains(reason),
+                "{report}"
+            );
+            assert_eq!(finding["range"]["line"], 3, "{report}");
+        }
+    }
+}

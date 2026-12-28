@@ -58,6 +58,47 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
 }
 
 #[test]
+fn a_host_without_folders_or_a_computed_accept_names_what_works() {
+    let check = |host: &str, attribute: &str| {
+        let source = format!(
+            r#"component App:
+  state kinds = ".zip"
+  state count = 0
+  action loaded(files: Picked[]):
+    count = files.length
+  view:
+    column:
+      input type="file" {attribute} change=loaded aria-label="Import"
+      text `${{count}}`
+"#
+        );
+        let files: Files = &[("app.contract", source.as_bytes())];
+        run(&format!("exact check {host}"), files).0
+    };
+    for host in ["ios", "macos"] {
+        let out = check(host, "webkitdirectory=false");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (attribute, message) in [
+        ("webkitdirectory=true", "cannot choose a folder"),
+        ("accept=kinds", "cannot read a computed `accept`"),
+    ] {
+        let out = check("linux", attribute);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        for host in ["ios", "macos", "android", "windows"] {
+            let out = check(host, attribute);
+            // Android and Windows have no file input to fall back to.
+            let message = format!("{message} in a file input. On iOS and macOS, ");
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(&message)),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn only_finder_drop_targets_admit_import_errors() {
     let check = |host: &str, attributes: &str| {
         let source = format!(
