@@ -707,7 +707,7 @@ Check [which standard package calls run on each host](../../modules/PACKAGES.md#
 
 Standalone iOS, macOS and Android apps without collections can also use the following calls. On iOS, omit Canvas drawers in `data/` too. For iOS and macOS, build an app with `surfaces` or `worlds` [from an Exact checkout](../../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
-- Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) on a press, and copy HTML with `writeHtml`. iOS and macOS also support `writeUrl` and `clipboardKinds`.
+- Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) on a press, and copy HTML with `writeHtml`. iOS and macOS also support `writeUrl` and `clipboardKinds`, and Android `writeImage`.
 - Record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. You can also record video with sound on [iOS](../../modules/PACKAGES.md#exactmedia) and [Android](../../modules/PACKAGES.md#record-video-on-android).
 - [Ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`.
 - Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
@@ -754,7 +754,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `background.sync` | `@exact/background` | `queryAvailability`, `registerSync`, `requestSync` and `unregisterSync` |
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
 | `clipboard.read` | `@exact/clipboard` | `readText` |
-| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeUrl`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`) |
+| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`) |
 | `device.bluetooth` | `@exact/bluetooth` | `requestBluetooth`, `write`, and the `state`, `scan` and `notifications` streams on iOS and Android |
 | `device.calls-push` | `@exact/calls` | The `callEvents` stream on iOS, beside `device.calls` on the [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). The app ID needs Push Notifications. |
 | `geolocation` | `@exact/location` | `getCurrentPosition` and `geolocationPermission` |
@@ -1160,7 +1160,7 @@ Admission refuses the setting in an app without a Swift module. See [how to save
 All four dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
 
 - `width` and `height` set the main window's opening size. They default to 900 by 640.
-- `minWidth` and `minHeight` set the minimum size for the main window and windows opened by name, including Settings. They default to 320 by 240.
+- `minWidth` and `minHeight` set the minimum size for the main window. They default to 320 by 240. A window opened by name, including Settings, uses the same values unless its entry in `named` sets its own `minWidth` or `minHeight`.
 
 Each dimension must be positive. The minimum width and height cannot exceed the corresponding opening dimensions.
 

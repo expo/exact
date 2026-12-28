@@ -208,18 +208,62 @@ fn bound(view: u32, kind: BindingKind) -> Vec<Command> {
         Command::CreateBindGroup(Handle::new(0, 1), Handle::new(0, 1), vec![binding]),
     ]
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn filtered_array_bindings_reject_integer_and_unfilterable_formats() {
+fn texture_heap_checks_width_and_last_view() {
     let table = ResourceTable::new(1, Capabilities::default());
-    for format in [Format::R32Uint, Format::R32Float] {
-        let mut frame = layered(bound(0, BindingKind::TextureArray));
+    let check = |kind, resource| {
+        let mut frame = layered(bound(0, kind));
+        let Some(Command::CreateBindGroup(_, _, bindings)) = frame.commands.last_mut() else {
+            unreachable!()
+        };
+        bindings[0].resource = resource;
+        validate(&frame, &table).err().map(|error| error.reason)
+    };
+    let array = Handle::new(0, 1);
+    let mut views = [array; 8];
+    let wide = BindingKind::TextureHeap8;
+    assert_eq!(check(wide, BindingResource::TextureHeap8(views)), None);
+    assert!(
+        check(wide, BindingResource::TextureHeap([array; 4]))
+            .unwrap()
+            .contains("heap width")
+    );
+    assert!(
+        check(
+            BindingKind::TextureHeap,
+            BindingResource::TextureHeap8(views)
+        )
+        .unwrap()
+        .contains("heap width")
+    );
+    views[7] = Handle::new(1, 1);
+    assert!(
+        check(wide, BindingResource::TextureHeap8(views))
+            .unwrap()
+            .contains("array views")
+    );
+}
+
+#[test]
+fn sampled_array_bindings_distinguish_float_filterability() {
+    let table = ResourceTable::new(1, Capabilities::default());
+    let refusal = |kind, format| {
+        let mut frame = layered(bound(0, kind));
         let Command::CreateTexture(_, d) = &mut frame.commands[0] else {
             unreachable!()
         };
         d.format = format;
-        let error = validate_inner(&frame, &table, false, false).err().unwrap();
+        validate_inner(&frame, &table, false, false).err()
+    };
+    for format in [Format::R32Uint, Format::R32Float] {
+        let error = refusal(BindingKind::TextureArray, format).unwrap();
         assert_eq!(error.command_index, 5);
         assert!(error.reason.contains("filterable float"));
+        assert_eq!(
+            refusal(BindingKind::TextureArrayUnfilterable, format).is_none(),
+            format == Format::R32Float
+        );
     }
 }
 
@@ -1029,11 +1073,7 @@ fn indexed_bind_group_layout_and_pass_reads_validate_large_inputs() {
         pass_extent: None,
         pass_reads: SmallHandleSet::default(),
         pipeline: Some((pipeline, pipe_desc)),
-        groups: {
-            let mut g = [None; 8];
-            g[0] = Some(tex_group);
-            g
-        },
+        groups: [None; 8],
         groups_extra: BTreeMap::new(),
         vertex_mask: 0,
         vertices_extra: BTreeSet::new(),
@@ -1047,6 +1087,7 @@ fn indexed_bind_group_layout_and_pass_reads_validate_large_inputs() {
         compute_groups: BTreeMap::new(),
         stale: None,
     };
+    v.set_group::<Portable>(0, &tex_group, None).unwrap();
     assert!(
         v.draw(false)
             .unwrap_err()

@@ -123,6 +123,7 @@ extension SessionView {
       if error.isEmpty, sequence == publication.sequence { finishSelectPicks(self) }
       if sequence == publication.sequence { settleSheetReturn(self, error.isEmpty) }
       if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }
+      if sequence == publication.sequence { settleRestoration(self) }
       guard hatchSessionAlive(self, session) else { return }
       guard sequence == publication.sequence else { return }
       #if RESIDENT && CANVAS && IMAGES
@@ -256,7 +257,11 @@ extension SessionView {
         }
       #endif
       refuse(message)
-      if retry { take() }
+      if retry {
+        take()
+      } else {
+        settleRestoration(self)
+      }
       return
     }
     observeLaunchCommit(self, revision.header.revision)
@@ -375,7 +380,11 @@ extension SessionView {
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookOwnerLayout && !flushedButtonFaces { self.take() }
+        if !tookOwnerLayout && !flushedButtonFaces {
+          self.take()
+        } else if self.acknowledgement == nil {
+          settleRestoration(self)
+        }
         settleLeavingField(self, through: sequence, next: self.acknowledgement != nil)
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
@@ -620,6 +629,7 @@ private func sampleViewGeometry(_: some UIView) -> Bool { false }
 
 private func pendingSheetStops(_: some UIView, _: Revision) -> ((SessionView) -> Void)? { nil }
 
+@MainActor private func settleRestoration(_: some UIView) {}
 @MainActor private func settleSheetReturn(_: some UIView, _: Bool) {}
 
 private struct NoModalFields {
