@@ -190,8 +190,12 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         ] {
             assert_eq!(links.contains(symbol), source == modal, "{symbol}");
         }
+        assert_eq!(
+            links.contains("func moveMacPopover("),
+            source == modal || source == panel || source == named
+        );
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
-        let linked = links.contains("private func macBox(");
+        let linked = links.contains("private func macNamedBox(");
         assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
@@ -558,9 +562,34 @@ fn account_links_typecheck_with_host_sources() {
 
 #[cfg(target_os = "macos")]
 fn typecheck_host(config: &super::MacosAppConfig, selected: super::SelectedPlan) {
+    typecheck_sources(config, selected, None);
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn typecheck_sources(
+    config: &super::MacosAppConfig,
+    selected: super::SelectedPlan,
+    packages: Option<super::local::Packages>,
+) {
     let tmp = tempfile::tempdir().unwrap();
     let work = compiler_work_dir(tmp.path()).unwrap();
     super::write_host_headers(&work, &selected, super::emit_links(&selected), false).unwrap();
+    let mut sources = super::host_sources(&selected, &work, false);
+    if let Some(packages) = packages {
+        let (sdk, triple, _) = super::compile_clock(&work, &config.minimum_os, false).unwrap();
+        let ctx = super::local::Build {
+            out: &work,
+            cache: &work,
+            resources: &work,
+            sdk: &sdk,
+            sdk_name: "macosx",
+            triple: &triple,
+            has_exact_modules: false,
+        };
+        packages
+            .attach_swift(&ctx, &mut sources, None, false)
+            .unwrap();
+    }
     let mut compile = std::process::Command::new("xcrun");
     compile
         .args([
@@ -574,7 +603,7 @@ fn typecheck_host(config: &super::MacosAppConfig, selected: super::SelectedPlan)
         .arg(super::swift_target_triple(&config.minimum_os))
         .args(super::swift_imports(&work))
         .args(super::swift_defines(&selected))
-        .args(super::host_sources(&selected, &work, false));
+        .args(sources);
     let output = compile.output().unwrap();
     assert!(
         output.status.success(),

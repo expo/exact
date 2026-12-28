@@ -280,11 +280,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Only the Apple and Android hosts paint a radial gradient or a second layer.
+        // Android paints radial gradients and several layers, and the Apple hosts every form.
         if paint::LAYERS
-            && !(apple || host == AdmissionHost::AndroidCanvas)
+            && !apple
             && b.is_style(StyleId::BackgroundImage)
-            && styles.is_some_and(|s| paint::paints_layers(p, &b, s.parse))
+            && styles.is_some_and(|s| {
+                let refused = match host {
+                    AdmissionHost::AndroidCanvas => paint::LinearFill::apple_only,
+                    _ => paint::LinearFill::layered,
+                };
+                paint::paints(p, &b, s.parse, refused)
+            })
         {
             emit("value.style.background_image");
         }
@@ -466,6 +472,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         c.refused_layout = true;
                     } else if !c.computed
                         && !dynamic_field_type
+                        && !b.is_prop(PropId::KeepMounted)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
@@ -566,7 +573,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_style = |id: StyleId| rules.contains_key(rule_key(BindingKind::Style, id as u16));
     let has_list_props = has_prop(PropId::Virtualized)
         || has_prop(PropId::InitialItemCount)
-        || has_prop(PropId::ReachMargin);
+        || has_prop(PropId::ReachMargin)
+        || has_prop(PropId::KeepMounted);
     let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
     let computed_appearance =
@@ -1280,6 +1288,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && rule.is_some()
                 && opt_out(&b) == Some(false)
                 && !((uikit
+                    || host == AppKit && literal_text(p, &n, PropId::SemanticTag) == Some("article")
                     || host == AdmissionHost::AndroidCanvas && n.node_type == NodeType::View as u8)
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b, leaf)

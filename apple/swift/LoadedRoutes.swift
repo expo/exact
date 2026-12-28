@@ -19,6 +19,7 @@ private final class LoadedRoutes {
 
   let insets: ExactInsetReaders
   var sizes: [UInt32: (style: UIModalPresentationStyle, width: CGFloat)] = [:]
+  var placements: [UInt32: Int] = [:]
   var preferences: [UInt32: Preferences] = [:]
   var routes: [UInt32: [Stop]] = [:]
   var hasFit = false
@@ -40,6 +41,11 @@ private final class LoadedRoutes {
         table.preferences[route] = Preferences(
           edgeAttached: edge, scrollExpands: expands?.pointee,
           widthFollows: follows?.pointee, undimmed: limit)
+      },
+      { raw, route, placement in
+        guard let raw else { return }
+        let table = Unmanaged<LoadedRoutes>.fromOpaque(raw).takeUnretainedValue()
+        table.placements[route] = Int(placement)
       })
     exact_session_route_stops(session, context) { raw, route, index, unit, value in
       guard let raw, let unit else { return }
@@ -82,6 +88,14 @@ private final class LoadedRoutes {
 
   @MainActor
   func apply(_ route: UInt32, to sheet: UISheetPresentationController) {
+    if #available(iOS 27.0, *), let placement = placements[route] {
+      switch placement {
+      case 1: sheet.preferredPlacement = .leading
+      case 2: sheet.preferredPlacement = .center
+      case 3: sheet.preferredPlacement = .trailing
+      default: sheet.preferredPlacement = .automatic
+      }
+    }
     guard let options = preferences[route] else { return }
     if options.edgeAttached { sheet.prefersEdgeAttachedInCompactHeight = true }
     if let expands = options.scrollExpands {
@@ -146,9 +160,17 @@ private final class LoadedRoutes {
   -> UISheetPresentationController.Detent.Identifier?
 {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome),
-    row.selected_detent > 0
+    row.selected_detent > 0,
+    row.sheet_stops == 0 || row.sheet_stops & (1 << (row.selected_detent - 1)) != 0
   else { return nil }
   return loadedRoutes(view)?.stops(view, root.route, root.visit)?.first {
     $0.declared == Int(row.selected_detent) - 1
   }?.id
+}
+
+/// The stops of the route in declaration order.
+@MainActor private func sheetStopIds(_ view: SessionView, _ root: ExactSceneEntry)
+  -> [UISheetPresentationController.Detent.Identifier]?
+{
+  loadedRoutes(view)?.routes[root.route]?.sorted { $0.declared < $1.declared }.map(\.id)
 }

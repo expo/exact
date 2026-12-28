@@ -362,6 +362,12 @@ pub(super) fn command(
             "exact_keyboard_context",
         ),
         (selected.suggestions, "-suggestions", "exact_suggestions"),
+        (
+            selected.shared_labels,
+            "-shared-labels",
+            "exact_shared_labels",
+        ),
+        (selected.list_pins, "-list-pins", "exact_list_pins"),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,

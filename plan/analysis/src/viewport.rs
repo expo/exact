@@ -25,6 +25,7 @@ pub const FIELDS: &[&str] = &[
     "keyboardHeight",
     "screenReader",
     "prefersReducedMotion",
+    "prefersReducedResourceUsage",
     "prefersReducedTransparency",
     "prefersContrast",
     "differentiateWithoutColor",
@@ -211,6 +212,8 @@ pub struct Preferences {
     pub screen_reader: Option<bool>,
     /// The user asked for less motion.
     pub reduced_motion: bool,
+    /// The system asks this scene to defer optional work.
+    pub reduced_resource_usage: bool,
     /// The user asked for less transparency (materials, blur).
     pub reduced_transparency: bool,
     /// `prefers-contrast`: `more` and `less` as read; both at once is
@@ -417,6 +420,7 @@ impl Preferences {
     pub const NONE: Preferences = Preferences {
         screen_reader: None,
         reduced_motion: false,
+        reduced_resource_usage: false,
         reduced_transparency: false,
         contrast: Contrast::NoPreference,
         differentiate_without_color: false,
@@ -441,12 +445,13 @@ impl Preferences {
     /// `update` (0 `fast`, 1 `slow`, 2 `none`). Bit 17 marks a screen
     /// reader report and bit 18 indicates that the reader is running. Bit 19
     /// is Differentiate Without Color and bit 20 Show Borders. Bits 21–24 are
-    /// [`orientation::SCREEN`].
+    /// [`orientation::SCREEN`]. Bit 25 asks for reduced resource usage.
     /// Zero is a mouse's `fine` and `hover` on an upright portrait screen.
     pub fn from_bits(bits: u32) -> Self {
         Self {
             screen_reader: (bits & (1 << 17) != 0).then_some(bits & (1 << 18) != 0),
             reduced_motion: bits & 1 != 0,
+            reduced_resource_usage: bits & (1 << 25) != 0,
             reduced_transparency: bits & 2 != 0,
             contrast: match (bits & 4 != 0, bits & 8 != 0) {
                 (false, false) => Contrast::NoPreference,
@@ -520,6 +525,7 @@ impl Preferences {
                 .map_or(0, |on| (1 << 17) | (u32::from(on) << 18))
             | (u32::from(self.differentiate_without_color) << 19)
             | (u32::from(self.show_borders) << 20)
+            | (u32::from(self.reduced_resource_usage) << 25)
             | self.screen
     }
 
@@ -619,6 +625,9 @@ impl Viewport {
                 Some(Value::Bool(self.preferences.differentiate_without_color))
             }
             "showBorders" => Some(Value::Bool(self.preferences.show_borders)),
+            "prefersReducedResourceUsage" => {
+                Some(Value::Bool(self.preferences.reduced_resource_usage))
+            }
             "prefersColorScheme" => Some(Value::str(self.preferences.color_scheme())),
             "colorGamut" => Some(Value::str(self.preferences.gamut.keyword())),
             "dynamicRange" => Some(Value::str(if self.preferences.high_dynamic_range {
@@ -779,8 +788,8 @@ mod tests {
         for bits in 0..32 {
             assert_eq!(Preferences::from_bits(bits).bits(), bits);
         }
-        // Differentiate Without Color, Show Borders and more contrast are three settings.
-        for bits in [0, 4, 1 << 19, 1 << 20, 4 | 3 << 19] {
+        // Changing one preference leaves the others alone.
+        for bits in [0, 1, 4, 1 << 19, 1 << 20, 1 << 25, 5 | 3 << 19 | 1 << 25] {
             let preferences = Preferences::from_bits(bits);
             assert_eq!(preferences.bits(), bits);
             let viewport = Viewport {
@@ -789,6 +798,8 @@ mod tests {
             };
             for (name, on) in [
                 ("differentiateWithoutColor", bits & (1 << 19) != 0),
+                ("prefersReducedMotion", bits & 1 != 0),
+                ("prefersReducedResourceUsage", bits & (1 << 25) != 0),
                 ("showBorders", bits & (1 << 20) != 0),
             ] {
                 assert_eq!(viewport.field(name), Some(Value::Bool(on)), "{name}");

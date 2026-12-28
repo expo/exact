@@ -171,6 +171,7 @@ extension SessionView {
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
 }
 @inline(__always) private func selectionObserver<T>(_ input: T) -> TextAreaSelections? { nil }
+@inline(__always) private func postEditSelection<T>(_: T) {}
 extension SessionView: UITextFieldDelegate {
   #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || (SCROLL && VIEWPORT)
     func textFieldDidBeginEditing(_ field: UITextField) {
@@ -310,7 +311,11 @@ extension SessionView: UITextFieldDelegate {
     input.textInputResetRecycled()
     if !composing { input.textInputText = "" }
   }
+  @inline(__always) func endEditorActions<T>(_ input: T) {}
+  @inline(__always) private func retireScan<T>(_ input: T) {}
   func retireField(_ id: UInt32, _ input: TextInputView) {
+    retireScan(input)
+    endEditorActions(input as UIView)
     forgetMarkedRange(input)
     retireDecorations(input)
     if let field = input as? UITextField {
@@ -577,6 +582,7 @@ extension SessionView: UITextFieldDelegate {
     if !marked || fieldValues[id] != nil { dirtyFields[id] = (delivered, .input) }
     guard allowed else { return settleFields() }
     recordTextInputSink(target)
+    postEditSelection(input)
     if marked && sendMarkedInput(id, delivered, capture) { return }
     deliverFieldInput(session, target, delivered, capture)
   }

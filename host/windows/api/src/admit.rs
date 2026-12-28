@@ -1160,6 +1160,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
+                _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "showPicker" => "Windows does not admit `command.showPicker`. Remove the call from the Windows entry.".into(),
                 false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
@@ -1178,6 +1179,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
+        if name == "exactViewport"
+            && plan
+                .field_index(resource.ty, "prefersReducedResourceUsage")
+                .is_some()
+        {
+            let repair = exact_core_plan::lists::RESOURCE_USAGE;
+            report.refuse(format!("{repair}."), None);
+        }
         if exact_core_plan::reads_orientation(plan, &resource) {
             let repair = exact_core_plan::lists::repair_for("resources.viewport-orientation");
             let message = "Windows does not supply the screen's orientation yet.";

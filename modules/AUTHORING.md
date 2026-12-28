@@ -58,7 +58,7 @@ save. Exact names the file and links a new executable.
 
 Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
 including shared Apple sources, and one Swift library in
-`ios/SDK/<Product>/`. Use SwiftPM’s default source layout. A target can hold
+`apple/SDK/<Product>/` or `ios/SDK/<Product>/`. Use SwiftPM’s default source layout. A target can hold
 Swift files, or C, C++ or Objective-C files with their headers in `include/`.
 For example, import `MeterKit` in `Meter.swift` and return
 `reading()` from `read`. Changing the string in
@@ -106,7 +106,7 @@ Then read the part you need:
 
 - [Use one module in several apps](#use-one-module-in-several-apps): link a shared folder from each app.
 - [Install a device module](#install-a-device-module): the ready-made camera, scanner, storage and other modules.
-- [Put readings above a sentence](#put-readings-above-a-sentence): furigana over selectable text on the web.
+- [Put readings above a sentence](#put-readings-above-a-sentence): furigana over selectable text on iOS, macOS and the web.
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
 - [Edit documents in place on Android](#edit-documents-in-place-on-android): the system's file and folder pickers.
@@ -572,6 +572,8 @@ or capture is suspended. A still picture leaves the count alone.
 When capture ends, `reason` is `cancelled`, `window-closed`,
 `stopped`, `invalid-selection`, `failed` or `unsupported`. Another start while
 the picker or capture is open ends with `busy`.
+If you [include app audio on Windows](#include-app-audio-on-windows),
+the stream can also end with `audio-unavailable`.
 
 Replace `FrameProbe` with your own `WindowFrameConsumer` in the installed
 module. One worker calls `consume` serially off the UI thread. It lends
@@ -618,6 +620,42 @@ The texture follows the window after its size stays the same for 100 ms.
 Finish reading before `consume` returns or hold a `KeptWindowFrame` until
 the GPU or encoder finishes, even across a resize or stop. Each session
 can keep two frames. Releasing a kept frame frees its slot.
+
+### Include app audio on Windows
+
+In the installed `rust/Cargo.toml`, set `default = ["audio"]` under
+`[features]`, or `default = ["audio", "hevc"]` to also use the encoder.
+In `module.contract`, put
+`enum WindowAudioScope = "application" | "process-tree"` above `module:`
+and `read windowAudioScope() -> WindowAudioScope` under it. If the module
+also targets macOS, implement `windowAudioScope()` in `macos/Provider.swift`
+too. The declaration applies to both providers.
+
+Read `windowAudioScope()` before opening the picker so you can explain
+what the person will share. Windows returns `"process-tree"`. Sound can
+come from any window of the selected process and from its children.
+The other scope, `"application"`, covers all windows of the selected app.
+
+The installed probe reports the first audio packet. In `rust/session.rs`,
+replace `audio::probe()` with `receive_audio` and define
+`fn receive_audio(sample: audio::Sample<'_>)`. A separate worker calls it
+serially. Return promptly. Copy any samples you need after the call.
+
+- `audio::Frames::Pcm(frames)` borrows stereo pairs of signed 16-bit
+  samples at 48 kHz. `audio::Frames::Silence(n)` represents `n` silent pairs.
+- Compare `sample.capture_time` with `frame.capture_time.Duration`. Both
+  count 100 ns ticks from the system performance counter. The audio time
+  is for the first pair. Resizing keeps the clock and sound continues
+  when the picture is `paused`.
+- `sample.discontinuity` marks a gap. The worker skips packets with
+  unreliable timestamps and marks the next one. The app handles gaps,
+  mixing, encoding and files.
+
+Closing the `windowCapture` stream stops both workers. Closing the
+selected window ends the stream with `window-closed`, even while audio
+starts. Any error starting or capturing [process tree audio](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)
+ends the stream with `audio-unavailable`. A quiet source is valid. The
+worker never opens a system-wide loopback stream or a microphone.
 
 ### Encode the window on macOS
 
@@ -2469,7 +2507,7 @@ import against its own `packages` list in `app.json` and its own
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. |
-| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
+| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a shared Swift package under `apple/SDK/<Product>/Package.swift` or a platform-specific one under `ios/SDK/` or `macos/SDK/`. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
 | Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
@@ -3482,13 +3520,20 @@ module:
   async lookup(id: string) -> WordReply
 ```
 
-Put the `Lexicon` package in `modules/words/ios/SDK/Lexicon/` for iOS
-and `modules/words/macos/SDK/Lexicon/` for macOS. [Pin its dependencies](#pin-swift-dependencies)
+Put `Package.swift` in `modules/words/apple/SDK/Lexicon/`. Both platforms
+build the `Lexicon` library for their own destination. A migration edit
+requires a new binary on both. Keep iOS-only code in `ios/` to leave
+the Mac receipt unchanged. Give each product one directory per build. [Pin its dependencies](#pin-swift-dependencies)
 in `modules/Package.resolved`. For C imports such as `GRDBSQLite`, select
 an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 `--build-system`. Exact reads the module maps and header paths from
 Swift Build’s `manifest.pif` and passes them to Swift.
 Use the same provider in `modules/words/apple/Words.swift` on both hosts.
+With Swift Build, the provider can also use macros from selected
+dependencies. For example, if `Lexicon` depends on the `SQLiteData`
+product, write `import SQLiteData` and use `#sql` directly in
+`Words.swift`. Swift runs the macro on the build Mac. The executable
+stays out of the app bundle.
 
 ```swift
 import ExactAppModules
@@ -5617,6 +5662,38 @@ display of a fully open iPhone Duo. Start the rear camera, press
 the prompt disappears when availability ends, on **Stop** and on leaving
 the screen.
 
+### Show a quiz on an external display
+
+On iOS and iPadOS 27 or later, keep the answer and grading buttons on
+the device and show the question on a projector. Copy `modules/projector`
+from the [quiz fixture](../apple/tool/tests/native_views/projector/) into
+your app. In `app.json`, add `"local/projector"` to `packages` and set
+`host.ios.minimumOS` to `"27.0"`. Mount the view beside your controls.
+
+```contract
+use quiz-projector from "local/projector"
+
+component App:
+  state revealed = false
+  action reveal:
+    revealed = true
+  view:
+    column:
+      button "Reveal" press=reveal
+      quiz-projector question="Two plus three?" answer=(revealed ? "Five" : "") width=1 height=1
+```
+
+The provider registers a [scene accessory](https://developer.apple.com/documentation/uikit/presenting-content-on-a-connected-display)
+and passes it only these two properties. Pass an empty answer until it
+may be seen. After a reconnect, the display shows the current values.
+
+An app with one window needs no scene setting. To let people open several
+quiz windows on iPad, [mark a route `window=new`](https://exact.expo.dev/docs/learn/windows),
+which makes the build declare support for multiple scenes. Each window
+registers its own accessory and UIKit chooses which one to present.
+Until UIKit presents it, the display can mirror the device. Check the
+projector before you show private material.
+
 ## Ask for access
 
 Add a line such as `requires media.camera` inside the module section.
@@ -6254,13 +6331,23 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+new binary.
+
+On macOS, a Swift module can use the same grant and `launch()` method to
+start a crash reporter before the first window opens. The method runs once
+per process, after any launch parts listed in the manifest. The first window
+uses that instance. Other windows get their own instances without another
+call to `launch()`. Wait for a page call before using the window.
+A shared app manifest can keep the grant for iOS or Android. The Mac app
+links the hook only when it uses a module that requires the grant.
+
+Android has the same hook, [described below](#run-a-module-at-launch-on-android).
 `exact check` refuses a module that requires the grant on other hosts.
 
-The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
-`exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
-without a host pack, which links a standalone app. [Sign a device
-build](#sign-externally) separately.
+Run `exact build ios --sdk simulator --plan --json` to check the module SDK.
+A pack with `module_launch` can link the callback. If the pack lacks the hook
+or the app also declares background tasks, build from an Exact checkout
+without a host pack. [Sign a device build](#sign-externally) separately.
 
 ### Run a module at launch on Android
 
@@ -6441,6 +6528,36 @@ the link. Handlers for `http` and `https`, and those with
 Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
+
+For **Spotlight results** in a standalone iOS or macOS app without
+collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
+or `worlds`), let one Swift provider map the selected item to a route.
+Add `requires app.spotlight` to its `module.contract` and include
+`"app.spotlight"` in the app's `grants`. Only one module in the app can
+require this grant.
+
+Other hosts refuse a module that requires `app.spotlight`. In an app
+that also runs there, call it under
+`if page.platform == "ios" || page.platform == "macos":` with `page`
+from [`exactPage()`](BUILTINS.md).
+
+Use the module in Contract, for example by calling an operation that
+indexes an article. On iOS and macOS, `exact check` refuses the grant
+if the app does not use the module. Then implement the following method
+on the module class, here for an app with routes `/` and `/article/:id`.
+
+```swift
+static func spotlightRoute(for identifier: String) -> String {
+  identifier == "a:7/notes?x=%20#café" ? "/article/7" : "/"
+}
+```
+
+Each selection supplies the original `CSSearchableItem.uniqueIdentifier`,
+even when it launches the app. The method runs on the main actor and can
+run before a module instance exists. Return a local path promptly. Check
+the current account and send a missing or inaccessible item to the
+library. If that needs a database read, return a route that does the
+lookup in a resource. The app maintains its own index.
 
 ## Rebuild after a native edit
 

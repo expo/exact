@@ -7,6 +7,17 @@ use std::{
 };
 
 impl super::core_product::Selected {
+    pub(super) fn select_scene_fields(&self, bridge: &mut String) {
+        if self.links.is_some() {
+            if !self.config.field_length {
+                *bridge += "#define EXACT_NO_FIELD_LENGTH\n";
+            }
+            if !self.config.uikit.sheet_stops {
+                *bridge += "#define EXACT_NO_SHEET_STOPS\n";
+            }
+        }
+    }
+
     pub(super) fn scene_headers(
         &self,
         admission: bool,

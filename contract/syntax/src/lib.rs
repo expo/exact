@@ -204,6 +204,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // `motion(transition="none")`: the update that this action makes shows its new
     // values without playing a transition.
     "motion",
+    "canOpenURL",
     "openURL",
     "openWindow",
     // `showPane("library")`, `hidePane("library")`: the list of a declared
@@ -291,6 +292,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "hidePopover",
     "togglePopover",
     "share",
+    // @ref LLP 1069.012 — `showFile(path, title=)`: the platform's viewer over the page.
+    "showFile",
     // @ref LLP 1069.010 D3 — export: the host copies an `app:/` file out.
     "saveFile",
     // @ref LLP 1069.010 D2 — the File System Access API's pickers.

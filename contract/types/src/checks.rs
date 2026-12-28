@@ -7,7 +7,9 @@ use contract_syntax::{
 use std::collections::BTreeMap;
 
 pub(crate) mod commands;
-use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
+use commands::{
+    into_view_args, picker_args, root_font_size_args, save_file_args, share_args, show_file_args,
+};
 mod midi;
 mod observe;
 mod open_url;
@@ -713,14 +715,17 @@ pub(super) fn check_command(
     if name == "share" {
         return share_args(args, scope, shapes, span);
     }
+    if name == "showFile" {
+        return show_file_args(args, scope, shapes, span);
+    }
     if name == "saveFile" {
         return save_file_args(args, scope, shapes, span);
     }
     if name == "requestPermission" {
         return permission::args(args, scope, shapes, span);
     }
-    if name == "openURL" {
-        return open_url::args(args, scope, shapes, span);
+    if matches!(name, "openURL" | "canOpenURL") {
+        return open_url::args(name, args, scope, shapes, span);
     }
     if name.starts_with("show") && name.ends_with("Picker") && name != "showPicker" {
         return picker_args(name, args, scope, shapes, span);

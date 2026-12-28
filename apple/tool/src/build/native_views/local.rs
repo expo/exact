@@ -44,6 +44,7 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
+    launch_file: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -79,6 +80,8 @@ pub struct Packages {
     pub reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    /// The only package allowed to resolve a Spotlight selection.
+    pub(super) spotlight: Option<String>,
     /// Swift that makes the providers that work from the start of a window.
     start: String,
     pub hatches: Vec<String>,
@@ -468,8 +471,9 @@ impl Packages {
         args: &mut Vec<String>,
     ) -> Result<(), String> {
         let mut graph = self.graph.widget(name)?;
-        let search = graph.build(ctx, &self.lock, args)?;
+        let (search, plugins) = graph.build(ctx, &self.lock, args)?;
         args.extend(search);
+        args.extend(plugins);
         graph.copy_bundles(ctx.resources)
     }
 
@@ -578,9 +582,9 @@ impl Packages {
         if self.providers.is_empty() {
             return Ok(Err("the app has no Swift module".into()));
         }
-        if !self.can_register() {
+        if !self.can_register() || self.launches() {
             let uses =
-                "app.launch, notifications that open a page, background tasks, temporary files or the playback level";
+                "app.launch, app.spotlight, notifications that open a page, background tasks, launch files, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -682,7 +686,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without background tasks, temporary files or app.launch");
+            "the installed host supports only local providers without background tasks, launch files, temporary files, reminder paths, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -742,7 +746,7 @@ impl Packages {
     }
 
     /// Whether a provider runs at launch.
-    pub(in crate::build) fn launches(&self) -> bool {
+    pub fn launches(&self) -> bool {
         !self.launch.is_empty()
     }
 
@@ -869,17 +873,18 @@ impl Packages {
     }
 
     pub fn can_reuse_host(&self) -> bool {
-        !self.providers.is_empty() && self.can_register()
+        !self.providers.is_empty() && self.can_register() && !self.launches()
     }
 
     fn can_register(&self) -> bool {
         !self.temporary_files
+            && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
             && !self.reminder_paths
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
-            && self.launch.is_empty()
+            && self.spotlight.is_none()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
     }
@@ -975,18 +980,18 @@ impl Packages {
         let mut graph = self.graph.clone();
         let readable = |error| swift_errors(error, &self.lock);
         let mut args = Vec::new();
-        let mut search = Vec::new();
         if let Some(root) = &self.legacy_root {
             graph.select(root)?;
             graph.frameworks(root, ctx.sdk_name)?;
         }
         if self.providers.is_empty() && !matches!(mode, Composition::Installed(_)) {
-            search.extend(graph.build(ctx, &self.lock, &mut args).map_err(readable)?);
+            let (search, _) = graph.build(ctx, &self.lock, &mut args).map_err(readable)?;
             args.extend_from_slice(&search);
             graph.link(ctx.resources, ctx.triple, &mut args)?;
             graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
             return Ok((args, search));
         }
+        let mut search = Vec::new();
         let separate = !matches!(mode, Composition::Embedded);
         let product = if let Composition::Installed(sdk) = mode {
             search.extend(["-I".into(), sdk.display().to_string()]);
@@ -1011,7 +1016,8 @@ impl Packages {
         let deps = &self.dependency_build(ctx);
         #[cfg(not(target_os = "macos"))]
         let deps = ctx;
-        search.extend(graph.build(deps, &self.lock, &mut libs).map_err(readable)?);
+        let (paths, plugins) = graph.build(deps, &self.lock, &mut libs).map_err(readable)?;
+        search.extend(paths);
         for provider in &self.providers {
             if let Some(library) = &provider.library {
                 let built = library.build(&provider.module, deps)?;
@@ -1032,7 +1038,15 @@ impl Packages {
                 .flatten()
                 .cloned(),
         );
-        let inputs = self.provider_inputs(ctx, mode, &search)?;
+        // The provider and its editor need the Mac executables only during compilation.
+        let plugin_inputs = if flags.iter().any(|arg| arg == "-cache-compile-job") {
+            super::reuse::plugin_inputs(&plugins)?
+        } else {
+            String::new()
+        };
+        let imports = search.len();
+        search.extend(plugins);
+        let inputs = self.provider_inputs(ctx, mode, &search, &plugin_inputs)?;
         let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
             let options = provider.compiler_flags(ctx, flags)?;
             ctx.compile(&provider.module, files, &search, product, &options)
@@ -1069,6 +1083,7 @@ impl Packages {
         }
         args.extend(libs);
         args.extend(frameworks);
+        search.truncate(imports);
         Ok((args, search))
     }
 
@@ -1098,13 +1113,24 @@ impl Packages {
             }
             registry.push_str("  }\n}\n");
         }
-        if !self.launch.is_empty() {
+        if installed || self.installed_abi || self.launches() {
+            let visibility = if separate {
+                "@inline(never) public "
+            } else {
+                ""
+            };
             writeln!(
                 registry,
-                "@MainActor func launchAppModules(_ host: AppModuleHost) {{\n{}}}",
+                "@MainActor {visibility}func launchRegisteredModules(_ resolve: @MainActor (ExactModule.Type) -> ExactModule?) {{\n{}}}",
                 self.launch
             )
             .unwrap();
+            if !separate {
+                registry.push_str(LAUNCH_HOST);
+            }
+        }
+        if let Some(module) = &self.spotlight {
+            writeln!(registry, "@MainActor func appSpotlightRoute(_ id: String) -> String {{ {module}SpotlightRoute(id) }}").unwrap();
         }
         if self.has_hatches() {
             registry.push_str(
@@ -1121,10 +1147,19 @@ impl Packages {
     fn add_host_sources(&self, sdk: &str, sources: &mut Vec<PathBuf>) {
         let host = root().join("apple/native-views");
         sources.push(host.join("NativeProviders.swift"));
+        if self.spotlight.is_some() {
+            let folder = root().join("apple/spotlight");
+            sources.push(folder.join("Spotlight.swift"));
+            sources.push(folder.join(if sdk == "macosx" {
+                "MacSpotlight.swift"
+            } else {
+                "SceneSpotlight.swift"
+            }));
+        }
         if self.calls {
             sources.push(host.join("NativeCalls.swift"));
         }
-        if !self.launch.is_empty() {
+        if sdk != "macosx" && (self.installed_abi || self.launches()) {
             sources.push(host.join("ModuleLaunch.swift"));
         }
         if self.views {
@@ -1214,6 +1249,9 @@ impl Packages {
             if self.temporary_files {
                 runtime.push(sdk.join("ExactTemporaryFiles.swift"));
             }
+            if self.picked_files || self.launch_file {
+                runtime.push(sdk.join("ExactFileSnapshot.swift"));
+            }
             if self.picked_files {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
@@ -1224,6 +1262,9 @@ impl Packages {
             }
             if self.playback_level {
                 runtime.push(sdk.join("ExactPlayback.swift"));
+            }
+            if self.launch_file {
+                runtime.push(sdk.join("ExactLaunchFile.swift"));
             }
             if self.documents {
                 runtime.push(sdk.join("ExactDocuments.swift"));
@@ -1260,6 +1301,9 @@ impl Packages {
             if self.calls {
                 registry.push_str(super::calls::HOST);
             }
+            if self.installed_abi {
+                registry.push_str(LAUNCH_HOST);
+            }
         }
         let path = ctx.out.join("AppModules.swift");
         fs::write(&path, registry).map_err(|e| e.to_string())?;
@@ -1276,3 +1320,5 @@ mod tests;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "registration_tests.rs"]
 mod registration_tests;
+
+const LAUNCH_HOST: &str = "@MainActor func launchAppModules(_ host: AppModuleHost) { launchRegisteredModules(host.module) }\n";

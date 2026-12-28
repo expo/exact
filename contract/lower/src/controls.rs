@@ -158,6 +158,7 @@ pub(crate) fn check_link_interactions(
     let (mut drag_first, mut drop_first, mut springload) = (None, None, None);
     for a in attrs {
         match a.name.as_str() {
+            "dataTransfer" if attrs.iter().any(|a| a.name == "reorderFor") => {}
             "draggable"
             | "dataTransfer"
             | "dragstart"
@@ -999,6 +1000,7 @@ impl Lowerer<'_> {
                 // D5); a row that only closes its popover or dialog — a confirmation's
                 // action or cancel — is not an invoker.
                 "popovertarget" => {}
+                "commandfor" if crate::menus::scan_text(attrs) => {}
                 "commandfor" if attrs.iter().find(|a| a.name == "command").is_some_and(|a| {
                     literals(&a.value).is_some_and(|commands| commands.iter().all(|c| matches!(*c, "close" | "show-modal" | "show-popover" | "toggle-popover")))
                 }) => {}

@@ -29,6 +29,14 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: |plan| plan.nodes.iter().any(|node| {
+            exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")
+        }),
+        site: |sites| sites.reorder_copy,
+        message: "cannot copy a row with `effectAllowed=\"copyMove\"`. To move rows only, remove `dataTransfer` from the `reorderFor` grip",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::multiple_dates,
         site: |sites| sites.multiple_dates,
@@ -318,7 +326,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_URL};
     if (package, operation, target)
         == (
             local::media::PACKAGE_ID,
@@ -336,6 +344,17 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if package != CLIPBOARD {
         return None;
+    }
+    if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
+        return Some(local::clipboard_items_refusal(target));
+    }
+    if operation == WRITE_IMAGE {
+        let instead = match target {
+            "ios" | "macos" => "show the picture in an `image` with an `id` and copy it with `copyImage(\"#picture\")`",
+            "windows" => "copy text with `copyText`, or write the picture from a Rust file of the app",
+            _ => return None,
+        };
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
@@ -509,6 +528,16 @@ pub(crate) fn image_fade_refusal(target: &str, span: Span) -> Option<CompileErro
         span,
         message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one.{fade} The web and Android do both, and Linux shows the stand-in."),
     }.into())
+}
+
+pub(crate) fn placement_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| {
+        name_error(
+            "route-sheet-target",
+            format!("Omit `-exact-sheet-placement` on {target} to use the platform placement."),
+            span,
+        )
+    })
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {

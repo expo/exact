@@ -234,6 +234,25 @@ fn status_bar_declarations_select_only_the_optional_controller_source() {
 }
 
 #[test]
+fn position_alone_links_paint_order() {
+    for (position, linked) in [
+        (r#""static""#, false),
+        (r#""relative""#, true),
+        (r#""absolute""#, true),
+        (r#"(raised ? "relative" : "static")"#, true),
+    ] {
+        let source = format!(
+            "component App:\n  state raised = true\n  view:\n    column:\n      box position={position}:\n        text \"Front\"\n      text \"Back\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut sources = Vec::new();
+        let enabled = SwiftHooks::default().select_appearance(&plan, false, &mut sources);
+        assert_eq!(enabled, linked, "{position}");
+        assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
+    }
+}
+
+#[test]
 fn blur_links_only_the_renderers_the_product_can_use() {
     let active = r#"(q.trim().isEmpty() ? "none" : "blur(2px)")"#;
     let quiet = r#"(q.trim().isEmpty() ? "none" : "blur(0px)")"#;
@@ -1133,6 +1152,10 @@ component App:
             linked("tabs/TabBarHost.swift")
         );
         assert_eq!(
+            linked("tabs/SidebarSections.swift"),
+            dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#)
+        );
+        assert_eq!(
             linked("tabs/SeparateTab.swift"),
             dynamic_core || source.contains("tabPlacement")
         );
@@ -1151,6 +1174,8 @@ component App:
                 ),
         )
     };
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    assert!(selects(favorites, false).0);
     assert_eq!(selects(&page(""), false), (true, false, false));
     assert_eq!(selects(&page(""), true), (true, true, true));
     let plain = page("");
@@ -1451,4 +1476,15 @@ fn device_push_entitlement_tracks_the_signing_environment() {
             .plist(false)
             .contains(&format!("<string>{expected}</string>")));
     }
+}
+
+#[test]
+fn activity_press_parameters_keep_reflection_in_release() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let mut own = Selected::of(&BuildAction::Link);
+    own.activity_presses = true;
+    let flags = super::macos_release_swift_flags(own.has_intent_parameters());
+    assert!(!flags
+        .iter()
+        .any(|flag| flag == "-disable-reflection-metadata"));
 }

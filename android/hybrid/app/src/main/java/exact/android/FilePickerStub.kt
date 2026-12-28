@@ -5,7 +5,7 @@ import java.nio.ByteBuffer
 
 internal const val FILE_INPUTS = false
 typealias FileInputHost = SelectHost
-typealias FileInputActivity = ShareActivity
+typealias FileInputActivity = LaunchQueueActivity
 
 internal fun SceneState.readFileInput(node: SceneNode, buf: ByteBuffer) {}
 internal fun SceneState.isFileInput(id: Int) = false

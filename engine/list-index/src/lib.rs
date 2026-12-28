@@ -681,7 +681,8 @@ impl SizeIndex {
         }
     }
 
-    fn merge_segments(segments: &mut Vec<Range<usize>>) {
+    /// Unite the ordinary window, placement bands and keyed pins in collection order.
+    pub fn merge_segments(segments: &mut Vec<Range<usize>>) {
         segments.sort_unstable_by_key(|range| range.start);
         segments.dedup_by(|next, last| {
             if next.start > last.end {

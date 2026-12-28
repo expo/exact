@@ -60,7 +60,7 @@ fn a_drawing_names_the_colours_that_it_paints() {
 }
 
 #[test]
-fn only_a_system_background_selects_its_reader() {
+fn only_a_system_colour_selects_its_reader() {
     let links = |body: &str, reloadable| {
         let source = format!("theme:\n  card=\"-exact-fill\"\n  -exact-label=\"#112233\"\ncomponent App:\n  state on = false\n  state ink = \"card\"\n  state pick: string? = none\n  action set(next: string):\n    ink = next\n  view:\n    view width=4 height=4 {body}\n");
         let plan = contract::compile(&source).unwrap();
@@ -96,11 +96,35 @@ fn only_a_system_background_selects_its_reader() {
         ("background-color=\"-exact-label\"", vec![]),
         ("background-color=\"light-dark(#ffffff, #000000)\"", vec![]),
         ("background-color=\"AccentColor\"", vec![]),
-        ("border=\"1px solid Canvas\"", vec![]),
+        ("border=\"1px solid Canvas\"", vec![canvas]),
+        ("color=\"card\"", vec![fill]),
     ] {
         assert_eq!(links(body, false), BTreeSet::from_iter(roles), "{body}");
         assert_eq!(links(body, true), all());
     }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(
+        &app,
+        "component App:\n  view:\n    text \"Hi\" color=\"brand\"\n",
+    )
+    .unwrap();
+    let design = "forma modes
+
+axes
+  look = plain | quiet
+
+theme
+  muted = -exact-secondary-label
+  brand = #112233
+    when look=quiet: muted
+";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    assert_eq!(
+        exact_core_link::system_backgrounds(&plan),
+        BTreeSet::from([role("-exact-secondary-label")])
+    );
     let table = backgrounds(&BTreeSet::from([canvas, role("-exact-secondary-label")]));
     let cases = [
         "(0xffffffff, 0x000000ff): return .systemBackground\n",
@@ -117,10 +141,12 @@ fn a_drawing_follows_the_appearance_and_the_contrast_of_its_view() {
     use std::{fs, process::Command};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
-    let plan = contract::compile(DRAWING).unwrap();
+    let drawing = DRAWING.replace("  view:", "  state on = true\n  view:")
+        + "      rect width=20 height=20 fill=(on ? \"-exact-secondary-label\" : \"#abcdef\")\n";
+    let plan = contract::compile(&drawing).unwrap();
     let bytes = exact_vector::bake_uikit(&plan).unwrap();
     fs::write(path.join("drawing"), &bytes[12..]).unwrap();
-    let colours = swift(&exact_vector::uikit_system_colors(&plan));
+    let colours = swift(&vectors(&plan));
     fs::write(path.join("colours.swift"), colours).unwrap();
     let sdk = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
@@ -164,4 +190,77 @@ fn a_drawing_follows_the_appearance_and_the_contrast_of_its_view() {
     build("draw", &["-D", "VECTOR_SYSTEM_COLOURS"]);
     // A reader without the colours refuses the drawing.
     build("refuse", &[]);
+}
+
+#[test]
+fn a_bound_fill_keeps_the_role_even_when_a_literal_has_the_same_pair() {
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_core_plan::{native_tables::NativeTables, StyleColumn};
+    use exact_engine_api::{
+        Acknowledgement, Answered, Engine, Event, Measurement, Metrics, Question, StyledPlatform,
+        Verdict, Viewport,
+    };
+    struct Text;
+    impl StyledPlatform for Text {
+        fn measure(&self, _: &Measurement<'_>) -> Metrics {
+            Metrics::new(40., 20., 15.)
+        }
+    }
+    let plan = contract::compile(r##"theme:
+  ink="-exact-secondary-label"
+component App:
+  state system = false
+  action toggle:
+    system = !system
+  view:
+    column:
+      svg width=20 height=20:
+        rect testId="sample" width=20 height=20 fill=(system ? "ink" : "light-dark(#3c3c4399, #ebebf599)")
+      button "Toggle" press=toggle testId="toggle"
+"##).unwrap();
+    let id = role("-exact-secondary-label");
+    let product = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(product.contains(&format!("VectorColor::Role({id})")));
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 390.,
+            height: 844.,
+            font: 17.,
+        },
+        platform: Box::new(Text),
+        column: StyleColumn::Ios,
+    };
+    let mut links = exact_core_link::dynamic_images(inputs.column);
+    links.native = Some(&NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::selected(plan.clone(), 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut find = |id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("{id}")
+        };
+        node
+    };
+    let (sample, toggle) = (find("sample"), find("toggle"));
+    let literal = (1, 0x3c3c4399, 0xebebf599);
+    for (step, expected) in [literal, (2, id.into(), id.into()), literal]
+        .into_iter()
+        .enumerate()
+    {
+        if step != 0 {
+            assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        if let Some(revision) = engine.take_revision().unwrap() {
+            let header = &revision.header;
+            let seen = Acknowledgement::new(header.session, header.revision, header.generation);
+            assert_eq!(engine.acknowledge(seen), Verdict::Accepted);
+        }
+        let rows = engine.image_and_vector_rows().unwrap().1;
+        assert_eq!(
+            rows.iter().find(|row| row.node == sample).unwrap().fill,
+            expected
+        );
+    }
+    assert_eq!(vectors(&plan), BTreeSet::from([id]));
 }

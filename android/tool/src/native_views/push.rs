@@ -112,6 +112,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend((used(plan) || waits(plan)).then_some(notifications::PACKAGE_ID));
     ids.extend(pictures(plan).map(local::provider_interface));
     ids.extend(sharing::used(plan).then_some(sharing::ID));
+    ids.extend(exact_core_plan::show_file_required(plan).then_some(sharing::SHOWN_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(language_model::provider(plan).map(|_| language_model::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
@@ -172,8 +173,8 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     if let Some(id) = pictures(plan) {
         let schema = local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)?;
         let mut hash = Sha256::new();
-        for (_, source) in clipboard::android_sources(&schema) {
-            hash.update(Sha256::digest(source));
+        for (_, source) in super::clipboard_sources(&schema) {
+            hash.update(Sha256::digest(source.as_bytes()));
         }
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(clipboard::PACKAGE_ID.into(), digest)].into()));
@@ -193,7 +194,12 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         linked.push((schema, [(passkeys::PACKAGE_ID.into(), digest)].into()));
     }
     if sharing::used(plan) {
-        linked.push(host_record(sharing::ID, [sharing::PROVIDER]));
+        let sources = [sharing::PROVIDER, sharing::LENT_FILES];
+        linked.push(host_record(sharing::ID, sources));
+    }
+    if exact_core_plan::show_file_required(plan) {
+        let sources = [sharing::SHOWN_PROVIDER, sharing::LENT_FILES];
+        linked.push(host_record(sharing::SHOWN_ID, sources));
     }
     if webkit::used(plan) {
         linked.push(host_record(
