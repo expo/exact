@@ -73,16 +73,20 @@ extension ExactMacAppDelegate {
     ) {
       let view = face(name)
       let box = control(name)
-      let destructive = stepIndex == 0
+      let destructive = name == "delete" || (name == "app" && stepIndex == 0)
       let shaped = name == "known" && stepIndex < 2
       if #available(macOS 26.0, *) {
         reference.borderShape =
           shaped ? (stepIndex == 0 ? .capsule : .roundedRectangle) : .automatic
       }
-      reference.hasDestructiveAction = name == "app" && destructive
-      if name == "app" {
+      reference.hasDestructiveAction = destructive
+      if name == "app" || name == "delete" {
         let probe = NSButton()
         probe.cell = view.cell
+        view.cell.controlView = probe
+        let id = host.testIds.first { $0.value == name }!.key
+        macButtonRole(view, host.snapshot!, id)
+        expect(view.cell.controlView === probe, "unchanged role reattached cell")
         expect(probe.hasDestructiveAction == destructive, "wrong destructive role")
         expect(window.defaultButtonCell !== view.cell)
       }
@@ -94,7 +98,7 @@ extension ExactMacAppDelegate {
       reference.title = view.cell.title
       if let title { reference.attributedTitle = title }
       reference.bezelColor = box.isDisabled ? nil : bezel
-      reference.isEnabled = !box.isDisabled || (bezel == nil && !shaped)
+      reference.isEnabled = !box.isDisabled
       reference.highlight(pressed)
       reference.frame = NSRect(origin: NSPoint(x: -400, y: 0), size: view.bounds.size)
       window.layoutIfNeeded()
@@ -227,6 +231,12 @@ extension ExactMacAppDelegate {
       }
     }
     let app: [UInt32] = [0x0b6b3a, 0x7fe0a8]
+    if #available(macOS 26.0, *) {
+      try! Data().write(to: URL(fileURLWithPath: "shape-supported"))
+      check("radius")
+      check("zero")
+    }
+    let reused = face("app")
     let beforeReturn = control("plain").accessibilityLabel()
     let enter = NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: [],
@@ -273,6 +283,7 @@ extension ExactMacAppDelegate {
         for pressed in [false, true] {
           check("prominent", bezel: near, pressed: pressed)
           check("filled", bezel: near, pressed: pressed)
+          check("delete", pressed: pressed)
           check("app", bezel: own, pressed: pressed)
           if #available(macOS 26.0, *) { check("known", pressed: pressed, fits: false) }
           check("inner", bezel: own, pressed: pressed)
@@ -290,13 +301,26 @@ extension ExactMacAppDelegate {
         press("lock")
         check("prominent", bezel: near)
         check("app", bezel: own)
+        check("delete")
+        let muted = host.testIds.first { $0.value == "muted" }!.key
+        expect(
+          snapshotEffectRow(host.snapshot!, muted)?.disabled_styled == 1, "missing disabled look")
+        for name in ["opacity", "muted", "known", "delete"] {
+          expect(!face(name).cell.isEnabled, "enabled disabled cell " + name)
+          let alpha = name == "opacity" ? 0.8 : 1.0
+          expect(abs(control(name).alphaValue - alpha) < 0.001, "wrong alpha " + name)
+        }
         if #available(macOS 26.0, *) { check("known", fits: false) }
         press("lock")
         check("prominent", bezel: near)
         capture("step\(step)-\(dark ? "dark" : "light")")
       }
+      press("lock")
       stepIndex += 1
       press("recolour")
+      expect(face("app") === reused, "replaced the face on a role change")
+      check("known", fits: false)
+      press("lock")
     }
     window.appearance = NSAppearance(named: .aqua)
     host.refreshAllAppearances()

@@ -1,10 +1,10 @@
 /// AppKit reads borderShape from the drawing view. The cell alone forgets the shape.
-class MacShapedCell: MacTitleCell {
+class MacShapedCell: MacRoleCell {
   var corner: UInt32 = 0
 
   @available(macOS 26.0, *)
   func button(_ frame: NSRect, in view: NSView) -> NSButton? {
-    guard isBordered, corner >= 2, corner <= 6 else { return nil }
+    guard isBordered, corner >= 2, corner <= 5 else { return nil }
     let button = NSButton(frame: frame)
     button.cell = self
     button.appearance = view.effectiveAppearance
@@ -38,20 +38,11 @@ class MacShapedCell: MacTitleCell {
 }
 
 @MainActor func macButtonShape(
-  _ face: MacButtonFace, _ snapshot: Snapshot, _ id: UInt32, _ dimBox: inout Bool
+  _ face: MacButtonFace, _ snapshot: Snapshot, _ id: UInt32
 ) {
   guard #available(macOS 26.0, *), let cell = face.cell as? MacShapedCell else { return }
   let row: ExactSceneButtonFace? = snapshot.row(id, .buttonface)
   let corner = row?.corner_style ?? 0
-  if face.faceSpec.bezel != .accent {
-    let shaped = cell.isBordered && (2...6).contains(corner)
-    let enabled = !shaped || !dimBox
-    if shaped { dimBox = false }
-    if cell.isEnabled != enabled {
-      cell.isEnabled = enabled
-      face.invalidateDisplay()
-    }
-  }
   guard cell.corner != corner else { return }
   cell.corner = corner
   face.invalidateDisplay()

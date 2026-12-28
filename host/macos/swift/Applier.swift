@@ -1177,16 +1177,18 @@ extension SessionView {
             macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
+          let nativeDisabled = disabled && macButtonDrawsDisabled(snapshot, id)
           if drawBezel && bezel == .accent { dimBox = false }
           let stack = MacButtonStack(self, snapshot, id, faceSpec)
           let face = control.applyNativeButton(
             title: stack?.title ?? caption.title, font: font, ink: snapshot.row(owner, .textcolour),
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
-            isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
+            isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim || nativeDisabled)
           stack?.show(face, snapshot, &fonts)
           if stack == nil { showLanguage(face, snapshot, owner) }
           shrinkMacTitle(face, snapshot, id)
-          macButtonShape(face, snapshot, id, &dimBox)
+          macButtonEnable(face, nativeDisabled, &dimBox)
+          macButtonShape(face, snapshot, id)
           macButtonRole(face, snapshot, id)
           tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
@@ -1310,5 +1312,7 @@ struct MacUpdateFonts {
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 
-@inline(__always) private func macButtonShape<T>(_: T, _: Snapshot, _: UInt32, _: inout Bool) {}
+@inline(__always) private func macButtonDrawsDisabled<T>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) private func macButtonShape<T>(_: T, _: Snapshot, _: UInt32) {}
 @inline(__always) private func macButtonRole<T>(_: T, _: Snapshot, _: UInt32) {}
+@inline(__always) private func macButtonEnable<T>(_: T, _: Bool, _: inout Bool) {}

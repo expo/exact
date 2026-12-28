@@ -1013,7 +1013,15 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
     );
     assert!(shaped.contains("button.borderShape"));
     assert!(!shaped.contains("button.hasDestructiveAction"));
-    let destructive = emit("component App:\n  view:\n    button \"Delete\" destructive=true\n");
+    let source = "component App:\n  view:\n    button \"Delete\" destructive=true\n";
+    let plan = contract::compile(source).unwrap();
+    let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    assert!(selected.button_face);
+    selected.button_face = false;
+    assert!(!exact_macos::links::emit_links(&selected)
+        .1
+        .contains("button.hasDestructiveAction"));
+    let destructive = emit(source);
     assert!(destructive.contains("button.hasDestructiveAction"));
     assert!(!destructive.contains("button.borderShape"));
     for (name, bezel) in [
