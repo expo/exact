@@ -82,7 +82,16 @@ component App:
         },
     };
     if layout != "split" || matches!(root, "image" | "button") {
-        assert_eq!(e.update_owner(pane, Some(report)), Verdict::AppRefused);
+        assert!(
+            s.row::<exact_scene::NativeViewData>(node_id(&mut e, "pair"))
+                .is_none(),
+            "{root} {layout}"
+        );
+        assert_eq!(
+            e.update_owner(pane, Some(report)),
+            Verdict::AppRefused,
+            "{root} {layout}"
+        );
         return;
     }
     for (overlap, expected) in [
