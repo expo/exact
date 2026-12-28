@@ -3283,6 +3283,13 @@ first write. Register the completion handler before making a task
 available for cancellation. If the last waiter has already left, cancel
 the suspended task (LLP 1240.005 D1).
 
+On the disk queue, scan the encoded image cache after the first write,
+after each 16 MiB of writes or when estimated growth exceeds the space
+left at the last scan. Near the limit, count only growth for replacements
+against free space. Count all writes toward the next periodic scan so
+each window sees other windows’ writes. Above 128 MiB, remove the oldest
+entries first until at most 80% of the budget remains in use.
+
 The mail fixture uses a bundled 40 by 20 bitmap at its natural size in the
 header and cropped to a circle in each row. Use the session window’s
 backing scale when requesting each decode, including before a new row
