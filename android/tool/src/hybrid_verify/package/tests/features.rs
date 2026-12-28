@@ -75,6 +75,29 @@ fn only_a_decorated_field_selects_its_paint() {
 }
 
 #[test]
+fn only_a_markdown_field_selects_its_styles_and_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (field, selected) in [
+        ("", false),
+        (r#" markup="none""#, false),
+        (r#" markup="markdown""#, true),
+    ] {
+        let source = format!("component App:\n  state note = \"\"\n  view:\n    column:\n      text \"**a**\" markup=\"markdown\"\n      textarea bind=note aria-label=\"Note\"{field}\n");
+        let features = Features::for_plan(&contract::compile(&source).unwrap());
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/MarkdownField.kt"), selected, "{field}");
+        assert_eq!(has("MarkdownFieldStub.kt"), !selected, "{field}");
+        assert_eq!(
+            features.jni_map().contains("MarkdownNative"),
+            selected,
+            "{field}"
+        );
+    }
+}
+
+#[test]
 fn only_a_drag_listener_selects_the_drag_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -743,10 +766,8 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
         assert!(has("Paragraph.kt"));
         assert!(has("links/LinkRole.kt"));
         assert!(!has("LinkRoleStub.kt"));
-        for name in ["InlineControls", "VirtualHitTest"] {
-            assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
-            assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
-        }
+        assert_eq!(has("InlineControls.kt"), inline, "{body}");
+        assert_eq!(has("InlineControlsStub.kt"), !inline, "{body}");
     }
 }
 
@@ -809,7 +830,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
             ("WheelScroll", scrollable),
             ("SceneOverflow", scrollable),
             ("RoundedClips", body == rounded),
-            ("VirtualHitTest", body == rounded),
+            ("VirtualHitTest", true),
         ] {
             assert_eq!(has(&format!("{name}.kt")), selected, "{name} for {body}");
             assert_eq!(
@@ -909,12 +930,6 @@ fn each_box_feature_ships_only_its_own_reader() {
             assert_eq!(has(source), selected == Some(i), "{source}{style}");
             assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
         }
-        // TalkBack finds a box where its keyframes draw it.
-        assert_eq!(
-            has("geometry/VirtualHitTest.kt"),
-            selected == Some(5),
-            "{style}"
-        );
     }
 }
 

@@ -603,6 +603,13 @@ impl ObservedNode {
             _ => Missed::Asked,
         };
     }
+    /// Whether the parent has asked for layouts at different widths.
+    pub(super) fn asked_at_several_widths(&self, arena: &FragmentArena) -> bool {
+        let width = |q: &ObservedEntry| Some(q.space(arena)?.available[0]);
+        let mut widths = self.questions.iter().filter_map(width);
+        self.questions.len() > 1
+            && (widths.next()).is_some_and(|first| widths.any(|other| other != first))
+    }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
         self.accepted() == Some(layout) || !self.mixed() && self.layouts().any(|id| id == layout)
@@ -654,10 +661,10 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
             && style.overflow[1] == Overflow::Visible)
         || a.break_token.is_some()
         || b.break_token.is_some();
-    // A flex column adds the captions of a table to its flex basis or height. One that changes
-    // in content of the same height moves the rows, or itself.
-    let captions_observable =
-        style.display == Display::Table && !(style.flex_basis.is_auto() && style.size[1].is_auto());
+    // A flex column adds the captions of a table to its flex basis, its height or the height by
+    // its ratio. One that changes in content of the same height moves the rows, or itself.
+    let captions_observable = style.display == Display::Table
+        && !(style.flex_basis.is_auto() && style.size[1].is_auto() && style.aspect_ratio.is_none());
     fn offsets(f: &Fragment) -> impl Iterator<Item = LayoutPoint> + '_ {
         f.children.iter().map(|child| child.offset)
     }

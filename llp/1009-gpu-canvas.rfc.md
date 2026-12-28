@@ -64,6 +64,9 @@ macOS, and an app can have both there. The adapter links no game session. `toolc
 - `Gpu` holds the declared pipelines and writes a `gpu/device` `Frame`. k bytes written are k bytes
   uploaded.
 - When the display skips a picture, the adapter presents it again. The author does not see it.
+- On iOS and macOS the page shows through transparent pixels of an app surface. A pass that
+  clears to `[0.0; 4]` leaves the page visible wherever nothing draws. The iOS surface opts
+  into compositing when it attaches, even when the app uses no appearance styles.
 
 A canvas passes numbers, strings and booleans by name. The build checks each known type against
 `ARGS`. Native hosts and the web worker encode a boolean as one byte, 0 for false or 1 for true.

@@ -45,7 +45,7 @@ fn a_host_without_suggestions_refuses_the_list_by_name() {
     for (source, hosts, instead) in [
         (
             GOAL,
-            &["web", "linux", "windows"][..],
+            &["web", "linux", "windows", "ios", "macos"][..],
             "the slider moves by `step`",
         ),
         (FRUIT, &["web", "ios", "macos"][..], button),

@@ -1,3 +1,4 @@
+pub use crate::build::sharing::share_html_required;
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -459,6 +460,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
 fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
+        || exact_core_plan::share_results_required(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -667,8 +669,14 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, secure_field_text, suggestions, DatePickers,
+    field_refuses, secure_field_text, suggestions, unsupported_keyboard_contexts, DatePickers,
 };
+
+pub(crate) fn keyboard_context(plan: &Plan) -> bool {
+    property_values(plan, PropId::KeyboardContext)
+        .next()
+        .is_some()
+}
 
 pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {
     fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardAccessory))
@@ -1262,8 +1270,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, late_bar, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
-    uikit_navigation_chrome,
+    back_title, clear_bars, late_bar, leading_titles, prominent_header_button, tab_menu_actions,
+    tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,

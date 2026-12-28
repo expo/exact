@@ -274,6 +274,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_keyboard_context))]
+        if kind == Kind::Field {
+            if let Some(role) =
+                carried_ref.and_then(|set| carried::column_text(set, PropId::KeyboardContext))
+            {
+                insert(
+                    sides,
+                    exact_scene::KeyboardContext::new(node),
+                    role.try_string().map_err(fault)?,
+                );
+            }
+        }
         #[cfg(all(exact_native, exact_suggestions))]
         {
             let text = |key| {
@@ -282,7 +294,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map(|s| s.try_string())
                     .transpose()
             };
-            let value = if matches!(kind, exact_scene::Kind::Field | exact_scene::Kind::Date) {
+            let value = if matches!(kind, Kind::Field | Kind::Date | Kind::Range) {
                 text(PropId::List)
             } else {
                 match row.properties.string(StringProperty::SemanticTag) {
@@ -855,9 +867,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_selection))]
         if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
             use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
-            // With `delete=` this state of the list says that a row is selected.
-            let deletes = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
-            state.0 &= !SELECTED;
+            // On AppKit `SELECTED` says that the list has a selected row, which a menu can take,
+            // and `SELECTIONMODE` that its `delete=` can.
+            let held = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
+            let deletes = held
+                && self
+                    .plan
+                    .node(exact_plan::NodesId(site.declaration))
+                    .handlers
+                    .iter()
+                    .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Delete);
+            state.0 &= !(if held { 0 } else { SELECTED });
             state.0 |= if bound_list { BOUNDLIST } else { 0 };
             state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
@@ -1117,6 +1137,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
         let placed = false;
         if authored.is_some() || state.0 != 0 || placed {
+            #[cfg(exact_native)]
+            if (cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+                && role == exact_scene::Role::Group as u32
+            {
+                use exact_core::style_ir::{Display, FlexDirection};
+                if computed_style.as_ref().is_some_and(|style| {
+                    style.display == Display::Flex && style.flex_direction == FlexDirection::Row
+                }) {
+                    state.0 |= exact_scene::state::HORIZONTALGROUP;
+                }
+            }
             if helpers::custom_segments::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }
@@ -1171,10 +1202,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(text) = advice {
             insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
-        #[cfg(any(
-            exact_scroll_zoom,
-            exact_image_fade,
-            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        #[cfg(all(
+            any(exact_native, not(exact_core_no_std)),
+            any(
+                exact_scroll_zoom,
+                exact_image_fade,
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            )
         ))]
         if let Some(set) = carried_ref {
             carried::publish_optional(sides, node, kind, set).map_err(fault)?;
@@ -1191,7 +1225,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                         .and_then(|s| s.try_string().ok())
                         .unwrap_or_default()
                 });
-            if !menu_placement.is_empty() || !key_shortcuts.is_empty() {
+            #[cfg(all(exact_list_selection, exact_host_appkit))]
+            let takes_keys = self
+                .plan
+                .nodes
+                .get(site.declaration as usize)
+                .is_some_and(|n| exact_core_plan::lists::takes_menu_keys(&self.plan, &n));
+            #[cfg(not(all(exact_list_selection, exact_host_appkit)))]
+            let takes_keys = false;
+            if !menu_placement.is_empty() || !key_shortcuts.is_empty() || takes_keys {
                 let title = sides
                     .labels
                     .get(&u64::from(node))
@@ -1202,7 +1244,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let disabled = (item.flags & exact_scene::flag::DISABLED) != 0;
                 use exact_scene::state::{CHECKED, PRESSED, SELECTED};
                 let checked = state.0 & (CHECKED | PRESSED | SELECTED) != 0;
-                let flags = u32::from(disabled) | (u32::from(checked) << 1);
+                let flags =
+                    u32::from(disabled) | (u32::from(checked) << 1) | (u32::from(takes_keys) << 2);
                 let spec = format!(
                     "{}:{menu_placement}{}:{key_shortcuts}{}:{title}",
                     menu_placement.len(),

@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : ShareActivity() {
+open class ExactActivity : FileInputActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -506,6 +506,7 @@ open class ExactActivity : ShareActivity() {
             }
         }
         if (CANVAS_CAPTURE) captureCanvases()
+        if (SHOW_PICKER) readShowPicker()
         if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, kind, value ->
             dispatchGestureCommitOnOwner(canvasView, rev, id, gen, kind, value)
         }
@@ -1133,12 +1134,9 @@ open class ExactActivity : ShareActivity() {
                                     val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
-                                    }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
-                                        fields?.applyFieldCommand(id, blur)
-                                        if (KEY_SURFACES || SURFACE_KEYBOARD) {
-                                            (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
-                                        }
-                                    }
+                                    }, { id, anchor, edge -> fields.inOrder(id) { fields?.selectRange(id, anchor, edge) } }, { id, blur ->
+                                        fields.moveFocus(if (sheet) sheetCanvas else canvasView, id, blur)
+                                    }) { id, words -> fields.inOrder(id) { fields?.formatField(id, words) } }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
                                 }

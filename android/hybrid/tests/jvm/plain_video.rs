@@ -11,6 +11,8 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
         .exists());
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TimePickerStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/FilePickerStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ShowPickerStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/RevealResultsStubKt.class")).unwrap();

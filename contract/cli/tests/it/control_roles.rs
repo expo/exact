@@ -392,6 +392,27 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
     );
 }
 
+// The accent passes both checks at the default, and has its lowest ratio at another hue.
+#[test]
+fn an_accent_that_follows_a_dial_is_judged_at_its_lowest_ratio() {
+    let view = "component App\n  view\n    column\n      button \"Save\" buttonStyle=\"bordered-prominent\"\n      link \"Read\" href=\"https://example.org\"\n";
+    let path = app("accent-dial", "\"ios\": {}", "", view);
+    let said = |words: &str| {
+        let text = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1{words}\n\ntheme\n  AccentColor = light-dark(oklch(0.54 0.13 hue), oklch(0.66 0.15 hue))\n");
+        std::fs::write(path.with_file_name("app.forma"), text).unwrap();
+        contrast(&path)
+    };
+    assert_eq!(said(""), Vec::<String>::new());
+    let said = said("  runtime");
+    assert_eq!(said.len(), 2, "{said:?}");
+    for expected in [
+        "2.75:1 under a prominent button's white label in dark at hue=191:",
+        "4.47:1 as a link's text on the page in light at hue=186:",
+    ] {
+        assert!(said.iter().any(|s| s.contains(expected)), "{said:?}");
+    }
+}
+
 // WCAG asks 4.5:1 of text, and a link is text in the accent, so an accent that passes under a
 // white label can fail there.
 #[test]
@@ -961,5 +982,89 @@ component App:
             errors.iter().any(|e| e.message.contains("-exact-bar-axis")),
             "{errors:?}"
         );
+    }
+}
+
+#[test]
+fn only_an_ios_route_shows_the_title_of_its_back_control() {
+    let path = std::path::Path::new("app.contract");
+    let view = r#"type Page = { platform: string }
+routes nav:
+  home "/":
+    edit "/edit"
+component App:
+  resource page = exactPage() as shape Page
+  state draft = false
+  action cancel:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBackDisplay="text":
+          header:
+            button "Cancel" id="back" press=cancel
+            h2 "Sentence"
+          text "Body"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, view).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        let built = contract::check_plan_target(&plan, host, Some(&map), path);
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        if host == "ios" {
+            built.unwrap();
+            saved.unwrap();
+            continue;
+        }
+        let built = built.unwrap_err();
+        assert_eq!(built[0].span.line, 13);
+        assert!(built[0].message.contains("navigationBackDisplay"));
+        assert_eq!(saved.unwrap_err()[0].message, built[0].message);
+    }
+    let display = r#" navigationBackDisplay="text""#;
+    let root = (view.replace(display, "")).replace(
+        r#"navigationBack="back""#,
+        r#"navigationBack="back" navigationBackDisplay="text""#,
+    );
+    contract::compile(&root).unwrap();
+    for manual in [view, &root] {
+        contract::compile(&manual.replace(r#" navigationKey=`${top(nav).id}`"#, "")).unwrap();
+    }
+    let (prefix, _) = view.split_once("        column").unwrap();
+    let arms = format!(
+        r#"{prefix}        if page.platform == "ios":
+          column navigationKey=`${{e.id}}` navigationBackDisplay="text":
+            text "Editor"
+        else:
+          column navigationKey=`${{e.id}}`:
+            text "Editor"
+"#
+    );
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, arms);
+    for host in ["ios", "android", "macos"] {
+        let admitted = session.check_target(path, Some(host), &mut Default::default());
+        assert!(admitted.is_ok(), "{host}: {:?}", admitted.err());
+    }
+    let chosen = r#" navigationBackDisplay=(draft ? "text" : "automatic")"#;
+    contract::compile(&view.replace(display, chosen)).unwrap();
+    for (bad, reason) in [
+        (view.replace(r#"="text""#, r#"="title""#), "takes \"text\""),
+        (
+            view.replace(display, &chosen.replace("automatic", "chevron")),
+            "takes \"text\"",
+        ),
+        (
+            (view.replace(display, "")).replace("header:", &format!("header{display}:")),
+            "belongs on a route",
+        ),
+        (
+            format!(
+                "component App:\n  view:\n    main:\n      column navigationKey=\"1\"{display}\n"
+            ),
+            "belongs on a route",
+        ),
+    ] {
+        let error = contract::compile(&bad).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
     }
 }

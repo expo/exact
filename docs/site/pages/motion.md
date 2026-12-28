@@ -83,7 +83,7 @@ component Card:
         transition="scale 200ms ease"
 ```
 
-The web and Android run it. For the other hosts `exact check` refuses it (`command.motion`): bind `transition` to a state that each action sets, as in `transition=(still ? "none" : "scale 200ms ease")`.
+The web, Android, iOS and macOS run it. For the other hosts `exact check` refuses it (`command.motion`): bind `transition` to a state that each action sets, as in `transition=(still ? "none" : "scale 200ms ease")`.
 
 - It covers `transition` and `-exact-layout-transition`. On Android it also covers the spring of a box with a `gesture`, and a [shared element](#move-an-element-to-the-next-screen), which appears in its place.
 - A transition on its way to a value that the action changes ends at the new value. Any other transition goes on, and so does a drag.
@@ -1117,7 +1117,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.ios.drag-timeline-range` | iOS | An animation that follows a drag has no `animation-range` of two lengths, such as `0px 64px`. |
 | `host.ios.drag-timeline-self` | iOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
-| `command.motion` | All but the web and Android | `motion(transition="none")`. |
+| `command.motion` | Linux and Windows | `motion(transition="none")`. |
 | `command.motion.then` | All but the web | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |

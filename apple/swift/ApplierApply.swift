@@ -67,6 +67,8 @@ extension SessionView {
       reports.applying = true
       defer { reports.applying = wasApplying }
     #endif
+    let endMotionUpdate = beginMotionUpdate(self, revision)
+    defer { endMotionUpdate() }
     applyingRevision = true
     defer { applyingRevision = false }
     defer { refreshSuggestions(self) }
@@ -359,6 +361,7 @@ extension SessionView {
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
     captureListPlacementsHook(self, revision)
+    let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -910,6 +913,7 @@ extension SessionView {
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
     settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    refreshNativeFrames(self, whole, displayChanges, movedSubtrees)
     #if SCROLL || NOTES
       joining(joins) { rests.restore(self, snapshot) }
     #endif
@@ -966,6 +970,10 @@ private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func applyRadioGroups(
   _: some UIView, _: Snapshot, _: Bool, _: [UInt32], _: @autoclosure () -> Set<UInt32>
 ) {}
+@inline(__always) private func beginMotionUpdate(_: some UIView, _: SceneRevision) -> () -> Void {
+  {}
+}
+
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }
@@ -1006,6 +1014,12 @@ private func applyFoldLayout<T: UIView>(
 @inline(__always) private func joinsFieldResize(_: some UIView) -> Bool { false }
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
+@inline(__always) private func nativeDisplayChanges(
+  _: some UIView, _: Snapshot, _: Revision, _: [UInt32]
+) -> [UInt32] { [] }
+@inline(__always) private func refreshNativeFrames(
+  _: some UIView, _: Bool, _: [UInt32], _: [UInt32]
+) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 /// An app with `lang` links the concrete overload.
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }

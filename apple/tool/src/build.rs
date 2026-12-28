@@ -383,9 +383,11 @@ fn build_at(
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
+        own.config.share_results = commands.share_results;
         own.config.share_html = commands.share_html;
         own.config.share_preview = commands.share_preview;
         own.config.uikit.show_picker = commands.show_picker;
+        own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
@@ -478,6 +480,7 @@ fn build_at(
                 || own.config.playback.reports()
                 || own.config.reader
                 || own.config.reveal_results
+                || own.config.share_results
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
@@ -618,7 +621,10 @@ fn build_at(
                 scroll || reports,
                 companion,
                 hooks.needs_shown_input(
-                    dialogs.is_some() || own.config.reveal_results || own.config.text_ranges,
+                    dialogs.is_some()
+                        || own.config.reveal_results
+                        || own.config.text_ranges
+                        || own.config.share_results,
                 ),
             )
         };
@@ -796,13 +802,7 @@ fn build_at(
         if hooks.slider {
             emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
         }
-        if hooks.suggestions {
-            let prefix = if companion { "exact_images_" } else { "exact_" };
-            header += &format!(
-                "const uint8_t *{prefix}snapshot_suggestion(const void *, uint32_t, size_t *);\n"
-            );
-            registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
-        }
+        hooks.emit_field_strings(companion, &mut header, &mut registry);
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
@@ -1199,6 +1199,35 @@ fn build_at(
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
+        if own.config.motion_transaction
+            && (hooks.transform || hooks.gestures || hooks.vector_motion)
+        {
+            if companion {
+                header += "bool exact_images_revision_still(const void *);\n";
+                registry += "let exact_revision_still = exact_images_revision_still\n";
+            } else {
+                header += "bool exact_revision_still(const void *);\n";
+            }
+            sources.swift(true, "transform/MotionTransaction");
+            if hooks.vector_motion {
+                registry += r#"
+import ExactVectors
+@MainActor func updateVectorAnimation(_ host: SessionView, _ vector: VectorView) {
+  vector.animation = skipsTransitions(host) ? nil : ExactSceneTransitionTiming.animation
+}
+"#;
+            }
+            if hooks.gestures {
+                header += "void exact_gesture_finish_style(void *, uint64_t, uint32_t);\n";
+                registry += r#"
+@MainActor func finishGestureStyle(_ host: SessionView?, _ raw: UnsafeMutableRawPointer, _ node: UInt64, _ property: UInt32) -> Bool {
+  guard let host, skipsTransitions(host) else { return false }
+  exact_gesture_finish_style(raw, node, property)
+  return true
+}
+"#;
+            }
+        }
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
         sources.push(out.join("Links.swift"));
@@ -1293,6 +1322,9 @@ fn build_at(
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let keep_world = keeps && own.packages.selected();
+    let packages = keeps
+        .then(|| linked::packages(&mut own.packages, app_dir, &out))
+        .transpose()?;
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
@@ -1349,7 +1381,7 @@ fn build_at(
         },
         sources,
         action,
-        keeps,
+        packages,
     )?;
     if let (Some(stage), Some(_)) = (stage, &result) {
         let record = stage.path().join("product.json");

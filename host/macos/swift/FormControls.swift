@@ -434,6 +434,7 @@ final class SceneRangeView: MacFormView, MacRangeControl {
     let step = Double(row?.step ?? 0)
     let inc = step.isFinite && step > 0 ? step : 0
     if slider.altIncrementValue != inc { slider.altIncrementValue = inc }
+    markMacSlider(self, row)
     guard dragStart == nil else { return }
     let val = min(upper, max(lower, Double(row?.value ?? 50)))
     lastValue = Float(val)

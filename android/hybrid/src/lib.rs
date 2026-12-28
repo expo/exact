@@ -82,6 +82,8 @@ pub mod native_views;
 mod page_keyframes;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 pub mod page_motion;
+#[cfg(exact_show_picker)]
+mod pickers;
 #[cfg(exact_video_picture)]
 mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
@@ -595,6 +597,7 @@ impl Session {
                 exact_android_frames,
                 exact_media_seek,
                 exact_canvas_capture,
+                exact_show_picker,
                 exact_motion_transaction,
                 exact_video_picture
             ))]

@@ -540,28 +540,38 @@ pub fn build(request: &Request) -> Outcome {
     outcome
 }
 
-/// Only providers selected for iOS need the app's own Swift link. A package
-/// used on another platform must leave the build of a game unchanged.
-fn draws_with_providers(request: &Request, manifest: &contract::Manifest) -> bool {
+/// Plan the same standalone link that the build will use. Only the build
+/// runs the data crate to check its drawer registrations.
+fn links_drawing(request: &Request, manifest: &contract::Manifest) -> bool {
+    if request.string("store-input").is_some() {
+        return false;
+    }
     let pack = request.string("host-pack").is_some()
         || request.flag("allow-unpinned-host-pack")
         || request.flag("export-host-pack");
     let checkout =
         super::check::direct_profile(request) && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    if !manifest.draws_in_rust() {
+        let app = &request.cwd;
+        return checkout
+            && !pack
+            && request.string("expect").is_none()
+            && app.join("data/Cargo.toml").is_file()
+            && detect_host_env(ReleasePlatform::Ios).has_xcode
+            && ios_plan(request).is_some_and(|plan| {
+                exact_apple_tool::selection::app_drawers_requested(&plan, app, false)
+            });
+    }
+    // A package used on another platform must leave the build of a game unchanged.
     let supported = if request.flag("release") {
         checkout && !pack && request.string("sdk") == Some("simulator")
     } else {
         // Route an explicit pack through the same refusal as `exact check ios`.
         checkout || pack
     };
-    if !supported
-        || !manifest.draws_in_rust()
-        || manifest.json.get("packages").is_none()
-        || request.string("store-input").is_some()
-    {
-        return false;
-    }
-    ios_plan(request).is_some_and(|plan| super::check::uses_swift_provider(&plan))
+    supported
+        && manifest.json.get("packages").is_some()
+        && ios_plan(request).is_some_and(|plan| super::check::uses_swift_provider(&plan))
 }
 
 fn ios_plan(request: &Request) -> Option<exact_plan::Plan> {
@@ -638,7 +648,7 @@ fn build_admitted(request: &Request) -> Outcome {
             && (!release && exact_apple_tool::build::keeps_secrets(&request.cwd)
                 || manifest
                     .as_ref()
-                    .is_ok_and(|m| links_queries(request, m) || draws_with_providers(request, m)));
+                    .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
     // A command to correct comes before anything about the app.
     if let Some(refusal) = refused_options(request, host_str, standalone) {
         return refusal;

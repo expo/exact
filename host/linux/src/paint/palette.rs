@@ -75,7 +75,7 @@ impl Palette {
         companion: &TerminalCompanion,
         node: Option<u32>,
     ) -> Self {
-        if companion.scopes.is_empty() {
+        if companion.scopes.is_none() {
             return self;
         }
         let path: Vec<_> = std::iter::successors(node, |&id| scene.parent(id)).collect();
@@ -86,7 +86,7 @@ impl Palette {
 
     pub fn enter(mut self, companion: &TerminalCompanion, node: u32) -> Self {
         use exact_core_plan::paint::ScopeColor;
-        let Some(scope) = companion.scopes.get(&node) else {
+        let Some(scope) = companion.colour_scope(node) else {
             return self;
         };
         if let Some(dark) = scope.dark {

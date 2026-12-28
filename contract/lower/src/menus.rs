@@ -756,7 +756,7 @@ fn text_field(row: &Row) -> bool {
     row.tag == "input" && literal(&row.attrs, "type").is_none_or(|t| TYPES.contains(&t))
 }
 
-fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
+pub(super) fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
         Expr::Str(v, _) => Some(v),
         _ => None,

@@ -1429,7 +1429,9 @@ More: `contract vocab list-rows`
 and later, UIKit shows a `UISearchTab` with the tab's own symbol and label.
 
 With no search field, iOS 26.5 sets the tab apart at the trailing end of the bar.
-iOS 27.0 and 27.2 group it with the other tabs. The Mac's sidebar and Android keep the
+iOS 27 and later group it with the other tabs by default. Write `tabPlacement="separate"`
+on the search tab to set it apart without requesting focus. Only iOS takes that word.
+The Mac's sidebar and Android keep the
 tab where it is written. The web, Linux and Windows refuse `rel` on a tab; leave it out
 in an app for them.
 
@@ -2095,9 +2097,10 @@ component App:
       button "Share Link" press=shareLink
 ```
 
-On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
-gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
-sheet did not open or its share failed. The other hosts refuse it.
+With `mutation outcome as shape string`, use `send outcome = share(url=link)` to
+learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.
+The web gives `"handoff"` or `"cancelled"`. A refusal or error sets `failed(outcome)`.
+Omit `preview=` when using `send`. Android, Linux and Windows refuse this form.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
