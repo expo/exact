@@ -366,8 +366,8 @@ component Settings:
 
 Call `setAppIcon` from a press. The app stays open, and the launcher shows the
 new icon after a few seconds. Recents keeps the app's own icon. The compiler
-refuses a literal name that `app.json` does not list, and the call fails for a
-computed one.
+refuses a literal name that `app.json` does not list. If the app computes the
+name, the call checks it at runtime.
 
 #### Keep the icons of a release
 
@@ -375,6 +375,10 @@ If an update lacks the icon that a person chose, their phone has no icon for
 the app. `exact build android --release` and `--profile app-drop` therefore
 add the names to `android-app-icons.txt` beside `app.json`. A build for Play
 stops after it adds one, so build again. Commit the file.
+
+If you run `android/hybrid/build.sh` directly, it records names even with
+`--profile host-dev`. For local testing, use `exact build android` or pass
+`--all-features` to the script. These development builds leave the file alone.
 
 To drop an icon, remove it from `alternate_icons` and write `retired` after
 its name in the file:
@@ -384,7 +388,8 @@ paper retired
 ```
 
 A phone that had it shows the app's own icon after the update. Keep the line in
-every later release.
+every later release. Choose a new name that differs from every current and
+retired name even when you ignore case. `AppIcon` is reserved.
 
 The first update with `alternate_icons` can remove the app from the home screen
 and add it again, because its launcher entry gets another name.

@@ -80,6 +80,18 @@ fn a_build_for_android_keeps_every_icon_that_a_release_had() {
     assert!(check("paper retired")
         .unwrap_err()
         .contains("Remove retired"));
+    for retired in [
+        "Paper retired",
+        "linen retired\nLinen retired",
+        "AppIcon retired",
+    ] {
+        assert!(
+            check(retired).unwrap_err().contains(RELEASED_ICONS),
+            "{retired}"
+        );
+        assert!(manifest.record_launcher_icons(&dir).is_err());
+        assert_eq!(fs::read_to_string(&list).unwrap(), retired);
+    }
     for bad in [
         "linen gone",
         "linen retired twice",

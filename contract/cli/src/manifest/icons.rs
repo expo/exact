@@ -1,7 +1,7 @@
 //! The icons that a person can choose, and the names that releases for Android had (LLP 1163).
 
 use super::Manifest;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The file beside `app.json` that lists the launcher icons of every release for Android.
@@ -42,39 +42,54 @@ impl Manifest {
     /// [`RELEASED_ICONS`] retires it.
     pub fn launcher_icons(&self, app_dir: &Path) -> Result<LauncherIcons, String> {
         let mut icons = LauncherIcons::default();
-        let mut seen = BTreeSet::from(["appicon".to_owned()]);
+        let known = self.released_icons(app_dir)?;
         for set in self.json["alternate_icons"]
             .as_array()
             .into_iter()
             .flatten()
         {
             let name = set["name"].as_str().unwrap_or_default();
-            if !seen.insert(name.to_ascii_lowercase()) {
-                return Err(format!("app.json: choose a unique alternate_icons name instead of {name:?}. AppIcon is reserved and case is ignored."));
-            }
             let (_, png) = Self::largest_png(set, app_dir, "maskable")?.ok_or_else(|| {
                 format!("app.json: the alternate icon {name:?} needs a PNG in icons for Android.")
             })?;
             icons.current.push((name.into(), png));
         }
-        for (name, retired) in released(app_dir)? {
-            let current = icons.current.iter().any(|(listed, _)| *listed == name);
-            if current && retired {
-                return Err(format!("app.json lists the alternate icon {name:?}, which {RELEASED_ICONS} retires. Remove retired from its line."));
-            }
-            if !current && !retired {
-                return Err(format!("A release had the alternate icon {name:?}, which app.json no longer lists. An update without it removes the app from the home screen of a person who chose it. List it again, or write `{name} retired` in {RELEASED_ICONS} to return them to the app's own icon."));
-            }
-            if retired {
-                icons.retired.push(name);
+        icons.retired = known
+            .into_iter()
+            .filter_map(|(name, retired)| retired.then_some(name))
+            .collect();
+        Ok(icons)
+    }
+
+    /// Check the same names before staging aliases and before extending the release file.
+    fn released_icons(&self, app_dir: &Path) -> Result<Vec<(String, bool)>, String> {
+        let mut listed = BTreeMap::new();
+        for name in self.alternate_icon_names() {
+            if name.eq_ignore_ascii_case("AppIcon")
+                || listed.insert(name.to_ascii_lowercase(), name).is_some()
+            {
+                return Err(format!("app.json: choose a unique alternate_icons name instead of {name:?}. AppIcon is reserved and case is ignored."));
             }
         }
-        Ok(icons)
+        let known = released(app_dir)?;
+        for (name, retired) in &known {
+            let current = listed.get(&name.to_ascii_lowercase()).copied();
+            if let Some(other) = current.filter(|&other| other != name.as_str()) {
+                return Err(format!("app.json: {other:?} differs only in case from {name:?} in {RELEASED_ICONS}. Keep the released spelling or choose a different name."));
+            }
+            if current.is_some() && *retired {
+                return Err(format!("app.json lists the alternate icon {name:?}, which {RELEASED_ICONS} retires. Remove retired from its line."));
+            }
+            if current.is_none() && !*retired {
+                return Err(format!("A release had the alternate icon {name:?}, which app.json no longer lists. An update without it removes the app from the home screen of a person who chose it. List it again, or write `{name} retired` in {RELEASED_ICONS} to return them to the app's own icon."));
+            }
+        }
+        Ok(known)
     }
 
     /// Add the names in `app.json` that [`RELEASED_ICONS`] lacks, and return them.
     pub fn record_launcher_icons(&self, app_dir: &Path) -> Result<Vec<String>, String> {
-        let known = released(app_dir)?;
+        let known = self.released_icons(app_dir)?;
         let listed = |name: &str| known.iter().any(|(released, _)| released == name);
         let names = self.alternate_icon_names().filter(|name| !listed(name));
         let added: Vec<String> = names.map(str::to_owned).collect();
@@ -119,8 +134,9 @@ fn released(app_dir: &Path) -> Result<Vec<(String, bool)>, String> {
         // The name becomes part of a class name in the Android manifest.
         let valid = name.starts_with(|c: char| c.is_ascii_alphabetic())
             && name.bytes().all(|c| c.is_ascii_alphanumeric());
-        if !valid || !seen.insert(name.to_owned()) {
-            return Err(format!("{RELEASED_ICONS} line {}: write the name of one icon once, alone or followed by retired.", at + 1));
+        if !valid || name.eq_ignore_ascii_case("AppIcon") || !seen.insert(name.to_ascii_lowercase())
+        {
+            return Err(format!("{RELEASED_ICONS} line {}: write one unique icon name, alone or followed by retired. AppIcon is reserved and case is ignored.", at + 1));
         }
         names.push((name.into(), retired));
     }

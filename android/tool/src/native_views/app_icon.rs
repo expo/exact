@@ -35,6 +35,21 @@ fn resource(name: &str) -> String {
 
 /// Write the pictures into `res` and the Kotlin source of the aliases' activity into `dir`.
 pub(super) fn stage(dir: &Path, res: &Path, icons: &LauncherIcons) -> Result<()> {
+    if icons.is_empty() {
+        // The app can still read availability and request its own icon.
+        let source = format!(
+            r#"package {}
+
+import android.content.Context
+
+internal val ICONS = emptyList<String>()
+internal fun chosenIcon(context: Context): String? = null
+internal fun showIcon(context: Context, name: String?) = require(name == null)
+"#,
+            app_icon::KOTLIN_PACKAGE
+        );
+        return write(dir, "FixedIcon.kt", source);
+    }
     for (name, png) in &icons.current {
         crate::hybrid_verify::adaptive_icon(res, &resource(name), png)?;
     }
@@ -51,7 +66,8 @@ pub(super) fn stage(dir: &Path, res: &Path, icons: &LauncherIcons) -> Result<()>
 pub(super) fn aliases(manifest: &str, icons: &LauncherIcons) -> Result<String> {
     let missing = "Alternate icons need one Android launch activity";
     let (start, end) = manifest.split_once(FILTER).ok_or(missing)?;
-    let (body, tail) = end.split_once("    </application>").ok_or(missing)?;
+    let (body, tail) = end.split_once("</application>").ok_or(missing)?;
+    let body = body.trim_end();
     let alias = |suffix: &str, attributes: &str| {
         format!(
             "        <activity-alias android:name=\"{OWN}{suffix}\" android:targetActivity=\"{LAUNCHER}\" android:exported=\"true\"{attributes}>\n{FILTER}        </activity-alias>\n"
@@ -71,7 +87,7 @@ pub(super) fn aliases(manifest: &str, icons: &LauncherIcons) -> Result<String> {
     for name in &icons.retired {
         entries.push_str(&alias(&format!(".{name}"), r#" android:enabled="false""#));
     }
-    Ok(format!("{start}{body}{entries}    </application>{tail}"))
+    Ok(format!("{start}{body}\n{entries}    </application>{tail}"))
 }
 
 /// Check the aliases in the tree that `aapt2` prints, and return the tree of the same app without
@@ -85,6 +101,9 @@ pub(crate) fn check(
 ) -> Result<Option<String>> {
     const ACTIVITY: &str = "          E: activity ";
     const ALIAS: &str = "          E: activity-alias ";
+    const PHONE: &str = "=\"android.intent.category.LAUNCHER\"";
+    const TV: &str = "=\"android.intent.category.LEANBACK_LAUNCHER\"";
+    let television = tree.contains(TV);
     let invalid = |what: &str| format!("Android launcher icons: {what}. Rebuild the APK.");
     let mut rest: Vec<String> = Vec::new();
     let mut main = None;
@@ -113,12 +132,23 @@ pub(crate) fn check(
             if !private || !dex.contains(LAUNCHER) || block.contains("E: intent-filter ") {
                 return Err(invalid("their activity must be private and in the DEX"));
             }
+            // The framework resource ID of Theme.NoDisplay is stable across SDKs.
+            if read("theme(0x01010000)") != ["@0x01030055"]
+                || read("taskAffinity(0x01010012)") != ["\"\""]
+                || read("excludeFromRecents(0x01010017)") != ["true"]
+                || read("noHistory(0x0101022d)") != ["true"]
+            {
+                return Err(invalid("LauncherActivity must have no window, task affinity or history and stay out of Recents"));
+            }
             trampolines += 1;
             continue;
         }
         let suffix = name.strip_prefix(OWN).filter(|_| element == ALIAS);
         let Some(suffix) = suffix else {
             if name == HYBRID_ACTIVITY {
+                if block.matches(PHONE).count() > 1 {
+                    return Err(invalid("the app's activity has two launcher entries"));
+                }
                 main = Some(rest.len());
             }
             rest.push(block);
@@ -136,8 +166,13 @@ pub(crate) fn check(
             .split_inclusive('\n')
             .skip_while(|row| !row.contains("E: intent-filter "))
             .collect();
-        if !filter.contains("\"android.intent.category.LAUNCHER\"") {
-            return Err(invalid(&format!("the alias {name} is not in the launcher")));
+        if !filter.contains("=\"android.intent.action.MAIN\"")
+            || !filter.contains(PHONE)
+            || filter.contains(TV) != television
+        {
+            return Err(invalid(&format!(
+                "the alias {name} lacks a launcher filter"
+            )));
         }
         match suffix.strip_prefix('.') {
             Some(icon) => {
@@ -164,6 +199,9 @@ pub(crate) fn check(
         )));
     }
     if found.is_empty() && own.is_none() && trampolines == 0 {
+        if dex.contains(LAUNCHER) {
+            return Err(invalid("the DEX has LauncherActivity without aliases"));
+        }
         return Ok(None);
     }
     let (Some(filter), Some(main), 1, false) = (own, main, trampolines, found.is_empty()) else {
@@ -171,7 +209,7 @@ pub(crate) fn check(
             "an alias or the activity that it starts is missing",
         ));
     };
-    if rest[main].contains("\"android.intent.category.LAUNCHER\"") {
+    if rest[main].contains(PHONE) {
         return Err(invalid("the app's activity is a second launcher entry"));
     }
     rest[main].push_str(&filter);

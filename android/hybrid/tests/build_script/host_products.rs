@@ -42,6 +42,14 @@ printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
 host_product dex load
+profile=host-dev has_native_views=0 has_local_calls=0 has_frame_tabs=0 kotlin_compiler_jar=
+host_dex load
+mkdir "$nv_stage/src"
+printf launcher > "$nv_stage/src/LauncherIcons.kt"
+printf '%s\0' "$nv_stage/src/LauncherIcons.kt" >> "$stage/kt-sources.list"
+if host_dex load || host_dex save; then echo "cached an app's launcher" >&2; exit 1; fi
+printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
+host_product dex load
 printf changed > "$omissions"
 miss "$omissions"
 if host_product dex load; then echo "reused DEX for $omissions" >&2; exit 1; fi

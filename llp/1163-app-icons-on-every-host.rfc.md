@@ -76,10 +76,13 @@ A build that can reach other people adds the names in `alternate_icons` to
 Every build for Android, and `exact check android`, refuses to drop a name in
 the file. The line `<name> retired` permits it. The alias then stays in the
 manifest with the app's own icon, and the next start from it enables the app's
-own alias.
+own alias. The uniqueness rule in D2 includes retired names. An alias keeps
+its exact spelling because Android stores its state under that spelling.
 
-A direct build adds the names after the APK passes its checks. A build for Play
-adds them first and stops, because its receipt covers the app's folder.
+A direct build adds the names after the APK passes its checks. This includes
+direct runs of `android/hybrid/build.sh` unless they select the development
+host with `--all-features`. A build for Play adds them first and stops,
+because its receipt covers the app's folder.
 
 ## D5. Nothing else names an alias
 
@@ -100,4 +103,7 @@ open the app after it.
 
 ## D7. An app without alternate icons pays nothing
 
-Its manifest has no alias, and its APK has no code or picture for them.
+An app that has never shipped alternate icons has no aliases, launcher
+activity or alternate pictures. If it calls `appIcon()`, it gets
+`available = false`. A build with aliases keeps their activity out of the
+shared host DEX cache.

@@ -17,6 +17,49 @@ fn icons() -> LauncherIcons {
 }
 
 #[test]
+fn launcher_aliases_keep_the_firebase_notification_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.push","name":"Push"},"host":{"android":{"notificationIcon":"assets/bell.png"}}}"#).unwrap();
+    std::fs::create_dir(app.join("assets")).unwrap();
+    std::fs::copy(
+        settings().join("assets/icon.png"),
+        app.join("assets/bell.png"),
+    )
+    .unwrap();
+    let base = crate::hybrid_verify::hybrid_manifest(29);
+    let push = super::channels::name_icon(app, &base).unwrap();
+    let xml = app_icon::aliases(&push, &icons()).unwrap();
+    let application = xml.split_once("</application>").unwrap().0;
+    assert!(application.contains("com.google.firebase.messaging.default_notification_icon"));
+    assert_eq!(application.matches("<activity-alias ").count(), 4);
+}
+
+#[test]
+fn a_package_without_aliases_needs_no_launcher_activity() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.one","name":"One"},"packages":["@exact/app-icon"]}"#,
+    )
+    .unwrap();
+    let file = app.join("app.contract");
+    std::fs::write(&file, "use appIcon, AppIcon from \"@exact/app-icon\"\ncomponent App:\n  resource current = appIcon() as shape AppIcon\n  view:\n    text (current.icon ?? \"original\")\n").unwrap();
+    let plan = contract::compile_path_for_build(&file, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap()
+        .0;
+    let out = tempfile::tempdir().unwrap();
+    let staged = out.path().join("staged");
+    super::stage_android_native_views(&plan, app, &staged).unwrap();
+    assert!(staged.join("AppIcon.kt").exists());
+    assert!(!staged.join("LauncherIcons.kt").exists());
+}
+
+#[test]
 fn only_an_app_with_alternate_icons_has_aliases() {
     let base = crate::hybrid_verify::hybrid_manifest(29);
     let xml = app_icon::aliases(&base, &icons()).unwrap();
@@ -65,14 +108,23 @@ fn tree(aliases: &str) -> String {
 fn filter() -> String {
     let name = "A: http://schemas.android.com/apk/res/android:name(0x01010003)=";
     format!(
-        "              E: intent-filter (line=12)\n                  E: action (line=13)\n                    {name}\"android.intent.action.MAIN\" (Raw: \"\")\n                  E: category (line=14)\n                    {name}\"android.intent.category.LAUNCHER\" (Raw: \"\")\n"
+        "              E: intent-filter (line=12)\n                  E: action (line=13)\n                    {name}\"android.intent.action.MAIN\" (Raw: \"\")\n                  E: category (line=14)\n                    {name}\"android.intent.category.LAUNCHER\" (Raw: \"android.intent.category.LAUNCHER\")\n"
     )
 }
 
 /// What `aapt2` prints for the entries that `aliases` writes.
 fn packaged() -> String {
     let android = "            A: http://schemas.android.com/apk/res/android:";
-    let mut xml = format!("          E: activity (line=11)\n{android}name(0x01010003)=\"{LAUNCHER}\" (Raw: \"\")\n{android}exported(0x01010010)=false\n");
+    let mut xml = format!(
+        r#"          E: activity (line=11)
+{android}theme(0x01010000)=@0x01030055
+{android}name(0x01010003)="{LAUNCHER}" (Raw: "")
+{android}exported(0x01010010)=false
+{android}taskAffinity(0x01010012)=""
+{android}excludeFromRecents(0x01010017)=true
+{android}noHistory(0x0101022d)=true
+"#
+    );
     for (suffix, icon, enabled) in [
         ("", false, true),
         (".paper", true, false),
@@ -110,12 +162,16 @@ fn a_packaged_manifest_has_the_aliases_that_the_app_lists() {
     }
     let none = LauncherIcons::default();
     assert_eq!(
-        app_icon::check(&plain, Some(&none), &entries, &dex),
+        app_icon::check(&plain, Some(&none), &entries, &HashSet::new()),
         Ok(None)
     );
 
     let android = "            A: http://schemas.android.com/apk/res/android:";
     for (from, to) in [
+        ("theme(".into(), "other("),
+        ("taskAffinity(".into(), "other("),
+        ("excludeFromRecents(".into(), "other("),
+        ("noHistory(".into(), "other("),
         // A chosen or retired alias is missing.
         ("AppIcon.linen".into(), "AppIcon.other"),
         ("AppIcon.paper".into(), "AppIcon.other"),
@@ -149,4 +205,15 @@ fn a_packaged_manifest_has_the_aliases_that_the_app_lists() {
         1,
     );
     assert!(app_icon::check(&twice, Some(&icons), &entries, &dex).is_err());
+    assert!(app_icon::check(&twice, None, &entries, &dex).is_err());
+    let no_dex = HashSet::new();
+    assert!(app_icon::check(&plain, None, &entries, &dex).is_err());
+    assert!(app_icon::check(&tree(&filter().repeat(2)), None, &entries, &no_dex).is_err());
+
+    // Every alternate, including a retired one, has the same TV entry as the app's own.
+    let leanback = "                  E: category (line=14)\n                    A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"android.intent.category.LEANBACK_LAUNCHER\" (Raw: \"\")\n";
+    let tv = good.replace(&filter(), &format!("{}{leanback}", filter()));
+    assert!(app_icon::check(&tv, None, &entries, &dex).is_ok());
+    let mixed = tv.replacen(leanback, "", 1);
+    assert!(app_icon::check(&mixed, None, &entries, &dex).is_err());
 }

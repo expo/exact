@@ -111,8 +111,9 @@ except OSError:
 PYEOF
 }
 
-# A whole DEX can only stand in for an app with no native providers.
+# A launcher can carry app-specific aliases even after the last provider is gone.
 host_dex() {
+    [ ! -f "$nv_stage/src/LauncherIcons.kt" ] || return 1
     [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls$has_frame_tabs" = "000" ] && [ -z "$drawn$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
     host_product dex "$1"
 }
