@@ -138,6 +138,7 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let cleartext = fact("cleartext")?;
     let unsupported = [
         (fact("open-url")?, "openURL"),
+        (fact("live-updates")?, "live activities"),
         (fact("drawn")?, "a world or surfaces"),
         (
             assets.join("launch.exls").exists(),

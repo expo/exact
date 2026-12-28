@@ -12295,6 +12295,7 @@ keep at most one link when declaring a small or accessory family, or declare onl
 ### `snapshot-manifest`
 
 ```text
+live activity …: …
 widget …: on Android a `kind` has at most 100 letters
 ```
 
@@ -12418,6 +12419,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ```text
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
+a tap on the Android notification opens the first `link` of `lockScreen`: write its `href` there as a path such as `/orders`, or as `path("order", id)` with string fields of the state
 ```
 
 ### `snapshot-viewport`

@@ -109,6 +109,8 @@ open class ExactActivity : CaptureActivity() {
     } else null
     private val wallClock: WallClockSlot? =
         if (EXACT_WALL_CLOCK) wallClockHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
+    private val liveUpdates: LiveUpdateSlot? =
+        if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private var streams: StreamSlot? = null
 
@@ -271,6 +273,7 @@ open class ExactActivity : CaptureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
@@ -620,6 +623,7 @@ open class ExactActivity : CaptureActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (EXACT_LOCAL_CALLS && localCalls?.permissionResult(requestCode, permissions, grantResults) == true) return
+        if (LIVE_UPDATES && liveUpdates?.permissionResult(requestCode) == true) return
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
@@ -666,6 +670,7 @@ open class ExactActivity : CaptureActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
+        if (LIVE_UPDATES) liveUpdates?.refresh()
         if (DATE_PICKERS) namePickers()
         // The system can change the mode of a paused activity without onConfigurationChanged.
         requestTheme(isNightMode(resources.configuration), themeState.sampleFrom(this))
@@ -1088,6 +1093,7 @@ open class ExactActivity : CaptureActivity() {
             dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
         }
         if (ExactClipboardWriter.selected) clipboard?.drain()
+        if (LIVE_UPDATES) liveUpdates?.drain(h)
         if (ACTION_COMMANDS) drainActions(h, appHandle) {
             activityResumed && !activityDestroyed && sessionHandle == h
         }
@@ -1429,6 +1435,7 @@ open class ExactActivity : CaptureActivity() {
         owner.close {
             ownerSettleWaiters?.clear()
             if (EVENT_STREAMS) streams?.close()
+            if (LIVE_UPDATES) liveUpdates?.retire()
             if (::preloadCache.isInitialized) preloadCache.finishLaunch()
             if (::httpCoordinator.isInitialized) httpCoordinator.tracker.clear()
             val h = sessionHandle

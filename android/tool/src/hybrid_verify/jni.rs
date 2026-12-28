@@ -106,6 +106,9 @@ pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
     bridges(plan, &[], calls, false, dex, symbols)
 }
 
+/// The bridge of an app that shows live activities (LLP 1126.001 WP12).
+pub(super) const LIVE_UPDATES: &str = "exact.android.LiveUpdateNative";
+
 /// `widgets` has the plans of the home screen widgets, which can draw a progress the app does not.
 pub(crate) fn bridges(
     plan: &Plan,
@@ -124,6 +127,7 @@ pub(crate) fn bridges(
     let progress =
         (std::iter::once(plan).chain(widgets)).any(exact_core_link::plan_uses_android_progress);
     let widgets = dex.contains(super::widgets::NATIVE);
+    let live_updates = dex.contains(LIVE_UPDATES);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);
@@ -176,6 +180,12 @@ pub(crate) fn bridges(
             &["observe"],
         ),
         ("power.WakeNative", wakelock_required(plan), &["takeDelta"]),
+        (
+            "LiveUpdateNative",
+            live_updates,
+            &["take", "answer", "running"],
+        ),
+        ("LiveUpdateStubKt", false, &[]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
         ("PlayerNative", players, &["report"]),

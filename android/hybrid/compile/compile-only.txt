@@ -68,6 +68,7 @@ LayoutPanStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
+LiveUpdateStubKt.class
 MaterialBackdropStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class

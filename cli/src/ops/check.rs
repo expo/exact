@@ -19,7 +19,7 @@ mod stdin;
 mod widgets;
 pub(super) use stdin::MAX_CHECK_STDIN_BYTES;
 use stdin::{check_stdin, read_bounded_stdin};
-use widgets::{android_widgets, widgets, widgets_elsewhere};
+use widgets::{android_activities, android_widgets, widgets, widgets_elsewhere};
 
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
@@ -932,6 +932,7 @@ fn check_report(
         let ios = map.admitted_manifest().filter(|_| host == "ios");
         let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
         let android = map.admitted_manifest().filter(|_| host == "android");
+        let unshown = android.map(|(manifest, _)| android_activities(app_dir, manifest));
         let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
         let mut refused = match widgets.or(android).unwrap_or_else(|| Ok(Vec::new())) {
             Ok(warnings) => {
@@ -940,6 +941,7 @@ fn check_report(
             }
             Err(refused) => refused,
         };
+        refused.extend(unshown.unwrap_or_default());
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());

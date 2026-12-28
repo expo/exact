@@ -1180,6 +1180,11 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
+    if let Some(manifest) = &expected.manifest {
+        let shown = crate::native_views::activities::used(&decoded_plan, &manifest.json);
+        reject_if!(dex_classes.contains(jni::LIVE_UPDATES) != shown =>
+            "{} in DEX disagrees with the live_activities of app.json. Rebuild the APK.", jni::LIVE_UPDATES);
+    }
     let streams = (expected.manifest.as_ref())
         .map(|manifest| manifest.android_streams(&decoded_plan, true))
         .transpose()?;

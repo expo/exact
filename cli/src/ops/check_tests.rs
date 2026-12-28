@@ -468,6 +468,26 @@ component Gym:
     let findings = run("check ios --strict");
     assert!(findings.is_empty(), "{findings:?}");
     assert!(warned(true).contains("live activity rest: an iPhone app with a collection"));
+    // Android takes the parts of its notification from the state.
+    for (field, said) in [
+        ("set", None),
+        (
+            "rest",
+            Some("`android.title` names \"rest\", which is no field of `NextProps`"),
+        ),
+    ] {
+        let part = format!(r#""kind": "rest", "android": {{"title": "{field}"}}"#);
+        write("app.json", &activity.replace(r#""kind": "rest""#, &part));
+        let findings = run("check android --strict");
+        match said {
+            None => assert!(findings.is_empty(), "{findings:?}"),
+            Some(said) => assert!(
+                matches!(&findings[..], [one] if one.message.contains(said)),
+                "{findings:?}"
+            ),
+        }
+    }
+    write("app.json", activity);
     let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
     let said = "live_activities needs a standalone iOS development build";
     assert!(

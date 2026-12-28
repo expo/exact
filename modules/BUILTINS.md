@@ -30,7 +30,7 @@ nothing.
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
-| Live activities | No | [Built from source](#show-a-live-activity) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
+| Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
@@ -1164,7 +1164,8 @@ component that draws it and the shape of its state. Start, update and end
 an activity with `startActivity`, `updateActivity` and `endActivity`, and
 read the running activities with `exactActivities()`. An iPhone with iOS 17
 or later shows the activity on the Lock Screen and in the Dynamic Island.
-Linux shows each local (non-push) activity in a desktop window. The [Caltrain
+Linux shows each local (non-push) activity in a desktop window, and
+[Android](#show-a-live-activity-on-android) as a notification. The [Caltrain
 example](../apps/caltrain/app.contract) uses all four.
 
 ```json
@@ -1269,6 +1270,73 @@ component FastActivity:
 Build the iPhone app from source with `exact build ios --sdk simulator`, or
 with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
+
+### Show a live activity on Android
+
+Android shows each local activity as an ongoing notification. Android 16 can
+also show it as a
+[Live Update](https://developer.android.com/develop/ui/views/notifications/live-update),
+with a short text in the status bar. The component draws nothing there.
+Instead, `android` names the field of the state that fills each part:
+
+```json
+"host": {
+  "android": {
+    "notificationChannels": [{ "id": "deliveries", "name": "Deliveries" }]
+  }
+},
+"live_activities": [
+  {
+    "kind": "delivery",
+    "component": "Delivery",
+    "state": "DeliveryState",
+    "preview": { "place": "Kitchen", "status": "On its way", "done": 0.2, "short": "8 min", "eta": 1766490000000 },
+    "android": {
+      "channel": "deliveries",
+      "title": "place",
+      "text": "status",
+      "progress": "done",
+      "chip": "short",
+      "when": "eta"
+    }
+  }
+]
+```
+
+| Key | Field of the state | Where it shows |
+|---|---|---|
+| `title` | A string | The first line. Without it, the `title` of the entry, or the app's name |
+| `text` | A string | The second line |
+| `progress` | A number from 0 to 1 | A progress bar |
+| `chip` | A string | The status bar, on Android 16 and later |
+| `when` | A time in Unix milliseconds | The time beside the app's name |
+
+- `exact check android` refuses a name that is no field of the state, or a field
+  of another type. A field can be optional; its part is left out while it is
+  `none`.
+- `channel` is the `id` of one of the
+  [notification channels](../contract/reference/APP-JSON.md) of the app, with an
+  `importance` above `min`. Without it, the activity uses a quiet channel of its
+  own. An update with an alert plays the sound of the channel.
+- A locked phone shows only the app's name and the `title` of the entry. Write
+  `"visibility": "public"` to show all the parts.
+- A tap opens the first `link` in the `lockScreen` view of the component. Write
+  its `href` there as a path, such as `/orders`, or as `path("order", id)` with
+  string fields of the state. Without a link, a tap opens the app where it was.
+- The first `startActivity` asks for the permission to post notifications on
+  Android 13 and later. `failure(sent)` has the code `denied` when notifications
+  are off for the app or the channel, `size` when the state exceeds 4 KB,
+  `encoding` when it cannot be written as JSON or has another type, and
+  `unknown` for an unrecognized kind or id.
+- When the person swipes the notification away, the activity ends:
+  `exactActivities()` no longer lists it, and a later `updateActivity` fails
+  with `unknown`.
+- `endActivity` removes the notification at once, or at the Unix time in
+  milliseconds that it takes.
+- End the activities of an account when the person signs out. A notification
+  stays after the app closes.
+- An Android app that shows live activities cannot have a collection or take
+  signed updates (`delivery.json`) yet.
 
 ### Start an activity by push on iOS
 
