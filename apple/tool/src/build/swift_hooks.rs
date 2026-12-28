@@ -407,6 +407,7 @@ pub(super) struct SwiftHooks {
     pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,
@@ -416,6 +417,7 @@ pub(super) struct SwiftHooks {
     pub writing_suggestions: bool,
     /// Buttons join the menu of selected text.
     pub selection_actions: bool,
+    pub keyboard_actions: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
@@ -624,6 +626,7 @@ pub(super) struct SwiftHooks {
     pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub restoration_lookup: bool,
     pub back_history: bool,
     pub account_view: bool,
     pub account_windows: bool,
@@ -1060,9 +1063,10 @@ struct HistoryPop {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts || self.icon_rows, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
+            self.shortcuts || self.icon_rows || self.keyboard_actions, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
                 &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
                     swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                  swift(self.keyboard_actions, "\n    refreshKeyboardActions()\n ", ""),
                   swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";

@@ -618,6 +618,7 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        drag_timelines: false from exact_core_link::plan_uses_drag_timelines(plan),
         press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
         press_cues: true [hint] from selection::press_haptics(plan),
         haptic_commands: true from exact_core_plan::haptic_commands_required(plan),
@@ -633,6 +634,9 @@ selection_flags! {
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
         swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+            || has_style(plan, StyleId::DragTimeline)
+                && exact_core_link::plan_uses_drag_timelines(plan)
+                && !contract::drags::dragged(plan).is_empty()
             || exact_core_plan::native_tables::listeners(plan, Panrelease)
                 .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),
