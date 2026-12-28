@@ -559,6 +559,23 @@ pub fn control_label(plan: &Plan) -> bool {
         .any(|expr| literal_string(plan, expr) == Some("label"))
 }
 
+fn extends(plan: &Plan, image: bool) -> bool {
+    plan.nodes.iter().any(|node| {
+        (node.node_type == NodeType::Image as u8) == image
+            && node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::SafeAreaExtend) && literal_string(plan, b.expr) != Some("none")
+            })
+    })
+}
+
+pub fn box_edges(plan: &Plan) -> bool {
+    extends(plan, false)
+}
+
+pub fn image_edges(plan: &Plan) -> bool {
+    extends(plan, true)
+}
+
 /// Whether this UIKit product links `Select.swift`.
 pub(crate) fn select_control(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_link::plan_uses_select(plan))

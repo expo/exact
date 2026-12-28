@@ -330,6 +330,9 @@ pub(super) fn command(
     if selected.suggestions {
         directory.as_mut_os_string().push("-suggestions");
     }
+    if selected.box_edges {
+        directory.as_mut_os_string().push("-box-edges");
+    }
     if selected.text_language {
         directory.as_mut_os_string().push("-language");
     }
@@ -367,6 +370,7 @@ pub(super) fn command(
         (hooks.access_focus, "exact_access_focus"),
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
+        (selected.box_edges, "exact_box_edges"),
         (selected.text_size_limit, "exact_text_size_limit"),
         (selected.conditional_pan || development, "exact_layout_pan"),
         (selected.slider_limits, "exact_slider_limits"),

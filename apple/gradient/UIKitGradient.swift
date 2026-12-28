@@ -33,8 +33,9 @@ import UIKit
 
 @MainActor func syncGradient(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) {
   guard let view = host.views[id] else { return }
-  let owner = host.layers[id] ?? view.layer
-  let bounds = owner === view.layer ? host.paintBounds(id, view) : owner.bounds
+  let backing = host.layers[id]
+  let owner = backing ?? boxEdgeFace(view).layer
+  let bounds = backing?.bounds ?? host.paintBounds(id, view)
   // A box without a size has no row. Its layers stay, because a transition can still close it. A
   // gradient that the same change removes stays too, because nothing tells the two apart.
   if bounds.isEmpty, snapshot.row(id, .lineargradient) as ExactSceneLinearGradient? == nil,
@@ -55,6 +56,7 @@ import UIKit
   joinLayout(host, gradient.layer, ["position", "bounds"], paint)
 }
 
+private func boxEdgeFace(_ view: some UIView) -> UIView { view }
 private func joinLayout(_: some UIView, _: CALayer, _: [String], _ change: () -> Void) { change() }
 
 /// Keeps the layers of a gradient with a box whose size is in transition, and returns them.

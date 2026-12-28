@@ -398,7 +398,7 @@ fn hour_long_recordings_fit_in_an_apk_and_an_empty_or_deflated_one_does_not() {
             method,
             crc: 0,
         };
-        crate::hybrid_verify::check_media(&item, &mut totals)
+        crate::hybrid_verify::assets::check_media(&item, &mut totals)
     };
     for extension in ["wav", "mp3", "m4a", "aac", "flac", "ogg"] {
         let name = format!("assets/app_assets/media/talk.{extension}");
@@ -425,7 +425,7 @@ fn seeded_fonts_for_chinese_japanese_and_korean_fit_in_an_apk() {
             method: 0,
             crc: 0,
         };
-        crate::hybrid_verify::check_media(&item, &mut totals)
+        crate::hybrid_verify::assets::check_media(&item, &mut totals)
     };
     let err = check(&names[0], &face).unwrap_err();
     assert!(err.contains("exceeds per-file limit"), "{err}");
