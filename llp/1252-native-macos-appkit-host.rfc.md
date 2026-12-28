@@ -1212,10 +1212,11 @@ that each factor follows the box's own axis. An exit cannot open an axis that
 shows a factor of zero.
 
 The in-process presentation layer composes the additive matrices in a
-different order from the window server. An exit can start away from the
-displayed centre when a rotation track is running, paused or held on the
-entry. If the entry scales each axis, sample its tracks instead and place the
-exit at the pose in the window.
+different order from the window server. When an entry turns or scales each
+axis separately, sample its tracks at the layer’s current time to place the
+exit. Subtract the centring shift of a uniform scale from the displayed
+position because the sampled matrix already includes it. The collection
+window checks both scales at the same angle, 50 ms into a 400 ms entry.
 
 A change of the static scale resolves rotation and scale tracks again at
 their current time. When only the scale magnitude changes, an opacity

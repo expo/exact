@@ -85,13 +85,16 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       lerp: { $0 + ($1 - $0) * $2 })
   }
 
-  /// The pose the window shows while an entry scales each axis. In-process presentation
-  /// composes additive matrices in the opposite order, so sample the tracks instead.
-  private func shown(_ state: State, _ layer: CALayer) -> (Basis, CGAffineTransform)? {
+  private typealias Pose = (basis: Basis, matrix: CGAffineTransform, correction: CGPoint)
+
+  /// In-process presentation composes additive matrices in the opposite order
+  /// from the window server. Sample the tracks on the layer's clock instead.
+  private func shown(_ state: State, _ layer: CALayer) -> Pose? {
     let b = state.basis
     let tall = b.scaleY ?? b.scale
-    guard let i = state.channels.scale, state.enter[i].scalesAxes || b.scaleY != nil,
-      b.scale != 0, tall != 0
+    let i = state.channels.scale
+    let axes = macScalePairs && (b.scaleY != nil || i.map { state.enter[$0].scalesAxes } == true)
+    guard state.channels.rotate != nil || (axes && i != nil), b.scale != 0, tall != 0
     else { return nil }
     let now = layer.convertTime(CACurrentMediaTime(), from: nil)
     var pose = b
@@ -102,7 +105,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       return shown.map { Float($0) } ?? resting
     }
     pose.scale = take(i, b.scale) { $0.scale?.x }
-    pose.scaleY = take(i, tall) { $0.scale?.y }
+    if axes { pose.scaleY = take(i, tall) { $0.scale?.y } }
     pose.angle = take(state.channels.rotate, b.angle) { $0.rotate }
     pose.x = take(state.channels.translate, b.x) { $0.translate.map { $0.0 + $0.2 * b.w } }
     pose.y = take(state.channels.translate, b.y) { $0.translate.map { $0.1 + $0.3 * b.h } }
@@ -112,7 +115,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let turn = CGFloat(pose.angle - b.angle) * .pi / 180
     let matrix = CGAffineTransform(translationX: -half.x, y: -half.y)
       .concatenating(
-        .init(scaleX: CGFloat(pose.scale / b.scale), y: CGFloat(pose.scaleY! / tall))
+        .init(scaleX: CGFloat(pose.scale / b.scale), y: CGFloat((pose.scaleY ?? pose.scale) / tall))
       )
       .concatenating(.init(translationX: half.x, y: half.y)).concatenating(placed)
       .concatenating(.init(translationX: -centre.x, y: -centre.y))
@@ -120,7 +123,10 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       .concatenating(
         .init(
           translationX: centre.x + CGFloat(pose.x - b.x), y: centre.y + CGFloat(pose.y - b.y)))
-    return (pose, matrix)
+    // The uniform scale also centres the entry through its position track.
+    // The sampled matrix already includes that shift.
+    let shift = axes ? 0 : CGFloat(1 - pose.scale / b.scale)
+    return (pose, matrix, CGPoint(x: shift * centre.x, y: shift * centre.y))
   }
 
   func compact(floor: Int) { compactMacDict(&states, floor: floor) }
@@ -146,7 +152,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         parent = item.superview
       }
       if parent == nil {
-        let pose = macScalePairs ? shown(old, layer) : nil
+        let pose = shown(old, layer)
         depart(layer, old.exit, old.basis, pose, scale: host.textScale)
       }
     }
@@ -370,7 +376,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   // events nor remains in AppKit's accessibility tree.
   private func depart(
     _ source: CALayer, _ specs: [MotionAnimSpec], _ b: Basis,
-    _ pose: (basis: Basis, matrix: CGAffineTransform)?, scale: CGFloat
+    _ pose: Pose?, scale: CGFloat
   ) {
     let visible = specs.contains {
       Double($0.durationMs) * Double($0.iterations) + Double($0.delayMs) > 0
@@ -385,7 +391,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     else { return }
     let ghost = CALayer()
     ghost.name = "exact.exit"
-    ghost.position = live.position
+    let correction = pose?.correction ?? .zero
+    ghost.position = CGPoint(x: live.position.x - correction.x, y: live.position.y - correction.y)
     ghost.anchorPoint = live.anchorPoint
     ghost.bounds = live.bounds
     ghost.transform = pose.map { CATransform3DMakeAffineTransform($0.matrix) } ?? live.transform
