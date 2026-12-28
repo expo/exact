@@ -400,6 +400,7 @@ extension SessionView {
     }
   }
 
+  @inline(__always) private func scanText<T>(_: T) -> Bool { false }
   private func pointerPress<T>(_ target: T, value: String) -> Bool { false }
   // A plan with selection actions links the concrete overload.
   @inline(__always) private func addPressRange<T>(_: T, to value: inout String) {}
@@ -463,7 +464,7 @@ extension SessionView {
   ) {
     var value = value
     if let node {
-      if followHref(node) { return }
+      if scanText(node) || followHref(node) { return }
       addPressRange(node, to: &value)
       #if ALERTS
         if dialogues.activate(node, value: value) { return }

@@ -591,6 +591,7 @@ pub(super) fn select_opt_in_hosts(
                     b.is_style(exact_schema::StyleId::DragTimeline)
                         && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
                 }));
+        sources.swift(hooks.scroll_timelines, "motion/TimelineNames");
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");

@@ -451,6 +451,10 @@ impl SwiftHooks {
                 types.push_str("    if node.flags & SceneFlag.fieldMultiline == 0, let hints: ExactSceneFieldHints = view.snapshot?.row(node.node, .fieldhints), hints.content_sizing == 1 { return VerticalInput.self }\n");
             }
             out.push_str("@MainActor func installEditor(_ view: SessionView, _ child: UIView) {\n  if let field = child as? UITextField { view.installField(field) }\n");
+            out.when(
+                self.keyboard_actions,
+                "  if let field = child as? UITextField { view.watchKeyboardActions(field) }\n",
+            );
             if self.textarea {
                 let area = swift(self.markdown, "MarkdownTextArea", base);
                 let _ = writeln!(

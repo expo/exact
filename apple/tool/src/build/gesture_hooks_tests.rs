@@ -145,9 +145,15 @@ fn gesture_samples_and_motion_channels_link_only_together() {
         SwiftHooks {
             gestures,
             motion,
+            scroll_timelines: motion,
             ..SwiftHooks::default()
         }
         .emit(&mut links);
+        assert_eq!(links.contains("func gestureDragOffset("), motion);
+        assert_eq!(
+            links.contains("GestureSessionHost.photo("),
+            gestures && motion
+        );
         assert_eq!(links.contains("func gestureMotionPose("), motion);
         assert_eq!(links.contains("func gestureMotionTarget("), motion);
         assert_eq!(links.contains("func gestureMotionVisual("), gestures);
