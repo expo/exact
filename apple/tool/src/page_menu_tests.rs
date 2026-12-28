@@ -23,6 +23,18 @@ fn page_button_opens_the_menu_beside_it() {
     let (dir, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
     assert!(product_menus(&plan).unwrap());
+    let filters = source
+        .replace(r#"popovertarget="picker" popovertargetaction="hide" "#, "")
+        .replace("menuitemradio", "menuitemcheckbox");
+    let (dir, plan) = compile_ios_plan(&filters);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for invalid in [
+        filters.replace("menuitemcheckbox", "menuitem"),
+        filters.replace("aria-checked=(a == picked)", ""),
+    ] {
+        let (dir, plan) = compile_ios_plan(&invalid);
+        assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
+    }
     for (from, to, legal) in [
         (
             "        button popovertarget=",

@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from the buttons and routed links of its page. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Each button hides the menu and has a press action, or opens a dialog with commandfor and command=\"show-modal\". In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from the buttons and routed links of its page. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". On a page button menu, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -666,6 +666,16 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         }
         labels => Some(labels),
     };
+    let persistent = |id| {
+        matches!(
+            word(id, AccessibilityRole).as_deref(),
+            Some("menuitemcheckbox" | "menuitemradio")
+        ) && has(id, AccessibilityChecked)
+            && !has(id, Popovertarget)
+            && !has(id, Popovertargetaction)
+            && standalone(plan, &plan.node(id))
+            && handles(&plan.node(id), EventKind::Press)
+    };
     let choice = |id: NodesId, root| {
         return_if!(separator(id) => true);
         let_or_return!(Some(labels) = labels_of(id) => false);
@@ -679,7 +689,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 && handles(&n, EventKind::Press)
         };
         (is_button(plan, &n) || n.node_type == NodeType::Pressable as u8)
-            && (hides() || opens_dialog(id))
+            && (hides() || persistent(id) || opens_dialog(id))
             && match word(id, AccessibilityRole).as_deref() {
                 Some("menuitemradio") => has(id, AccessibilityChecked),
                 Some("button" | "menuitem" | "menuitemcheckbox") => true,
@@ -933,6 +943,14 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         };
         let mut openers = shared_openers(root).unwrap_or_default();
         openers.extend(page_opener(root));
+        if items.iter().copied().any(persistent)
+            && (openers.is_empty()
+                || openers
+                    .iter()
+                    .any(|&id| in_bar(id) || contextual(id) || tab(id)))
+        {
+            continue;
+        }
         if !openers.is_empty() {
             accepted.extend(openers);
             accepted.extend(items);

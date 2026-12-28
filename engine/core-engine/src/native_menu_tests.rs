@@ -471,6 +471,11 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
               text a
       text picked testId="picked"
 "#;
+    page_menu_routes_the_choice(
+        &source
+            .replace(r#"popovertarget="picker" popovertargetaction="hide" "#, "")
+            .replace("menuitemradio", "menuitemcheckbox"),
+    );
     for shared in [
         source.replace(
             "        button popovertarget=",
@@ -532,6 +537,14 @@ fn page_menu_routes_the_choice(source: &str) {
     };
     assert!(h.scene.accepts_target(&target(open)));
     assert_eq!(h.scene.row::<DialogPart>(second).unwrap().0.owner, menu);
+    assert_eq!(
+        h.scene.row::<DialogPart>(second).unwrap().0.part,
+        if source.contains("menuitemcheckbox") {
+            6
+        } else {
+            4
+        }
+    );
     let checked = |h: &Host| {
         h.scene.row::<Authored>(second).unwrap().0.state & exact_scene::state::CHECKED != 0
     };

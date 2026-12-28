@@ -158,6 +158,31 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    // Ordinary page popovers keep their authored controls. AppKit tracks context
+    // and status menus itself and dismisses them on selection.
+    let native_menus = std::cell::LazyCell::new(|| {
+        let mut names = BTreeSet::new();
+        for (i, opener) in plan.nodes.iter().enumerate() {
+            let status = last_prop(plan, &opener, PropId::MenuPlacement).is_some_and(|b| {
+                exact_core_plan::native_tables::binding_uses_menu_placement(plan, &b, "status")
+            });
+            let target = if status {
+                PropId::Popovertarget
+            } else {
+                PropId::ContextPopover
+            };
+            if let Some(b) = last_prop(plan, &opener, target) {
+                if !inactive_site(plan, exact_plan::NodesId(i as u32)) {
+                    exact_core_plan::closed_string_words(plan, &b, |name| {
+                        names.insert(name.to_owned());
+                    });
+                }
+            }
+        }
+        names
+    });
+    let mut cache = Default::default();
+    let mounts = std::cell::LazyCell::new(|| exact_core_plan::Mounts::new(plan, &mut cache));
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
         if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
@@ -262,6 +287,27 @@ pub(super) fn plan_refusals(
             .map(exact_scene::Kind::role)
             .or_else(|| hosts_spinbutton(plan, &node).then_some(Role::Spinbutton));
         let check = |word: &str| match Role::authored(word) {
+            Ok(Some(Role::Menuitemcheckbox | Role::Menuitemradio))
+                if last_prop(plan, &node, PropId::Popovertarget).is_none()
+                    && last_prop(plan, &node, PropId::Commandfor).is_none()
+                    && exact_core_plan::handles(plan, &node, exact_plan::EventKind::Press)
+                    && !native_menus.is_empty()
+                    && mounts.ancestors(&node).into_iter().find_map(|id| {
+                        let owner = plan.node(id);
+                        last_prop(plan, &owner, PropId::Popover)?;
+                        Some(
+                            last_prop(plan, &owner, PropId::Id)
+                                .and_then(|b| literal_string(plan, b.expr))
+                                .is_some_and(|name| native_menus.contains(name)),
+                        )
+                    }) == Some(true) =>
+            {
+                refuse(
+                    format!("host.macos.persistent-{word}"),
+                    format!("AppKit dismisses the native menu when a `{word}` action runs."),
+                    r#"Give the row a popovertarget and popovertargetaction="hide", or use an ordinary popover="auto" with role="checkbox" controls."#,
+                )
+            }
             Ok(Some(Role::Spinbutton)) if role != Some(Role::Spinbutton) => refuse(
                 "host.macos.unpresented-role.spinbutton".into(),
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),

@@ -332,7 +332,7 @@ func menuElements(
     let state = menuState(snapshot)
     guard let row = snapshot.node(child),
       let part: ExactSceneDialogPart = snapshot.row(child, .dialogpart),
-      part.owner == menu.node, part.part == 4
+      part.owner == menu.node, part.part == 4 || part.part == 6
     else { continue }
     let inert = row.flags | menu.flags | (snapshot.node(parent)?.flags ?? 0)
     let enabled =
@@ -344,7 +344,7 @@ func menuElements(
     let key = "\(child).\(row.generation).\(symbol ?? "")"
     let current: @MainActor (Snapshot) -> Bool = { [weak host] live in
       guard let host, let owner: ExactSceneDialogPart = live.row(child, .dialogpart),
-        owner.owner == menu.node, owner.part == 4, owner.style == part.style,
+        owner.owner == menu.node, owner.part == part.part, owner.style == part.style,
         live.node(menu.node)?.generation == menu.generation,
         live.parent(child) == Int64(parent),
         parent == menu.node
@@ -352,7 +352,8 @@ func menuElements(
         live.acceptsTarget(child, generation: row.generation),
         let node = live.node(child), node.flags & SceneFlag.disabled == 0
       else { return false }
-      return menuState(live) == state
+      // A second tap may arrive on the action UIKit received before the last update.
+      return (part.part == 6 ? !menuHidden(live, child) : menuState(live) == state)
         && menuItemLabels(live, child) == (title, subtitle, name)
         && menuSymbol(host, live, child, render: false).key == symbol
     }
@@ -383,6 +384,7 @@ func menuElements(
     // UIKit shows no row for a submenu without choices, so a disabled one stands for it.
     let acts = binding == nil || opensDialog
     var attributes: UIMenuElement.Attributes = enabled && acts ? [] : .disabled
+    if part.part == 6 { attributes.insert(.keepsMenuPresented) }
     if part.style == 2 { attributes.insert(.destructive) }
     let checked = state & SceneState.checked != 0
     @MainActor func deliver(_ host: SessionView) {

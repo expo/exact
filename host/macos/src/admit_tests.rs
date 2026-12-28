@@ -363,3 +363,31 @@ component App:
         "{refusals:?}"
     );
 }
+
+#[test]
+fn only_native_menus_require_checkable_actions_to_dismiss() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    let source = r#"component App:
+  state unseen = false
+  action toggle:
+    unseen = !unseen
+  view:
+    column:
+      button "Filters" popovertarget="filters"
+      column id="filters" popover="auto" role="menu":
+        button "Unseen" role="menuitemcheckbox" aria-checked=unseen press=toggle
+"#;
+    check(source).unwrap();
+    let status = source.replace("popovertarget=", r#"-exact-menu="status" popovertarget="#);
+    let errors = check(&status).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|error| error.message.contains("menuitemcheckbox")
+            && error.guidance.as_ref().is_some_and(|s| s.contains("hide"))));
+    check(&status.replace(
+        "press=toggle",
+        r#"press=toggle popovertarget="filters" popovertargetaction="hide""#,
+    ))
+    .unwrap();
+}

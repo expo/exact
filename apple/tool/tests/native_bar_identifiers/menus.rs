@@ -419,6 +419,22 @@ pub(super) fn link_menu() -> Probe {
     check(host.presses.isEmpty, "a removed label dispatched its old choice")
     scene.authored = "Trip"
     scene.detail = nil
+    scene.persistent = true
+    let filter = pageChoice()
+    check(filter.attributes.contains(.keepsMenuPresented), "a filter closed its menu")
+    let tap = UIButton(primaryAction: filter)
+    tap.sendActions(for: .primaryActionTriggered)
+    scene.checked = true
+    check(pageChoice().state == .on, "a filter ignored its accepted state")
+    tap.sendActions(for: .primaryActionTriggered)
+    check(host.presses == [5, 5], "a filter lost its second tap")
+    scene.hidden = [5]
+    tap.sendActions(for: .primaryActionTriggered)
+    check(host.presses == [5, 5], "a hidden filter sent a tap")
+    scene.hidden = []
+    scene.checked = false
+    scene.persistent = false
+    host.presses = []
     let original = pageChoice()
     let choiceButton = UIButton(primaryAction: original)
     scene.checked = true

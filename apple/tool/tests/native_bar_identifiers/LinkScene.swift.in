@@ -67,6 +67,7 @@ final class Snapshot {
   var decorated = false
   var title: String?
   var order: UInt32 = 0
+  var persistent = false
   var grouped = false
   var sectionInert = false
   var heading: String?
@@ -132,7 +133,7 @@ final class Snapshot {
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
     // Each context menu here belongs to a link.
     case .href: return ExactSceneHref() as? T
-    case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4) as? T
+    case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4, part: persistent && id == 5 ? 6 : 4) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
       let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
