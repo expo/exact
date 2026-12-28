@@ -2813,12 +2813,14 @@ parameters.
 ### `@exact/sensors`
 
 Add `"@exact/sensors"` to `packages` in `app.json` for a standalone iOS or
-Android app without collections. On iOS, omit Canvas drawers in `data/`.
+Android app without collections. On iOS, omit Canvas drawers in `data/` and
+build with Xcode 27.1 or later.
 
 Mount the component that reads `hingeChanges()` while the page is visible.
 It gets the current reading and then the latest change each frame. The last
 reader to leave stops observation. For a component that stays mounted, use
-`when` on the resource to stop reading while the page is hidden.
+`when` on the resource to stop reading while the page is hidden. While the
+app is in the background, the page keeps its last reading.
 
 ```contract
 use hingeChanges, HingeState from "@exact/sensors"

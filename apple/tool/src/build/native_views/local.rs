@@ -962,6 +962,11 @@ impl Packages {
         !self.launch.is_empty()
     }
 
+    fn reads_hinge(&self) -> bool {
+        let mut packages = self.providers.iter().map(|p| p.package.as_str());
+        packages.any(|name| name == local::sensors::PACKAGE_ID)
+    }
+
     pub fn local_views(&self) -> bool {
         self.installed_abi || !self.bindings.is_empty()
     }
@@ -1164,6 +1169,13 @@ impl Packages {
         flags: &[String],
         registry: &mut String,
     ) -> Result<(Vec<String>, Vec<String>), String> {
+        if self.reads_hinge() {
+            let (major, minor) =
+                crate::build::paths::sdk_version(ctx.sdk).map_err(|e| e.to_string())?;
+            reject_if!((major, minor) < (27, 1) => format!(
+                "hingeChanges from @exact/sensors needs the iOS 27.1 SDK or later. The selected Xcode has the iOS {major}.{minor} SDK. Select Xcode 27.1 or later."
+            ));
+        }
         let mut graph = self.graph.clone();
         let readable = |error| swift_errors(error, &self.lock);
         let mut args = Vec::new();
@@ -1416,11 +1428,7 @@ impl Packages {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
             }
-            if self
-                .providers
-                .iter()
-                .any(|p| p.package == local::sensors::PACKAGE_ID)
-            {
+            if self.installed_abi || self.reads_hinge() {
                 runtime.push(sdk.join("ExactHinge.swift"));
             }
             if self.playback_level {

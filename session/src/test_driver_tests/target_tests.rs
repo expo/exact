@@ -455,15 +455,15 @@ fn a_target_refuses_every_package_call_beside_a_collection() {
 #[test]
 fn fold_drives_the_hinge_stream_while_the_page_is_mounted() {
     let dir = app(
-        include_str!("../../../modules/packages/sensors/tests/app.test.contract"),
+        include_str!("../../../modules/packages/sensors/tests/page/app.test.contract"),
         &[
             (
                 "app.json",
-                include_str!("../../../modules/packages/sensors/tests/app.json"),
+                include_str!("../../../modules/packages/sensors/tests/page/app.json"),
             ),
             (
                 "app.contract",
-                include_str!("../../../modules/packages/sensors/tests/app.contract"),
+                include_str!("../../../modules/packages/sensors/tests/page/app.contract"),
             ),
         ],
     );

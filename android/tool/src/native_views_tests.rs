@@ -726,7 +726,7 @@ fn only_a_hinge_reader_stages_the_sensor() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (app, reads) in [
         ("apps/hello", false),
-        ("modules/packages/sensors/tests", true),
+        ("modules/packages/sensors/tests/page", true),
     ] {
         let out = dir.path().join(if reads { "page" } else { "hello" });
         stage_package(&root.join(app), &out);
@@ -899,6 +899,12 @@ fn nearby_services_through_generated_calls() {
     );
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn hinge_changes_through_generated_calls() {
+    run_generated_calls("sensors", "page", "exact.android.HingeTestKt");
+}
+
 /// Writes the types that the host's calls take from the activity.
 fn activity_types(dir: &std::path::Path) -> std::path::PathBuf {
     let host = dir.join("Host.kt");
@@ -935,7 +941,7 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         "location/tests/nearby",
         "media/tests/clip",
         "media/tests/still",
-        "sensors/tests",
+        "sensors/tests/page",
     ]
     .map(|app| {
         let staged = dir.path().join(app.replace('/', "-"));

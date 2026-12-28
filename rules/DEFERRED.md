@@ -166,6 +166,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS, Android and Linux, and talk to it in plain HTTP from `app.ts`. On Linux the request comes from a module of the app. Announcing a service and Windows stay out.
 
+- **`@exact/sensors`** (LLP 1172.008.000 §3.6, the owner's standing waiver of 2026-12-23 for requested features). A page can follow the angle and status of a hinge on iOS and Android. Motion, steps and altitude stay out.
+
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. The owner released clustered GeoJSON points on all four hosts. The owner released `map-user` on all four hosts for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.

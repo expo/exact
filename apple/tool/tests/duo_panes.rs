@@ -40,7 +40,7 @@ fn panes_bar_and_margins_follow_the_fold() -> Result<()> {
 #[test]
 #[ignore = "turns a page on an owned iPhone Duo simulator"]
 fn hinge_moves_the_page_within_one_posture() -> Result<()> {
-    let app = root().join("modules/packages/sensors/tests/app.contract");
+    let app = root().join("modules/packages/sensors/tests/page/app.contract");
     let product = build::build_simulator_app("hinge", &app)?;
     let out = build::product_directory("ui-tests").join("hinge");
     let phone = own_simulator::acquire_duo_or_ios_simulator().ok_or("no iOS runtime")?;

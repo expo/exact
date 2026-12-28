@@ -1,4 +1,4 @@
-@_spi(Sensors) import ExactAppModules
+import ExactAppModules
 import ExactModules
 import UIKit
 
@@ -42,6 +42,7 @@ final class ExactSensorsModule: ExactModule {
     for name in [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification] {
       center.addObserver(self, selector: #selector(visibility), name: name, object: nil)
     }
+    interaction.isEnabled = view.window?.windowScene?.activationState != .background
     view.addInteraction(interaction)
   }
 

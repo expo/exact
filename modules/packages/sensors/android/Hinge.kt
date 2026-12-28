@@ -58,7 +58,6 @@ internal suspend fun hingeChanges(
         override fun onActivityStopped(activity: Activity) {
             if (active) manager.unregisterListener(this)
             active = false
-            offer(none)
         }
 
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
@@ -74,7 +73,7 @@ internal suspend fun hingeChanges(
             open = false
             offer(none)
         }
-        listener.onActivityStarted(activity)
+        if (!context.stopped) listener.onActivityStarted(activity)
         var sent: HingeState? = null
         while (open) {
             val next = latest
