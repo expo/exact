@@ -704,7 +704,9 @@ component App:
 
 Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
 
-Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
+Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Other hosts ignore `transition`. Without it, the publication has no slide script or CSS.
+
+An element with the same `sharedElement` name on both pages [moves from one place to the other](../docs/site/pages/motion.md#move-an-element-on-the-web) during the slide.
 
 ## Elements and input
 

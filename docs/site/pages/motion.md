@@ -401,7 +401,7 @@ component Banner:
 
 ### Move an element to the next screen
 
-Give a small picture and its large version the same `sharedElement` name. When you open the detail screen, the picture grows from its place in the list to its place at the top. On Back it returns. On iOS it travels with the screen that slides, so a Back swipe carries it. On Android the screens fade around it, and a Back swipe on Android 14 and later moves it with the finger.
+Give a small picture and its large version the same `sharedElement` name. When you open the detail screen, the picture grows from its place in the list to its place at the top. On Back it returns. On iOS it travels with the screen that slides, so a Back swipe carries it. On the web it moves while the [pages slide](#move-an-element-on-the-web). On Android the screens fade around it, and a Back swipe on Android 14 and later moves it with the finger.
 
 ```contract
 routes nav:
@@ -439,7 +439,7 @@ component App:
 
 | Attribute | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `sharedElement` | Refused | Between screens | Not yet | Yes | Refused |
+| `sharedElement` | While pages slide | Between screens | Not yet | Yes | Refused |
 
 - On macOS `exact check` warns, and the element shows in its new place at once.
 - iOS moves an element between a screen and the one beneath it in the same stack, for as long as the screen slides. Cancelling a Back swipe returns the element to its place. A sheet never pairs with the screen that presents it. Two screens in the same sheet can pair. If either element has a transform, it stays on its own screen.
@@ -450,7 +450,50 @@ component App:
 - During a Back swipe on Android the element goes toward its other place as far as the finger moves the screen, which fades over the one beneath. Let go early and both return. A screen with a text field moves without fading.
 - An image shows the last picture of its name until its own is decoded.
 - With [`navigationSource`](navigation.md#grow-a-screen-out-of-what-was-pressed) on the same screen, Android moves the element and iOS grows the screen out of its card.
-- The element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
+- On iOS and Android the element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
+
+### Move an element on the web
+
+The web moves a `sharedElement` while two pages slide. Turn the slide on in `app.json`. The other hosts ignore this setting.
+
+```json
+{
+  "app": {"id": "dev.exact.photos", "name": "Photos"},
+  "web_routes": {"client_shell": true, "transition": "slide"}
+}
+```
+
+Open the photo with a `button` whose action only pushes the page, and close it with one that only goes back:
+
+```contract
+routes nav:
+  home "/":
+    photo "/photo/:id"
+
+component App:
+  action show(id: string):
+    nav = push(nav, path("photo", id))
+  action close:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=12 background-color="Canvas":
+            for id in ["1", "2"] key=id:
+              button press=show(id) aria-label=`Open photo ${id}`:
+                box sharedElement=`photo-${id}` width=96 height=96 background-color="AccentColor"
+        if e.name == "photo":
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="Canvas":
+            box sharedElement=`photo-${e.params.id}` width="100%" height=280 background-color="AccentColor"
+            button "Close" press=close
+```
+
+- The photo moves for 280 ms, as long as the page slides, above both pages. One picture fades into the other. If their shapes differ, both are cropped to the box in between.
+- The browser's Back and Forward buttons move it too. A `link` opens its page at once, and the photo then moves on the way back.
+- A photo whose other place is scrolled out of view slides with its page. So does one whose name is missing on the other page or occurs twice on a page, and one in a `dialog` or a popover.
+- The page changes at once with reduced motion on, and in a browser without [typed view transitions](https://developer.mozilla.org/en-US/docs/Web/CSS/:active-view-transition-type).
+- `exact check web` refuses a `sharedElement` in an app whose pages do not slide, and one outside a page. The [slide](../../@main/web/REFERENCE.md#slide-between-pages-in-one-document) needs one stack without tabs, splits or modal pages.
 
 ### Move a label between two layouts
 

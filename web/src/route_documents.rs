@@ -189,6 +189,9 @@ pub(crate) fn sheets(
     );
     if plan.facts.route_options.slide {
         root_css.extend(include_str!("route-slide.css").lines());
+        if routes::slide::shared(plan) {
+            root_css.extend(include_str!("route-shared.css").lines());
+        }
     }
     if let Some(scheme) = scheme {
         output::append_scheme(&mut root_css, scheme);

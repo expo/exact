@@ -1,6 +1,6 @@
 use crate::{diagnostic::unsupported, plan::Plan};
 use exact_kernel_style::PropId;
-use exact_plan::{EventKind, HandlersRow, Opcode, RoutePresentation, Stdlib};
+use exact_plan::{EventKind, HandlersRow, NodesId, NodesRow, Opcode, RoutePresentation, Stdlib};
 
 pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
     if !plan.facts.route_options.slide {
@@ -34,6 +34,36 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
         ));
     }
     Ok(())
+}
+
+/// Whether the slide also moves an element from page to page (LLP 1013.000 D8).
+pub(crate) fn shared(plan: &Plan) -> bool {
+    plan.facts.route_options.slide
+        && plan
+            .view_bindings()
+            .any(|b| crate::grouped::is_prop(&b, PropId::SharedElement))
+}
+
+/// Whether the script finds this page by its visit.
+pub(crate) fn names_page(plan: &Plan, site: usize) -> bool {
+    shared(plan) && crate::output::is_page(plan, &plan.node(NodesId(site as u32)))
+}
+
+/// Why the web would leave a `sharedElement` on this node where it is, and the fix.
+pub(crate) fn shared_refusal(plan: &Plan, node: &NodesRow) -> Option<[&'static str; 2]> {
+    if !plan.facts.route_options.slide {
+        return Some([
+            "The web moves a `sharedElement` only while pages slide",
+            "Set web_routes.client_shell to true and web_routes.transition to \"slide\" in app.json, or leave `sharedElement` out on the web",
+        ]);
+    }
+    let on_page = exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
+        .into_iter()
+        .any(|id| crate::output::is_page(plan, &plan.node(id)));
+    (!on_page).then_some([
+        "The web moves a `sharedElement` only between two pages of a stack",
+        "Put it inside a page with a `navigationKey`. To move an element on one page, keep it mounted with `-exact-layout-transition`",
+    ])
 }
 
 // The browser captures before starting this turn. Keep commands, event

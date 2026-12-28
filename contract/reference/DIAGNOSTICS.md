@@ -10766,7 +10766,6 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
-web_routes.transition requires the web publisher. Remove it from this target's app.json.
 ```
 
 ### `grant-missing`

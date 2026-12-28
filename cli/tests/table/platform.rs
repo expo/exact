@@ -397,6 +397,14 @@ fn a_check_says_where_a_shared_element_does_not_move() {
             );
         }
     }
+    let web = run_app("exact check web", source);
+    assert_eq!(web.exit_code, 1, "{:?}", web.findings);
+    let why = "The web moves a `sharedElement` only while pages slide";
+    assert!(
+        web.findings.iter().any(|f| f.message.contains(why)),
+        "{:?}",
+        web.findings
+    );
     let screens = "routes nav
   home \"/\"
   card \"/card\"
