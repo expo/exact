@@ -405,12 +405,16 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or
-  with pinned dependencies (LLP 1199 D3).
+  with pinned dependencies (LLP 1199 D3). The owner also released shared
+  Swift packages under `apple/SDK/` and their macros in Swift providers
+  for iOS and macOS under that waiver.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
+  Under the same waiver the owner released `app.spotlight` for one Swift
+  provider to route selected items in standalone iOS and macOS apps.
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

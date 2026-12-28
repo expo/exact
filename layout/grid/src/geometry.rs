@@ -235,10 +235,14 @@ impl BoxGeometry {
             // those of the other axis through a ratio. A percentage of a
             // height is none.
             // The width that a grid takes from its content follows its height limits, also where
-            // the question leaves out its preferred height.
-            let measures_width = axis == 1 && matches!(kind, QuestionKind::Intrinsic(_));
+            // the question leaves out its preferred height. Its width limits hold where a column
+            // fits it to its content, which leaves out its preferred width.
+            let holds = match kind {
+                QuestionKind::Intrinsic(_) => axis == 1,
+                _ => axis == 0,
+            };
             let constrain =
-                (measures_width || !space.ignore_own_size[axis]) && !space.ignore_own_bounds[axis];
+                (holds || !space.ignore_own_size[axis]) && !space.ignore_own_bounds[axis];
             if constrain || style.grid_container.auto_repeat != [None, None] {
                 let counts =
                     |limit: &LengthValue| constrain || axis == 0 || !limit.reads_basis(calc);

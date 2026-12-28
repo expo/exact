@@ -1349,7 +1349,7 @@ pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
     keyboard_geometry, show_borders, viewport, viewport_preferences,
 };
-pub(crate) use viewport::{keyboard_drag, reads_layout_region};
+pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage};
 
 pub use exact_core_plan::geometry_hierarchy as native_chain;
 pub use exact_core_plan::reads_resource;

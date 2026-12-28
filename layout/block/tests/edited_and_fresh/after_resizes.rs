@@ -750,3 +750,18 @@ fn records_after_two_widths_and_an_edit_are_those_of_a_fresh_layout() {
     ];
     assert_kept(&tree, &edits);
 }
+
+/// A resize leaves the layout of each card at the height of its content. A percentage height in the
+/// cards has the edit after it go on to their grid, which measures every card and finds that layout.
+#[test]
+fn a_grid_measures_its_items_by_the_layouts_that_a_resize_left() {
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let half = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    let line = |n| node(half.clone(), vec![text(style(Display::Block), n)]);
+    let card = |n| node(grid(Display::Grid, 1), (0..12).map(|_| line(n)).collect());
+    let cards = node(grid(Display::Grid, 1), (1..5).map(card).collect());
+    let tree = block(vec![node(grid(Display::Grid, 1), vec![cards])]);
+    let edits = [page(300.), Edit::Text(5, 9), page(280.), Edit::Text(5, 2)];
+    let [work, _] = assert_fresh(tree, &edits);
+    assert!(work[2].max(work[4]) < work[0], "{work:?}");
+}

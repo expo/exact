@@ -163,12 +163,15 @@ fn write_options() -> [FieldDecl; 3] {
 /// `Module.swift` holds the class that each call extends. A host links only the files that the
 /// calls of its plan need (`exact_module_schema::local::clipboard_provider`).
 fn apple_sources(files: &[&str]) -> Vec<BundleContribution> {
-    let files = ["Module"].iter().chain(files);
-    let paths: Vec<_> = files.map(|name| format!("swift/{name}.swift")).collect();
     [Target::Ios, Target::Macos]
         .map(|target| BundleContribution::AdapterSources {
             target,
-            paths: paths.clone(),
+            paths: ["Module"]
+                .into_iter()
+                .chain(files.iter().copied())
+                .filter(|name| *name != "WritePng" || target == Target::Ios)
+                .map(|name| format!("swift/{name}.swift"))
+                .collect(),
         })
         .into()
 }
@@ -227,7 +230,7 @@ pub fn schema() -> ModuleSchema {
             host_services: vec![],
             grants: vec![],
             // The Apple hosts write plain text themselves.
-            contributions: apple_sources(&["ReadText", "Sanitizer", "Write", "WriteHtml", "WriteText"]),
+            contributions: apple_sources(&["ReadText", "Sanitizer", "Write", "WriteHtml", "WritePng", "WriteText"]),
             required_config_keys: vec![],
             doc: "Text, sanitized HTML, and sanitized PNG/APNG clipboard read/write.".into(),
         },
@@ -303,7 +306,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Named {
                     name: "ClipboardText".into(),
                 },
-                // The Apple hosts answer with the first, the web with the second.
+                // Older web builds use the second spelling. Tests can inject either.
                 errors: vec!["PermissionDenied".into(), "PERMISSION_DENIED".into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
                 coordinators: vec![],

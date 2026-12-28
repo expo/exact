@@ -461,6 +461,9 @@ pub(crate) fn classify_and_compile(
         if manifest.runs_at_launch() {
             standalone("app_launch_unsupported", "app.launch support");
         }
+        if manifest.maps_spotlight() {
+            standalone("spotlight_unsupported", "app.spotlight support");
+        }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
         }
