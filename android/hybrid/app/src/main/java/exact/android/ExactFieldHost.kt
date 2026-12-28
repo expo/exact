@@ -640,7 +640,8 @@ internal class ExactFieldHost(
         if (!ExactPredictiveBack.ENABLED || frame == null || !frame.over || placement.port != 0) return 1f
         val page = predictiveBackOutgoingRootId
         if (!ExactPredictiveBack.isDescendantOrSelf(scene, id, page)) return 1f
-        return if (PAGE_KEYFRAMES) frame.uncovers(scene, id, page, context.resources.displayMetrics.density) else frame.incomingAlpha
+        if (!PAGE_KEYFRAMES) return frame.incomingAlpha
+        return frame.uncovers(scene, id, page, context.resources.displayMetrics.density) { canvasView?.gestureTransform(it) }
     }
 
     fun clearPredictiveBackTransform() {

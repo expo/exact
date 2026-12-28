@@ -326,6 +326,19 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+/// Whether each presentation that a route pane can ask for is `fullscreen` or none.
+pub(crate) fn presents_only_fullscreen(plan: &Plan) -> bool {
+    let sites = (0..plan.nodes.len()).filter(|&site| owns_modal_presentation(plan, site));
+    let mut asked =
+        sites.filter_map(|site| props::binding(plan, site, PropId::NavigationPresentation));
+    asked.all(|b| {
+        exact_core_plan::result_literals(plan, b.expr).is_some_and(|values| {
+            let plain = |v: &Value| matches!(v.as_str(), Some("" | "push" | "fullscreen"));
+            values.iter().all(plain)
+        })
+    })
+}
+
 /// Whether a page asks for its presentation in an app that repeats a sound. The loop goes on or ends
 /// by it, so the page names its visit (`sounds.js`).
 pub(crate) fn asks_over_loops(plan: &Plan, site: usize) -> bool {
@@ -576,7 +589,12 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> S
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
 pub(crate) fn modal_escape_js(plan: &Plan) -> String {
     let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
-    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();turn(()=>{{nav=routeMove('back',nav);}});}}}});")
+    let back = "turn(()=>{nav=routeMove('back',nav);})";
+    let back = match plan.facts.route_options.slide {
+        true => format!("routeSlide(()=>{back})"),
+        false => back.into(),
+    };
+    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();{back};}}}});")
 }
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).

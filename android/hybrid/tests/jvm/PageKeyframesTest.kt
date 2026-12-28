@@ -81,6 +81,7 @@ object PageKeyframesTest {
         pushAndPop()
         backGesture()
         atOnce()
+        oneSide()
         platform()
         fields()
         println("PageKeyframesTest passed")
@@ -151,23 +152,33 @@ object PageKeyframesTest {
         }
     }
 
-    /** What has no block moves as the platform moves it. */
+    /** A page with one block plays it, and changes at once the other way. */
+    private fun oneSide() {
+        val enters = Host()
+        enters.change("enter")
+        same("0.0 0.0 1.0 1.0 0.0 0.5 1.0", enters.at(100), "it comes in")
+        enters.rest()
+        enters.back.onStarted(enters.scene, ExactPredictiveBack.EDGE_LEFT, 300f, false, false)
+        same(false, enters.back.isActive, "nothing follows the finger")
+        enters.back.resetImmediate(clearGestureFence = true)
+        same(false, enters.change("enter", closes = true), "it goes at once")
+        val leaves = Host()
+        same(false, leaves.change("leave"), "a fullscreen page is there at once")
+        leaves.press("leave")
+        same("0.0 0.0 1.0 1.0 0.0 0.5 1.0", leaves.look(), "it goes with the finger")
+        leaves.back.resetImmediate(clearGestureFence = true)
+        same(true, leaves.change("leave", closes = true), "it goes away")
+        same("0.0 0.0 1.0 1.0 0.0 0.5 0.5", leaves.at(50), "as its block says")
+    }
+
+    /** A page without blocks moves as the platform moves it. */
     private fun platform() {
         val host = Host()
-        host.change("enter")
-        same("0.0 0.0 1.0 1.0 0.0 0.5 1.0", host.at(100), "its own entrance")
-        host.rest()
-        host.press("enter")
-        same(true, host.back.currentFrame(WIDTH, HEIGHT, DENSITY)!!.outgoingScale < 1f, "the platform's preview")
-        host.back.resetImmediate(clearGestureFence = true)
-        same(true, host.change("enter", closes = true), "the platform's slide")
-        val alone = Host()
         for (closes in listOf(false, true)) {
-            alone.change("plain", closes)
-            val frame = alone.back.currentFrame(WIDTH, HEIGHT, DENSITY)!!
+            host.change("plain", closes)
+            val frame = host.back.currentFrame(WIDTH, HEIGHT, DENSITY)!!
             same(true, frame.slides && !frame.over, "a page without blocks slides, closes=$closes")
-            if (closes) same(frame, host.back.currentFrame(WIDTH, HEIGHT, DENSITY), "and so does this one")
-            alone.rest()
+            host.rest()
         }
     }
 

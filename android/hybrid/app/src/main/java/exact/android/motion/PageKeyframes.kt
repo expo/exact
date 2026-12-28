@@ -75,6 +75,9 @@ internal open class PageKeyframes {
     private var width = 0f
     private var height = 0f
     private var enters = false
+
+    /** The page comes in evenly over the length of its keyframes, which do not fade it. */
+    private var evenly = false
     private val look = DoubleArray(8)
     var holdsPage = false
         private set
@@ -90,9 +93,12 @@ internal open class PageKeyframes {
 
     fun playLeave() = play(kept, entering = false)
 
-    fun playEnter(scene: SceneState, page: SceneNode) {
+    /** Let `page` come in. If it stays in place `over` the old one and its keyframes only move it, it fades in. */
+    fun playEnter(scene: SceneState, page: SceneNode, over: Boolean) {
         measure(page)
-        play(scene.entryByNode[page.id]?.enters, entering = true)
+        val part = scene.entryByNode[page.id]?.enters
+        play(part, entering = true)
+        evenly = over && part != null && PageKeyframesNative.sample(part.wire, 0.0, look) && look[7] >= 1.0
     }
 
     /** Let a finger move the page of `target`, unless one of the pages has a view that could not follow. */
@@ -114,6 +120,7 @@ internal open class PageKeyframes {
     private fun play(part: PagePart?, entering: Boolean) {
         plays = part
         enters = entering
+        evenly = false
     }
 
     private fun measure(node: SceneNode) {
@@ -126,7 +133,7 @@ internal open class PageKeyframes {
         val plays = plays ?: return null
         val seconds = part.toDouble() * plays.lengthMs / 1000.0
         if (!PageKeyframesNative.sample(plays.wire, seconds, look)) return null
-        val opacity = look[7].toFloat().coerceIn(0f, 1f)
+        val opacity = if (evenly) part else look[7].toFloat().coerceIn(0f, 1f)
         // A view in the new page stays in place, so the old page fades out over it, which looks the same.
         if (over && enters) return stillFrame(1f - opacity, opacity, over = true)
         val w = width * density
@@ -169,13 +176,21 @@ internal val StackFrame.plays get() = !scaleY.isNaN()
  * drawn below that view. The view cannot be cut along an edge that turns, so it shows whole once the
  * box around the upper page has left it.
  */
-internal fun StackFrame.uncovers(scene: SceneState, id: Int, page: Int, density: Float): Float {
+internal fun StackFrame.uncovers(
+    scene: SceneState,
+    id: Int,
+    page: Int,
+    density: Float,
+    transformFor: (Int) -> GestureController.TransformState?,
+): Float {
     val view = scene.nodes[id]
     if (!plays || view == null) return incomingAlpha
-    val at = ExactPredictiveBack.absOriginPx(scene, id, density)
+    val place = FieldPlacement(turns = true)
+    if (!place.resolve(scene, view, 0, density, transformFor)) return incomingAlpha
+    val box = place.around(0f, 0f, view.shownWidth, view.shownHeight)
     val origin = ExactPredictiveBack.absOriginPx(scene, page, density)
-    val x = ExactPredictiveBack.unpackOriginX(at) - ExactPredictiveBack.unpackOriginX(origin)
-    val y = ExactPredictiveBack.unpackOriginY(at) - ExactPredictiveBack.unpackOriginY(origin)
+    val x = ExactPredictiveBack.unpackOriginX(origin)
+    val y = ExactPredictiveBack.unpackOriginY(origin)
     val turn = Math.toRadians(degrees.toDouble())
     val cos = abs(cos(turn)).toFloat()
     val sin = abs(sin(turn)).toFloat()
@@ -185,8 +200,8 @@ internal fun StackFrame.uncovers(scene: SceneState, id: Int, page: Int, density:
     val reachY = sin * halfW + cos * halfH
     val midX = pivotXPx + outgoingTxPx
     val midY = pivotYPx + outgoingTyPx
-    val covers = x < midX + reachX && x + view.shownWidth * density > midX - reachX &&
-        y < midY + reachY && y + view.shownHeight * density > midY - reachY
+    val covers = box.left * density - x < midX + reachX && box.right * density - x > midX - reachX &&
+        box.top * density - y < midY + reachY && box.bottom * density - y > midY - reachY
     return if (covers) incomingAlpha else 1f
 }
 

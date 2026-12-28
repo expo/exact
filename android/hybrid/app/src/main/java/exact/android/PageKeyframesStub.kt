@@ -18,7 +18,7 @@ internal inline fun SceneState.playsBoth(page: SceneEntry, beneath: SceneEntry) 
 internal inline fun SceneState.entersAtOnce(page: SceneNode) = false
 internal inline val SceneEntry.leavesAtOnce get() = false
 internal inline fun PageKeyframes.keepLeaving(page: SceneEntry, node: SceneNode) = false
-internal inline fun PageKeyframes.playEnter(scene: SceneState, page: SceneNode) {}
+internal inline fun PageKeyframes.playEnter(scene: SceneState, page: SceneNode, over: Boolean) {}
 internal inline fun PageKeyframes.playLeave() {}
 internal inline fun <T> PageKeyframes.holdPage(scene: SceneState, target: T) {}
 internal inline fun PageKeyframes.releasePage() {}
@@ -26,6 +26,12 @@ internal inline val PageKeyframes.holdsPage get() = false
 internal inline val PageKeyframes.playLength: Long? get() = null
 internal inline fun PageKeyframes.pageFrame(part: Float, over: Boolean, density: Float): StackFrame? = null
 internal inline val StackFrame.plays get() = false
-internal inline fun StackFrame.uncovers(scene: SceneState, id: Int, page: Int, density: Float) = incomingAlpha
+internal inline fun StackFrame.uncovers(
+    scene: SceneState,
+    id: Int,
+    page: Int,
+    density: Float,
+    transformFor: (Int) -> GestureController.TransformState?,
+) = incomingAlpha
 internal inline fun Canvas.turnPage(frame: StackFrame) {}
 internal inline fun RenderNode.placePage(frame: StackFrame) {}

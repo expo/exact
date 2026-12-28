@@ -1,5 +1,6 @@
 function pagePlays(part){
-  return r.querySelector(`[data-exact-view-transition-${part}]:not([inert])`)?.getAttribute('data-exact-view-transition-'+part);
+  const page=r.querySelector('[data-exact-view-transition-new]:not([inert]),[data-exact-view-transition-old]:not([inert])');
+  return page&&(page.getAttribute('data-exact-view-transition-'+part)||'none');
 }
 function pageMoves(trip,push,leaves){
   const plays=push?pagePlays('new'):leaves;

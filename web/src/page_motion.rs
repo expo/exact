@@ -12,7 +12,7 @@ pub(crate) fn admit(plan: &mut Plan, standalone: bool) -> Result<(), Box<exact_d
     let blocks = exact_core_plan::page_motion::has_page_motion(plan);
     let slides = plan.facts.route_options.slide;
     plan.facts.route_options.slide |= blocks;
-    let captured = slide::admit(plan, standalone);
+    let captured = slide::admit(plan, standalone, !slides);
     let options = &mut plan.facts.route_options;
     (options.page_slide, options.page_motion) = (slides, blocks && captured.is_ok());
     if slides {
@@ -23,7 +23,7 @@ pub(crate) fn admit(plan: &mut Plan, standalone: bool) -> Result<(), Box<exact_d
 }
 
 /// The script that captures a page change. In `page-motion.js` the page in view is the one that is
-/// not inert.
+/// not inert, and a page with one block changes at once the other way.
 pub(crate) fn script(plan: &Plan) -> String {
     let options = &plan.facts.route_options;
     if !options.slide {

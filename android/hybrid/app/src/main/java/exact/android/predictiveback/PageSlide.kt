@@ -82,7 +82,7 @@ internal class PageSlide : PageKeyframes() {
         val over = !scene.isDrawn(node) || !scene.isDrawn(old)
         if (over && !scene.samePlace(node.id, old.id, density)) return null
         begin(node, closing = false, over)
-        if (PAGE_KEYFRAMES) playEnter(scene, node)
+        if (PAGE_KEYFRAMES) playEnter(scene, node, over)
         covered = old.id
         return if (over) alone(node) else page.over(intArrayOf(old.id))
     }

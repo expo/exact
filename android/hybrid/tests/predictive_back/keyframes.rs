@@ -11,6 +11,7 @@ routes nav:
     rise "/rise"
     cut "/cut"
     enter "/enter"
+    leave "/leave"
     camera "/camera"
     note "/note"
     plain "/plain"
@@ -43,6 +44,9 @@ style Cuts:
 style Enters:
   ::view-transition-new:
     animation="appear 200ms linear both"
+style Leaves:
+  ::view-transition-old:
+    animation="vanish 100ms linear both"
 
 component App:
   action show(url: string):
@@ -50,18 +54,18 @@ component App:
   view:
     column width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back":
       for e in stack(nav) key=e.id:
-        column class=(e.name == "home" || e.name == "plain" ? none : e.name == "rise" ? Rises : e.name == "cut" ? Cuts : e.name == "enter" ? Enters : Fades) navigationKey=`${e.id}` navigationPresentation=(e.name == "camera" ? "fullscreen" : "") position="absolute" inset=0:
+        column class=(e.name == "home" || e.name == "plain" ? none : e.name == "rise" ? Rises : e.name == "cut" ? Cuts : e.name == "enter" ? Enters : e.name == "leave" ? Leaves : Fades) navigationKey=`${e.id}` navigationPresentation=(e.name == "camera" || e.name == "leave" ? "fullscreen" : "") position="absolute" inset=0:
           text e.name
           if e.name == "note":
             input aria-label="Note" testId="field"
-          for name in ["fade", "rise", "cut", "enter", "camera", "note", "plain"] key=name:
+          for name in ["fade", "rise", "cut", "enter", "leave", "camera", "note", "plain"] key=name:
             button press=show(`/${name}`) testId=name:
               text name
 "##;
 
-const STEPS: [&str; 15] = [
-    "open", "fade", "back", "rise", "back", "cut", "back", "enter", "back", "camera", "back",
-    "note", "back", "plain", "back",
+const STEPS: [&str; 17] = [
+    "open", "fade", "back", "rise", "back", "cut", "back", "enter", "back", "leave", "back",
+    "camera", "back", "note", "back", "plain", "back",
 ];
 
 fn steps(source: &str) -> Vec<(&'static str, (), Vec<u8>)> {
@@ -121,7 +125,7 @@ fn only_a_page_with_blocks_sends_how_it_moves() {
     };
     assert_eq!(
         sent(PAGES),
-        ["fade", "rise", "cut", "enter", "camera", "note"]
+        ["fade", "rise", "cut", "enter", "leave", "camera", "note"]
     );
     let class = PAGES.split_once("class=(").unwrap().1;
     let class = class.split_once(") ").unwrap().0;

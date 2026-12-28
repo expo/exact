@@ -661,9 +661,13 @@ internal class PredictiveBackController : RouteZoom() {
     /** How far that page has moved, from 0 to 1. */
     val easedProgress get() = ExactPredictiveBack.easeProgress(progress)
 
-    /** That page fades as it moves, because its elements go to the page beneath. */
+    /**
+     * That page fades as it moves, because its elements go to the page beneath. The platform's preview has it
+     * from then on, also once it leaves, and its keyframes do not come back.
+     */
     var fades = false
         set(value) {
+            if (PAGE_KEYFRAMES && value) slide.releasePage()
             if (field != value) invalidateCachedFrame()
             field = value
         }
@@ -899,7 +903,7 @@ internal class PredictiveBackController : RouteZoom() {
         val elapsed = (nowMs - commitExitStartMs).coerceAtLeast(0L)
         val duration = when {
             sliding -> slide.duration
-            PAGE_KEYFRAMES && slide.holdsPage && !fades -> ((1f - commitExitStartProgress) * slide.duration).toLong()
+            PAGE_KEYFRAMES && slide.holdsPage -> ((1f - commitExitStartProgress) * slide.duration).toLong()
             else -> ExactPredictiveBack.COMMIT_EXIT_MS
         }
         if (elapsed >= duration) {
@@ -1173,7 +1177,7 @@ internal class PredictiveBackController : RouteZoom() {
         }
         val frame = if (sliding) {
             slide.frame(if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) commitExitProgress else 1f - progress, density)
-        } else if (PAGE_KEYFRAMES && slide.holdsPage && !fades) {
+        } else if (PAGE_KEYFRAMES && slide.holdsPage) {
             // The page plays its own keyframes under the finger, and to their end once Back is certain.
             val start = commitExitStartProgress
             slide.frame(if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) start + (1f - start) * commitExitProgress else progress, density)

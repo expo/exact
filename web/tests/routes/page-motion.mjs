@@ -7,6 +7,8 @@ const source = `routes nav:
   home "/":
     fade "/fade"
     cut "/cut"
+    enter "/enter"
+    leave "/leave"
     plain "/plain"
 
 keyframes appear:
@@ -24,6 +26,12 @@ style Cuts:
     animation="none"
   ::view-transition-old:
     animation="none"
+style Enters:
+  ::view-transition-new:
+    animation="appear 400ms linear both"
+style Leaves:
+  ::view-transition-old:
+    animation="sink 200ms linear both"
 
 component App:
   action show(url: string):
@@ -35,10 +43,10 @@ component App:
       for entry in stack(nav) key=entry.id:
         if entry.name == "home":
           column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="#0000ff":
-            for name in ["fade", "cut", "plain"] key=name:
+            for name in ["fade", "cut", "enter", "leave", "plain"] key=name:
               button name press=show(\`/\${name}\`)
         else:
-          column class=(entry.name == "fade" ? Fades : entry.name == "cut" ? Cuts : none) navigationKey=entry.id.toString() position="absolute" inset=0 background-color="#ff0000":
+          column class=(entry.name == "fade" ? Fades : entry.name == "cut" ? Cuts : entry.name == "enter" ? Enters : entry.name == "leave" ? Leaves : none) navigationKey=entry.id.toString() position="absolute" inset=0 background-color="#ff0000":
             button "Return" press=close
 `;
 const home = [0,0,1], page = [1,0,0], both = [.5,0,.5];
@@ -59,7 +67,7 @@ export function pageMotion(build, visit) {
   // and the lower half, below the buttons.
   async function halves(out, html, check) {
     await visit(html, async (tab,url) => {
-      await tab.setViewportSize({width:200,height:200});
+      await tab.setViewportSize({width:200,height:400});
       await tab.emulateMedia({reducedMotion:'no-preference'});
       await tab.goto(url.href);
       await tab.evaluate(() => {
@@ -83,13 +91,13 @@ export function pageMotion(build, visit) {
         await move();
         await tab.waitForFunction(count => trips.length > count, count);
         const moves = await tab.evaluate(() => trips.at(-1).moves);
-        const {data} = decodePng(await tab.screenshot({clip:{x:190,y:0,width:1,height:200}}));
+        const {data} = decodePng(await tab.screenshot({clip:{x:190,y:0,width:1,height:400}}));
         const at = y => [...data.slice(y*4,y*4+3)].map(c => Math.round(c/127.5)/2);
         await tab.evaluate(async () => {
           for (const a of document.getAnimations()) a.finish();
           await trips.at(-1).finished;
         });
-        return [moves,at(90),at(150)];
+        return [moves,at(180),at(300)];
       });
     }, path => path.startsWith('/assets/session.') ? new Response(Bun.file(join(out,path))) : undefined);
   }
@@ -105,6 +113,11 @@ export function pageMotion(build, visit) {
       expect(await half(() => tab.goBack())).toEqual([true,home,page]);
       expect(await half(open('cut'))).toEqual([false,page,page]);
       expect(await half(close)).toEqual([false,home,home]);
+      // A block for one direction leaves the other at once.
+      expect(await half(open('enter'))).toEqual([true,both,both]);
+      expect(await half(close)).toEqual([false,home,home]);
+      expect(await half(open('leave'))).toEqual([false,page,page]);
+      expect(await half(close)).toEqual([true,home,page]);
       // A route without blocks moves only as `web_routes.transition` says.
       expect((await half(open('plain')))[0]).toBe(slide);
       expect((await half(close))[0]).toBe(slide);
@@ -116,9 +129,28 @@ export function pageMotion(build, visit) {
     });
   });
 
+  const presented = kind => source.replace(' position="absolute" inset=0 background-color="#ff0000"',
+    ` navigationPresentation=(entry.name == "fade" ? "${kind}" : "")$&`);
+  test('route blocks play on a fullscreen page', async () => {
+    const {out,html} = output('fullscreen', presented('fullscreen'), {client_shell:true});
+    await halves(out, html, async (tab,half) => {
+      for (const leave of [
+        () => tab.getByRole('button',{name:'Return'}).click(),
+        () => tab.keyboard.press('Escape'),
+        () => tab.goBack(),
+      ]) {
+        expect(await half(() => tab.getByRole('button',{name:'fade'}).click())).toEqual([true,both,both]);
+        await tab.getByRole('dialog').waitFor();
+        expect(await half(leave)).toEqual([true,home,page]);
+      }
+    });
+  });
+
   test('route blocks change pages at once in an app that cannot move them', () => {
-    const {code,html} = output('documents', source, {});
-    expect(code+html).not.toContain('startViewTransition');
+    for (const [name,text,routes] of [['documents',source,{}],['sheet',presented('modal'),{client_shell:true}]]) {
+      const {code,html} = output(name, text, routes);
+      expect(code+html).not.toContain('startViewTransition');
+    }
   });
 
   test('route blocks add nothing to an app without them', () => {

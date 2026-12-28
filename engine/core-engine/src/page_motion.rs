@@ -11,10 +11,16 @@ pub type PageKeyframes = (f32, String);
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// How the page `node` comes in and how it goes away, `None` for the platform's own movement.
+    /// How the page `node` comes in and how it goes away. A page that says only one of the two
+    /// changes at once the other way, and one that says neither has the platform's own movement.
     pub fn page_motion(&self, node: u32) -> [Option<PageKeyframes>; 2] {
-        self.page_dataset(node).unwrap_or_default().map(|text| {
-            let text = exact_plan::Value::str(&text?);
+        let texts = self.page_dataset(node).unwrap_or_default();
+        let says = texts.iter().any(Option::is_some);
+        texts.map(|text| {
+            let Some(text) = text else {
+                return says.then(Default::default);
+            };
+            let text = exact_plan::Value::str(&text);
             match exact_core_plan::parse_keyframe_animation(&self.plan, true, &text)? {
                 Declaration::KeyframeAnims(list) => {
                     let ends = |a: &exact_core_plan::paint::AnimEntry| a.animation().end_time();

@@ -10,7 +10,7 @@
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `1013/route-blocks` | A route says how it enters and leaves in two blocks that take a finite `animation` of `opacity`, `translate`, `scale` and `rotate`, and the check names anything else (D1, D2). | `cargo test -p contract --test it route_parts::` | holds |
-| `1013/android-pages` | On Android the upper page follows its keyframes on a push, on a pop and under a Back gesture, returns when the gesture is cancelled, and moves as the platform moves it where it has no block (D3). | `RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence --cfg exact_android_canvas --cfg exact_layout_motion' cargo test -p exact-android --test predictive_back -- --ignored --exact jvm::android_predictive_back_jvm_compile_and_regressions` | holds |
+| `1013/android-pages` | On Android the upper page follows its keyframes on a push, on a pop and under a Back gesture, returns when the gesture is cancelled, and moves as the platform moves it if it has no block (D3). | `RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence --cfg exact_android_canvas --cfg exact_layout_motion' cargo test -p exact-android --test predictive_back -- --ignored --exact jvm::android_predictive_back_jvm_compile_and_regressions` | holds |
 | `1013/web-pages` | In one client stack on the web the arriving or leaving page follows its keyframes, before `web_routes.transition`, and an app without blocks has none of their code (D3, D5). | `bun test ./web/tests/list-maximum-browser.test.mjs -t 'route blocks'` | holds |
 
 ## D1. A route has two blocks
@@ -21,7 +21,7 @@ Each block takes `animation` alone. Its value is a literal or a choice between l
 
 The page below stands still. A second animation for it would let two routes disagree about one change.
 
-A route without a block keeps the movement of the platform in that direction.
+A route with one block changes at once in the other direction, as with `none`, because the movement of the platform in one direction would not match the author's in the other. A route with neither keeps the movement of the platform.
 
 ## D2. Where a block is refused
 
@@ -32,9 +32,9 @@ A route without a block keeps the movement of the platform in that direction.
 
 ## D3. How the hosts play them
 
-**Android.** The mover of pages samples the keyframes by its clock and draws the upper page as a picture. A Back gesture holds the page at the part of `::view-transition-old` that the finger has reached. A cancelled gesture returns from there, and an accepted one goes on from there for the rest of the length. A view of the platform, such as a field or a video, is drawn above the pictures and cannot follow them. A page with one is in its place at once and the old page fades out over it by the same opacity, and its Back gesture has the platform's preview. So has the gesture on a page that shows the control that `navigationBack` names, because that control can refuse to leave.
+**Android.** The mover of pages samples the keyframes by its clock and draws the upper page as a picture. A Back gesture holds the page at the part of `::view-transition-old` that the finger has reached. A cancelled gesture returns from there, and an accepted one goes on from there for the rest of the length. A view of the platform, such as a field or a video, is drawn above the pictures and cannot follow them. A page with one is in its place at once and the old page fades out over it by the same opacity, or evenly over the same length if the keyframes do not fade the page in. Its Back gesture has the platform's preview. So has the gesture on a page that shows the control that `navigationBack` names, because that control can refuse to leave.
 
-**Web.** The page change runs in [`document.startViewTransition`](https://drafts.csswg.org/css-view-transitions-1/#dom-document-startviewtransition), and the block's `animation` goes to the root's `::view-transition-new` or `::view-transition-old`. This needs one document that serves every route as one stack, and a press or a browser traversal that only moves the router (LLP 1172.007.000). A block wins over `web_routes.transition`. Elsewhere the browser loads a document or the page has several stacks, and the page changes at once.
+**Web.** The page change runs in [`document.startViewTransition`](https://drafts.csswg.org/css-view-transitions-1/#dom-document-startviewtransition), and the block's `animation` goes to the root's `::view-transition-new` or `::view-transition-old`. This needs one document that serves every route as one stack without sheets, and a press or a browser traversal that only moves the router (LLP 1172.007.000). A `fullscreen` route is a page of that stack. `web_routes.transition` does not admit one, so an app that sets both is refused. A block wins over `web_routes.transition`. Elsewhere the browser loads a document or the page has several stacks, and the page changes at once.
 
 **macOS, Linux and Windows** change pages at once and accept the blocks, so one source serves every host.
 
