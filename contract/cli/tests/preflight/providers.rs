@@ -941,6 +941,42 @@ component App:
 }
 
 #[test]
+fn exit_reasons_need_no_permission_and_say_where_they_work() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"use exitReasons, ExitReason from "@exact/device"
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  view:
+    text `${exits.length}`
+"#,
+    );
+    app.manifest(&json!({
+        "app": {"id": "example.exits", "name": "Exits"},
+        "packages": ["@exact/device"]
+    }));
+    contract::preflight(&app.0, Some("android")).unwrap();
+    for (host, why) in [
+        ("ios", "MetricKit in an app-owned Swift module"),
+        ("macos", "MetricKit in an app-owned Swift module"),
+        ("web", "A browser keeps no such record"),
+        ("linux", "this platform keeps no such record"),
+        ("windows", "this platform keeps no such record"),
+    ] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        let remedy = &errors[0].remedy;
+        assert!(remedy.contains("exitReasons works on Android"), "{remedy}");
+        assert!(remedy.contains(why), "{remedy}");
+        assert!(
+            remedy.contains(r#"page.platform == "android""#),
+            "{remedy}"
+        );
+    }
+}
+
+#[test]
 fn a_search_names_a_service_type_that_the_app_grants() {
     let app = App::new();
     let page = |ty: &str| {

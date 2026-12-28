@@ -201,6 +201,46 @@ component App:
 }
 
 #[test]
+fn an_app_links_only_the_part_of_the_device_that_it_reads() {
+    let exits = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/device/tests/exits");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("exits");
+    stage_package(&exits, &out);
+    assert!(out.join("ExitReasons.kt").exists());
+    for unused in ["ExactDevice.kt", "DeviceProvider.kt", "ModuleRuntime.kt"] {
+        assert!(!out.join(unused).exists(), "{unused}");
+    }
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(!manifest.contains("ACCESS_NETWORK_STATE"), "{manifest}");
+
+    let network = exits.with_file_name("reconnect");
+    let out = dir.path().join("network");
+    stage_package(&network, &out);
+    assert!(!out.join("ExitReasons.kt").exists());
+
+    let both = dir.path().join("both-app");
+    std::fs::create_dir(&both).unwrap();
+    std::fs::copy(network.join("app.json"), both.join("app.json")).unwrap();
+    std::fs::write(
+        both.join("app.contract"),
+        r#"use exitReasons, networkChanges, ExitReason, NetworkState from "@exact/device"
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${exits.length} ${link.connection}`
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("both");
+    stage_package(&both, &out);
+    let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
+    assert!(calls.contains(r#"if (operation == "exitReasons") exact.modules.exact_device.invokeExact("#));
+    assert!(calls.contains("else device.invokeExact("));
+}
+
+#[test]
 fn an_app_links_only_the_clipboard_calls_that_it_makes() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/clipboard/tests/paste");

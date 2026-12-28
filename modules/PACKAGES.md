@@ -38,6 +38,7 @@ a host that cannot link these providers.
   with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
+  The Android apps can also read [how the app ended before](#read-how-the-app-ended-before).
 - Standalone iOS, macOS and Android apps without collections can ask for
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth).
@@ -160,8 +161,8 @@ export async function whereAmI(): Promise<{ text: string }> {
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
-`contract-ts-press`. Streams, views and `getSupportedFormats` also stay in
-Contract. On iOS,
+`contract-ts-press`. Streams, views, `getSupportedFormats` and `exitReasons`
+also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
@@ -872,14 +873,16 @@ test "Choose a friend":
 
 On iOS, Android, macOS and the web, reads details about the device and
 follows its network connection. Add `"@exact/device"` to `packages` in
-`app.json`. On Android, an app with any of these operations also needs
+`app.json`. On Android, an app with `getInfo`, `getNetwork` or
+`networkChanges` also needs
 `permissions["android.permission.ACCESS_NETWORK_STATE"]`, which Android
-grants without asking the person.
+grants without asking the person. `exitReasons` works on Android only.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `getInfo` | none | `DeviceInfo` | none |
 | `getNetwork` | none | `NetworkState` | none |
+| `exitReasons` | none | `ExitReason[]` | none |
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
 `NetworkState`. It needs no grant.
@@ -954,6 +957,71 @@ test "The network returns within one frame":
   expect text "revision" == "3"
   expect text "edit" == "Saved"
   expect fetch "https://notes.example/edits/42" times == 3
+```
+
+#### Read how the app ended before
+
+On Android 11 and later, `exitReasons()` gives the system's records of how the
+app's earlier processes ended: at most 16, newest first. They are ready at
+launch. On Android 10 the list is empty. The call sends nothing anywhere and
+needs no permission.
+
+The system keeps a record for several launches, so remember which ones the app
+has handled. This app counts the crashes since the person last pressed Done:
+
+```contract
+use exitReasons, ExitReason from "@exact/device"
+
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  state seen = 0 persist
+  derive crashes = exits.slice(0, 16).filter(e => e.at > seen && (e.reason == "crash" || e.reason == "native-crash"))
+  action done:
+    seen = match crashes.at(0) { case some(x) => x.at, case none => seen }
+  view:
+    scroll width="100%" height="100%":
+      text `New crashes: ${crashes.length}` testId="crashes"
+      button "Done" press=done disabled=(crashes.length == 0) testId="done"
+      for exit in exits.slice(0, 16) key=exit.at:
+        text `${exit.reason}, ${exit.detail}, version ${exit.version == "" ? "unknown" : exit.version}`
+```
+
+| Field | Value |
+|---|---|
+| `at` | When the process ended, in milliseconds since 1970 |
+| `reason` | One of the reasons below |
+| `foreground` | Whether the app was in the foreground, or none if the system does not say |
+| `version` | The app's version name, or `""` for a process that ended before the installed version was installed. Android does not record the version. |
+| `detail` | Android's own code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
+
+| `reason` | The process ended because |
+|---|---|
+| `"crash"` | Kotlin or Java code threw an exception that nothing caught |
+| `"native-crash"` | Native code crashed |
+| `"not-responding"` | The app did not respond, and the system or the person closed it |
+| `"memory"` | The device ran out of memory, or the app used too much |
+| `"system"` | The system ended it for another reason, such as a changed permission |
+| `"user"` | The person swiped the app away or stopped it in Settings. Before Android 14, an update of the app also counts here. |
+| `"other"` | The app ended itself, or the reason is unknown |
+
+Some devices cannot report a lack of memory. They give `"system"` with the
+detail `"SIGKILL"`.
+
+An app that also runs on other platforms reads the records in a component
+that [only Android shows](#call-a-package-on-some-platforms-only). `exact
+check` refuses `exitReasons` elsewhere. On iOS and macOS, an [app-owned
+module](AUTHORING.md) in Swift can read
+[MetricKit](https://developer.apple.com/documentation/metrickit/mxmetricmanager).
+A browser, Linux and Windows keep no such record for an app.
+
+In `app.test.contract`, `answer call` gives the records:
+
+```contract
+test "A crash is new until it is read":
+  answer call "exitReasons" with [{"at":2000,"reason":"crash","foreground":true,"version":"1.2.0","detail":"REASON_CRASH"}]
+  expect text "crashes" == "New crashes: 1"
+  tap "done"
+  expect text "crashes" == "New crashes: 0"
 ```
 
 ### `@exact/dictionary`

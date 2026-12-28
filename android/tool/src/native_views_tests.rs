@@ -851,6 +851,13 @@ fn network_changes_through_generated_calls() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn exit_reasons_through_generated_calls() {
+    let main = "exact.android.exits.ExitTestKt";
+    run_with_doubles("device", "exits", main, &["exits-android"]);
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
 }

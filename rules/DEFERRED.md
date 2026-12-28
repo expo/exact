@@ -474,6 +474,9 @@ than the beta still needs that reason answered.
   ([LLP 1209.004](../llp/1209.004-fault-capture-symbolication-and-telemetry.rfc.md) D1): one
   optional `P9` fault-capture link unit plus `exact symbolicate` over build-time release symbol
   archives (0 B when unconfigured).
+- **`exitReasons` in `@exact/device`** (LLP 1209.004 D1, owner waiver of 2026-12-23 for requested
+  improvements). An Android app can read how its earlier processes ended, as the system recorded
+  it. iOS and macOS follow with MetricKit. Stacks and symbols stay out.
 - **App-owned Sentry reporting** (LLP 1209.004 D3). The owner waiver of
   2026-12-23 covers the [checkout example](../apps/sentry/GUIDE.md) on
   web, iOS, macOS and Android. The app selects the SDK and controls
