@@ -1035,14 +1035,42 @@ final class FieldChecks {
     else { return failures.append("missing reader") }
     view.selectedRange = NSRange(location: 2, length: 1)
     await expect("second occurrence") { shows("2:3:1:生") }
+    func menu() -> [UIMenuElement] {
+      view.delegate?.textView?(
+        view, editMenuForTextIn: view.selectedRange, suggestedActions: system
+      )?.children ?? []
+    }
+    let actions = menu()
+    guard actions.map(\.title) == ["Cut", "Copy", "Save word"],
+      let save = actions.last as? UIAction,
+      let rotor = view.accessibilityCustomActions?.first(where: { $0.name == "Save word" }),
+      #available(iOS 18.0, *), rotor.category == UIAccessibilityCustomAction.editCategory
+    else { return failures.append("missing paragraph actions") }
+    let sender = UIControl()
+    sender.sendAction(save)
+    await expect("menu") { shows("saved 2:3:1:生") }
+    guard rotor.actionHandler?(rotor) == true else { return failures.append("rotor") }
+    await expect("Edit") { shows("saved 2:3:1:生2:3:1:生") }
     view.selectedRange = NSRange()
     await expect("collapse") { shows("0:0:0:") }
+    if !menu().isEmpty || view.accessibilityCustomActions?.isEmpty == false
+      || rotor.actionHandler?(rotor) == true
+    {
+      failures.append("collapsed selection retained actions")
+    }
     view.selectedRange = NSRange(location: 0, length: 1)
     await expect("first occurrence") { shows("0:1:1:生") }
+    sender.sendAction(save)
+    if rotor.actionHandler?(rotor) == true { failures.append("saved another occurrence") }
+    let first = view.accessibilityCustomActions?.first
     press("Replace")
     await expect("replacement") {
       view.text == "本と本" && view.selectedRange.length == 0 && shows("0:0:0:")
+        && shows("saved 2:3:1:生2:3:1:生")
     }
+    view.selectedRange = NSRange(location: 0, length: 1)
+    await expect("new source") { shows("0:1:1:本") }
+    if let first, first.actionHandler?(first) == true { failures.append("saved replaced text") }
     guard let field = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       field.becomeFirstResponder()
     else { return failures.append("missing field") }

@@ -32,6 +32,7 @@ pub(super) fn selection_actions(
         let root = component.view.as_slice();
         for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
             let mut editor = None;
+            let mut paragraph = None;
             for node in siblings {
                 let Node::Element {
                     tag,
@@ -41,14 +42,35 @@ pub(super) fn selection_actions(
                 } = node
                 else {
                     editor = None;
+                    paragraph = None;
                     continue;
                 };
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
                 let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
+                    paragraph = (tag == "text"
+                        && attrs
+                            .iter()
+                            .any(|a| matches!(a.name.as_str(), "user-select" | "selectionchange")))
+                    .then_some(attrs);
                     editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
                 };
-                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                let fix = if let Some(text) = paragraph {
+                    if !matches!(host, None | Some("ios")) {
+                        "on a paragraph requires iOS. Remove the placement and keep the visible button."
+                    } else if word(text, "user-select") != Some("text")
+                        || !text.iter().any(|a| a.name == "selectionchange")
+                    {
+                        "needs a paragraph with `user-select=\"text\"` and a `selectionchange` handler directly before it."
+                    } else if attrs.iter().any(|a| a.name == "aria-controls")
+                        && (word(text, "id").is_none()
+                            || word(text, "id") != word(attrs, "aria-controls"))
+                    {
+                        "acts on the preceding paragraph. Remove aria-controls or name that paragraph."
+                    } else {
+                        continue;
+                    }
+                } else if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
                 } else if editor.is_none() || word(attrs, "aria-controls") != editor {
                     "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."

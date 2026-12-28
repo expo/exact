@@ -87,9 +87,12 @@ impl SwiftHooks {
         self.field_selection = self.field && enabled(selection::field_selection);
         config.selection_events =
             self.field_selection || !canvas && enabled(exact_core_plan::selection_events);
-        self.selection_actions = self.field && enabled(selection::selection_actions);
+        self.selection_actions = (self.field || !canvas) && enabled(selection::selection_actions);
         sources.swift(self.selection_actions, "scene/ActionButtons");
-        sources.swift(self.selection_actions, "selection/SelectionActions");
+        sources.swift(
+            self.selection_actions && self.field,
+            "selection/SelectionActions",
+        );
         config.writing_suggestions = self.select_typing(plan, reloadable);
         config.composition =
             self.field && captured_inputs::add_composition_sources(sources, plan, reloadable);
@@ -243,11 +246,20 @@ fn paragraphs_select_reports_without_editors() {
         let source = if observed {
             fixture.to_owned()
         } else {
-            fixture.replace(" selectionchange=capture", "")
+            fixture
+                .replace(" selectionchange=capture", "")
+                .replace(" -exact-menu=\"selection\"", "")
         };
         let plan = contract::compile(&source).unwrap();
-        let (config, _, hooks) = field_sources(&plan, false, false);
+        let (config, sources, hooks) = field_sources(&plan, false, false);
         assert_eq!(config.selection_events, observed);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ActionButtons.swift")),
+            observed
+        );
+        assert!(!sources
+            .iter()
+            .any(|p| p.ends_with("SelectionActions.swift")));
         assert!(!hooks.field_selection);
     }
 }
