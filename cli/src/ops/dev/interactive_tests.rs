@@ -955,6 +955,11 @@ fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
     let sim = std::env::var("EXACT_SIM").unwrap();
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.livesave","name":"Live Save"}}"#,
+    )
+    .unwrap();
     let hello = include_str!("../../../../apps/hello/app.contract");
     fs::write(&entry, hello).unwrap();
     let mut ios = IosRunner::new(dir.path().to_owned());

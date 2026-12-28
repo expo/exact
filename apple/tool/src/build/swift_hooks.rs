@@ -772,7 +772,8 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
         }
-        if self.scroll && !self.canvas && self.owner.scroll_geometry {
+        let geometry = self.scroll && !self.canvas && self.owner.scroll_geometry;
+        if geometry {
             let _ = writeln!(out, "typealias GeometryScrollBase = {scroll}");
             out.push_str(include_str!("../../../swift/ScrollGeometry.swift"));
             out.when(
@@ -785,17 +786,20 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
+        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
+        let end_reveal =
+            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
         if self.scroll
             && self.owner.element_scroll
             && (self.owner.resize_end || self.owner.reloadable)
         {
+            if !end_reveal && !(geometry && self.owner.scroll_phase) {
+                *out += "private func endRevealActive(_: UIScrollView) -> Bool { false }\n";
+            }
             let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
             out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
             scroll = "ResizeScroll";
         }
-        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
-        let end_reveal =
-            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
         if end_reveal {
             let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
             out.push_str(include_str!("../../../reveal/EndReveal.swift"));

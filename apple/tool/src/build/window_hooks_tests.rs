@@ -1061,6 +1061,20 @@ fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
             );
             let class = if follows { "ResizeScroll" } else { base };
             assert!(links.contains(&format!("typealias PlatformScroll = {class}")));
+            if follows {
+                assert_eq!(links.matches("func endRevealActive(").count(), 1);
+                let mut hooks = SwiftHooks {
+                    owner: owner_policy(&plan),
+                    scroll: true,
+                    viewport,
+                    ..Default::default()
+                };
+                hooks.owner.scroll_geometry = true;
+                hooks.owner.scroll_phase = true;
+                links.clear();
+                hooks.emit(&mut links);
+                assert_eq!(links.matches("func endRevealActive(").count(), 1);
+            }
         }
     }
 }
