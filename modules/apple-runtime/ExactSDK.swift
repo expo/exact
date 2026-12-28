@@ -257,14 +257,21 @@ extension ExactModuleContext {
   /// dismisses the SDK screen when the engine revokes the request.
   public func present<Value: Sendable>(
     _ call: CallContext,
+    waitForDismissal: @MainActor () async -> Void = {},
     start: @MainActor (ExactPresenter, ExactSDKReply<Value>) throws -> () -> Void
   ) async throws -> Value {
     let host = try sdk(call)
     try await host.waitForScreen(call, module: self)
     let (presenter, release) = try host.reservePresenter(call)
     defer { release() }
-    return try await host.run(call, module: self, key: "presentation") { reply in
-      try start(presenter, reply)
+    do {
+      return try await host.run(call, module: self, key: "presentation") { reply in
+        try start(presenter, reply)
+      }
+    } catch {
+      // Some SDKs confirm dismissal asynchronously after their cancellation action.
+      await waitForDismissal()
+      throw error
     }
   }
 }

@@ -123,6 +123,7 @@ mod shader;
 mod sources;
 mod strings;
 mod surface;
+mod surface_colors;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod pins;
 pub use pins::offers_widgets;
