@@ -559,7 +559,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_watch_call_does_not_need_an_android_provider_but_a_phone_call_does() {
+    fn a_watch_call_needs_no_provider_on_another_host_but_an_app_call_does() {
         let app = App::new(&[
             (
                 "app.json",
@@ -582,18 +582,24 @@ pub(crate) mod tests {
             "module:\n  read pulse() -> number\n",
         )
         .unwrap();
-        let check = || crate::sources::load_snapshot_entries(&app.0, None, Some("android"), None);
-        check().unwrap().1.unwrap();
+        let hosts = ["ios", "macos", "android", "web", "linux", "windows"];
+        let check =
+            |host: &str| crate::sources::load_snapshot_entries(&app.0, None, Some(host), None);
+        for host in hosts {
+            let loaded = check(host).unwrap_or_else(|errors| panic!("{host}: {errors:?}"));
+            loaded.1.unwrap();
+        }
 
         std::fs::copy(app.0.join("watch.contract"), app.0.join("app.contract")).unwrap();
-        let errors = check()
-            .err()
-            .expect("a phone call needs an Android provider");
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.code == "contract-module-target-unsupported")
-        );
+        for host in hosts {
+            let errors = check(host).err().expect(host);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.code == "contract-module-target-unsupported"),
+                "{host}: {errors:?}"
+            );
+        }
     }
 
     #[test]

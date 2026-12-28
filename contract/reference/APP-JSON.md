@@ -540,7 +540,8 @@ A watch that uses only built-in sources such as `exactTime()` links no app crate
 
 To answer a call on the watch, put the Swift implementation of `local/pulse` in
 `modules/pulse/watchos/`. The phone uses `modules/pulse/ios/`. Both implementations
-share all operations, streams and grants in `module.contract`. Put native views
+share all operations, streams and grants in `module.contract`. A module that only the watch
+calls needs no implementation for any other platform. Put native views
 and phone-only grants in a separate module. In shared components, test
 `page.platform == "watchos"` on a resource from `exactPage()`.
 
