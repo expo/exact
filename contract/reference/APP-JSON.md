@@ -100,7 +100,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
 | `controls` | one entry with `kind`, `title`, `symbol`, `tool` and `authentication` | A [recording button](#recording-control-on-ios) and its Live Activity for a standalone iOS 18 or later development app. |
-| `widgets` | list of widget entries | [Home Screen and Lock Screen widgets](#iphone-widgets) of a standalone iOS app: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
+| `widgets` | list of widget entries | [Home Screen and Lock Screen widgets](#iphone-widgets) of a standalone iOS app, and [home screen widgets on Android](#android-widgets): each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
 | `quiet_push_when_shown` | boolean, default `false` | In a standalone iOS app with routes and `subscribePush()`, keep a [push](../../modules/PACKAGES.md#register-for-push) quiet when its path and query match the active window. |
 | `live_activities` | list of Live Activity entries | [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) each have a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push, and [starts by push on iOS](../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). |
 | `watch` | `{ source, component, sync? }` | The [Apple Watch app](#an-apple-watch-app) that `exact build ios` puts in the iPhone app. |
@@ -182,7 +182,19 @@ The app saves the value when it leaves the front, and after each change in the b
 
 A [signed update](../../toolchain/guides/app.md) can change the values of a widget, and not the widget itself, because iOS keeps the widgets of the installed binary. The installed app and `exact push --check` refuse an update in which a widget differs, and name its `kind`. A widget differs when its entry in `app.json`, what its component draws, or a resource that the `refresh` value reads is another one, or when it is new or gone. Ship a new binary for it. A picture that an update replaces under the same name stays the old one in the widget.
 
-Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. No other host shows these widgets, and `exact check` says so there.
+Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. `exact check` names the hosts that show no widgets.
+
+#### Android widgets
+
+The same entries give an app widgets on the home screen of Android 12 and later, and `exact build android` adds them. `systemSmall` takes 2 × 2 cells, `systemMedium` 4 × 2, and `systemLarge` and `systemExtraLarge` 4 × 4. An entry with several of these families is one widget, which starts at the smallest and which a person can resize. The component lays out again for each size. Android does not offer an entry with only `accessory` families, and `exact check android` says so.
+
+`refresh` follows the rules above. A placed widget shows the app's name until the app has saved its first values. The list of widgets shows the title. A widget that is narrower than 200 dp opens its first `link` from anywhere, and in a wider one each `link` opens its own route.
+
+Android draws less than an iPhone does. It refuses borders, `progress`, a `symbol:` image, corners with different radii, a `relative` time, and italics on a time that ticks. `exact check android` names the line. If anything around the texts of a widget sets `font-style="italic"`, write `font-style="normal"` on each `time` that ticks, also on one outside the italic part. A `configuration` keeps its default values, because Android has no Edit Widget sheet.
+
+A widget keeps the values of the person who used the app last. When a person signs out, make the `refresh` value an empty list or the values for someone who is signed out.
+
+A `kind` has at most 100 letters. Keep it the same in later versions, because Android removes a placed widget whose `kind` is gone. An app with `delivery.json`, an installed toolchain and a build on Windows give an APK without widgets. `exact check android` warns of the first two.
 
 #### Choices in Edit Widget
 
@@ -643,7 +655,7 @@ List the capabilities your operations require in `grants`. For `app.contract`, `
 
 If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. With no target, `exact check --strict` also checks the preview used by `exact open` and `exact test`. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
 
-Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, Contract can call `writeText` from `@exact/clipboard` as a statement. iOS refuses `writeText` with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses it with collections. Linux refuses it in the same apps as [`copyText`](../../modules/BUILTINS.md#copy-text), such as apps with collections or `app.ts`.
+Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, Contract can call `writeText` from `@exact/clipboard` as a statement. iOS refuses `writeText` with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses it with collections. Linux refuses it in the same apps as [`copyText`](../../modules/BUILTINS.md#copy-text), such as apps with an account collection.
 
 Standalone iOS, macOS and Android apps without collections can also use the following calls. On iOS, omit Canvas drawers in `data/` too. For iOS and macOS, build an app with `surfaces` or `worlds` [from an Exact checkout](../../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
@@ -652,7 +664,7 @@ Standalone iOS, macOS and Android apps without collections can also use the foll
 - [Ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`.
 - Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
 
-On Linux, apps without collections or `app.ts` can call `readText` on a press and use `writeHtml`. Ordinary apps and apps with device-local collections can call `scheduleLocal` and `cancelLocal` with or without `app.ts`. For [Linux reminders](../../modules/PACKAGES.md#exactnotifications), omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. On iOS, Android and Linux, pass `tapUrl` to `scheduleLocal` to open a local path on click.
+On Linux, apps without an account collection can call `readText` on a press and use `writeHtml`, with or without `app.ts`. Ordinary apps and apps with device-local collections can call `scheduleLocal` and `cancelLocal` with or without `app.ts`. For [Linux reminders](../../modules/PACKAGES.md#exactnotifications), omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. On iOS, Android and Linux, pass `tapUrl` to `scheduleLocal` to open a local path on click.
 
 - For `manifest-usage-description-missing`, add the Apple usage text in `apple.permissions`.
 - For `manifest-android-permission-missing`, add the Android permission and its purpose in top-level `permissions`.
@@ -678,7 +690,7 @@ Contract accepts these standard package streams.
 
 - `audioLevel` and [`playbackLevel`](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from `@exact/media`. Use `playbackLevel` on the web or in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers, `surfaces` and `worlds`.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device`.
-- [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS and Linux. The app must omit collections, on iOS also Canvas drawers in `data/`, and on Linux also `app.ts`.
+- [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS and Linux. On iOS and macOS the app must omit collections, and on iOS also Canvas drawers in `data/`. On Linux it must omit account collections.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network`.
 - [`pushEvents`](../../modules/PACKAGES.md#web-push) from `@exact/notifications` on Android and the web.
 

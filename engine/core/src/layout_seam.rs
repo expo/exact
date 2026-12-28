@@ -48,6 +48,8 @@ pub struct AtomSource {
 }
 mod session;
 mod shift;
+#[cfg(exact_text_limit)]
+mod text_limit;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
     LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds,
@@ -417,8 +419,8 @@ pub(crate) struct LayoutRow {
     parent: Option<SlotId>,
     first: CompactSlot,
     last: CompactSlot,
-    prev: Option<SlotId>,
-    next: Option<SlotId>,
+    prev: CompactSlot,
+    next: CompactSlot,
     subscribers: Subscribers,
     inherit_prev: CompactSlot,
     inherit_next: CompactSlot,
@@ -788,7 +790,7 @@ impl LayoutSeam {
             }
             if let Some(prev) = prev {
                 let row = self.edit(prev, j)?;
-                row.next = Some(id);
+                row.next = CompactSlot::some(id);
                 if row.site.last(&mut row.state, false)? {
                     self.restyle(prev, j, driver)?;
                 }
@@ -829,22 +831,34 @@ impl LayoutSeam {
             }
             let parent_style = parent.and_then(|p| self.style(p));
             let pane = || self.font_pane(driver.as_deref(), id, parent);
-            #[cfg_attr(not(exact_theme_modes), allow(unused_mut))]
-            let mut style = site.compute(
-                &state,
-                &inline,
-                parent_style.as_deref(),
-                self.column(),
-                kind,
-                self.body,
-                &self.token_work,
-                self.insets.as_deref().map(|e| (e, &pane as _)),
-                self.border_grid,
-            )?;
+            let compute = |parent: Option<&ComputedStyle>| {
+                site.compute(
+                    &state,
+                    &inline,
+                    parent,
+                    self.column(),
+                    kind,
+                    self.body,
+                    &self.token_work,
+                    self.insets.as_deref().map(|e| (e, &pane as _)),
+                    self.border_grid,
+                )
+            };
+            #[cfg_attr(not(any(exact_theme_modes, exact_text_limit)), allow(unused_mut))]
+            let mut style = compute(parent_style.as_deref())?;
+            #[cfg(exact_text_limit)]
+            let lowered = self.limited_parent(parent, &style, driver.as_deref())?;
+            #[cfg(exact_text_limit)]
+            if lowered.is_some() {
+                style = compute(lowered.as_ref())?;
+            }
             #[cfg(exact_theme_modes)]
             self.modes.resolve(&mut style, parent_style.as_deref())?;
             let cacheable = (inline.is_empty() && style.inset_readers() & insets::FONT_PANE == 0)
                 .then_some(mount_key);
+            // The key names the parent's style, not those above it.
+            #[cfg(exact_text_limit)]
+            let cacheable = cacheable.filter(|_| lowered.is_none());
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
             if let Some(insets) = &mut self.insets {
@@ -883,8 +897,8 @@ impl LayoutSeam {
             inherit_prev: CompactSlot::NONE,
             first: CompactSlot::NONE,
             last: CompactSlot::NONE,
-            prev,
-            next: None,
+            prev: CompactSlot::from_option(prev),
+            next: CompactSlot::NONE,
             space,
             #[cfg(exact_typography)]
             content_baseline: 0,
@@ -1099,17 +1113,27 @@ impl LayoutSeam {
                 Some(style) => style,
                 None => {
                     let pane = || self.font_pane(driver.as_deref(), id, row.parent);
-                    let style = fresh.insert(row.site.compute(
-                        &row.state,
-                        &row.inline,
-                        row.parent.and_then(|p| self.style(p)).as_deref(),
-                        self.column(),
-                        row.kind,
-                        self.body,
-                        &self.token_work,
-                        self.insets.as_deref().map(|e| (e, &pane as _)),
-                        self.border_grid,
-                    )?);
+                    let compute = |parent: Option<&ComputedStyle>| {
+                        row.site.compute(
+                            &row.state,
+                            &row.inline,
+                            parent,
+                            self.column(),
+                            row.kind,
+                            self.body,
+                            &self.token_work,
+                            self.insets.as_deref().map(|e| (e, &pane as _)),
+                            self.border_grid,
+                        )
+                    };
+                    let style =
+                        fresh.insert(compute(row.parent.and_then(|p| self.style(p)).as_deref())?);
+                    #[cfg(exact_text_limit)]
+                    if let Some(parent) =
+                        self.limited_parent(row.parent, style, driver.as_deref())?
+                    {
+                        *style = compute(Some(&parent))?;
+                    }
                     #[cfg(exact_theme_modes)]
                     self.modes
                         .resolve(style, row.parent.and_then(|p| self.style(p)).as_deref())?;

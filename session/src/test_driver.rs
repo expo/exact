@@ -785,20 +785,39 @@ fn run_lines(
                   viewport,
                   edges: Option<[f32; 4]>,
                   fold: Fold,
-                  settings: &BTreeMap<&String, &Step>| {
+                  settings: &mut BTreeMap<&String, &Step>,
+                  reload: bool|
+     -> Result<(), String> {
         if viewport != DEFAULT_VIEWPORT || edges.is_some() || fold.active {
             resize(client, viewport, edges, fold)?;
         }
-        for step in settings.values() {
+        let local = |name: &str| name.starts_with("reserved-regions.");
+        for (_, step) in settings.iter().filter(|(name, _)| !local(name)) {
             configure(client, step).inspect_err(|_| faults.lock().active_step = step.span())?;
         }
         let before_data = faults.lock().before_data;
-        open(client, location, before_data)
+        open(client, location, before_data)?;
+        let mut dropped = Vec::new();
+        for (&name, step) in settings.iter().filter(|(name, _)| local(name)) {
+            if !calls::configure_page(client, step, reload)
+                .inspect_err(|_| faults.lock().active_step = step.span())?
+            {
+                dropped.push(name);
+                continue;
+            }
+            if !before_data {
+                settle(client)?;
+            }
+        }
+        for name in dropped {
+            settings.remove(name);
+        }
+        Ok(())
     };
     if viewport.width <= viewport.height {
         fold.orientation = TestOrientation::Portrait;
     }
-    launch(client, viewport, edges, fold, &environment)?;
+    launch(client, viewport, edges, fold, &mut environment, false)?;
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app.path, app.platform));
     let mut held_events = emit::Held::default();
@@ -847,7 +866,7 @@ fn run_lines(
                 }
                 result.watch.reload(faults.lock().hits.len());
                 held_events.reload();
-                launch(client, viewport, edges, fold, &environment)?;
+                launch(client, viewport, edges, fold, &mut environment, true)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
                 let next = insets(value)?;

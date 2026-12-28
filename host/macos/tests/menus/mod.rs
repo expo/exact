@@ -178,7 +178,10 @@ fn a_controller_button_presses_the_button_that_names_it() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r#"use gamepadShortcuts from "local/gamepad"
+component App:
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  derive keys = shortcuts.slice(0, 16)
   state log = "-"
   state first = true
   action add(text: string):
@@ -194,6 +197,7 @@ fn a_controller_button_presses_the_button_that_names_it() {
     log = log + "R"
   view:
     column width=400 height=400:
+      text (pending(shortcuts) ? "waiting" : keys.includes("GamepadA") ? (keys.includes("GamepadB") ? "AB" : "A") : "-") testId="hints"
       button "Release" aria-keyshortcuts="GamepadLeftTrigger" keyup=add press=add("P")
       button "Capture" aria-keyshortcuts="GamepadMenu" keycapture=add press=add("P")
       button "Hint" aria-keyshortcuts="GamepadRightShoulder" keydown=down keyup=up press=add("P")
@@ -215,9 +219,14 @@ fn a_controller_button_presses_the_button_that_names_it() {
     .unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"name":"Pads","id":"org.example.pads"}}"#,
+        r#"{"app":{"name":"Pads","id":"org.example.pads"},"packages":["local/gamepad"]}"#,
     )
     .unwrap();
+    for (file, text) in exact_module_schema::local::install::files("gamepad").unwrap() {
+        let path = app.path().join("modules/gamepad").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
     exercise_window(
         app.path(),
         &workspace_root().join("target/macos-pads-window"),

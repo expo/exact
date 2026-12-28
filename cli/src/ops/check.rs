@@ -15,8 +15,11 @@ use super::check_admit::{self as admit, rel_display};
 pub(super) mod overlays;
 #[path = "check_stdin.rs"]
 mod stdin;
+#[path = "check_widgets.rs"]
+mod widgets;
 pub(super) use stdin::MAX_CHECK_STDIN_BYTES;
 use stdin::{check_stdin, read_bounded_stdin};
+use widgets::{android_widgets, widgets, widgets_elsewhere};
 
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
@@ -536,52 +539,6 @@ pub(super) fn check_source(
     checked
 }
 
-/// The build that has the app's widgets, for a host that has none.
-fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
-    manifest["widgets"]
-        .get(0)
-        .filter(|_| !matches!(host, "ios" | "preview"))?;
-    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
-    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
-}
-
-/// The refusals of the iPhone's widgets and Live Activities, or a warning for each that shows
-/// nothing of the app.
-fn widgets(
-    app_dir: &Path,
-    manifest: &contract::Manifest,
-    plan: &exact_plan::Plan,
-    collection: bool,
-) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
-    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
-    let timelines = contract::snapshot::timelines(&entries, plan)?;
-    contract::snapshot::row_lists(manifest, plan)?;
-    let product = if collection {
-        Some("a collection")
-    } else {
-        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
-            .then_some("canvas drawers")
-    };
-    contract::placed_widgets(manifest, plan, product.is_none())?;
-    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
-    let missing = entries.iter().filter(|(kind, _)| !valued(kind));
-    Ok(missing
-        .filter_map(|(kind, entry)| {
-            if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
-                let message = format!("live activity {kind}: an iPhone app with a collection cannot start it yet.");
-                let warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                return collection.then(|| warning.actual("live_activities"));
-            }
-            let reason = match product {
-                Some(product) => format!("An app with {product} gives its widgets no values yet."),
-                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
-            };
-            let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
-            Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
-        })
-        .collect())
-}
-
 fn check_report(
     request: &Request,
     target: &str,
@@ -948,7 +905,9 @@ fn check_report(
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
         let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
-        let mut refused = match widgets.unwrap_or_else(|| Ok(Vec::new())) {
+        let android = map.admitted_manifest().filter(|_| host == "android");
+        let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
+        let mut refused = match widgets.or(android).unwrap_or_else(|| Ok(Vec::new())) {
             Ok(warnings) => {
                 findings.extend(warnings);
                 Vec::new()
@@ -976,6 +935,15 @@ fn check_report(
             cwd: &request.cwd,
             host,
         };
+        if host == "macos" && exact_core_plan::text_size_limit(&plan) {
+            let key = "style.max_text_size";
+            let message = "macOS ignores `-exact-max-text-size` because Exact uses a fixed body size there. Keep the limit for iOS or omit it on macOS.";
+            let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual(key);
+            warning.range = admit::refusal_ranges(&ctx, Some(key), &Default::default())
+                .into_iter()
+                .next();
+            findings.push(warning);
+        }
         let android_url = (host == "android")
             .then(|| exact_core_link::android_open_url(&plan, app_dir, is_origin))
             .and_then(Result::err);
