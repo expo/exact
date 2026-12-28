@@ -490,6 +490,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         car::check(&car, &mut libraries);
     }
     if language_model::provider(plan).is_some() {
+        language_model::shared_lock(&root, plan)?;
         libraries.check_package_removals(language_model::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)

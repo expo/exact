@@ -79,8 +79,7 @@ pub(super) fn shared_lock(app: &Path, plan: &exact_plan::Plan) -> Result<Option<
             bail!("{other} and {id} both lock exactLanguageModel. Resolve the model in one selected Android SDK.");
         }
         let xml = read(VERIFICATION)?;
-        let verification =
-            verification(&xml, &pins).map_err(|e| format!("{id}: {VERIFICATION}: {e}"))?;
+        let verification = verification(&xml).map_err(|e| format!("{id}: {VERIFICATION}: {e}"))?;
         let mut lock = String::new();
         for pin in pins {
             lock.push_str(&format!("{pin}=runtimeClasspath\n"));
@@ -91,30 +90,39 @@ pub(super) fn shared_lock(app: &Path, plan: &exact_plan::Plan) -> Result<Option<
     Ok(selected.map(|(_, lock)| lock))
 }
 
-// Keep the package's checksums for every version it knows. Only new versions
-// in the shared lock take their metadata and binary digests from the SDK.
-fn verification(xml: &str, pins: &BTreeSet<&str>) -> Result<String> {
-    let components = |node: &roxmltree::Node| node.has_tag_name("component");
-    let coordinate = |node: roxmltree::Node| {
-        let [group, name, version] =
-            ["group", "name", "version"].map(|a| node.attribute(a).unwrap_or_default());
-        format!("{group}:{name}:{version}")
-    };
+// Keep every checksum the package knows and take the others from the SDK. Gradle also
+// verifies parent POMs, which no lock lists. The lock alone selects the versions.
+fn verification(xml: &str) -> Result<String> {
     let reviewed = roxmltree::Document::parse(REVIEWED).map_err(|e| e.to_string())?;
-    let mut known: BTreeSet<_> = reviewed
-        .descendants()
-        .filter(components)
-        .map(coordinate)
-        .collect();
     let sdk = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
+    let mut known: BTreeSet<_> = artifacts(&reviewed).map(|(key, _)| key).collect();
     let mut extra = String::new();
-    for node in sdk.descendants().filter(components) {
-        let pin = coordinate(node);
-        if pins.contains(pin.as_str()) && known.insert(pin) {
-            extra.push_str(&xml[node.range()]);
+    for (key, artifact) in artifacts(&sdk) {
+        if known.insert(key) {
+            let component = artifact.parent().ok_or("Expected a component")?;
+            let start = component.range().start;
+            let children = component.first_child().ok_or("Expected an artifact")?;
+            extra.push_str(&xml[start..children.range().start]);
+            extra.push_str(&xml[artifact.range()]);
+            extra.push_str("</component>");
         }
     }
     Ok(REVIEWED.replace("</components>", &(extra + "</components>")))
+}
+
+// The group, name and version of the component, then the file name of the artifact.
+fn artifacts<'a, 'input>(
+    doc: &'a roxmltree::Document<'input>,
+) -> impl Iterator<Item = ([&'a str; 4], roxmltree::Node<'a, 'input>)> {
+    doc.descendants()
+        .filter(|node| node.has_tag_name("artifact"))
+        .filter_map(|artifact| {
+            let component = artifact.parent()?;
+            let [group, name, version] =
+                ["group", "name", "version"].map(|a| component.attribute(a).unwrap_or_default());
+            let file = artifact.attribute("name").unwrap_or_default();
+            Some(([group, name, version, file], artifact))
+        })
 }
 
 // Gradle resolves a single copy of Guava, AndroidX and the transport runtime for the app.
@@ -226,3 +234,6 @@ pub(super) fn link(
         .link_packages(ID, &project(plan, shared.as_ref()), &packages, dir, min_sdk)
         .map_err(|e| format!("The language model links ML Kit with Gradle. {e}"))
 }
+
+#[cfg(test)]
+mod tests;

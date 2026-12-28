@@ -151,6 +151,64 @@ fn the_model_receipt_tracks_only_a_selected_shared_lock() {
         error.contains("local/news") && error.contains("exactLanguageModel"),
         "{error}"
     );
+    fs::write(&lock, &shared).unwrap();
+    fs::remove_file(&checksums).unwrap();
+    let error = model().unwrap_err();
+    assert!(
+        error.contains("local/news: supply android/SDK/gradle/verification-metadata.xml"),
+        "{error}"
+    );
+}
+
+#[test]
+fn only_one_local_sdk_can_lock_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    write_app(&app, false, false, None);
+    let mut config = crate::hybrid_verify::app_config(&app).unwrap();
+    config["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("local/sport".into());
+    config["link"] = serde_json::json!(["local/news", "local/sport"]);
+    fs::write(app.join("app.json"), config.to_string()).unwrap();
+    let prompt = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/language-model/android/prompt");
+    let pins = fs::read_to_string(prompt.join("gradle.lockfile")).unwrap();
+    for name in ["news", "sport"] {
+        let module = app.join("modules").join(name);
+        let sdk = module.join("android/SDK");
+        fs::create_dir_all(sdk.join("gradle")).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  async read() -> string\n",
+        )
+        .unwrap();
+        fs::write(
+            module.join("android/Read.kt"),
+            format!("package exact.local.{name}\n"),
+        )
+        .unwrap();
+        fs::write(
+            sdk.join("gradle.lockfile"),
+            pins.replace("=runtimeClasspath", "=exactLanguageModel,runtimeClasspath"),
+        )
+        .unwrap();
+        fs::copy(
+            prompt.join("gradle/verification-metadata.xml"),
+            sdk.join("gradle/verification-metadata.xml"),
+        )
+        .unwrap();
+    }
+    let plan = android_plan(&app);
+    let inspected = crate::native_views::inspect(&app, &plan).map(|_| ());
+    for refused in [crate::check_manifests(&plan, &app, 29), inspected] {
+        let error = refused.unwrap_err();
+        assert!(
+            error.contains("local/news and local/sport both lock exactLanguageModel"),
+            "{error}"
+        );
+    }
 }
 
 fn share_with_local_sdk() {
@@ -169,6 +227,8 @@ fn share_with_local_sdk() {
         "dependencies {
             runtimeClasspath 'androidx.core:core:1.15.0'
             runtimeClasspath 'androidx.concurrent:concurrent-futures:1.2.0'
+            runtimeClasspath 'androidx.lifecycle:lifecycle-viewmodel:2.5.1'
+            runtimeClasspath 'com.google.guava:guava:33.6.0-android'
         }",
     )
     .unwrap();
