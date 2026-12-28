@@ -49,7 +49,29 @@ final class SceneNativeViewContainer: ExactNativeView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  /// Whether the host shows the page or pane that holds this view. An attached view can be in a
+  /// hidden pane, or below a list of search results.
+  private var shown: Bool {
+    guard window != nil else { return false }
+    #if canImport(UIKit)
+      return !sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
+        && !(session.map { searchCovers($0, self) || $0.withoutBox(nodeId) } ?? false)
+    #else
+      return !isHiddenOrHasHiddenAncestor
+    #endif
+  }
+
+  func updateFrames() { mount.events?.updateFrames() }
+
   #if canImport(UIKit)
+    private weak var session: SessionView?
+    private var nodeId: UInt32 = 0
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      updateFrames()
+    }
+
     fileprivate var contentScrollView: UIScrollView? {
       guard let scroll = instance?.contentScrollView, scroll.isDescendant(of: self) else {
         return nil
@@ -81,10 +103,26 @@ final class SceneNativeViewContainer: ExactNativeView {
     override func layoutSubviews() {
       super.layoutSubviews()
       fitChild()
+      // `display: none` leaves the view attached without a size.
+      updateFrames()
     }
   #else
     var blocked = false
     override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      updateFrames()
+    }
+    override func viewDidHide() {
+      super.viewDidHide()
+      updateFrames()
+    }
+    override func viewDidUnhide() {
+      super.viewDidUnhide()
+      updateFrames()
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
       guard !blocked, !isHidden else { return nil }
       let local = convert(point, from: superview)
@@ -114,7 +152,9 @@ final class SceneNativeViewContainer: ExactNativeView {
   {
     let generation = sessionView.snapshot?.node(nodeId)?.generation ?? 0
     var deferMount: (() -> Void)?
-    #if os(macOS)
+    #if canImport(UIKit)
+      (session, self.nodeId) = (sessionView, nodeId)
+    #else
       if sessionView.firstFrameTime == nil {
         deferMount = { sessionView.deferNativeView(self, nodeId) }
       } else if !accepted, instance == nil, let parent = superview,
@@ -134,6 +174,7 @@ final class SceneNativeViewContainer: ExactNativeView {
     try mount.configure(
       owner: sessionView, parent: self, node: nodeId, generation: generation, payload: payload,
       accepted: accepted, deferMount: deferMount,
+      shown: { [weak self] in self?.shown == true },
       measure: { [weak self, weak sessionView] size, firstBaseline in
         guard let self, let sessionView else { return }
         self.measure(size, firstBaseline, nodeId, sessionView)
@@ -324,6 +365,12 @@ extension SessionView {
       (views[id] as? SceneNativeViewContainer)?.clipCorners(from: layer, hasClipRect: hasClipRect)
     }
 
+    fileprivate func withoutBox(_ id: UInt32) -> Bool {
+      guard let snapshot else { return false }
+      return sequence(first: id, next: { UInt32(exactly: snapshot.parent($0)) })
+        .contains(where: snapshot.displayNone)
+    }
+
     func retireNativeViewChild(_ view: UIView) {
       (view as? SceneNativeViewContainer)?.teardown()
     }
@@ -340,6 +387,12 @@ extension SessionView {
 }
 
 #if canImport(UIKit)
+  /// UIKit reports no change when it hides an ancestor or another view covers the page.
+  @MainActor func nativeViewsShown(_ host: SessionView) {
+    for view in host.views.values { (view as? SceneNativeViewContainer)?.updateFrames() }
+  }
+  private func searchCovers(_: some UIView, _: UIView) -> Bool { false }
+
   // A text view scrolls its own text. It can sit beside a page list when
   // a layout-only field wrapper has no UIKit view of its own.
   @MainActor func affectsNativeRootScroll(_ session: SessionView, _ view: UIView) -> Bool {

@@ -996,6 +996,7 @@ extension SessionView {
       let hidden = isCovered(self, id) || lacksBox(view, s.node(id))
       if view.isHidden != hidden { view.isHidden = hidden }
     }
+    if !coverage.isEmpty { nativeViewsShown(self) }
     if changed || nodesRemoved || !itemRoutes.isEmpty {
       ChromeBarCache.attached(to: self)?.prune(liveControllers: controllers, in: s, on: self)
     }
@@ -1057,6 +1058,7 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @MainActor private func chromeReadoutCacheEnabled(_: some AnyObject) -> Bool { false }
 @MainActor private func remountReleasedReadoutsHook(_: some UIView, _: Snapshot) {}
+private func nativeViewsShown(_: some UIView) {}
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
 
 /// An app whose buttons can show a spinner links the concrete overloads.

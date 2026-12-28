@@ -249,6 +249,10 @@ public final class ExactReply {
 public final class ExactNativeEvents {
   private let emit: (ExactNativeAction, String) -> Void
   private let onIntrinsicSize: (CGSize, CGFloat?) -> Void
+  private var clock: (context: ExactModuleContext, shown: () -> Bool)?
+  private var nextFrame: UInt64 = 1
+  private var frameBodies: [UInt64: (ExactFrameTick) -> Void] = [:]
+  private var running: ExactTicket?
 
   public init(
     emit: @escaping (ExactNativeAction, String) -> Void,
@@ -264,6 +268,52 @@ public final class ExactNativeEvents {
     onIntrinsicSize: @escaping (CGSize) -> Void
   ) {
     self.init(emit: emit, onIntrinsicSize: { size, _ in onIntrinsicSize(size) })
+  }
+
+  /// Call `body` on each display frame while the host shows the page or pane that holds this view.
+  /// The calls stop while another page or pane covers it, and continue on the same instance when
+  /// it returns, also during a Back swipe that reveals it. Keep the ticket: releasing or stopping
+  /// it ends the calls. They also end when the view is destroyed.
+  public func frames(_ body: @escaping (ExactFrameTick) -> Void) -> ExactTicket {
+    guard clock != nil else { return ExactTicket {} }
+    let id = nextFrame
+    nextFrame &+= 1
+    let ticket = ExactTicket { [weak self] in
+      Task { @MainActor [weak self] in
+        self?.frameBodies[id] = nil
+        self?.updateFrames()
+      }
+    }
+    frameBodies[id] = { [weak ticket] tick in
+      if ticket?.active == true { body(tick) }
+    }
+    updateFrames()
+    return ticket
+  }
+
+  /// The host's side of `frames(_:)`. `shown` tells whether the view's page or pane is on screen,
+  /// and the host calls `updateFrames()` when its answer can have changed.
+  public func startFrames(on context: ExactModuleContext, while shown: @escaping () -> Bool) {
+    clock = (context, shown)
+  }
+
+  public func updateFrames() {
+    guard !frameBodies.isEmpty, let clock, clock.shown() else {
+      running = nil
+      return
+    }
+    guard running == nil else { return }
+    running = clock.context.frames { [weak self] tick in
+      guard let self else { return }
+      for id in frameBodies.keys { frameBodies[id]?(tick) }
+    }
+  }
+
+  /// End every subscription when the host retires the view.
+  public func endFrames() {
+    clock = nil
+    frameBodies.removeAll()
+    running = nil
   }
 
   public func press() { emit(.activate, "") }

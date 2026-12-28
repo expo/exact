@@ -1,0 +1,28 @@
+// Two drawing views share a session: one on the list page, one on the detail page.
+routes nav:
+  list "/" split List width=320 minWidth=700:
+    detail "/detail" Detail
+
+component Frames:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component List:
+  state folded = false
+  action open:
+    nav = push(nav, "/detail")
+  action fold:
+    folded = !folded
+  view:
+    column padding=80 gap=20:
+      sketch-view sketch="list" testId="list" width=200 height=60
+      column display=(folded ? "none" : "flex"):
+        sketch-view sketch="folded" width=200 height=60
+      button "Open" press=open testId="open"
+      button "Fold" press=fold testId="fold"
+
+component Detail:
+  view:
+    column padding=80:
+      sketch-view sketch="detail" width=240 height=60

@@ -82,6 +82,8 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func children(_ id: UInt32) -> [UInt32] { [] }
+  func parent(_ id: UInt32) -> Int64 { -1 }
+  func displayNone(_ id: UInt32) -> Bool { false }
   func name(_ id: UInt32) -> String { "" }
   func text(_ id: UInt32) -> String { "" }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }

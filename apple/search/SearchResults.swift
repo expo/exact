@@ -20,7 +20,9 @@ private final class ResultPane: ContentPane {
       if result > 0 { DispatchQueue.main.async { [weak host] in host?.take() } }
     }
   }
-  private weak var obscured: UIView?
+  private weak var obscured: UIView? {
+    didSet { if obscured !== oldValue, let host { nativeViewsShown(host) } }
+  }
   private var priorBar: (large: Bool, hidden: Bool)?
   private var blank: UIViewController?
 
@@ -72,7 +74,18 @@ private final class ResultPane: ContentPane {
       host?.refreshChromeTitles(nil, restored: nav)
       return
     }
-    if parent != nil { detachStack(self) }
+    guard parent != nil else { return }
+    detachStack(self)
+    if let host { nativeViewsShown(host) }
+  }
+
+  /// With one column the list lies over the page that holds the field, and with two over the detail.
+  func covers(_ page: UIView) -> Bool {
+    guard let list = viewIfLoaded, !list.isHidden, !page.isDescendant(of: list),
+      let parent = list.superview
+    else { return false }
+    let below = parent === source?.viewIfLoaded ? parent : obscured
+    return below.map(page.isDescendant) == true
   }
 
   private func isDetail(_ entry: ExactSceneEntry) -> Bool {
@@ -168,7 +181,10 @@ private final class ResultPane: ContentPane {
     }
     let visibilityChanged = view.isHidden == show
     if visibilityChanged { view.isHidden = !show }
-    if moved || visibilityChanged { report() }
+    if moved || visibilityChanged {
+      report()
+      nativeViewsShown(host)
+    }
   }
 }
 
@@ -302,6 +318,14 @@ func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? {
       return pane.parent === pane.source ? nil : pane.detail?.node
     })
 }
+
+@MainActor
+func searchCovers(_ host: SessionView, _ view: UIView) -> Bool {
+  SearchPanes.installed(host)?.panes.values.contains { $0.covers(view) } ?? false
+}
+
+@MainActor
+private func nativeViewsShown(_: some UIView) {}
 
 @MainActor
 func layoutSearchPanes(_ host: SessionView) {

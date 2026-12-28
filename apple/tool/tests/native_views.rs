@@ -1090,3 +1090,18 @@ fn repeat_button() -> exact_apple_tool::Result<()> {
         include_str!("native_views/undo/Observe.swift"),
     )
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "covers drawing views with a page and with search results on an owned iOS simulator"]
+fn a_covered_view_takes_no_frames() -> exact_apple_tool::Result<()> {
+    for (contract, test) in [("app", "testFrames"), ("search", "testSearch")] {
+        check_native_fixture(
+            &format!("frames-{contract}"),
+            &format!("native_views/frames/{contract}.contract"),
+            test,
+            include_str!("native_views/frames/Observe.swift"),
+        )?;
+    }
+    Ok(())
+}
