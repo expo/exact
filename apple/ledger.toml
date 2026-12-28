@@ -26,7 +26,7 @@
 
 [hello]
 # A fixed text root uses the prebuilt literal session (LLP 1047.001.002 D1).
-# Measured 682,768 bytes for the executable and 684,275 bytes for the bundle.
+# Measured 682,696 bytes for the executable and 684,203 bytes for the bundle.
 executable_bytes = 688128
 bundle_bytes = 688128
 # Includes the unused end of the last 16 KB page, so it can grow while the totals fall.
@@ -57,7 +57,7 @@ bundle_bytes = 688128
 
 [hello-store]
 # The store recipe links the same literal session (LLP 1047.001.002 D1).
-# Measured 682,768 bytes for the executable and 684,285 bytes for the bundle.
+# Measured 682,696 bytes for the executable and 684,213 bytes for the bundle.
 executable_bytes = 688128
 bundle_bytes = 688128
 # Has the same room for the last page as Hello's row above.

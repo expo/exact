@@ -848,8 +848,8 @@
         "skips-entry-view"
       ],
       "infrastructure": false,
-      "find": "    while parent == nil && at >= 0 {\n      if let view = views[UInt32(at)] {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at) {\n          frame.origin = CGPoint(\n",
-      "replace": "    while parent == nil && at >= 0 {\n      if let view = views[UInt32(at)], !seeded(\"skips-entry-view\") {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at), !seeded(\"skips-entry-geometry\") {\n          frame.origin = CGPoint(\n"
+      "find": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)] {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at) {\n          frame.origin = CGPoint(\n",
+      "replace": "    while !fixedTextRoot(self) && parent == nil && at >= 0 {\n      if let view = views[UInt32(at)], !seeded(\"skips-entry-view\") {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at), !seeded(\"skips-entry-geometry\") {\n          frame.origin = CGPoint(\n"
     },
     {
       "file": "ChromeReadout.swift",

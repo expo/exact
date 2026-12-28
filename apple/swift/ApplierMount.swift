@@ -293,7 +293,7 @@ extension SessionView {
       if parent == nil { besidePage(id) }
     #endif
     var anchor: Int64 = -1
-    while parent == nil && at >= 0 {
+    while !fixedTextRoot(self) && parent == nil && at >= 0 {
       if let view = views[UInt32(at)] {
         parent = view
         anchor = at
