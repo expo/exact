@@ -886,10 +886,12 @@ pub(crate) fn try_answer_cold_grid(
         let wider = |it: &PlacedGridItem| {
             rows[usize::from(it.row)].base > cols[usize::from(it.col_start)].base && is_tile(it)
         };
-        let tiles_change = solvers.admits_tiles
-            && info.hints.intrinsic_depends_on_block != 0
-            && (content > i64::from(inner_y.raw()) || items.iter().any(wider));
-        if tiles_change || geom.shrinks_rows(inner_y, content, false) {
+        // The general solver sizes rows above a maximum height again for content that reads them.
+        let overflows = content > i64::from(inner_y.raw());
+        let reads_rows = info.hints.intrinsic_depends_on_block != 0
+            && (overflows && (solvers.admits_tiles || geom.basis[1].is_none())
+                || solvers.admits_tiles && items.iter().any(wider));
+        if reads_rows || geom.shrinks_rows(inner_y, content, false) {
             return None;
         }
     }

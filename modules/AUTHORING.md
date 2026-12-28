@@ -3910,6 +3910,90 @@ final class Card: ExactModule, ExactHatchProvider {
 }
 ```
 
+### Put the AirPlay button beside a player
+
+On iPhone, put an [AVRoutePickerView](https://developer.apple.com/documentation/avkit/avroutepickerview)
+beside the chapter controls. The system lists the outputs. Choosing one
+changes the route for every player using the app’s audio session. The
+picker needs no reference to the private player inside `audio`.
+
+In `app.json`, register the local module and set `audio_session` to
+`playback`. On the first audible play, the standalone iOS app selects
+[long-form audio for AirPlay](https://developer.apple.com/documentation/avfoundation/supporting-airplay-in-your-app).
+The [playback category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
+also lets the chapter play with the silent switch on. If a recording is
+under way, the chapter uses the recorder’s session settings. In an app
+with a `device.calls` provider, omit `audio_session` so the provider
+controls the session.
+
+```json
+{
+  "app": { "id": "org.example.reader", "name": "Reader" },
+  "packages": ["local/route-picker"],
+  "audio_session": "playback"
+}
+```
+
+Declare the view in `modules/route-picker/module.contract`.
+
+```text
+module:
+  view route-picker:
+```
+
+In `modules/route-picker/ios/RoutePicker.swift`, return the system button.
+Leave video devices at their normal priority.
+
+```swift
+import AVKit
+import ExactAppModules
+import UIKit
+
+final class RoutePickerModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Picker.tag: Picker.factory { _, events in Picker(events: events) }]
+  }
+}
+
+private final class Picker: LocalRoutePicker_RoutePicker {
+  private let picker = AVRoutePickerView()
+  override var view: UIView { picker }
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    picker.prioritizesVideoDevices = false
+  }
+}
+```
+
+In `app.contract`, replace the example URL with your chapter. The menu
+sets the speed on the same player whichever output you choose.
+
+```contract
+use route-picker from "local/route-picker"
+
+component App:
+  state paused = true
+  state speed = "1.25"
+  action toggle:
+    paused = !paused
+  action stopped:
+    paused = true
+  view:
+    row:
+      audio src="https://example.org/chapter.mp3" paused=paused playbackRate=(speed == "1.25" ? 1.25 : 1) pause=stopped ended=stopped
+      button (paused ? "Play" : "Pause") press=toggle
+      select bind=speed aria-label="Speed":
+        option "1×" value="1"
+        option "1.25×" value="1.25"
+      route-picker width=44 height=44
+```
+
+Run `exact check ios`. On an iPhone, start at 1.25×, choose a speaker
+and switch back to the phone. Dismissing the picker without a selection
+leaves the route and speed alone. If iOS pauses playback when an output
+disconnects, press Play to resume.
+
 ### Get the answer of a view command
 
 A command answers when its declaration names a type:
@@ -5562,7 +5646,9 @@ Leave both out of `host.ios.backgroundModes`. The transport already supplies
 both modes. Microphone access alone adds neither.
 
 Keep call handling in one provider. It owns microphone authorization, audio
-and call teardown. UIKit video, the `@exact/media` recorder and a separate
+and call teardown. If you use an `audio` element, omit `audio_session` from
+`app.json` so the call transport controls the session.
+UIKit video, the `@exact/media` recorder and a separate
 provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.

@@ -511,6 +511,7 @@ pub(super) struct SwiftHooks {
     pub custom_fonts: bool,
     pub font_lines: bool,
     pub face_options: bool,
+    pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
     pub symbol_variants: bool,
