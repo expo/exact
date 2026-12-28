@@ -43,8 +43,8 @@ mod request;
 pub(crate) mod secrets;
 pub(crate) mod unarranged;
 
-use calls::*;
 pub use calls::action_button;
+use calls::*;
 
 /// The source records kept by the hostless test session.
 #[derive(Clone, Copy)]
