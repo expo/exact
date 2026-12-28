@@ -206,7 +206,74 @@ pub fn bridge_holding(s: &mut Session) -> u32 {
 
 #[cfg(all(test, debug_assertions))]
 mod packet_tests {
-    include!("../tests/unit/bridge.rs");
+    use super::*;
+
+    type Queue = VecDeque<HostRecord>;
+
+    fn transfer(queue: &mut Queue, held: &mut Held, unchecked: bool) -> Vec<HostRecord> {
+        let mut s = Session::new(0, 0);
+        if unchecked {
+            s.output = data::encode(&queue.drain(..).collect::<Vec<_>>());
+        } else {
+            write(&mut s, queue, held);
+        }
+        assert!(s.output.len() <= 65_536, "packet too large");
+        data::decode(&s.output).unwrap()
+    }
+
+    fn packet(payload: usize, unchecked: bool) -> u8 {
+        let row = HostRecord::new(0, "packet", &vec![0; payload]);
+        transfer(&mut [row].into(), &mut Held::default(), unchecked)[0].kind
+    }
+
+    #[test]
+    fn whole_packet_crosses_at_its_limit_and_is_refused_one_byte_over() {
+        assert_eq!(packet(65_517, false), 0);
+        assert_eq!(packet(65_518, false), 4);
+    }
+
+    #[test]
+    fn seeded_packet_limit_checked_after_transfer_is_refused() {
+        assert!(std::panic::catch_unwind(|| packet(65_518, true)).is_err());
+    }
+
+    fn large(i: u32) -> HostRecord {
+        HostRecord::new(0, &i.to_string(), &data::encode(&"x".repeat(4096)))
+    }
+
+    #[test]
+    fn split_packets_and_the_lost_tail_seed() {
+        let mut held = Held::default();
+        let mut queue: Queue = (0..16).map(large).collect();
+        queue.push_back(HostRecord::new(0, "small", &data::encode(&7u32)));
+        queue.push_back(HostRecord::new(5, "", &[]));
+        let expected = Vec::from(queue.clone());
+        let mut rows = transfer(&mut queue, &mut held, false);
+        assert_ne!(rows, expected, "dropping the tail must lose rows");
+        while !queue.is_empty() {
+            rows.extend(transfer(&mut queue, &mut held, false));
+        }
+        assert_eq!(rows, expected, "all rows followed by the snapshot end");
+    }
+
+    #[test]
+    fn aggregate_is_checked_before_transfer_and_later_smaller_values_cross() {
+        let mut held = Held::default();
+        let send = |row, held: &mut Held| transfer(&mut [row].into(), held, false);
+        for i in 0..63 {
+            let row = large(i);
+            assert_eq!(send(row.clone(), &mut held), [row]);
+        }
+        let unchecked = transfer(&mut [large(63)].into(), &mut held, true);
+        assert_eq!(unchecked[0].kind, 0);
+        assert_eq!(262_144 / unchecked[0].payload.len(), 63);
+        assert_eq!(send(large(63), &mut held)[0].kind, 4);
+        let small = HostRecord::new(0, "63", &data::encode(&"small".to_owned()));
+        assert_eq!(send(small, &mut held)[0].kind, 0);
+        let prior = held.clone();
+        assert_eq!(send(large(63), &mut held)[0].kind, 4);
+        assert_eq!((held.0, held.1), (prior.0, prior.1));
+    }
 }
 
 #[cfg(all(test, debug_assertions))]

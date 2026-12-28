@@ -158,6 +158,11 @@ fn a_new_generation_prepares_its_own_sheet_before_adoption() {
         s.bytes = blob.clone();
         s.adopt_staged_inner::<Sheet>(0, exact_game_web::Origin::of::<Sheet>, Some(prepare))
     };
+    for bad in [vec![0; 3], u32::MAX.to_le_bytes().to_vec(), vec![0; 11]] {
+        next.bytes = bad;
+        assert_eq!(next.adopt_staged::<Sheet>(0), 1);
+        assert_eq!(next.code, "E0198");
+    }
     assert_eq!(adopt(&mut next), 1);
     assert!(next.message.contains("presentation"));
     next.bytes = vec![0; 36];

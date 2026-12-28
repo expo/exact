@@ -11,7 +11,7 @@ import { placeStart } from './head.mjs';
 import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
 import { checkContent, commandsFrom } from '../dev/content.mjs';
-import { presentationPath, presentationSource, presentationWorker } from '../dev/presentation.mjs';
+import { presentationSource, presentationWorker } from '../dev/presentation.mjs';
 import { assetName, declaredAsset, servedFile, localName, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
@@ -340,7 +340,8 @@ export function assertMinifiedJs(file, code, emitted = [file]) {
   const shrunk = minifySync(file, code, { module: true }).code;
   assert(code.length <= shrunk.length + 16, `${file} is not minified (${code.length} bytes vs ${shrunk.length} minified); fix: minify delivery JavaScript through rolldown`);
 }
-export function assertUnbundledDev(files, expected) {
+export function assertUnbundledDev(files, expected, game = {}) {
+  if (game.presentation) expected = [...expected, 'presentation.mjs'];
   const missing = expected.filter(f => !files.includes(f));
   assert.deepEqual(missing, [], `development build must stay unbundled; missing: ${missing.join(', ')}`);
 }
@@ -407,7 +408,7 @@ export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut =
   messagesOut,
 });
 export function assertContentExports(game, exports, development) {
-  assert.equal(exports.includes('presentation'), !!presentationPath(game), `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
+  assert.equal(exports.includes('presentation'), !!game.presentation, `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
   assert(game.assets || !exports.includes('pictures_facts'),
     `${game.name} exports pictures but its page has no assets directory; fix: set assets in page.mjs to the directory holding the asset manifest`);
   assert(game.assets || !exports.includes('content'),
@@ -694,7 +695,7 @@ async function buildPage(argv, game, place) {
   baseSources['./ring/shared/replies.mjs'] = await readSource('gpu/web/shared/replies.mjs');
   const omitted = Object.entries(schemaValues?.publications ?? {}).filter(([, shape]) => publication(shape).plain === null).map(([name]) => name);
   baseSources['./worker.mjs'] = baseSources['./worker.mjs'].replace('OMITTED_PUBLICATIONS', JSON.stringify(omitted));
-  if (game.presentation) baseSources['./presentation.mjs'] = presentationSource(await readSource(join(game.dir, presentationPath(game))));
+  if (game.presentation) baseSources['./presentation.mjs'] = presentationSource(await readSource(join(game.dir, game.presentation)));
   if (frameRate) baseSources['./frames.mjs'] = marked(await readSource('game/dev/frames.mjs'), development);
   if (game.embed) baseSources['./embed.mjs'] = embed;
   for (const [name, enabled] of Object.entries({ plain: game.embed, store: game.store, assets: game.assets, 'os-text': game.osText })) if (enabled) baseSources[`./${name}.mjs`] = await readSource(`game/web/${name}.mjs`);
@@ -746,7 +747,7 @@ async function buildPage(argv, game, place) {
     await mkdir(`${dist}/ring/shared`, { recursive: true });
     await writeFile(`${dist}/index.html`, html);
     for (const [id, code] of Object.entries(baseSources)) { const rel = id.slice(2); await writeFile(`${dist}/${rel}`, marked(code)); files.push(rel); }
-    assertUnbundledDev(files, ['schema.mjs', 'frames.mjs', 'protocol.mjs', 'host.mjs', 'worker.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', 'ring/ring.mjs', 'ring/command-reader.mjs', 'ring/reply-schema.mjs', 'ring/shared/replies.mjs', ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.embed ? ['embed.mjs', 'plain.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(heard ? soundFiles : []), ...(game.assets ? ['assets.mjs'] : []), ...(game.osText ? ['os-text.mjs'] : [])]);
+    assertUnbundledDev(files, ['schema.mjs', 'frames.mjs', 'protocol.mjs', 'host.mjs', 'worker.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', 'ring/ring.mjs', 'ring/command-reader.mjs', 'ring/reply-schema.mjs', 'ring/shared/replies.mjs', ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.embed ? ['embed.mjs', 'plain.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(heard ? soundFiles : []), ...(game.assets ? ['assets.mjs'] : []), ...(game.osText ? ['os-text.mjs'] : [])], game);
   } else {
     const hostExports = ['open'];
     prodSources = { ...baseSources };

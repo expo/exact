@@ -108,6 +108,9 @@ describe('a description is refused before anything compiles', () => {
     try {
       const seeds = [
         ['good', good, null],
+        ['loader path', good.replace('  keys:', "  presentation: './web/load.mjs', keys:"), null],
+        ['missing loader name', good.replace('  keys:', '  presentation: true, keys:'), /invalid presentation.*fix:/],
+        ['outside loader', good.replace('  keys:', "  presentation: '../load.mjs', keys:"), /invalid presentation.*fix:/],
         ['frame rate', good.replace('  keys:', '  frameRate: true, keys:'), null],
         ['rate disabled', good.replace('  keys:', '  frameRate: false, keys:'), null],
         ['multi-touch', good.replace('  keys:', '  multiTouch: true, keys:'), null],

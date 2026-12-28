@@ -703,6 +703,8 @@ type OriginFactory = fn(Identity, Vec<u8>, u64, fn(&mut Renderer)) -> Origin;
 /// Validates the page's payload and adds the producers that own it.
 pub type Prepare = fn(&mut Adding<'_>, Vec<u8>) -> Result<(), &'static str>;
 
+const PRESENTATION_REQUIRED: &str = "supply one nonempty presentation payload before make";
+
 impl Session {
     /// Until startup there is no output. Lend that buffer to the handoff so
     /// the next allocation can hold the arguments without copying the sheet.
@@ -713,9 +715,7 @@ impl Session {
                 return Err(refusal::world_exists());
             }
             if !self.output.is_empty() || self.bytes.is_empty() {
-                return Err(refusal::registration(
-                    "supply one nonempty presentation payload before make",
-                ));
+                return Err(refusal::registration(PRESENTATION_REQUIRED));
             }
             std::mem::swap(&mut self.bytes, &mut self.output);
             Ok(())
@@ -728,16 +728,13 @@ impl Session {
         prepare: Option<Prepare>,
     ) -> impl FnOnce(u32, u64) -> Result<Renderer, Refusal> {
         let capabilities = self.session.capabilities();
-        let payload = prepare
-            .filter(|_| self.session.sim().is_none())
-            .map(|load| (load, std::mem::take(&mut self.output)));
+        let pending = prepare.filter(|_| self.session.sim().is_none());
+        let payload = pending.map(|load| (load, std::mem::take(&mut self.output)));
         move |generation, lifetime| {
             let mut renderer = G::renderer(capabilities, generation, lifetime);
             if let Some((load, bytes)) = payload {
                 if bytes.is_empty() {
-                    return Err(refusal::registration(
-                        "missing presentation bytes; supply the page's payload first",
-                    ));
+                    return Err(refusal::registration(PRESENTATION_REQUIRED));
                 }
                 load(&mut Adding::new(&mut renderer), bytes).map_err(refusal::registration)?;
             }
@@ -750,13 +747,9 @@ impl Session {
         let renderer = self.renderer::<G>(Some(prepare));
         let bytes = &self.bytes;
         let done = self.session.make_using(|generation, lifetime| {
-            let at = bytes
-                .len()
-                .checked_sub(8)
-                .ok_or_else(refusal::missing_seed)?;
-            let seed = u64::from_le_bytes(bytes[at..].try_into().expect("eight bytes"));
-            let args = bytes[..at].to_vec();
-            let origin = origin(G::identity(), args, seed, G::producers);
+            let (args, seed) = bytes.split_last_chunk().ok_or_else(refusal::missing_seed)?;
+            let seed = u64::from_le_bytes(*seed);
+            let origin = origin(G::identity(), args.to_vec(), seed, G::producers);
             Ok((origin, renderer(generation, lifetime)?))
         });
         if done.is_ok() {

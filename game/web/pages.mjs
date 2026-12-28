@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseAst } from 'rolldown/parseAst';
+import { presentationPath } from '../dev/presentation.mjs';
 import { validName } from './store.mjs';
 import { DEVICE_PAGE, deviceSeams } from './device-seams.mjs';
 
@@ -42,7 +43,6 @@ export function embedSource(source, command, messagesIn, bridge, frameRate = fal
     `embed.command "${command}" must name a text input in the game's schema`);
   return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null)).replace('/*embedFrames*/false', String(!!frameRate));
 }
-/** `--game` names a game in the tree or the directory of a description. */
 export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
   assert(named && await Bun.file(`${dir}/page.mjs`).exists(), `${named ? `unknown game ${JSON.stringify(named)}` : 'no game named'}; fix: pass --game ${Object.keys(games).join(', --game ')}, or --game <the directory of a page.mjs>`);
@@ -101,7 +101,7 @@ export async function readPage(dir) {
   assert(start?.type === 'ArrowFunctionExpression' && !start.async && start.params.map(p => p.name).join() === 'options' && start.body.type === 'ObjectExpression', `${file}'s start is not written options => ({ ... }); fix: write it so, an object of the game's arguments over the page's options`);
   const loose = notAlone(start.body, text);
   assert.deepEqual(loose, [], `${file}'s start does not stand alone: ${loose.join(', ')}; fix: write the value inline, or take it from options (the worker evaluates the object by itself, where only ${ALONE.join(' and ')} are in scope)`);
-  return { ...page, dir, own: !!toml.workspace, wasm: page.package.replaceAll('-', '_'), dist: join(dir, page.dist ?? 'web/dist'), ceiling: TIERS[page.tier].ceiling + (page.store ? STORE : 0) + (page.embed ? EMBED : 0) + (page.devices ? DEVICES : 0), startText: text.slice(start.body.start, start.body.end) };
+  return { ...page, presentation: presentationPath(page), dir, own: !!toml.workspace, wasm: page.package.replaceAll('-', '_'), dist: join(dir, page.dist ?? 'web/dist'), ceiling: TIERS[page.tier].ceiling + (page.store ? STORE : 0) + (page.embed ? EMBED : 0) + (page.devices ? DEVICES : 0), startText: text.slice(start.body.start, start.body.end) };
 }
 /** A page claims no lower tier than its compiler module's links, before optimization merges or inlines their names. */
 export function assertTierLinks(page, rows) {

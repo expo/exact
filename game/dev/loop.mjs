@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
 import { parseDevArgs, Refusal } from './line.mjs';
-import { presentationPath, presentationWorker } from './presentation.mjs';
+import { presentationPath, presentationSource, presentationWorker } from './presentation.mjs';
 import { assetName, pageHeaders } from './place.mjs';
 import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
@@ -787,6 +787,7 @@ window.addEventListener('load', async () => {
     port: server.port,
     pageInputs: { descriptor, pageFiles: resources, htmlFile, keyMap, defaultArgs },
     setPage(next, digest) {
+      if (presentation) presentationSource(next.get(presentation)?.toString('utf8') ?? '');
       page = next;
       pageDigest = digest;
     },

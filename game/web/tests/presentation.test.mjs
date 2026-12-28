@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'bun:test';
-import { assertContentExports, gateSeams, readSource } from '../build.mjs';
-import { presentationPath, presentationSource, presentationWorker } from '../../dev/presentation.mjs';
+import { loadPageShellOptions, startWebReloadServer } from '../../dev/loop.mjs';
+import { assertContentExports, assertUnbundledDev, bundleJs, gateSeams, readSource } from '../build.mjs';
+import { presentationPath, presentationSource } from '../../dev/presentation.mjs';
 import { instrument, probing } from './inject.mjs';
 import { deferred, gameWorker, turns } from './lifecycle-cases.mjs';
 
@@ -17,23 +21,79 @@ function source(page) {
 const start = { canvas: {}, facts: { width: 32, height: 32, ratio: 1 }, options: { held: true } };
 
 test('the build pairs a presentation loader with its Wasm export and omits both by default', () => {
+  assert.equal(presentationPath({ presentation: './web/sheet.mjs' }), game.presentation);
+  assert.throws(() => presentationPath({ presentation: '../sheet.mjs' }), /presentation.*fix:/);
   assertContentExports(game, ['presentation'], false);
   assert.throws(() => assertContentExports(game, [], false), /presentation.*fix:/);
   assert.throws(() => assertContentExports({}, ['presentation'], true), /presentation.*fix:/);
   assert.doesNotMatch(source({ ...game, presentation: undefined }), /presentation/i);
 });
 
-test('preview and both check workers load from the page directory', async () => {
-  assert.equal(presentationPath({ presentation: './web/sheet.mjs' }), game.presentation);
-  assert.throws(() => presentationPath({ presentation: '../sheet.mjs' }), /presentation.*fix:/);
-  assert.throws(() => presentationSource('export const sheet = 1;'), /default loader/);
-  assert.throws(() => presentationSource("import './other.mjs'; export default () => 1;"), /no imports/);
-  const preview = presentationWorker(await readSource('game/dev/web-worker.mjs'), game.presentation);
-  assert.match(preview, /import loadPresentation from "\/web\/sheet.mjs"/);
+test('both check workers resolve the loader one level above the check page', async () => {
   const built = source({ ...game, startText: '{ value: 3 }' });
-  for (const script of [preview, instrument(host, built, '').worker, probing(host, built, '').worker]) {
+  const loader = presentationSource("export default () => Uint8Array.of(11);");
+  const entry = './check/worker.mjs';
+  const shared = {
+    './check/schema.mjs': 'export const input = {}, argumentsShape = {}, tickRate = 60, seed = 1n;',
+    './check/protocol.mjs': 'export const messages = {};',
+    './ring/shared/replies.mjs': await readSource('gpu/web/shared/replies.mjs'),
+  };
+  for (const name of ['refusal', 'wire', 'record']) shared[`./check/${name}.mjs`] = await readSource(`game/web/${name}.mjs`);
+  for (const name of ['ring', 'command-reader', 'reply-schema']) shared[`./ring/${name}.mjs`] = await readSource(`gpu/ring/${name}.mjs`);
+  for (const script of [instrument(host, built, '').worker, probing(host, built, '').worker]) {
+    const sources = { ...shared, [entry]: script, './presentation.mjs': loader };
+    const { main } = await bundleJs(entry, sources, { marks: true });
+    assert(main.modules.includes('./presentation.mjs'));
+    assert.match(main.code, /Uint8Array\.of\(11\)/);
     assert(script.includes("loadPresentation, new URL('../', import.meta.url)"));
-    if (script !== preview) assert(script.includes("from '../presentation.mjs'"));
+  }
+  const plain = source({ ...game, presentation: undefined });
+  const without = { ...shared, [entry]: probing(host, plain, '').worker };
+  const before = await bundleJs(entry, { ...without, './presentation.mjs': loader });
+  const after = await bundleJs(entry, without);
+  assert.deepEqual(before.chunks, after.chunks);
+  assertUnbundledDev(['presentation.mjs'], [], game);
+  assert.throws(() => assertUnbundledDev([], [], game), /missing: presentation.mjs/);
+});
+
+// Run the served worker with only the Wasm instance and its supporting modules doubled.
+async function warm(url, gen) {
+  const path = url + '/dev/web-worker.mjs';
+  const script = await (await fetch(path)).text();
+  const loader = new Bun.Transpiler({ loader: 'js' }).scanImports(script).find(row => row.kind === 'import-statement');
+  const code = await (await fetch(new URL(loader.path, path))).text();
+  const load = (await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))).default;
+  const memory = new Uint8Array(8), received = [];
+  const wasm = {
+    memory, session_new: () => 1, panicked: () => false, allocate: () => 1,
+    presentation() { received.push(memory[1]); return 0; },
+  };
+  const api = { compileStreaming: async () => ({}), instantiate: async () => ({ exports: wasm }) };
+  const body = script.replace(/^import .*;$/m, '').replaceAll('import.meta.url', JSON.stringify(path)).replaceAll('import(', 'moduleFor(');
+  const handlers = new Function('self', 'loadPresentation', 'WebAssembly', 'moduleFor', 'fetch', body + '\nreturn handlers;')(
+    {}, load, api, () => ({ encode: () => [] }), async () => ({ ok: true }));
+  await handlers.warm({ gen });
+  return received;
+}
+
+test('preview validates each snapshot before replacing the running loader', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sheet-'));
+  let server;
+  try {
+    await writeFile(join(dir, 'page.mjs'), "export default { presentation: './web/sheet.mjs' };");
+    const page = await loadPageShellOptions(dir);
+    server = startWebReloadServer({ ...page, cacheRoot: dir });
+    const publish = source => server.setPage(new Map([[game.presentation, Buffer.from(source)]]), 'sheet');
+    assert.throws(() => publish('export const sheet = 1;'), /default loader/);
+    publish("export default base => Uint8Array.of(base.pathname === '/' ? 11 : 0);");
+    assert.deepEqual(await warm(server.url, 1), [11]);
+    assert.throws(() => publish("import './other.mjs'; export default () => 1;"), /no imports/);
+    assert.deepEqual(await warm(server.url, 2), [11]);
+    publish('export default () => Uint8Array.of(22);');
+    assert.deepEqual(await warm(server.url, 3), [22]);
+  } finally {
+    server?.stop();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -63,7 +123,8 @@ test('sheet loading overlaps compilation and device setup and crosses once befor
 });
 
 test('rejected, empty or invalid results and cancellation stop before registration', async () => {
-  for (const result of ['missing', undefined, new Uint8Array(), new Uint32Array(1), 'cancel']) {
+  const oversized = new (class extends Uint8Array { get length() { return 2 ** 31; } })(1);
+  for (const result of ['missing', undefined, new Uint8Array(), new Uint32Array(1), oversized, 'cancel']) {
     const sheet = deferred();
     const h = gameWorker(source(game), { refusalSource, env: { loadPresentation: () => sheet.promise } });
     const id = h.send('start', start);
