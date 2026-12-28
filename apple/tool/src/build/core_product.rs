@@ -279,7 +279,10 @@ impl Selected {
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        self.config.clipboard_html = super::native_views::local::writes_clipboard_html(plan);
+        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
+        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
+            .into_iter()
+            .any(|call| sanitizes_clipboard(plan, call));
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
         self.module_tasks =
@@ -335,7 +338,7 @@ impl Selected {
             && !(standalone && self.config.clipboard_writer)
             && !(per_app && (self.config.uikit.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && self.config.list_selection)
+            && !(standalone && (self.config.list_selection || self.config.list_pins))
             && !screen
             && !self.config.sounds
             && !self.config.reader
@@ -390,6 +393,8 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.uikit.resource_usage =
+            self.links_every_reader(resident) || selection::resource_usage(plan);
         if has_canvas || origin {
             if let Some((_, message)) = selection::unlinked_file_drops(plan) {
                 return Err(message.into());
@@ -399,6 +404,10 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.list_pins = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;

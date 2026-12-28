@@ -79,6 +79,8 @@ pub struct Packages {
     pub reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    /// The only package allowed to resolve a Spotlight selection.
+    pub(super) spotlight: Option<String>,
     /// Swift that makes the providers that work from the start of a window.
     start: String,
     pub hatches: Vec<String>,
@@ -580,7 +582,7 @@ impl Packages {
         }
         if !self.can_register() {
             let uses =
-                "app.launch, notifications that open a page, background tasks, temporary files or the playback level";
+                "app.launch, app.spotlight, notifications that open a page, background tasks, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -682,7 +684,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without background tasks, temporary files or app.launch");
+            "the installed host supports only local providers without background tasks, temporary files, app.launch or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -880,6 +882,7 @@ impl Packages {
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
             && self.launch.is_empty()
+            && self.spotlight.is_none()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
     }
@@ -1106,6 +1109,9 @@ impl Packages {
             )
             .unwrap();
         }
+        if let Some(module) = &self.spotlight {
+            writeln!(registry, "@MainActor func appSpotlightRoute(_ id: String) -> String {{ {module}SpotlightRoute(id) }}").unwrap();
+        }
         if self.has_hatches() {
             registry.push_str(
                 "@MainActor func exactAppHatch(_ name: String) -> ExactModule.Type? {\n  switch name {\n",
@@ -1121,6 +1127,15 @@ impl Packages {
     fn add_host_sources(&self, sdk: &str, sources: &mut Vec<PathBuf>) {
         let host = root().join("apple/native-views");
         sources.push(host.join("NativeProviders.swift"));
+        if self.spotlight.is_some() {
+            let folder = root().join("apple/spotlight");
+            sources.push(folder.join("Spotlight.swift"));
+            sources.push(folder.join(if sdk == "macosx" {
+                "MacSpotlight.swift"
+            } else {
+                "SceneSpotlight.swift"
+            }));
+        }
         if self.calls {
             sources.push(host.join("NativeCalls.swift"));
         }

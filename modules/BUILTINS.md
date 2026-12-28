@@ -128,6 +128,7 @@ account. Changes to those settings take effect on the next mount.
 | [`keyboardHeight`](../docs/site/pages/styles.md#safe-areas-and-layout-regions) | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
+| `prefersReducedResourceUsage` | `bool` | iOS 27 or later with the iOS 27 SDK or later | `false` on earlier iOS versions or SDKs. Other hosts refuse it |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
 | `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
@@ -152,6 +153,19 @@ account. Changes to those settings take effect on the next mount.
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+On iOS, `prefersReducedResourceUsage` changes while the view is open. Use it
+to skip optional work such as loading the next illustration. Keep the current
+page visible. Reduce Motion has its own setting.
+
+```contract
+type Media = { prefersReducedResourceUsage: bool }
+
+component App:
+  resource media = exactViewport() as shape Media
+  view:
+    text (media.prefersReducedResourceUsage ? "Current page only" : "Prefetch next page")
+```
 
 On iOS, build with the iOS 27.1 SDK or later to read fold posture and
 viewport segments. With an older SDK, even on a newer device, the app

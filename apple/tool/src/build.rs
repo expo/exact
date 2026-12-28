@@ -349,6 +349,11 @@ fn build_at(
             let color = enabled(selection::color_differentiation);
             sources.swift(color, "swift/ColorDifferentiation");
             sources.swift(enabled(selection::show_borders), "swift/VisibleBorders");
+            sources.sdk_swift(
+                own.config.uikit.resource_usage,
+                "resource-usage/ResourceUsage",
+                &sdk,
+            )?;
             sources.push(fold_sdk_source(&sdk)?);
         }
         own.config.uikit.leading_titles =
@@ -1025,6 +1030,8 @@ fn build_at(
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         hooks.add_field_checks(&mut sources, commands.selection_results);
+        let large = scroll && hooks.viewport && enabled(selection::large_titles);
+        sources.swift(large, "swift/LargeTitle");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
         sources.swift(hooks.group_opacity, "shadow/GroupOpacity");

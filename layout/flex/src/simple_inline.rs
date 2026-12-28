@@ -374,7 +374,7 @@ fn solve_simple_flex_items(
                         ignore_inline_bounds: !cs.min_size[0].is_auto()
                             || !cs.max_size[0].is_auto(),
                         max_content_only: true,
-                        ..Default::default()
+                        ..IntrinsicInput::new(HeightKnown::First)
                     };
                     let child = ctx.cold_child(ch);
                     let sizes = cold.try_widths(Display::Grid, input, U::MAX, &child, 0, budget)?;

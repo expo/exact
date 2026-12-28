@@ -292,7 +292,8 @@ impl Layout {
                 }
                 Phase::InlineSize => {
                     self.phase = Phase::InlineSizeAnswer;
-                    let mut input = intrinsic_input(ctx.tree, ctx.node, &self.space);
+                    let mut input =
+                        intrinsic_input(ctx.tree, ctx.node, &self.space, HeightKnown::First);
                     input.ignore_inline_bounds |= self.space.stretch_fit[0].is_some();
                     // Carry the fitted height into the probe so it cannot subtract margins again.
                     if self.space.stretch_fit[1].is_some()
