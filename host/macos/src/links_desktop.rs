@@ -625,6 +625,12 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
 }
 @inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
+    if selected.archive_plan.motion_transaction && selected.transitions {
+        header.push_str("bool exact_revision_still(const void *);\n");
+        swift.push_str(include_str!(
+            "../../../apple/transform/MotionTransaction.swift"
+        ));
+    }
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);
     swift_sources! { swift;
@@ -664,7 +670,7 @@ struct MacHeights {
 "# }
     ] else r#"
 struct MacBackground {
-  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
+  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode, still: Bool) {}
   @inline(__always) mutating func reset() {}
   @inline(__always) func detach() {}
   var active: Bool { false }

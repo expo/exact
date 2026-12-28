@@ -274,6 +274,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_keyboard_context))]
+        if kind == Kind::Field {
+            if let Some(role) =
+                carried_ref.and_then(|set| carried::column_text(set, PropId::KeyboardContext))
+            {
+                insert(
+                    sides,
+                    exact_scene::KeyboardContext::new(node),
+                    role.try_string().map_err(fault)?,
+                );
+            }
+        }
         #[cfg(all(exact_native, exact_suggestions))]
         {
             let text = |key| {
@@ -1171,10 +1183,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(text) = advice {
             insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
-        #[cfg(any(
-            exact_scroll_zoom,
-            exact_image_fade,
-            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        #[cfg(all(
+            any(exact_native, not(exact_core_no_std)),
+            any(
+                exact_scroll_zoom,
+                exact_image_fade,
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            )
         ))]
         if let Some(set) = carried_ref {
             carried::publish_optional(sides, node, kind, set).map_err(fault)?;

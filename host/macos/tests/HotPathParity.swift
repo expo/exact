@@ -3,6 +3,20 @@
 // memoized placement accuracy, and incremental scroll-extent invalidation.
 
 // Host shims for isolated production Applier/Controls/Borders/Scroll/WorkspaceRules testing.
+typealias SceneRevision = Revision
+
+// The plain scroll mounts every text during apply.
+extension Snapshot {
+  var raw: Snapshot { self }
+}
+func exact_snapshot_whole(_: Snapshot) -> Revision? { preconditionFailure() }
+extension Revision {
+  convenience init(_: Revision) { preconditionFailure() }
+}
+struct AccessProjection {
+  func applied(_: SessionView, _: Revision) { preconditionFailure() }
+}
+
 let macosHasScroll = true
 let macosIsUniform = false
 @MainActor func applyMacUniform(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot) {
@@ -33,7 +47,8 @@ func macShowsBorders() -> Bool { false }
 struct MacBackground {
   var active = false
   var configurations = 0
-  mutating func configure(_ s: Snapshot, _ n: ExactSceneNode) {
+  mutating func configure(_ s: Snapshot, _ n: ExactSceneNode, still: Bool) {
+    precondition(!still)
     configurations += 1
     active = (s.transforms[n.node]?.transitions ?? 0) & 64 != 0
   }
@@ -186,6 +201,10 @@ final class SessionView: NSView {
   override var isFlipped: Bool { flip }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
+  var textMounts = MacTextMounts()
+  let accessActions = AccessProjection()
+  let accessDetails = AccessProjection()
+  let spokenText = AccessProjection()
   var views: [UInt32: NSView] = [:]
   var hiddenByScene: Set<UInt32> = []
   var hoverPath: [ExactSceneTarget] = []

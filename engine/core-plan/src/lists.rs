@@ -987,6 +987,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
         #[cfg(not(exact_core_product))]
+        ("prop.keyboardContext", "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
+        #[cfg(not(exact_core_product))]
         ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         #[cfg(not(exact_core_product))]
         ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings so far. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),

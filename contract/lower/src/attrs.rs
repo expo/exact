@@ -952,6 +952,22 @@ impl Lowerer<'_> {
                     bindings.push(prop_row(prop, self.b.code(asm), a.written));
                     return Ok(());
                 }
+                if prop == PropId::KeyboardContext {
+                    if !matches!(tag, "input" | "textarea") {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-context` belongs on an `input` or `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if !value.trim().is_empty()) {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-context` needs a nonempty literal role such as "word""#,
+                            a.span,
+                        );
+                    }
+                }
                 if prop == PropId::KeyboardAccessory {
                     if tag != "textarea" {
                         return err(
