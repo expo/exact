@@ -85,7 +85,14 @@ pub(crate) fn collection_product(
     };
     let config = MacosAppConfig::load(dir)?;
     let plan = collection.plan();
-    let selected = select_for_plan(plan, &config, false);
+    let selected = crate::select::select_with_modules(
+        plan,
+        &config,
+        false,
+        local::has_views(plan),
+        local::has_calls(plan),
+        true,
+    );
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -101,6 +108,8 @@ pub(crate) fn collection_product(
         || config.store
         || crate::build::app_has_worlds(dir)? =>
         "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
+    reject_if!(selected.hrefs =>
+        "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
     reject_if!(selected.native_events
         || selected.host_commands
         || selected.custom_fonts
