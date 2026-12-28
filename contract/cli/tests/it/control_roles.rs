@@ -967,10 +967,12 @@ component App:
 #[test]
 fn only_an_ios_route_shows_the_title_of_its_back_control() {
     let path = std::path::Path::new("app.contract");
-    let view = r#"routes nav:
+    let view = r#"type Page = { platform: string }
+routes nav:
   home "/":
     edit "/edit"
 component App:
+  resource page = exactPage() as shape Page
   state draft = false
   action cancel:
     nav = back(nav)
@@ -993,7 +995,7 @@ component App:
             continue;
         }
         let built = built.unwrap_err();
-        assert_eq!(built[0].span.line, 11);
+        assert_eq!(built[0].span.line, 13);
         assert!(built[0].message.contains("navigationBackDisplay"));
         assert_eq!(saved.unwrap_err()[0].message, built[0].message);
     }
