@@ -39,6 +39,7 @@ paths = [
     "apple/scene/PastePlain.swift",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",
+    "apple/wakelock/WindowVisibility.swift",
     "apple/sound",
     "apple/streams",
     "apple/tool/src/build/sounds.rs",

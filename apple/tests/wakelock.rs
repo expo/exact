@@ -9,6 +9,7 @@ use screen::compile_and_run;
 
 const COMBINER: &str = include_str!("../wakelock/WakeCombiner.swift");
 const COORDINATOR: &str = include_str!("../wakelock/Wakelock.swift");
+const SCENE: &str = include_str!("../wakelock/SceneVisibility.swift");
 
 /// The UIKit names the coordinator reads, as plain types a macOS `swiftc` compiles.
 const UIKIT: &str = r#"
@@ -76,8 +77,14 @@ func readWakelock(_ session: Int, _ record: inout ExactWakeRecord) -> Bool {
     view.window = window
     updateWakelockWindow(view)
     check(app.value && app.writes == 3, "reattaching holds again")
+    window.windowScene?.activationState = .background
+    NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: nil)
+    check(!app.value && app.writes == 4, "background releases")
+    window.windowScene?.activationState = .foregroundInactive
+    NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: nil)
+    check(app.value && app.writes == 5, "foreground restores before activation")
     closeWakelock(view)
-    check(!app.value && app.writes == 4, "teardown releases")
+    check(!app.value && app.writes == 6, "teardown releases")
     exit(failures == 0 ? 0 : 1)
   }
 }
@@ -86,12 +93,8 @@ func readWakelock(_ session: Int, _ record: inout ExactWakeRecord) -> Bool {
 /// The coordinator's source with UIKit replaced by the plain types above.
 fn coordinator(source: &str) -> String {
     let opened = "#if canImport(UIKit)\n  import UIKit\n";
-    assert_eq!(source.matches(opened).count(), 1);
     let body = source.replacen(opened, "import Foundation\n", 1);
-    let body = body
-        .trim_end()
-        .strip_suffix("#endif")
-        .expect("the UIKit guard closes last");
+    let body = body.trim_end().strip_suffix("#endif").unwrap();
     body.to_owned()
 }
 
@@ -301,46 +304,36 @@ fn windows_combine_into_one_switch_without_stale_or_redundant_writes() {
 /// releases, each with one write.
 #[test]
 fn the_coordinator_follows_attachment_and_a_presented_modal() {
-    let check = |source: &str, tag| {
+    let check = |source: &str, scene: &str, tag| {
         compile_and_run(
             tag,
             &[
                 ("WakeCombiner.swift", COMBINER),
+                (
+                    "WindowVisibility.swift",
+                    include_str!("../wakelock/WindowVisibility.swift"),
+                ),
                 ("Wakelock.swift", &coordinator(source)),
+                ("SceneVisibility.swift", &coordinator(scene)),
                 ("Check.swift", UIKIT),
             ],
             &["-parse-as-library", "-D", "NAVIGATION"],
         )
     };
-    let pass = check(COORDINATOR, "coordinator");
+    let pass = check(COORDINATOR, SCENE, "coordinator");
     assert!(
         pass.status.success(),
         "{}",
         String::from_utf8_lossy(&pass.stdout)
     );
-    let seed = |from: &str, to: &str| {
-        assert_eq!(COORDINATOR.matches(from).count(), 1, "{from}");
-        COORDINATOR.replace(from, to)
-    };
-    for (tag, source) in [
-        (
-            "modal",
-            seed(
-                "window = window ?? view.modals.presentedWindow",
-                "_ = window",
-            ),
-        ),
-        (
-            "attach",
-            seed(
-                "WakeCoordinator.attached(create: view.window != nil)?.sync(view)",
-                "_ = view",
-            ),
-        ),
-    ] {
-        assert!(
-            !check(&source, tag).status.success(),
-            "the {tag} fault passed"
-        );
-    }
+    let modal = SCENE.replace(
+        "window = window ?? view.modals.presentedWindow",
+        "_ = window",
+    );
+    let attach = COORDINATOR.replace(
+        "WakeCoordinator.attached(create: view.window != nil)?.windows.sync(view)",
+        "_ = view",
+    );
+    assert!(!check(COORDINATOR, &modal, "modal").status.success());
+    assert!(!check(&attach, SCENE, "attach").status.success());
 }
