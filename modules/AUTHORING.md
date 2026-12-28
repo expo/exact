@@ -5434,7 +5434,9 @@ Leave both out of `host.ios.backgroundModes`. The transport already supplies
 both modes. Microphone access alone adds neither.
 
 Keep call handling in one provider. It owns microphone authorization, audio
-and call teardown. UIKit video, the `@exact/media` recorder and a separate
+and call teardown. If you use an `audio` element, omit `audio_session` from
+`app.json` so the call transport controls the session.
+UIKit video, the `@exact/media` recorder and a separate
 provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.

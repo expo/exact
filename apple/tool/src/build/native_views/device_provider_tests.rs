@@ -674,6 +674,28 @@ component App:
             assert_eq!(opts.background_modes, ["audio", "fetch", "voip"]);
         }
     }
+    fs::write(
+        &entry,
+        format!("{contract}      audio \"https://example.org/call.mp3\"\n"),
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    ios(&plan, app).unwrap();
+    classify_app().unwrap();
+    doc["audio_session"] = "playback".into();
+    fs::write(app.join("app.json"), doc.to_string()).unwrap();
+    for error in [
+        ios(&plan, app).err(),
+        classify_app().err().map(|e| e.message),
+    ] {
+        let error = error.expect("audio_session competes with device.calls");
+        assert!(
+            error.contains("audio_session") && error.contains("device.calls"),
+            "{error}"
+        );
+    }
+    doc.as_object_mut().unwrap().remove("audio_session");
+    fs::write(app.join("app.json"), doc.to_string()).unwrap();
     fs::create_dir(app.join("assets")).unwrap();
     fs::write(app.join("assets/call.mp4"), []).unwrap();
     fs::write(
