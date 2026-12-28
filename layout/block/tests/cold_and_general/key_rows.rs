@@ -109,6 +109,54 @@ fn content_of_a_key_that_reads_its_height_is_the_general_solvers() {
     assert_eq!(general[5][3], 44.5625);
 }
 
+/// Lanes with a ratio stretch and align their last items to a height: in the general solver to their
+/// final one, in Chromium to the one by the ratio.
+#[test]
+fn lanes_with_a_ratio_in_a_row_are_the_general_solvers() {
+    let laid_out = |inner: BoxStyle, second: Node| {
+        let mut first = style(Display::Block);
+        first.size = [px(8.), px(16.)];
+        let first = node(style(Display::Block), vec![node(first, vec![])]);
+        let row = vec![node(inner, vec![first, second])];
+        let column = vec![node(flex(FlexDirection::Row), row)];
+        let root = node(flex(FlexDirection::Column), column);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        *general.last().unwrap()
+    };
+    let tracks = |display, count| {
+        let mut s = style(display);
+        s.grid.columns = vec![GridTrackSize::Fr(1.); count];
+        s
+    };
+    let lanes = tracks(Display::GridLanes, 2);
+    let mut low = style(Display::Block);
+    low.align_self = AlignSelf::FlexEnd;
+    let one_lane = tracks(Display::GridLanes, 1);
+    for inner in [lanes.clone(), one_lane, tracks(Display::Grid, 2)] {
+        for align in [
+            AlignItems::default(),
+            AlignItems::Stretch,
+            AlignItems::Center,
+        ] {
+            for width in [LengthValue::Auto, px(20.)] {
+                let mut inner = inner.clone();
+                inner.aspect_ratio = Some(AspectRatio::new(3., 1.));
+                (inner.align_items, inner.size[0]) = (align, width);
+                laid_out(inner.clone(), node(style(Display::Block), vec![]));
+                laid_out(inner.clone(), node(low.clone(), vec![]));
+                laid_out(inner, image(style(Display::Block)));
+            }
+        }
+    }
+    let mut inner = lanes;
+    inner.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    inner.align_items = AlignItems::Stretch;
+    let second = laid_out(inner, node(style(Display::Block), vec![]));
+    assert_eq!(second, [8., 0., 8., 16.]);
+}
+
 /// Beside keys of a given height, the ratios cost less than one more layout of the row, also where
 /// it stands in a box that is as wide as its content.
 #[test]

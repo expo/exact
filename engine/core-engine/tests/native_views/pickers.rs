@@ -561,44 +561,97 @@ fn date_suggestions_follow_the_list_without_changing_the_day() {
 
 #[cfg(any(exact_show_picker, not(exact_core_product)))]
 #[test]
-fn only_a_press_can_open_one_picker() {
+fn a_press_or_key_opens_one_picker_and_only_its_mount_gets_the_result() {
     use exact_core_engine::HostCommand::{Blur, ShowPicker};
     let plan = contract::compile(
         r#"component App:
+  state shown = true
+  action remove:
+    shown = false
+  action key(k: string):
+    showPicker("time")
+    showPicker("file")
+  action files(items: Picked[]):
+    blur()
   action choose:
     showPicker("file")
     showPicker("time")
     blur()
   view:
     column:
-      button "Choose" press=choose testId="choose"
-      input type="file" id="file" cancel=choose aria-label="Attachment" testId="attachment"
+      button "Choose" press=choose keydown=key testId="choose"
+      button "Remove" press=remove testId="remove"
+      button "Menu" popovertarget="choices"
+      column id="choices" popover="auto" role="menu":
+        button "Import" press=choose testId="item" popovertarget="choices" popovertargetaction="hide"
+      if shown:
+        input type="file" id="file" display="none" change=files cancel=choose aria-label="Attachment" testId="attachment"
       input type="time" id="time" aria-label="Time"
 "#,
     )
     .unwrap();
-    let (mut engine, mut scene, nodes) = mount(plan, &["choose", "attachment"]);
+    let (mut engine, mut scene, nodes) = mount(plan, &["choose", "attachment", "remove", "item"]);
+    engine.install_key_receiver();
     let file = nodes[1];
-    let cancel = Event::Native {
+    let native = |node, kind, value: &str| Event::Native {
         target: Target::new(
             scene.header.revision,
-            file,
-            scene.item(file).unwrap().node.generation,
+            node,
+            scene.item(node).unwrap().node.generation,
         ),
-        kind: NativeEvent::FileCancel,
+        kind,
         request: 0,
-        value: String::new(),
+        value: value.into(),
     };
-    let press = Event::Press { node: nodes[0] };
+    let key = |node| native(node, NativeEvent::Key, "Enter\nEnter\nfalse\nfalse");
+    let picker = |node, file_only| ShowPicker {
+        id: file,
+        opener: [node, scene.item(node).unwrap().node.generation],
+        file_only,
+    };
     for (event, expected) in [
-        (press.clone(), vec![ShowPicker(file), Blur]),
-        (cancel, vec![Blur]),
-        (press, vec![ShowPicker(file), Blur]),
+        (key(nodes[0]), vec![picker(nodes[0], true)]),
+        (native(file, NativeEvent::FileCancel, ""), vec![Blur]),
+        (
+            native(nodes[3], NativeEvent::Activate, ""),
+            vec![picker(nodes[3], false), Blur],
+        ),
+        (
+            Event::Press { node: nodes[0] },
+            vec![picker(nodes[0], false), Blur],
+        ),
     ] {
         assert_eq!(engine.post(event), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         apply_next(&mut engine, &mut scene);
         assert_eq!(engine.take_host_commands(), expected);
+    }
+    let generation = scene.item(file).unwrap().node.generation;
+    for remove in [false, true] {
+        if remove {
+            assert_eq!(
+                engine.post(Event::Press { node: nodes[2] }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+            assert!(scene.item(file).is_none());
+        }
+        // First try the right number with the wrong generation, then the original after removal.
+        let target = Target::new(
+            scene.header.revision,
+            file,
+            if remove { generation } else { generation + 1 },
+        );
+        let answer = Event::Native {
+            target,
+            kind: NativeEvent::ControlChange,
+            request: 0,
+            value: ["app:/tmp/picked/a/0", "one.txt", "text/plain", "1"].join("\0"),
+        };
+        assert_eq!(engine.post(answer), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Dropped);
+        assert!(engine.take_host_commands().is_empty());
     }
 }
 

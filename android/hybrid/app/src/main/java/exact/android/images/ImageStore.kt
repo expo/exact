@@ -8,7 +8,7 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
-import exact.android.CANONICAL
+import exact.android.UNIFORM
 import exact.android.FIT_MASK
 import exact.android.FIT_NONE
 import exact.android.HTTP_PRIORITY_HIGH
@@ -640,8 +640,8 @@ class ImageStore(
                 if (IMAGE_DATA && dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
                 // Software allocator keeps GestureController software-canvas rendering safe (LLP 1240.003 D3).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                // The canonical renderer shows the colours of the file, as on every platform.
-                if (!CANONICAL) decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                // The uniform renderer shows the colours of the file, as on every platform.
+                if (!UNIFORM) decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
                 val nw = info.size.width
                 val nh = info.size.height
                 if (fit and FIT_MASK != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {

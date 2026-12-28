@@ -909,6 +909,12 @@ fn exit_reasons_through_generated_calls() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn a_pinned_widget_through_generated_calls() {
+    run_with_doubles("device", "pin", "exact.android.PinTestKt", &["pin-android"]);
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
 }
