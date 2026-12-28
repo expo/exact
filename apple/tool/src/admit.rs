@@ -943,11 +943,7 @@ pub fn check_ios_product(
         {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(&manifest, plan, &packages) {
-                    refusals.push(app_error(
-                        Some("AppShortcutsProvider".into()),
-                        message,
-                        None,
-                    ));
+                    refusals.push(app_error(Some("packages".into()), message, None));
                 }
                 if let Err(message) = packages.check_widget_product(&manifest) {
                     refusals.push(app_error(
