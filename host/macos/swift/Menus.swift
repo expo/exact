@@ -325,7 +325,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private(set) var projectedItems: [MacProjectedMenuItem] = []
   // The first change while inactive saves the mounted state. Later changes only replace the target.
   private var mountedBeforeChanges: [MacProjectedMenuItem]?
-  private var mounted: [UInt32: NSMenuItem] = [:]
+  private(set) var mounted: [UInt32: NSMenuItem] = [:]
   private var inserted: [NSMenuItem] = []
   private var documentCommands: [(NSMenu, NSMenuItem)] = []
   private struct KeyItems {
@@ -379,12 +379,6 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     removeProjectedMenusFromMainMenu()
     offerSidebarKey(mainMenu)
     guard !projectedItems.isEmpty else { return }
-    // Only a command with a shortcut can take one from a standard item.
-    var standard: [NSMenuItem] = []
-    if projectedItems.contains(where: { $0.chord != nil }) {
-      let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
-      standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
-    }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
     var seen = Set<String>()
     for entry in projectedItems {
@@ -424,8 +418,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
           if index > 0 { insert(.separator()) }
         }
       }
+      var group: UInt32?
       for (offset, entry) in entries.enumerated() {
         if offset > 0 && entry.startsSection { insert(.separator()) }
+        if macMenuGroups, let header = macMenuHeader(host?.snapshot, entry.nodeId, &group) {
+          insert(header)
+        }
         let item = NSMenuItem(
           title: entry.title, action: #selector(handleProjectedMenuItem(_:)),
           keyEquivalent: "")
@@ -449,16 +447,39 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       mainMenu.insertItem(topItem, at: slot ?? mainMenu.numberOfItems)
       inserted.append(topItem)
     }
-    for entry in projectedItems {
-      guard let chord = entry.chord, let item = mounted[entry.nodeId] else { continue }
+    if macMenuSubmenus, let snapshot = host?.snapshot { syncSubmenus(snapshot) }
+    installMenuKeys(mainMenu)
+  }
+
+  @MainActor func refreshMenuKeys() {
+    guard let main = NSApp.mainMenu else { return }
+    removeMenuKeys()
+    offerSidebarKey(main)
+    installMenuKeys(main)
+  }
+
+  @MainActor private func installMenuKeys(_ mainMenu: NSMenu) {
+    // Only a command with a shortcut can take one from a standard item.
+    var standard: [NSMenuItem] = []
+    if macMenuSubmenus || projectedItems.contains(where: { $0.chord != nil }) {
+      let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
+      standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
+    }
+    func register(_ chord: MacKeyChord, _ item: NSMenuItem) {
       if keyItems[chord] == nil {
         if chord.belongsToEditor || chord.formatsMarkdown { editorKeys.append(chord) }
         keyItems[chord] = KeyItems(
           standard: standard.first {
-            $0.keyEquivalent == chord.key && $0.keyEquivalentModifierMask == chord.modifiers
+            $0.target !== self && $0.keyEquivalent == chord.key
+              && $0.keyEquivalentModifierMask == chord.modifiers
           })
       }
       keyItems[chord, default: KeyItems()].commands.append(item)
+    }
+    for entry in projectedItems {
+      guard let item = mounted[entry.nodeId] else { continue }
+      if let chord = entry.chord { register(chord, item) }
+      if macMenuSubmenus { macSubmenuKeys(item, register) }
     }
     syncEditorKeys(refresh: true)
   }
@@ -541,11 +562,15 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   @MainActor
-  func removeProjectedMenusFromMainMenu() {
-    mountedBeforeChanges = []
+  private func removeMenuKeys() {
     for (chord, items) in keyItems { items.standard?.keyEquivalent = chord.key }
     editorKeys.removeAll(keepingCapacity: true)
     keyItems.removeAll(keepingCapacity: true)
+  }
+
+  @MainActor func removeProjectedMenusFromMainMenu() {
+    mountedBeforeChanges = []
+    removeMenuKeys()
     mounted.removeAll(keepingCapacity: true)
     for item in inserted { item.menu?.removeItem(item) }
     inserted.removeAll(keepingCapacity: true)
@@ -620,6 +645,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
         (node.flags & SceneFlag.disabled) == 0
       else { return false }
+      if macMenuSubmenus, let items = keyItems[chord] {
+        let rows = items.commands.filter { $0.tag == Int(id) }
+        if !rows.isEmpty && !rows.contains(where: validateMenuItem) { return false }
+      }
       // A closed popover retains its layout, so a frame alone cannot make its letters active.
       if typing && macosHasDialogs {
         var at = Int64(id)
@@ -776,12 +805,16 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     let path = ancestors.union([id])
     let items = collectAppContextMenuItems(snapshot, id, submenus: true)
     if ancestors.isEmpty { host?.lastContextMenuItems = items }
+    var group: UInt32?
     for entry in items {
       if entry.title == "-" && entry.nodeId == 0 {
         menu.addItem(.separator())
         continue
       }
       guard let node = snapshot.node(entry.nodeId) else { continue }
+      if macMenuGroups, let header = macMenuHeader(snapshot, entry.nodeId, &group) {
+        menu.addItem(header)
+      }
       let item = NSMenuItem(
         title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
       item.target = self
@@ -802,7 +835,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     return menu
   }
 
-  @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
+  @objc func handleProjectedMenuItem(_ sender: NSMenuItem) {
     // A page in a sheet gets the focus without a call to `syncEditorKeys`.
     if let event = NSApp.currentEvent, event.type == .keyDown,
       let chord = MacKeyChord.from(event), chord.typesCharacter,
@@ -811,7 +844,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     {
       return
     }
-    guard validateMenuItem(sender) else { return }
+    guard !macMenuSubmenus || sender.submenu == nil, validateMenuItem(sender) else { return }
     _ = host?.performAccessiblePress(
       UInt32(clamping: sender.tag), shortcut: !sender.keyEquivalent.isEmpty)
   }
@@ -824,7 +857,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       return false
     }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
-      guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
+      guard let main = NSApp.mainMenu,
+        item.menu?.supermenu === main || macSubmenuAttached(item, snapshot, main),
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
       if macBarShortcut(snapshot, node) { return true }

@@ -1026,3 +1026,60 @@ component App:
         false,
     );
 }
+
+#[test]
+#[ignore = "exercises the Message submenu in the AppKit menu bar offscreen"]
+fn message_submenu() {
+    dialog_keys_window(
+        "MessageMenu",
+        false,
+        include_str!("message.contract"),
+        include_str!("MessageWindow.swift"),
+    );
+}
+
+#[test]
+fn message_submenu_links_require_a_placed_menu_opener() {
+    use exact_macos::{build::select_for_plan, links::emit_links, MacosAppConfig};
+    let guide = include_str!("../../../../docs/site/pages/platforms/macos.md");
+    let source = guide
+        .split_once("## Add commands to the menu bar")
+        .unwrap()
+        .1
+        .split_once("```contract app.contract\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    for (change, selected) in [
+        (source.to_owned(), true),
+        (source.replace("separator menu(Message)", "file"), true),
+        (source.replace("separator menu(Message)", "none"), false),
+        (
+            source.replace("popovertarget=\"folders\"", "press=move(\"in\")"),
+            false,
+        ),
+        (
+            source.replace(
+                "popovertarget=\"folders\"",
+                "popovertarget=\"folders\" popovertargetaction=\"hide\"",
+            ),
+            false,
+        ),
+        (
+            source.replace("role=\"menu\" id=\"folders\"", "id=\"folders\""),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&change).unwrap();
+        let config = MacosAppConfig::defaults_for("Message");
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("class MacBarSubmenu"), selected, "{change}");
+        assert_eq!(
+            links.contains("func macSubmenuKeys(_ item:"),
+            selected,
+            "{change}"
+        );
+    }
+}

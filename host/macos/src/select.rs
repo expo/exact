@@ -461,6 +461,10 @@ selection_flags! {
         dock: true,
         status_items: true,
         search_menu: true,
+        menu_submenus: true => "macMenuSubmenus" from menu_submenus(plan),
+        menu_groups: true => "macMenuGroups" from selection::has_role(plan, &["group"])
+            && selection::has_role(plan, &["menu"]) && (selection::menu_commands(plan)
+                || selection::native_property(plan, &[PropId::ContextPopover])),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
@@ -695,7 +699,8 @@ impl SelectedPlan {
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {
-        self.native_hints && (self.context_menus || (self.status_items && self.dialogs))
+        self.native_hints
+            && (self.context_menus || self.menu_submenus || (self.status_items && self.dialogs))
     }
 
     pub(crate) fn worker_needs_faces(&self) -> bool {
@@ -764,6 +769,61 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
     exact_core_plan::native_tables::listeners(plan, EventKind::Dblclick).any(|(_, node)| {
         node.node_type != NodeType::Pressable as u8
             && !exact_core_plan::handles(plan, &node, EventKind::Press)
+    })
+}
+
+// Match literal targets at build time. A computed id can name any mounted menu.
+fn menu_submenus(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    use PropId::*;
+    if !selection::menu_commands(plan) || !selection::has_role(plan, &["menu"]) {
+        return false;
+    }
+    plan.nodes.iter().any(|node| {
+        let prop = |id| last_prop(plan, &node, id);
+        let Some(placement) = prop(MenuPlacement).and_then(|b| b.direct_text(plan)) else {
+            return false;
+        };
+        if !placement.split_whitespace().any(|word| {
+            !matches!(
+                word,
+                "none" | "status" | "dock" | "search" | "separator" | "selection" | "only"
+            )
+        }) {
+            return false;
+        }
+        let target = if let Some(target) = prop(Commandfor) {
+            if prop(Command).is_none_or(|b| {
+                b.direct_text(plan).is_some_and(|cmd| {
+                    !cmd.eq_ignore_ascii_case("show-popover")
+                        && !cmd.eq_ignore_ascii_case("toggle-popover")
+                })
+            }) {
+                return false;
+            }
+            target
+        } else if let Some(target) = prop(Popovertarget) {
+            if prop(Popovertargetaction).is_some_and(|b| {
+                b.direct_text(plan)
+                    .is_some_and(exact_core_plan::native_tables::is_popover_hide_action)
+            }) {
+                return false;
+            }
+            target
+        } else {
+            return false;
+        };
+        plan.nodes.iter().any(|candidate| {
+            let prop = |id| last_prop(plan, &candidate, id);
+            prop(Popover).is_some()
+                && prop(AccessibilityRole)
+                    .is_some_and(|b| b.direct_text(plan).is_none_or(|role| role == "menu"))
+                && prop(Id).is_some_and(|b| {
+                    b.direct_text(plan)
+                        .zip(target.direct_text(plan))
+                        .is_none_or(|(a, b)| a == b)
+                })
+        })
     })
 }
 
