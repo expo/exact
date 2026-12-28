@@ -34,8 +34,13 @@ pub(super) fn record_flex_child_obs(
     let outer = |inner| inner + it.edges[a];
     let hides_no_minimum = |size| outer(it.base) >= size || single_line && outer(it.target) > size;
     let grow = factor(it.grow);
+    // An empty box has the widths of its edges, which nothing had to measure.
+    let empty = !it.is_leaf() && !it.is_container();
+    // Tracks that a grid is given later are its content.
+    let empty_grid = empty && it.child_display == Display::Grid;
     let mut main_ok = !given[a]
         || (!it.obs_content_main()
+            && !empty_grid
             && !it.has_ratio()
             && (!it.needs_auto_min() || it.minimum_within(a, hides_no_minimum)));
     // Laid out at its natural width, an item's layout alone does not show its minimum.
@@ -121,10 +126,10 @@ pub(super) fn record_flex_child_obs(
     };
     let is_image = || ctx.tree.style(it.node).leaf_sizing.is_replaced();
     let intrinsic_main = a == 0
-        && it.is_leaf()
+        && (it.is_leaf() || empty_grid)
         && !main_ok
         && (given[0] || reads_minimum)
-        && (it.measured_unconstrained() || !it.basis_definite() && is_image())
+        && (it.measured_unconstrained() || empty_grid || !it.basis_definite() && is_image())
         && !it.has_ratio()
         && !it.nat_block_cap.is_some()
         && !it.size[0].is_some()
@@ -133,12 +138,13 @@ pub(super) fn record_flex_child_obs(
     // that fixed width alone cannot detect a change in the intrinsic widths.
     // A column of unknown width takes the widest of them.
     let gives_cross = a == 1 && single_line && c_inner[0].is_none();
-    // A box with nothing in it has the widths of its edges, which nothing had to measure.
-    let empty = !it.is_leaf() && !it.is_container() && !it.size[0].is_some();
     let fitted_cross = a == 1
         && it.measured_unconstrained()
         && (it.cross_known.is_some() || gives_cross && it.is_leaf())
-        || gives_cross && empty;
+        || a == 1
+            && empty
+            && !it.size[0].is_some()
+            && (gives_cross || empty_grid && !(it.stretch() && single_line));
     let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| {
         // Asked again, a box of `max-content` gives that width for its minimum too. A row that
         // shrinks it reads the minimum of its content, which that answer does not show.
