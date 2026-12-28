@@ -187,3 +187,46 @@ fn fixed_panes_require_a_box() {
         []
     );
 }
+
+#[test]
+fn automatic_panes_need_two_ordered_percentage_ranges() {
+    let valid = r#"(open ? "automatic 0% 33.5% 100% / 40% 40% 50%" : "css")"#;
+    assert_eq!(told(valid, TWO, Some("ios")), []);
+    for ranges in [
+        "20% 50% 45% / 20% 40% 50%",
+        "25% 33% 45% / 41% 40% 50%",
+        "25% 33% 45% / 20% 40% 101%",
+        "-1% 33% 45% / 20% 40% 50%",
+        "NaN% 33% 45% / 20% 40% 50%",
+        "25% 33% 45% / 20% 40% inf%",
+        "25% 33% 45% 20% 40% 50%",
+        "25% 33% 45% / 20% 40% 50",
+        "25% 33% 45% / 20% 40% 50% extra",
+    ] {
+        let warnings = told(&format!(r#""automatic {ranges}""#), TWO, Some("ios"));
+        assert!(
+            matches!(warnings.as_slice(), [(_, message)] if message.contains("minimum") && message.contains("100%")),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn directional_overlay_takes_portrait_and_landscape_edges() {
+    for edges in ["bottom trailing", "top leading", "leading leading"] {
+        assert_eq!(told(&format!(r#""overlay {edges}""#), TWO, Some("ios")), []);
+    }
+    for edges in [
+        "bottom",
+        "top right",
+        "left trailing",
+        "top bottom leading",
+        "horizontal trailing",
+    ] {
+        let warnings = told(&format!(r#""overlay {edges}""#), TWO, Some("ios"));
+        assert!(
+            matches!(warnings.as_slice(), [(_, message)] if message.contains("portrait") && message.contains("landscape")),
+            "{warnings:?}"
+        );
+    }
+}
