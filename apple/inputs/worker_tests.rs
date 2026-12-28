@@ -583,7 +583,7 @@ component App:
         assert_eq!(poll.started.len(), 1, "worker must emit HTTP fetch work");
         let req = poll.started.pop().unwrap();
         // Both publications can reach the main loop before it polls the carrier.
-        let mut cancelled = (&*req.cast::<Work<WorkerCapability>>()).clone();
+        let mut cancelled = (&*req.cast::<carrier_ffi::Request>()).1.clone();
         cancelled.capability.ticket += 1;
         let ticket = cancelled.capability.ticket;
         let state = &mut *session.cast::<WorkerSession>();

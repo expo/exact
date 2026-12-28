@@ -297,7 +297,7 @@ impl Selected {
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
-            self.config.uikit.field_decorations = true;
+            self.config.field_decorations = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_atom_faces(plan) {
             reject_if!(!per_app => message.into());
@@ -322,7 +322,7 @@ impl Selected {
             && self.config.data_actor.is_empty()
             && (!standalone || self.config.event_streams.is_empty())
             && !self.uses_local_provider(plan)
-            && !self.config.uikit.field_decorations
+            && !self.config.field_decorations
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
@@ -335,6 +335,7 @@ impl Selected {
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::text_language(plan))
+            && !(per_app && exact_core_plan::text_size_limit(plan))
         {
             return Ok(());
         }
@@ -373,6 +374,7 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
+        self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);

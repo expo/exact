@@ -18,7 +18,12 @@ impl Lowerer<'_> {
         for (i, r) in root.resources.iter().enumerate() {
             self.read_visible_keys(r, &self.types.components[0].resources[i])?;
             if r.keep {
-                let declared = self.b.plan().fetch_named(&r.source).is_some();
+                let plan = self.b.plan();
+                let fetch = plan.fetch_named(&r.source);
+                if fetch.is_some_and(|f| plan.answers_picture(f)) {
+                    return Err(LowerError { id: "lower-resource-keep", message: format!("Remove `keep` from `{}`. Exact does not write the pictures of `{}` to disk.", r.name, r.source), span: r.span });
+                }
+                let declared = fetch.is_some();
                 if !(r.source == "exactSurface" || declared) || r.transient {
                     return Err(LowerError { id: "lower-resource-keep", message: "`keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`".into(), span: r.span });
                 }
@@ -98,10 +103,9 @@ impl Lowerer<'_> {
                 let gate_scope = if r.pages.is_some() { scope } else { &inner };
                 let code = self.expr_code(gate, gate_scope, 0)?;
                 // @ref LLP 1161.002 D2 — a closed gate drops an answer, so the next question never
-                // reads it. A host's own reading, such as the time, stays, and so does each
-                // element's answer of a list. Pages reset by themselves.
-                let stays = r.each.is_some()
-                    || r.pages.is_some()
+                // reads it, also in a page of a route or a row of a list. A host's own reading,
+                // such as the time, stays. Pages reset by themselves.
+                let stays = r.pages.is_some()
                     || exact_plan::runner_owned_source(&r.source)
                     || exact_plan::host_owned_source(&r.source);
                 // @ref LLP 1191 S4b — and what mounts its owning instance.

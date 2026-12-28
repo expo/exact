@@ -1073,6 +1073,10 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
         "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.firstDayOfWeek}`\n",
     )
     .unwrap();
+    let hours = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+    )
+    .unwrap();
     let config = MacosAppConfig::defaults_for("locale");
     for release in [false, true] {
         for (plan, expected) in [
@@ -1081,6 +1085,7 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
             (&localized, true),
             (&formatted, true),
             (&weekly, true),
+            (&hours, true),
         ] {
             let (selected, args) =
                 exact_macos::build::preview_recipe_args(plan, &config, release).unwrap();
@@ -1188,5 +1193,34 @@ fn marked_input_links_only_the_observed_draft() {
             observes && !record
         );
         assert_eq!(selected.archive_plan.composition, record);
+    }
+}
+
+#[test]
+fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
+    let config = MacosAppConfig::defaults_for("Mentions");
+    for decorated in [false, true] {
+        let paint = if decorated {
+            " decorations=TextDecorations(value=note, spans=[])"
+        } else {
+            ""
+        };
+        let source = format!(
+            "decoration mention color=\"red\"\ncomponent App:\n  state note = \"\"\n  action edit(value: string):\n    note = value\n  view:\n    input aria-label=\"Note\" value=note input=edit{paint}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            assert_eq!(selected.archive_plan.field_decorations, decorated);
+            let (_, links) = emit_links(&selected);
+            assert!(!decorated || links.contains("func sideText("));
+            for name in [
+                "ExactSceneFieldSpan",
+                "paintMacLine(line)",
+                "paintMacField(area, area)",
+            ] {
+                assert_eq!(links.contains(name), decorated, "{name}");
+            }
+        }
     }
 }

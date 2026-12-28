@@ -33,6 +33,15 @@ fn run_with_probe_and_script(
     probe_path: &Path,
     script: Option<&str>,
 ) -> serde_json::Value {
+    run_with_probe_and_options(exec, probe_path, script, &[])
+}
+
+fn run_with_probe_and_options(
+    exec: &Path,
+    probe_path: &Path,
+    script: Option<&str>,
+    more: &[&str],
+) -> serde_json::Value {
     let _ = fs::remove_file(probe_path);
     let mut cmd = Command::new(exec);
     cmd.args([
@@ -41,6 +50,7 @@ fn run_with_probe_and_script(
         probe_path.to_str().unwrap(),
         "--exact-exit-after-probe",
     ]);
+    cmd.args(more);
     if let Some(s) = script {
         cmd.args(["--exact-script", s]);
     }
@@ -622,7 +632,19 @@ private let macSendSplitWidth = ";
         (selected.video_picture, "MacVideoPicture"),
         (selected.video_reports, "MacVideoReports"),
     ] {
-        if enabled {
+        if name == "ListScrollDrag" && file == "Scroll" {
+            let source = fs::read_to_string(host.join("Scroll.swift")).unwrap();
+            let scroll = root.join("Scroll.swift");
+            fs::write(
+                &scroll,
+                source.replace(
+                    "SceneScrollView: NSScrollView",
+                    "SceneScrollView: ReplayScrollView",
+                ),
+            )
+            .unwrap();
+            compile.arg(scroll);
+        } else if enabled {
             compile.arg(host.join(format!("{file}.swift")));
         }
     }
@@ -679,6 +701,7 @@ private let macSendSplitWidth = ";
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "Pads" => Some("-lLocalGamepad"),
         "Definitions" => Some("-lExactDictionary"),
         "Pasteboard" | "Article" | "Copied" => Some("-lExactClipboard"),
         _ => None,

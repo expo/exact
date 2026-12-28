@@ -319,6 +319,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FIXED_BOXES,
         TEXT_FIT,
         FACE_OPTIONS,
+        TEXT_SIZE_LIMIT,
         TEXT_LANGUAGE,
         REREADS,
         SHARED_ANSWERS,
@@ -710,8 +711,11 @@ pub(super) fn admit_product(
             sites.insert(site);
         }
     })?;
-    if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
+    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && !admission.missing.is_empty()
+    {
         super::check_decorations(plan, host)?;
+    }
+    if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
         super::check_atoms(plan)?;
     }
     reported.retain(|key, _| admission.missing.contains_key(key));

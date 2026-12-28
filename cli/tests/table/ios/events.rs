@@ -59,7 +59,7 @@ fn linux_and_windows_refuse_compositionstart() {
 }
 
 #[test]
-fn pointercancel_on_a_range_and_linux_limits() {
+fn pointer_events_on_a_range_and_the_box_around_it() {
     let app = |handles: &str, around: &str| {
         format!(
             r#"component App:
@@ -77,7 +77,7 @@ fn pointercancel_on_a_range_and_linux_limits() {
 "#
         )
     };
-    let press = "pointerdown=begin pointerup=begin pointercancel=begin";
+    let press = "pointerdown=begin pointermove=begin pointerup=begin pointercancel=begin";
     let check = |host: &str, source: &str| {
         let (report, _) = run(
             &format!("exact check {host}"),
@@ -92,13 +92,11 @@ fn pointercancel_on_a_range_and_linux_limits() {
         (report.exit_code == 0, format!("{:?}", report.findings))
     };
     for host in ["web", "linux", "macos", "ios", "android", "windows"] {
-        let (admitted, text) = check(host, &app(press, "gap=0"));
-        assert!(admitted, "{host} {text}");
+        for source in [app(press, "gap=0"), app("", press)] {
+            let (admitted, text) = check(host, &source);
+            assert!(admitted, "{host} {text}");
+        }
     }
-    let (admitted, text) = check("linux", &app("", press));
-    assert!(!admitted && text.contains("only on an `input`"), "{text}");
-    let (admitted, text) = check("linux", &app("pointermove=begin", "gap=0"));
-    assert!(!admitted && text.contains("pointermove"), "{text}");
 }
 
 #[test]
@@ -137,7 +135,7 @@ fn writingsuggestions_needs_the_web_or_an_apple_host() {
 }
 
 #[test]
-fn markdown_block_moves_need_a_web_or_apple_entry() {
+fn markdown_commands_need_a_host_with_an_editor() {
     let source = br#"component App:
   state body = "top\n\nbottom"
   action up:
@@ -151,14 +149,20 @@ fn markdown_block_moves_need_a_web_or_apple_entry() {
       button "Down" press=down
 "#;
     let files = [("app.contract", &source[..])];
-    for host in ["ios", "macos", "android", "linux"] {
+    for host in ["ios", "macos", "linux", "android", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         let key = "command.format";
-        if matches!(host, "ios" | "macos") {
+        if matches!(host, "ios" | "macos" | "linux") {
             assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
             continue;
         }
-        assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
+        if host == "windows" {
+            let named = |f: &exact_diag::Diagnostic| f.message.contains("command `format`");
+            assert!(out.findings.iter().any(named), "{:?}", out.findings);
+            continue;
+        }
+        // Android has no Markdown field at all, so it names the attribute too.
+        assert_eq!(out.findings.len(), 2, "{host} {:?}", out.findings);
         assert_eq!(
             finding_sites(&out, key),
             [("app.contract", 4), ("app.contract", 6)],
@@ -166,7 +170,7 @@ fn markdown_block_moves_need_a_web_or_apple_entry() {
             out.findings
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web, iOS or macOS") && hint.contains("Remove"));
+        assert!(hint.contains("web, iOS, macOS or Linux") && hint.contains("Remove"));
     }
 }
 

@@ -1,6 +1,6 @@
 //! Target-host plan-admission diagnostics with source ranges for native checks and builds.
 
-use exact_core_plan::AdmissionSite;
+use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_diag::{ids, Applicability, Diagnostic, Fix, Range};
 use exact_op::Outcome;
 use exact_plan::Plan;
@@ -127,7 +127,9 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
 
 pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web and in Linux windows only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
 
-pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS or macOS.";
+const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS, macOS or Linux.";
+
+const DROP_ACCEPT: &str = "value.prop.dropAccept";
 
 /// Only expand the link refusal the presenter actually returned. An earlier
 /// packaging error (for example an invalid app id) keeps its own diagnostic.
@@ -147,7 +149,7 @@ pub(super) fn linux_findings(
             linux::account::links(plan),
             linux::delivery::live_links(),
         ];
-        let Some((mut missing, sites)) = links.into_iter().find_map(|links| {
+        let Some((mut missing, mut sites)) = links.into_iter().find_map(|links| {
             let mut sites = Sites::new();
             let missing = links
                 .admit_with_sites(plan, |id, key| {
@@ -160,6 +162,21 @@ pub(super) fn linux_findings(
         }) else {
             return false;
         };
+        if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
+            // Admission names the `drop` handler, and the repair is for the attribute beside it.
+            *drops = std::mem::take(drops)
+                .into_iter()
+                .map(|site| {
+                    let AdmissionSite::Handler(node, _) = site else {
+                        return site;
+                    };
+                    let mut bindings = plan.node(node).bindings.iter();
+                    bindings
+                        .find(|&id| plan.binding(id).is_prop(exact_schema::PropId::DropAccept))
+                        .map_or(site, |id| AdmissionSite::NodeBinding(node, id))
+                })
+                .collect();
+        }
         if has_video {
             // The player and its picture-in-picture controls have one repair.
             let controls = missing
@@ -181,6 +198,9 @@ pub(super) fn linux_findings(
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                if key == DROP_ACCEPT {
+                    return Some(linux::DROP_REPAIR.into());
                 }
                 binding_repair(key).is_none().then(remove)
             },
@@ -296,8 +316,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
-        "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android and standalone iOS apps report release or cancellation.",
-        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Windows and Android do. Here use `press` for a tap or `longpress` for a hold.",
+        "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
+        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "Only the web and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
         "resource.exactGeometry.visibleKeys" => "Only the web and Android report which rows of a list show. On iOS and macOS, put `intersect` on each row and keep the keys whose last entry had `isIntersecting`. On Linux, `scroll` on the list reports the first row as `firstVisibleKey`.",
@@ -311,6 +331,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
@@ -320,7 +341,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style-binding.control-inheritance" => "Give this control a fixed `appearance`.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
-        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. The web and Android paint them in a `textarea` and an `input`, and a standalone iOS app in a `textarea`.",
+        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. Use a plain `textarea` or text `input` on the web or in a standalone Android, iOS or macOS app.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit the event handlers that this check refuses.",
         "timers.tolerance_ms" => "No host groups timers yet. Remove `tolerance=`, and the timer runs at its deadline.",
@@ -640,7 +661,10 @@ pub(super) fn push_admission_missing(
             };
             let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
-                true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
+                true => Some(match hint {
+                    Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
+                    None => omit_call(host),
+                }),
                 false => hint,
             };
             let what = match names.as_str() {

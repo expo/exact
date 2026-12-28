@@ -97,8 +97,6 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
-    pub native_views: bool,
-    #[cfg(exact_native)]
     pub field_policy: bool,
     #[cfg(exact_native)]
     pub selectable_paragraphs: bool,
@@ -725,17 +723,20 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
         // the side at which a slider, a stepper, a switch and a select begin.
-        let directed = matches!(
-            kind,
-            Kind::Text
-                | Kind::Field
-                | Kind::Progress
-                | Kind::Button
-                | Kind::Switch
-                | Kind::Range
-                | Kind::Stepper
-                | Kind::Select
-        );
+        let picker =
+            helpers::PICKERS && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal);
+        let directed = picker
+            || matches!(
+                kind,
+                Kind::Text
+                    | Kind::Field
+                    | Kind::Progress
+                    | Kind::Button
+                    | Kind::Switch
+                    | Kind::Range
+                    | Kind::Stepper
+                    | Kind::Select
+            );
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
@@ -1014,6 +1015,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
+        #[cfg(exact_box_edges)]
+        if kind == Kind::Box && carried_ref.is_some() {
+            let extend = crate::carried::image_edges(row).map_err(fault)?;
+            if extend != 0 {
+                side(sides, exact_scene::BoxEdges::new(node, extend));
+            }
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {
@@ -1098,7 +1106,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             crate::carried::publish_poster(sides, node, &row.properties, fit).map_err(fault)?;
         }
         #[cfg(exact_native)]
-        if let Some(payload) = crate::carried::native_view_payload(kind, &row.properties) {
+        if let Some(payload) = crate::carried::native_view_payload(self, core, kind, row) {
             insert(sides, exact_scene::NativeViewData::new(node), payload);
         }
         #[cfg(all(exact_native, exact_hatches))]
@@ -1390,12 +1398,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                     && carried_ref.is_some_and(|set| {
                         carried::column_text(set, PropId::AccessibilityHint).is_some()
                     });
-            if let Some(row) = extended.filter(|_| typeset || named) {
+            if let Some(row) = extended.filter(|_| typeset || named || picker) {
                 let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
                 if !language.tag().is_empty() {
                     let row = exact_scene::TextLanguage::new(node);
                     insert(sides, row, language.tag().into());
                 }
+            }
+        }
+        #[cfg(any(
+            exact_text_size_limit,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        if kind.drawn_by_role() || kind == Kind::NativeView {
+            let limit = row.layout.map_or(0, |l| l.text_limit());
+            if limit != 0 {
+                side(sides, exact_scene::TextSizeLimit::new(node, limit.into()));
             }
         }
         if let Some(text) = fields.typography {

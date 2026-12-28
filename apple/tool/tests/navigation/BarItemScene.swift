@@ -710,6 +710,17 @@ struct ChromeBarItemsMain {
       "photo lost its circle or cover crop")
     refreshChromeBadges(session, [26], [22, 25])
     check(profile.image === photo, "unchanged photo redrew")
+    // A new account can arrive before its picture URL is known.
+    snap.kids[25] = []
+    refreshChromeBadges(session, [25], [22])
+    check(
+      profile.image?.size == placeholder?.size && pixel(profile.image, 0, 0)[3] == 0
+        && pixel(profile.image, 18, 18)[2] > 200 && (profile.title ?? "").isEmpty
+        && profile.accessibilityLabel == "Profile",
+      "an empty badge must keep its fill and spoken name")
+    snap.kids[25] = [26]
+    refreshChromeBadges(session, [25], [22])
+    check(pixel(profile.image, 5, 18)[1] > 200, "the returning picture missed its badge")
     picture.image = nil
     refreshChromeBadges(session, [26], [22, 25])
     check(pixel(profile.image, 18, 18)[2] > 200, "source change kept old pixels")

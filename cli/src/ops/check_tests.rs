@@ -367,12 +367,8 @@ component Gym:
     assert!(findings.is_empty(), "{findings:?}");
     for (cmd, said) in [
         (
-            "check android",
-            "no effect on android. An iPhone app has them: run `exact build ios`",
-        ),
-        (
             "check web",
-            "no effect on web. An iPhone app has them: run `exact build ios`",
+            "no effect on web. An iPhone app and an Android app have them",
         ),
         (
             "build ios --sdk device --sign-identity me --provisioning-profile gym",
@@ -397,6 +393,50 @@ component Gym:
             "{next}: {findings:?}"
         );
     }
+    let declared = std::fs::read_to_string(app.path().join("app.json")).unwrap();
+    source(next, "text set");
+    let findings = run("check android --strict");
+    assert!(findings.is_empty(), "{findings:?}");
+    source("derive other = 1", "text set");
+    let findings = run("check android");
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("it shows only the app's name")),
+        "{findings:?}"
+    );
+    source(next, "video \"assets/a.mp4\"");
+    let findings = run("check android");
+    let at = |f: &Diagnostic| f.range.as_ref().map(|range| range.line);
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("`video`") && at(one) == Some(12)),
+        "{findings:?}"
+    );
+    // An APK with signed updates leaves the widgets out, and an iOS file has none for Android.
+    for (target, said) in [
+        ("android-arm64", "a signed update"),
+        ("ios-arm64", "`video`"),
+    ] {
+        write("delivery.json", &format!(r#"{{"target": "{target}"}}"#));
+        let findings = run("check android");
+        assert!(
+            matches!(&findings[..], [one] if one.message.contains(said)),
+            "{target}: {findings:?}"
+        );
+    }
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+    let left_out = |installed| super::widgets::no_android_widgets(app.path(), installed);
+    assert!(left_out(true).unwrap().contains("installed toolchain"));
+    assert_eq!(left_out(false), None);
+    source(next, "text set");
+    write(
+        "app.json",
+        &declared.replace("systemSmall", "accessoryCircular"),
+    );
+    let findings = run("check android");
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("Android does not offer it")),
+        "{findings:?}"
+    );
+    write("app.json", &declared);
     // These two products link another session, which saves nothing.
     let warned = |collection| {
         let manifest = contract::Manifest::read(app.path()).unwrap();
@@ -569,18 +609,29 @@ fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
     }
 }
 
-/// Whether `exact check <host>` warns about `key` of this `app.json`, or without one.
-fn warns(host: &str, key: &str, manifest: Option<Value>) -> bool {
+fn run_with_manifest(command: &str, manifest: Option<Value>) -> exact_op::Envelope {
     let app = tempfile::tempdir().unwrap();
     let source = "component App:\n  state units = \"metric\" persist\n  action flip:\n    units = \"imperial\"\n  view:\n    button units press=flip\n";
     std::fs::write(app.path().join("app.contract"), source).unwrap();
     if let Some(manifest) = manifest {
         std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     }
-    let argv = ["check", host].map(String::from);
-    let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
-    let mut findings = (op.handler)(&request).findings.into_iter();
-    findings.any(|d| d.actual.as_deref() == Some(key))
+    let picture = std::fs::File::create(app.path().join("icon.png")).unwrap();
+    let mut picture = png::Encoder::new(picture, 1, 1).write_header().unwrap();
+    picture.write_image_data(&[0]).unwrap();
+    picture.finish().unwrap();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
+    std::fs::write(app.path().join("icon.svg"), svg).unwrap();
+    let argv: Vec<_> = command.split_whitespace().map(String::from).collect();
+    crate::run(&argv, app.path())
+}
+
+fn warns(host: &str, key: &str, manifest: Option<Value>) -> bool {
+    let out = run_with_manifest(&format!("check {host}"), manifest);
+    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    out.findings
+        .iter()
+        .any(|d| d.id == ids::CHECK_WARNING.name && d.actual.as_deref() == Some(key))
 }
 
 #[test]
@@ -591,15 +642,99 @@ fn a_saved_state_without_an_app_id_is_named_on_macos() {
 }
 
 #[test]
+fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  state units = \"C\" persist\n  action reset:\n    forget units\n  view:\n    button units press=reset\n",
+    )
+    .unwrap();
+    let app_json = json!({"app": {"id": "org.example.units", "name": "Units"}});
+    std::fs::write(app.path().join("app.json"), app_json.to_string()).unwrap();
+    let refused = |host: &str| {
+        let argv = ["check", host].map(String::from);
+        let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
+        let findings = (op.handler)(&request).findings;
+        let said = findings
+            .iter()
+            .find(|d| format!("{d:?}").contains("can remove a kept value."));
+        said.map(|d| d.range.as_ref().map(|at| at.line))
+    };
+    for host in ["ios", "macos", "android"] {
+        assert_eq!(refused(host), Some(Some(4)), "{host}");
+    }
+    assert!(refused("windows").is_some());
+    for host in ["web", "linux"] {
+        assert_eq!(refused(host), None, "{host}");
+    }
+}
+
+#[test]
 fn an_icon_that_ios_does_not_take_is_named() {
     let app = json!({"id": "org.example.units", "name": "Units"});
     let warns = |icons: Value| warns("ios", "icons", Some(json!({"app": app, "icons": icons})));
     let sized = json!({"src": "icon.png", "sizes": "1024x1024"});
     assert!(warns(json!([{"src": "icon.png"}])));
     assert!(warns(json!([{"src": "icon.svg", "sizes": "1024x1024"}])));
-    // A picture that cannot be read is the build's to refuse.
+    // A picture of another size than it says is the build's to refuse.
     assert!(!warns(json!([{"src": "icon.svg"}, sized])));
     assert!(!warns(json!([])));
+}
+
+#[test]
+fn icons_without_a_png_for_android_or_macos_are_named() {
+    let app = json!({"id": "org.example.units", "name": "Units"});
+    let warns_for =
+        |host: &str, icons: Value| warns(host, "icons", Some(json!({"app": app, "icons": icons})));
+    let svg = json!({"src": "icon.svg", "sizes": "any", "purpose": "any maskable"});
+    let png = |purpose: &str| json!({"src": "icon.png", "purpose": purpose});
+    for host in ["android", "macos"] {
+        assert!(!warns(host, "icons", Some(json!({"app": app}))), "{host}");
+        assert!(warns_for(host, json!([svg, png("monochrome")])), "{host}");
+        assert!(!warns_for(host, json!([svg, png("any")])), "{host}");
+        assert!(!warns_for(host, json!([png("maskable")])), "{host}");
+        assert!(!warns_for(host, json!([])), "{host}");
+    }
+}
+
+fn svg_app(command: &str) -> exact_op::Envelope {
+    let app = json!({"id": "org.example.units", "name": "Units"});
+    let icons = json!([{"src": "icon.svg", "sizes": "any", "purpose": "any maskable"}]);
+    run_with_manifest(command, Some(json!({"app": app, "icons": icons})))
+}
+
+#[test]
+fn local_checks_and_builds_warn_once_for_an_svg_icon_and_fail_under_strict() {
+    for host in ["android", "macos"] {
+        for command in [format!("check {host}"), format!("build {host} --plan")] {
+            for (flags, exit) in [("", 0), (" --strict", 1)] {
+                let command = format!("{command}{flags}");
+                let out = svg_app(&command);
+                let [warning] = &out.findings[..] else {
+                    panic!("{command}: {:?}", out.findings);
+                };
+                assert_eq!(warning.id, ids::CHECK_WARNING.name, "{command}");
+                assert_eq!(warning.actual.as_deref(), Some("icons"), "{command}");
+                assert_eq!(out.exit_code, exit, "{command}");
+                if command.starts_with("build") {
+                    assert_eq!(out.result.is_null(), exit == 1, "{command}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_play_export_uses_its_own_icon() {
+    for command in [
+        "release android --strict",
+        "check android --profile play --strict",
+        "check android --profile PLAY --strict",
+        "build android --release --profile PlAy --plan --strict",
+    ] {
+        let out = svg_app(command);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
 }
 
 #[test]
@@ -617,4 +752,24 @@ fn a_strict_build_skipping_target_checks_keeps_ellipsis_advisory() {
     let (_, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
     let warnings = build_source_warnings(&request);
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn macos_explains_why_it_ignores_a_text_size_limit() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    row -exact-max-text-size=\"xxx-large\":\n      text \"Speed\"\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    for host in ["ios", "macos"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert_eq!(out.result["ok"], true, "{:?}", out.findings);
+        let warning = out
+            .findings
+            .iter()
+            .find(|d| d.message.contains("-exact-max-text-size"));
+        assert_eq!(warning.is_some(), host == "macos", "{:?}", out.findings);
+        if let Some(warning) = warning {
+            assert_eq!(warning.id, ids::CHECK_WARNING.name);
+            assert_eq!(warning.range.as_ref().unwrap().line, 3);
+        }
+    }
 }

@@ -2,7 +2,8 @@
 set -eu
 
 # Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
+# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
+# `--offline` omits both network permissions and refuses features that require them.
 # `--all-features` builds a development host that later edits reuse. Do not share its APK.
 # `--steps` prints the steps alone, without the notes of the tools or the sizes of the APK.
 # `--origin` sends requests whose URL starts with <from> to <to> instead (a local replay server
@@ -11,7 +12,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]" >&2
+    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]" >&2
     exit 2
 fi
 
@@ -25,6 +26,7 @@ profile="web"
 use_core="0"
 force_tier2="0"
 back_to_first_tab="0"
+offline=0
 allow_cleartext="0"
 origin=""
 origin_set="0"
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
         --core) use_core="1"; shift ;;
         --back-to-first-tab) back_to_first_tab="1"; shift ;;
         --tier2) force_tier2="1"; shift ;;
+        --offline) offline=1; shift ;;
         --allow-cleartext) allow_cleartext="1"; shift ;;
         --steps) report=0; shift ;;
         --all-features) all_features=1; shift ;;
@@ -77,6 +80,7 @@ if [ -d "$root/android/hosts" ]; then
     fi
 fi
 . "$root/android/hybrid/delivery.sh"
+. "$root/android/hybrid/offline.sh"
 # The steps have a descriptor of their own. R8 and other tools print notes to standard output.
 exec 3>&1
 [ "$report" = 1 ] || exec > /dev/null
@@ -314,18 +318,12 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
-# The rows of `event_streams` in `app.json`. The APK carries them, so one host serves every app with
-# the same features.
-EXACT_EVENT_STREAMS=$(host_tool exact-android-tool event-streams "$stage/assets/app.plan" "$app_dir")
-has_event_streams=0
-if [ -n "$EXACT_EVENT_STREAMS" ]; then
-    has_event_streams=1
-    printf '%s' "$EXACT_EVENT_STREAMS" > "$stage/assets/event-streams"
-fi
-has_socket_streams=0
-if printf '%s\n' "$EXACT_EVENT_STREAMS" | grep -q ' socket$'; then has_socket_streams=1; fi
+stage_event_streams
 host_tool exact-android-tool \
     gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" "$EXACT_EVENT_STREAMS" >/dev/null
+
+# A `collection` compiles to a second asset, which names its records beside the plan.
+if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collection=0; fi
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
@@ -335,29 +333,15 @@ if [ -z "$play_input" ]; then
     host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
     if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
 fi
+. "$root/android/hybrid/widgets.sh"
 set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
+if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"
-provider_flag() {
-    value=$(sed -n "s/^$1=//p" "$stage/providers.meta")
-    case "$value" in
-        0|1) echo "$value" ;;
-        *) echo "Update exact-android-tool to report $1 as 0 or 1." >&2; exit 1 ;;
-    esac
-}
-has_inputs=$(provider_flag single_line_inputs)
-has_keyboard=$(provider_flag keyboard)
-has_image_data=$(provider_flag image_data)
-for name in child_order material_backdrop text_root tap_positions gestures bound_shapes \
-    bound_dashes bound_outlines vector_loops field_length viewport_scheme shared_streams
-do
-    eval "$name=\$(provider_flag $name)"
-done
-api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
-: "${api_level:?Update exact-android-tool to report the app minimum API}"
+. "$root/android/hybrid/provider-flags.sh"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 [ "$installed" = 1 ] || require_ndk
 for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.json; do
@@ -381,16 +365,7 @@ done
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
-rust_queries=0
-if grep -qx 'rust_queries=1' "$stage/providers.meta"; then
-    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then
-        echo "Live Rust queries need a standalone Android build from a checkout or exports from app.ts." >&2
-        exit 1
-    fi
-    rust_queries=1
-    has_ibc=0
-    all_features=0
-fi
+. "$root/android/hybrid/rust-queries.sh"
 app_ibc=$has_ibc app_vectors=$has_vectors
 dev_host=0
 # An edit of a development build compiles no host for a feature that the last build lacked
@@ -454,11 +429,6 @@ has_scene_admission=0
 if [ "$has_color_scheme" = "1" ] || [ "$has_accent_color" = "1" ] || [ "$has_caret_color" = "1" ] || [ "$has_head" = "1" ]; then
     has_scene_admission=1
 fi
-if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
-    if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
-        has_fonts="1"
-    fi
-fi
 if [ "$has_fonts" = "1" ]; then
     host_tool exact-core-link \
         --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
@@ -471,15 +441,7 @@ exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native"
-if [ "$rust_queries" = 1 ]; then
-    # The outer library exports JNI methods from its host dependency and unwinds a query panic.
-    rustflags="--cfg exact_rust_sources $rustflags"
-    exclude_libs=""
-    frame_flags=""
-else
-    rustflags="$rustflags -C force-unwind-tables=no"
-    frame_flags=" -C link-arg=-Wl,--no-eh-frame-hdr"
-fi
+query_flags
 rustflags="$rustflags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all$frame_flags -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -564,6 +526,7 @@ for option in \
     "$has_event_streams:--cfg exact_event_streams --cfg exact_packaged_streams" \
     "$has_socket_streams:--cfg exact_socket_streams" \
     "$has_page:--cfg exact_page" \
+    "$has_collection:--cfg exact_collection" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -671,6 +634,7 @@ for option in \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock" \
+    "$has_widgets:widget_values" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
     "$has_background_layers:background_layers" \
@@ -754,6 +718,7 @@ if [ "$has_haptics" = 1 ]; then
     rustflags="--cfg exact_android_haptics $rustflags"
 fi
 if [ "$has_surfaces" = 1 ]; then
+    tap_positions=1
     rustflags="--cfg exact_android_surfaces $rustflags"
 fi
 if [ "$has_set_scheme" = 1 ]; then
@@ -785,6 +750,7 @@ for option in \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
+    "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
@@ -798,7 +764,8 @@ for option in \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
-    "$has_sounds:sounds:Java_exact_android_SoundNative_*;"
+    "$has_sounds:sounds:Java_exact_android_SoundNative_*;" \
+    "$has_widgets:widgets:Java_exact_android_WidgetValuesNative_read;"
 do
     if [ "${option%%:*}" = 1 ]; then
         option=${option#*:}
@@ -872,11 +839,11 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-# Published module previews read layout through the dynamic engine. So does an app with
-# signed updates, because an update brings another plan.
+# Published module previews read layout through the dynamic engine. So does an app with signed
+# updates, which bring another plan, or with a collection, whose engine adds records to the plan.
 links=""
 stub_gestures=0
-if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery" = 00 ] && {
+if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
     [ "$profile" != host-dev ] || [ "$has_native_views$has_local_calls" = "00" ] ||
         { [ -z "$export_kit" ] && [ "$installed" = 0 ]; }
 }; then
@@ -948,24 +915,7 @@ if [ "$installed" = 1 ]; then
         exit 1
     fi
 elif [ "$rust_queries" = 1 ]; then
-    (
-        export EXACT_ROOT="$root" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-            CC_aarch64_linux_android="$clang" AR_aarch64_linux_android="$ar_bin" RUSTFLAGS="$rustflags"
-        # The query builder runs Cargo in the app's data crate.
-        target_dir=${CARGO_TARGET_DIR:-$root/target}
-        case "$target_dir" in
-            /*) ;;
-            *) target_dir="$PWD/$target_dir" ;;
-        esac
-        if [ -n "${EXACT_ANDROID_TOOLS:-}" ]; then
-            set -- "$EXACT_ANDROID_TOOLS" --android-tool exact-android-tool
-        else
-            set -- "$target_dir/host-dev/exact-android-tool"
-        fi
-        # shellcheck disable=SC2086
-        set -- "$@" build-queries "$app_dir" "$stage" "$target_dir" "$profile" $cargo_feature_flags
-        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" "$@"
-    )
+    query_library
 elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
     # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
     (
@@ -999,6 +949,7 @@ strip_library android
 
 delivery_library
 sound_library
+widget_library
 if [ -f "$nv_stage/src/RustModule.kt" ]; then
     . "$root/android/hybrid/rust-modules.sh"
 fi
@@ -1009,7 +960,7 @@ if [ -n "$drawn" ]; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
     fi
     if [ "$has_surfaces" = 1 ]; then
-        echo "On Android, a surface follows its canvas. It gets no touches or keys yet." >&3
+        echo "On Android, a surface gets no text from the soft keyboard yet." >&3
         EXACT_VULKAN_MANIFEST_SHA256=$(host_tool exact-android-tool bake-surfaces "$app_dir" \
             "$stage/assets/app.plan" "$stage/world-table" "$root/target/android/world-target-$pkg")
         export EXACT_VULKAN_MANIFEST_SHA256
@@ -1039,6 +990,7 @@ if [ -n "$drawn" ]; then
 fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
+widget_painters
 has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
@@ -1119,6 +1071,7 @@ for f in "$host_dir"/*.kt; do
             ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
+        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;
         InterestStub.kt) [ "$has_interest" = 0 ] || f="$host_dir/controls/Interest.kt" ;;
@@ -1228,7 +1181,7 @@ for f in "$host_dir"/*.kt; do
     fi
     # The sources added after this loop replace these stubs. An entry with a folder is the replacement.
     for option in \
-        "$has_images:ExactSymbolStub.kt" \
+        "$has_symbols:ExactSymbolStub.kt" \
         "$has_images:ImageStoreStub.kt" \
         "$has_image_events:ImageEventsStub.kt" \
         "$has_image_sizes:ImageSizesStub.kt" \
@@ -1252,6 +1205,7 @@ for f in "$host_dir"/*.kt; do
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_app_http:ibex/AppHttp.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
+        "$has_collection:collection/Collection.kt" \
         "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
@@ -1304,6 +1258,12 @@ if [ "$has_wall_clock" = "1" ]; then
         1) set -- "$@" "$host_dir/clock/OffsetWake.kt" ;;
         0) set -- "$@" "$host_dir/clock/OffsetWakeStub.kt" ;;
         *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
+    esac
+    # An edit of a development build can add the first read of the hours.
+    case $dev_host$(sed -n 's/^chosen_hours=//p' "$stage/providers.meta") in
+        10 | ?1) set -- "$@" "$host_dir/clock/ChosenHours.kt" ;;
+        00) set -- "$@" "$host_dir/clock/ChosenHoursStub.kt" ;;
+        *) echo "Update exact-android-tool to report the chosen hours." >&2; exit 1 ;;
     esac
     set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source" "$host_dir/$languages_source"
 fi
@@ -1396,8 +1356,10 @@ fi
 if [ "$has_native_views" = "1" ]; then
     set -- "$@" "$host_dir"/nativeviews/*.kt
 fi
+if [ "$has_symbols" = 1 ]; then
+    set -- "$@" "$host_dir/symbols/ExactSymbolRenderer.kt"
+fi
 if [ "$has_images" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue
@@ -1484,15 +1446,11 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro"
-        if [ "$has_ibc" = "1" ]; then
-            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-ibex.pro"
-        fi
-        if [ "$has_hrefs" = "1" ]; then
-            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
-        fi
-        if [ "$has_delivery" = 1 ]; then
-            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
-        fi
+        for option in "$has_ibc:ibex" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
+            if [ "${option%%:*}" = 1 ]; then
+                set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
+            fi
+        done
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
                 "$stage/app-modules.jar" "$kotlin_stdlib"

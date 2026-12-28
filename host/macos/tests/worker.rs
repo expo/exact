@@ -727,6 +727,12 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         );
         assert!(swift.contains("@MainActor func enableAppListPlacement("));
     }
+    // The canonical renderer shapes all text.
+    let mut drawn = MacosAppConfig::defaults_for("DrawnList");
+    drawn.canonical = true;
+    let drawn = select_for_plan(&plan, &drawn, true);
+    assert!(drawn.worker_engine && drawn.canonical);
+    assert!(emit_links(&drawn).1.contains("= exact_worker_font_ref"));
     for action in ["reachstart", "reachend", "scroll"] {
         let params = if action == "scroll" {
             "(x: number, y: number)"
@@ -766,7 +772,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
     assert!(edit.worker_engine && edit.host_commands && !edit.dialogs);
     let (header, links) = emit_links(&edit);
     assert!(header.contains("exact_worker_field_settled"));
-    assert!(links.contains("func finishSelectPicks() {}"));
+    assert!(links.contains("func finishSelectPicks(refused: Bool = false) {}"));
     assert!(links.contains("exact_worker_take_window_updates(session, shown, buffer)"));
     assert!(links.contains("host.windowUpdates.drain(host, session, &ack)"));
     assert!(!links.contains("exact_worker_set_presented_dialogs"));
@@ -779,7 +785,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
     let illustrated = source.replace(
         "          row width=\"100%\" height=40",
         r#"          row width="100%" height=40
-            image "symbol:sf/person.fill" width=24 height=24
+            image "symbol:sf/person.fill" alt="" width=24 height=24
             svg width=16 height=16 viewBox="0 0 24 24" fill="none" stroke="blue"
               path d="M12 5v14M5 12h14""#,
     );
@@ -817,7 +823,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
             assert_eq!(source.contains(symbol), select, "{control}: {symbol}");
         }
         assert_eq!(
-            links.contains("func finishSelectPicks() {}"),
+            links.contains("func finishSelectPicks(refused: Bool = false) {}"),
             !select,
             "{control}"
         );

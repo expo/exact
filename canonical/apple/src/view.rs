@@ -11,7 +11,7 @@ use exact_canonical::{
 use exact_gpu_device::{Capabilities, Format, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Drawing, Part, Read, SHADOW, VIEWS};
-use exact_scene::{Revision, Snapshot, exgl};
+use exact_scene::{KeyframeAnim, Revision, Snapshot, Transform, exgl};
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_quartz_core::CALayer;
@@ -113,12 +113,25 @@ impl View {
     pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>) -> Result<(), String> {
         self.surfaces.remove(&top);
         if let Some(root) = root {
-            self.surfaces.insert(top, Surface::open(root)?);
+            let mut surface = Surface::open(root)?;
+            surface.host.moves = self.moving().contains(&top);
+            self.surfaces.insert(top, surface);
         }
         for surface in self.surfaces.values_mut() {
             surface.changed = true;
         }
         Ok(())
+    }
+
+    /// The nodes that the platform moves or animates.
+    pub fn moving(&self) -> Vec<u32> {
+        let moved = self.scene.rows::<Transform>().values();
+        let animated = self.scene.rows::<KeyframeAnim>().values();
+        let animated = animated.map(|(row, _)| row.node);
+        let mut nodes: Vec<u32> = moved.map(|(row, _)| row.node).chain(animated).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes
     }
 
     /// Says where the corner of a part's top is in its layer, in points.
@@ -281,10 +294,16 @@ impl View {
         self.surfaces.insert(top, surface);
         let surfaces = &mut self.surfaces;
         self.workers.give(|key, pixels| {
-            for surface in surfaces.values_mut() {
-                if surface.asked.remove(&key) {
-                    surface.tiles.give(key, pixels.clone());
-                }
+            let mut asked: Vec<_> = surfaces
+                .values_mut()
+                .filter_map(|surface| surface.asked.remove(&key).then_some(surface))
+                .collect();
+            let last = asked.pop();
+            for surface in asked {
+                surface.tiles.give(key, pixels.clone());
+            }
+            if let Some(surface) = last {
+                surface.tiles.give(key, pixels);
             }
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);

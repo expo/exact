@@ -67,7 +67,7 @@ pub use reach::{instruction, kinds, Reach};
 pub mod reader;
 mod style;
 mod style_entries;
-pub use style::{app_accent, font_stack, loaded_input, record_texts};
+pub use style::{app_accent, follows_view, font_stack, loaded_input, record_texts};
 use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
@@ -142,6 +142,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
+        text_size_limit: exact_core_plan::text_size_limit(plan),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
         dials: plan.has_dials(),
@@ -246,33 +247,19 @@ fn prints_file_sizes(p: &Plan) -> bool {
 }
 
 /// Whether the app writes a time in its own language or reads the tag that names its hours.
-fn uses_format_hours(p: &Plan) -> bool {
+pub fn plan_uses_format_hours(p: &Plan) -> bool {
     use exact_plan::{Opcode, Stdlib};
-    let code = p.code_bytes();
-    let mut ops = exact_plan::bytecode::instructions(&code)
-        .flatten()
-        .peekable();
-    while let Some(op) = ops.next() {
-        let id = op.args[0] as usize;
-        let uses = match op.op {
-            Opcode::Call => {
-                let times = [Stdlib::FormatTime, Stdlib::FormatDay];
-                p.format.is_some() && times.iter().any(|f| *f as usize == id)
-            }
-            Opcode::LoadResource
-                if p.str(p.resources[id].source) == exact_origin_state::time::SOURCE =>
-            {
-                let tag = p.field_index(p.resources[id].ty, "formatLocale");
-                let field = ops.peek().filter(|next| next.op == Opcode::Field);
-                tag.is_some() && field.is_none_or(|next| Some(next.args[0] as usize) == tag)
-            }
-            _ => false,
-        };
-        if uses {
-            return true;
-        }
-    }
-    false
+    let writes_times = || {
+        exact_plan::bytecode::instructions(&p.code_bytes())
+            .flatten()
+            .any(|op| {
+                op.op == Opcode::Call
+                    && [Stdlib::FormatTime, Stdlib::FormatDay]
+                        .iter()
+                        .any(|f| *f as u64 == op.args[0])
+            })
+    };
+    exact_origin_state::time::reads_format_locale(p) || p.format.is_some() && writes_times()
 }
 
 // Keep the CSS parser in the generator. A replacement plan must match
@@ -362,6 +349,9 @@ fn link_product<const EMIT: bool>(
     {
         out.push_str(exact_plan::code_links::FACE_OPTIONS);
     }
+    if any || host == AdmissionHost::UIKit && has("style.max_text_size") {
+        out.push_str(exact_plan::code_links::TEXT_SIZE_LIMIT);
+    }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
@@ -407,7 +397,7 @@ fn link_product<const EMIT: bool>(
     if any || prints_file_sizes(p) {
         out.push_str(exact_plan::code_links::FILE_SIZES);
     }
-    if any || uses_format_hours(p) {
+    if any || plan_uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
     }
     if any || exact_origin_state::time::reads_first_day(p) {
@@ -677,7 +667,7 @@ fn link_product<const EMIT: bool>(
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
     let canvas = host == AdmissionHost::AndroidCanvas;
-    if (canvas || host == AdmissionHost::UIKit) && plan::field_decorations(p) {
+    if plan::field_decorations(p) {
         own += &decorations::field(p, host)?;
     }
     if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))

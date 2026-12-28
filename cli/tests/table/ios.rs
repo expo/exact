@@ -385,14 +385,14 @@ fn a_text_says_that_it_is_cut_where_the_host_can_tell() {
 
 #[test]
 fn module_refusal_names_only_unlinked_calls_and_explains_the_repair() {
-    let entry = br#"use PhotoAsset, pickMedia as attach from "@exact/photos"
+    let entry = br#"use PhotoAsset, queryLibrary as browse from "@exact/photos"
 use scheduleLocal from "@exact/notifications"
 use writeText from "@exact/clipboard"
 component Recorder:
   mutation saved as shape PhotoAsset[]
   action record:
     writeText(text="Recording")
-    send saved = attach()
+    send saved = browse()
     scheduleLocal(id="meal", title="Log a meal")
   view:
     button "Record" press=record
@@ -401,7 +401,8 @@ component Recorder:
       "app": {"id": "com.example.sample", "name": "Sample"},
       "host": {"ios": {}},
       "packages": ["@exact/photos", "@exact/notifications", "@exact/clipboard"],
-      "grants": ["notifications.deliver", "clipboard.write"]
+      "grants": ["photos.library", "notifications.deliver", "clipboard.write"],
+      "apple":{"permissions":{"NSPhotoLibraryUsageDescription":"Show photos."}}
     }"#;
     let (out, _) = run(
         "exact check ios",
@@ -417,7 +418,7 @@ component Recorder:
         .map(|c| c.actual.as_deref().unwrap())
         .collect();
     assert_eq!(consequences, ["completion.modules", "send.modules"]);
-    for detail in ["no linked provider", "`pickMedia` from `@exact/photos`"] {
+    for detail in ["no linked provider", "`queryLibrary` from `@exact/photos`"] {
         assert!(d.message.contains(detail), "{d:?}");
     }
     assert!(!d.message.contains("clipboard") && !d.message.contains("scheduleLocal"));
@@ -1433,7 +1434,7 @@ fn local_auth_answers_on_supported_hosts() {
 }
 
 #[test]
-fn markdown_format_keeps_other_linux_refusals() {
+fn linux_formats_markdown_in_a_plain_and_a_collection_app() {
     let source = r#"component App:
   action apply:
     format("draft", "bold")
@@ -1451,19 +1452,11 @@ fn markdown_format_keeps_other_linux_refusals() {
         run("exact check linux", &files).0
     };
     let out = check(source);
-    let key = "command.format";
-    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
-    let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-    assert!(
-        hint.contains("web") && !hint.contains("moveBlock"),
-        "{hint}"
-    );
     assert_eq!(finding_sites(&out, "prop.wakelock"), [("app.contract", 5)]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
 
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);
     let out = check(&origin);
-    let range = finding(&out, key).unwrap().range.as_ref().unwrap();
-    assert_eq!(&origin[range.start..range.end], "format");
-    assert_eq!(out.findings.len(), 1);
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
 }

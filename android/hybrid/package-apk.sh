@@ -34,6 +34,7 @@ if icon and Path(icon, 'mipmap-anydpi-v26').exists():
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
 delivery_manifest
+widget_resources
 
 has_pictures=$has_images
 if [ "$has_background_playback$has_media_artwork" = "11" ]; then
@@ -41,6 +42,7 @@ if [ "$has_background_playback$has_media_artwork" = "11" ]; then
 fi
 # The markers of a map can show pictures.
 if [ -f "$nv_stage/src/MapLayers.kt" ]; then has_pictures=1; fi
+if [ "$widget_pictures" = 1 ]; then has_pictures=1; fi
 if [ "$has_pictures$has_video$has_audio$has_fonts$has_sounds" != "00000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
     python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_pictures" "$has_video" "$has_fonts" "$has_audio" "$has_sounds" <<'PYEOF'
 import os, shutil, sys
@@ -102,6 +104,7 @@ elif [ -n "${EXACT_ANDROID_ICON:-}" ]; then
     set -- "$stage/icon.zip"
 fi
 if [ -f "$nv_stage/src/sounds.zip" ]; then set -- "$@" "$nv_stage/src/sounds.zip"; fi
+if [ -f "$stage/widgets.zip" ]; then set -- "$@" "$stage/widgets.zip"; fi
 if [ -n "$version_code" ]; then
     set -- "$@" --version-code "$version_code"
 fi
@@ -190,6 +193,7 @@ if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
 if [ "$has_delivery" = 1 ]; then set -- "$@" --expect-delivery; fi
 if [ "$profile" = host-dev ]; then set -- "$@" --host-dev; fi
 if [ "$dev_host" = 1 ]; then set -- "$@" --all-features; fi
+check_offline_apk
 host_tool exact-android-tool "$@"
 
 if [ -n "$export_kit" ]; then

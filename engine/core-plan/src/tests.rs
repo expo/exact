@@ -760,8 +760,8 @@ component App:
                     "style.timeline_scope",
                     "style.drag_timeline",
                 ];
-                // The Android canvas follows a drag but no scroller.
-                let drags = host != AdmissionHost::AndroidCanvas;
+                // The Android canvas and the GTK window follow a drag but no scroller.
+                let drags = !matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk);
                 for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
                     let key = *key;
                     assert!(expected.remove(key), "{key}");
@@ -788,19 +788,20 @@ component App:
         ) {
             assert!(expected.remove("style.caret_color"));
         }
-        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
-            assert!(expected.insert("prop.decorations".into()));
-        }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.decorations".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        assert_eq!(lookup("style.max_text_size").is_some(), apple);
+        assert!(apple || expected.remove("style.max_text_size"));
         for key in [
             "style.font_variant_caps",
             "style.symbol_variant",
+            "style.symbol_effect",
             "style.allows_tightening",
         ] {
             assert_eq!(lookup(key).is_some(), apple, "{key}");
@@ -854,9 +855,7 @@ component App:
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
-        if !matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit) {
-            assert!(expected.insert("table.dials".into()));
-        }
+        assert!(expected.insert("table.dials".into()));
         if host == AdmissionHost::Portable {
             for edge in ["top", "right", "bottom", "left"] {
                 assert!(expected.remove(&format!("style.scroll_margin_{edge}")));

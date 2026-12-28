@@ -2,8 +2,7 @@ import {beforeAll,afterAll,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,selectByTyping} from './support/browser.mjs';
+import {turnBrowser,fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,ranges,site;
 const fallback='if(r.contains(n)&&edit===n._edit)controlRepair(n)';
 const settlement = s => s.includes('if(r.contains(n)&&!(n._offer&&!run))controlRepair(n)')
@@ -23,7 +22,7 @@ beforeAll(async()=>{
   }
   return new Response(html,{headers:{'content-type':'text/html'}});
  }});
- browser=await cdpBrowser();
+ browser=await turnBrowser();
 },120000);
 afterAll(async()=>{await browser?.close();server?.stop(true);if(temp&&!process.env.EXACT_CONTROL_REPAIRS_MAIN)rmSync(temp,{recursive:true,force:true});expect(seedFailures).toEqual([])});
 async function page(name,mode,check,mutate=s=>s){

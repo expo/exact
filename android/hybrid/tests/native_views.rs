@@ -991,8 +991,13 @@ class GestureController : CanvasGestureState() {
     fun reorderAvailableActions(id: Int): Array<String>? = null
     fun performReorderAction(id: Int, kind: Int, target: Long): Boolean = false
 }
+internal const val APP_SURFACES = false
+internal typealias CanvasOwner = MotionOwner
+internal fun SceneState.isSurface(node: SceneNode) = false
 typealias SurfaceCanvas = android.view.View
 class ExactCanvasView(context: android.content.Context) : InterestCanvas(context) {
+    internal fun hasSurface(node: SceneNode) = false
+    internal fun describeSurface(node: SceneNode, info: android.view.accessibility.AccessibilityNodeInfo) {}
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.isFocusable = true
@@ -1109,6 +1114,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/GestureTransform.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CornerRadii.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoAlphaStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoPartStub.kt"))

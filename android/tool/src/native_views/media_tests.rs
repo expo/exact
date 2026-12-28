@@ -116,3 +116,39 @@ fn a_movie_through_generated_calls() {
     let doubles = [tests().join("android-video"), dir.path().join("Host.kt")];
     run_staged(&staged, "exact.modules.exact_media.VideoTestKt", &doubles);
 }
+
+#[test]
+fn still_camera_links_only_the_view_and_shutter() {
+    let dir = tempfile::tempdir().unwrap();
+    let staged = dir.path().join("still");
+    stage_package(&tests().join("still"), &staged);
+    let read = |name| std::fs::read_to_string(staged.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(manifest.contains("android.permission.CAMERA") && manifest.contains(FEATURE));
+    assert!(!manifest.contains("RECORD_AUDIO"));
+    assert!(read("nv_entry.kt").contains("exact-viewfinder"));
+    assert!(read("calls.kt").contains("local/@exact/media"));
+    assert!(!staged.join("VideoProvider.kt").exists());
+    assert!(!staged.join("RecordingProvider.kt").exists());
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn still_camera_lifecycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let staged = dir.path().join("still");
+    stage_package(&tests().join("still"), &staged);
+    let mut doubles = vec![
+        activity_types(dir.path()),
+        tests().join("android-still"),
+        tests().join("../../barcode-scanner/tests/android/Json.kt"),
+    ];
+    for file in ["App", "Camera2", "Content", "Params", "Util", "View", "Os"] {
+        doubles.push(tests().join(format!("android-video/{file}.kt")));
+    }
+    run_staged(
+        &staged,
+        "exact.modules.exact_media.photo.StillTestKt",
+        &doubles,
+    );
+}

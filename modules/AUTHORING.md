@@ -152,21 +152,24 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
-| `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
+| `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
+| `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
+| [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`reading-text`](#put-readings-above-a-sentence) | web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
-| [`group-storage`](#share-files-between-ios-apps) | iOS | `group:<id>/` | App Group |
+| [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 
@@ -177,7 +180,29 @@ call fails or the user declines.
 
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
-  Removing the view stops the live feed. On the web use HTTPS or localhost.
+  On Android, approve `android.permission.CAMERA` in `android.permissions`.
+  On the web use HTTPS or localhost. Removing the view stops the live feed.
+- To review a still in the view, give it an `id` and listen for `phase`.
+  With `id="finder"`, call `camera-preview.shutter(target="finder")` from a
+  button when the phase is `"live"`. The view releases the camera and reports
+  `"review"`. Keep overlays in Contract so the user can still move them.
+  Call `camera-preview.retake(target="finder")` to discard the picture and
+  reopen the lens. Use `front=true` to request the front camera. While
+  reviewing, a change of lens takes effect on retake.
+- The still stays in the view until retake or removal. Apple devices use
+  photo capture. Android and the web hold a frame of the preview. No path
+  or bytes leave the view, and there is no microphone or photo library request.
+- To save an edited copy, run `exact module install gallery`. Import
+  `use saveImage from "local/gallery"` and declare `mutation result as shape string`.
+  In the Save button’s action, write
+  `send result = saveImage(path="app:/data/edit.png")`. Pass a finished JPEG
+  or PNG up to 32 MiB under `app:/data/`. Keep the file unchanged until the
+  call returns. Each save creates a new photo. The system keeps the image
+  data and may rewrite the file header. Both providers check that the
+  image decodes at thumbnail size. This can miss damage elsewhere in the file.
+  The result is `"saved"` after publication, `"refused"` if the system denies
+  access or `"failed"` if the image cannot be read or written. The module
+  never asks to read the library.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.
@@ -993,8 +1018,7 @@ across logins. Keep credentials in the account host.
 ### Share files between iOS apps
 
 In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
-and grant its root in `app.json`. The identifier includes the `group.`
-prefix.
+and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 ```json
 {
@@ -1003,9 +1027,15 @@ prefix.
 }
 ```
 
+On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
+authorizing the group for each App ID, including for Developer ID distribution.
+For Mac apps without a profile, use your Team ID in place of `group` in
+both strings, such as `ABC1234567.org.example.shared` and
+`group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
+See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps).
+
 Run `exact module install group-storage` in each app. The installer binds
-the module to one root. The app can sign for other groups too. Register
-the group for both App IDs and renew both profiles before signing.
+the module to one root. The app can sign for other groups too.
 
 From `app.ts`, read the last complete value when the app opens.
 
@@ -2332,7 +2362,7 @@ then removes one library’s permission request.
 </manifest>
 ```
 
-A library query can name a package or an intent with one literal action.
+A library query can name a package, a provider or an intent with one literal action.
 Inside `<application>`, copy a literal `<meta-data>` name and value or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
@@ -2342,8 +2372,8 @@ private `<activity>` with a fully qualified class name, explicit
 and an activity’s `android:fitsSystemWindows`, which change nothing.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
-[services of its own](#run-an-android-service-from-a-module) and the query
-for the `android.intent.action.TTS_SERVICE` intent.
+[services of its own](#run-an-android-service-from-a-module), private
+content providers and the query for the `android.intent.action.TTS_SERVICE` intent.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in
@@ -2364,12 +2394,31 @@ with `androidx.core.app.CoreComponentFactory`.
 </application>
 ```
 
+To share a file from private storage, a module can declare a
+[content provider](https://developer.android.com/guide/topics/providers/content-provider-creating)
+in its own Kotlin package. Give the class a public constructor with no
+arguments. For a module named `photos`, put the following element inside
+`<application>` in both `modules/photos/android/AndroidManifest.xml` and
+the app’s `android/AndroidManifest.xml`.
+
+```xml
+<provider android:name="exact.local.photos.PhotoProvider"
+          android:authorities="${applicationId}.photos"
+          android:exported="false"
+          android:grantUriPermissions="true"/>
+```
+
+Only a private provider can set `android:grantUriPermissions="true"`.
+To let the recipient read one file, attach its content URI to the intent
+and set [`FLAG_GRANT_READ_URI_PERMISSION`](https://developer.android.com/training/secure-file-sharing/share-file).
+
 A `<uses-library>` names a library that some devices have, such as
 `androidx.window.extensions` on foldables. Copy it with its `android:required`.
 Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
-explicit permission. If you have not approved a component, or your copy
+explicit permission. Only the [car service](#show-screens-on-android-auto)
+that `app.json` names has none. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
 one element that holds every part. Your copy of a service can also add
@@ -2578,6 +2627,91 @@ to match:
 The text cannot be a resource such as `@string/reason` or contain a backslash.
 Exact also accepts this property on a service that a library declares, and no
 other `<property>`.
+
+### Show screens on Android Auto
+
+Android Auto shows an app's
+[Car App Library](https://developer.android.com/training/cars/apps) templates.
+Write them in Kotlin in one of the app's modules, here for `local/stations`,
+and name the service in `app.json`:
+
+```json
+{ "host": { "android": { "carAppService": {
+  "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1
+} } } }
+```
+
+`category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Android
+deprecates `CHARGING` and `PARKING`, so write `POI` for both.
+
+The class goes in `modules/stations/android/ChargeCarService.kt` and extends
+`dev.exact.car.PoiCarAppService`, whatever the category:
+
+```kotlin
+package com.example.charge
+
+import android.content.Intent
+import androidx.car.app.CarContext
+import androidx.car.app.Screen
+import androidx.car.app.Session
+import androidx.car.app.model.Action
+import androidx.car.app.model.Pane
+import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Row
+import androidx.car.app.model.Template
+import dev.exact.car.PoiCarAppService
+import java.io.File
+
+class ChargeCarService : PoiCarAppService() {
+    override fun onCreateSession(): Session = object : Session() {
+        override fun onCreateScreen(intent: Intent): Screen = Station(carContext)
+    }
+}
+
+private class Station(context: CarContext) : Screen(context) {
+    override fun onGetTemplate(): Template {
+        val file = File(carContext.filesDir, "station.txt")
+        val name = if (file.exists()) file.readText() else "No station saved"
+        return PaneTemplate.Builder(Pane.Builder().addRow(Row.Builder().setTitle(name).build()).build())
+            .setTitle("Charge")
+            .setHeaderAction(Action.APP_ICON)
+            .build()
+    }
+}
+```
+
+The build writes the exported service with its intent filter, the metadata and
+the `automotive_app_desc.xml` resource. It adds the permission
+`androidx.car.app.MAP_TEMPLATES` for `POI` and
+`androidx.car.app.NAVIGATION_TEMPLATES` for `NAVIGATION`. The app has to import
+a call or a view of the module.
+
+**The library.** Add `androidx.car.app:app-projected:1.7.0` to the module's
+[Gradle library](#lock-a-gradle-library), and copy what it declares to the
+app's `android/AndroidManifest.xml`, or remove it there, as for
+[any library](#approve-android-library-declarations). Without the library,
+`exact check android` names it.
+
+**Who can bind.** Any app on the phone can find the service. The base class
+admits the [hosts that Google lists](https://developer.android.com/training/cars/apps#host-validation)
+and refuses every other caller before `onCreateSession` runs. This includes
+calls from the app's own UID. Only a debuggable build admits any host.
+The class cannot override `createHostValidator`,
+`onBind`, `onUnbind`, `onCreate` or `onStartCommand`. Android creates the service before it
+knows the caller, so keep its constructor and properties empty and set up state
+in the `Session`.
+
+**The data.** The car screens run without an Exact session, also when the app
+is not open. They cannot show Contract views or read the app's state. Read the
+data in Kotlin, for example from a file that a call of the module wrote:
+
+```kotlin
+suspend fun save(context: ExactModuleContext, name: String): String {
+    val app = context.androidContext ?: return "unavailable"
+    File(app.filesDir, "station.txt").writeText(name)
+    return name
+}
+```
 
 ### Lock a Gradle library
 
@@ -3384,6 +3518,10 @@ idle, so a page that goes offline later can still show their views and call
 their operations. If the connection is lost before that, the view shows
 “View unavailable. Retry”. Load a file that the module fetches itself, such as
 a font or a WebAssembly binary, before the person needs it offline.
+
+A view also shows “View unavailable. Retry” when its `constructor` or
+`setProps` throws. Each time a view shows it, the browser console has the
+error.
 
 To run a worker of the app’s `modules/web`, write `import { moduleURL } from "exact:modules"`
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
@@ -4680,16 +4818,19 @@ Registration events for these modules are deferred to 1.0. For one
 registration result on iOS or Android, remove the requirement, keep the app grant and call
 `subscribePush()` from [`@exact/notifications`](PACKAGES.md#exactnotifications).
 
-Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`,
-also for a [set time](PACKAGES.md#remind-at-a-set-time),
-with `notifications.deliver` or request authorization directly from
-`UNUserNotificationCenter` in your provider. A standalone Android app
-without collections can use `scheduleLocal` with the same grant.
-On Linux, use `scheduleLocal`
-with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). To post from your own
-Android provider, declare
-`android.permission.POST_NOTIFICATIONS` in the module's
+Local reminders need no push grant. In a standalone iOS, macOS or Android app
+without collections, use `scheduleLocal` with `notifications.deliver` to show a
+reminder now or at a [set time](PACKAGES.md#remind-at-a-set-time). On iOS,
+leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
+macOS, build from an Exact checkout.
+
+On Linux, use `scheduleLocal` with the same grant in an app that meets its
+[Linux requirements](PACKAGES.md#exactnotifications). `exact check` refuses a
+set time there.
+
+On iOS and macOS, your own provider can instead request authorization directly
+from `UNUserNotificationCenter`. To post from your own Android provider,
+declare `android.permission.POST_NOTIFICATIONS` in the module's
 `android/AndroidManifest.xml`, approve it in the app's `android.permissions`
 and request it from a foreground `present` operation.
 

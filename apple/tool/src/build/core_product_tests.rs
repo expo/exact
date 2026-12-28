@@ -355,6 +355,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_suggestions",
         "exact_arrangement",
         "exact_date_input",
+        "exact_multiple_dates",
         "exact_color_input",
         "exact_wall_clock",
         "exact_page",
@@ -436,9 +437,17 @@ fn a_macos_host_that_is_compiled_again_says_which_features_changed() {
     for (last, now) in [(&plain, &focus), (&focus, &plain)] {
         let why = host_again(Some(last), now).unwrap();
         assert!(why.contains("other features (mac focus)."), "{why}");
+        assert!(!why.contains("--release"), "{why}");
     }
     let why = host_again(Some(&plain), &(plain.clone() + " of a scroller")).unwrap();
-    assert!(why.contains("the app's expressions changed."), "{why}");
+    assert!(
+        why.contains("one of them, or a value in one, changed."),
+        "{why}"
+    );
+    assert!(
+        why.ends_with("without --release compiles nothing after such an edit"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -868,7 +877,8 @@ fn markdown_menu_survives_core_registration() {
         let mut selected = Selected::of(&BuildAction::LinkOwn(product));
         let (mut header, _) = register(&mut selected, &plan, false, true, false, ("catalogue", ""));
         swift_hooks::link_markdown(
-            crate::selection::markdown_menu(&plan),
+            crate::selection::markdown_editor(&plan),
+            exact_core_plan::field_atoms(&plan),
             false,
             &mut Vec::new(),
             &mut header,
@@ -1052,6 +1062,13 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
     for (element, day, time, date_time) in [
         ("input type=\"date\" aria-label=\"Due\"", true, false, false),
+        ("input type=\"date\" multiple=true aria-label=\"Days\"", false, false, false),
+        (
+            "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"date\" multiple=true aria-label=\"Days\"",
+            true,
+            false,
+            false,
+        ),
         ("input type=\"time\" aria-label=\"Start\"", false, true, false),
         ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
@@ -1068,7 +1085,9 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
             false,
         ),
     ] {
-        let expected = day || time || date_time;
+        let button = day || time || date_time;
+        let multiple = element.contains("multiple=true");
+        let expected = button || multiple;
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -1084,6 +1103,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
+            ("MultipleDates.swift", multiple),
+            ("PickerButton.swift", button),
             ("TimePicker.swift", time || date_time),
             ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
@@ -1094,12 +1115,13 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
                 "{element} {file}"
             );
         }
-        own.config.date_picker = hosts.date_picker.any();
+        own.config.select_controls(&hosts);
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         // A macOS module pack has no links file.
         for links in [Some("links.rs"), None] {
             let args = core_archive_recipe("out", &plan, links).unwrap().join(" ");
             assert_eq!(args.contains("exact_date_input"), expected, "{element} {links:?}");
+            assert_eq!(args.contains("exact_multiple_dates"), multiple);
         }
     }
 }
@@ -1144,7 +1166,7 @@ fn a_color_well_links_only_with_a_color_input() {
 }
 
 #[test]
-fn standalone_wall_clock_selects_preferences_only_with_catalogs() {
+fn standalone_wall_clock_selects_the_regional_settings_with_catalogs_or_a_read_of_them() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let viewport = contract::compile(
         r#"type Size = { width: number }
@@ -1172,19 +1194,24 @@ component App:
 "#,
     )
     .unwrap();
+    let hours = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+    )
+    .unwrap();
     let time = contract::compile("component App:\n  view:\n    time datetime=0\n").unwrap();
     let interval =
         contract::compile("component App:\n  view:\n    progress start=0 end=1\n").unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
-    for (app, selected) in [
-        (&hello, false),
-        (&viewport, false),
-        (&wall, true),
-        (&time, true),
-        (&interval, true),
-        (&place, true),
-        (&catalog, true),
+    for (app, selected, regional) in [
+        (&hello, false, false),
+        (&viewport, false, false),
+        (&wall, true, false),
+        (&time, true, false),
+        (&interval, true, false),
+        (&place, true, false),
+        (&hours, true, true),
+        (&catalog, true, true),
     ] {
         let ordinary = SessionArchive::for_plan(app, false, None);
         assert_eq!(ordinary.is_some(), selected);
@@ -1204,7 +1231,7 @@ component App:
             assert_eq!(registry.contains("observeWallClock"), selected);
             assert_eq!(
                 registry.contains("currentLocaleDidChangeNotification"),
-                app.locale.is_some()
+                regional
             );
         }
         for piece in ["session", "inputs"] {
@@ -1216,7 +1243,7 @@ component App:
             );
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_localized")),
-                app.locale.is_some()
+                regional
             );
             assert_eq!(plan.uses_no_std(), piece == "session");
         }

@@ -376,7 +376,7 @@ fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
 
 /// The iOS and web tools name these with their own keys.
 fn drag_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    if target != "android" {
+    if !matches!(target, "android" | "linux") {
         return Vec::new();
     }
     let refusals = crate::drags::refusals(plan).into_iter();
@@ -630,6 +630,7 @@ pub(crate) fn check_saved_host_support(
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
+    errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
@@ -887,6 +888,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
+        errors.extend(crate::pictures::refusals(full, target, Some(map)));
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
@@ -1054,7 +1056,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`.".into(),
+                "`android` draws `atomFaces` in a plain `textarea`. Remove `markup=\"markdown\"` and `atompress` from the field.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {
@@ -1072,13 +1074,6 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
-            ));
-        }
-        if let Some(span) = sites.input_decorations.filter(|_| target == "ios") {
-            errors.push(refusal(
-                "lower-decoration-field",
-                span,
-                "`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.".into(),
             ));
         }
         for (tag, uses) in &sites.svg_filters {

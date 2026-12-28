@@ -190,6 +190,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_no_shared_streams",
         ),
         (plan.date_picker, "exact_date_input"),
+        (plan.uikit.multiple_dates, "exact_multiple_dates"),
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
@@ -257,7 +258,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
-            (plan.uikit.field_decorations, "exact_field_decorations"),
+            (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
             (plan.uikit.orientationlock, "exact_orientationlock"),
@@ -313,6 +314,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
+        (true, "exact_multiple_dates"),
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
@@ -322,6 +324,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
+        (true, "exact_box_edges"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -343,6 +346,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_metrics"),
         (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
+        (true, "exact_text_size_limit"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
@@ -435,7 +439,6 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
-    pub(super) field_decorations: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
@@ -464,6 +467,7 @@ pub struct UIKitFeatures {
     pub(super) button_metrics: bool,
     pub(super) slider_thumbless: bool,
     pub(super) select_wheel: bool,
+    pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -515,6 +519,7 @@ pub struct CoreArchivePlan {
     pub font_smoothing: bool,
     pub list_selection: bool,
     pub selection_events: bool,
+    pub scroll_drags: bool,
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
     pub paste: bool,
@@ -529,6 +534,7 @@ pub struct CoreArchivePlan {
     pub modal_panels: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
+    pub box_edges: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -572,6 +578,7 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub worker_haptics: bool,
     pub inline_atoms: bool,
+    pub field_decorations: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
     pub header_default: bool,
@@ -612,6 +619,7 @@ pub struct CoreArchivePlan {
     pub scroll_metrics: bool,
     pub swipe_toggles: bool,
     pub text_language: bool,
+    pub text_size_limit: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -683,6 +691,7 @@ impl CoreArchivePlan {
         self.slider_limits = hooks.slider_limits;
         self.suggestions = hooks.suggestions;
         self.date_picker = hooks.date_picker.any();
+        self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
     }
 
@@ -761,7 +770,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.uikit.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -784,7 +793,10 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.uikit.access_focus, "exact_access_focus"),
-        (plan.uikit.scroll_drag_end, "exact_scroll_drags"),
+        (
+            plan.uikit.scroll_drag_end || plan.scroll_drags,
+            "exact_scroll_drags",
+        ),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),
@@ -798,6 +810,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
+        (plan.box_edges, "exact_box_edges"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
@@ -814,6 +827,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.text_size_limit, "exact_text_size_limit"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.suggestions, "exact_suggestions"),
     ])
@@ -908,12 +922,19 @@ pub(super) fn host_again(last: Option<&str>, inputs: &str) -> Option<String> {
     };
     let (old, new) = (names(last), names(inputs));
     let changed: Vec<_> = old.symmetric_difference(&new).map(String::as_str).collect();
-    let why = match changed.is_empty() {
-        true => "the app's expressions changed".to_owned(),
-        false => format!("the app uses other features ({})", changed.join(", ")),
+    let (why, instead) = match changed.is_empty() {
+        true => (
+            "a release contains the app's expressions, and one of them, or a value in one, changed"
+                .to_owned(),
+            ". A build without --release compiles nothing after such an edit",
+        ),
+        false => (
+            format!("the app uses other features ({})", changed.join(", ")),
+            "",
+        ),
     };
     Some(format!(
-        "exact: compiling the macOS host again, because {why}. This can take a few minutes"
+        "exact: compiling the macOS host again, because {why}. This can take a few minutes{instead}"
     ))
 }
 
