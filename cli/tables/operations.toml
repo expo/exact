@@ -2326,12 +2326,10 @@ output = '''
 verb = "dev"
 summary = "Preview the app with live reload and platform shortcuts."
 description = """
-Reloads the app in this directory on edits. The web preview uses loopback
-HTTP by default. In a terminal, press w for web, i for iOS Simulator,
-Shift+I to pick a simulator, m for macOS, r to rebuild, l for logs or q
-to quit. The macOS host starts its web server only when you press w. Linux and
-Windows restart the native window on valid edits and keep development
-data separate."""
+Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
+or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
+On Mac, w starts the server. Linux and Windows restart on valid edits with
+separate development data."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
@@ -2342,7 +2340,8 @@ flags = [
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
 ]
 args = [
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (0 for ephemeral, default scans 8765–8864)." },
+  { name = "preview", type = "string", required = false, help = "Open a named Contract preview using the Mac window’s settings." },
   { name = "sim", type = "string", required = false, help = "iOS Simulator UDID, exact name, or unambiguous iOS substring." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]
