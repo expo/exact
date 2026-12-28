@@ -270,7 +270,7 @@ While `welcomed` is false, `welcome` has no Back button and `home` draws nothing
 
 ### The app shows the wrong component
 
-Exact opens the first component in the file. If you put a helper above `App`, the app can pass `exact check` and open with just the helper on screen. Tests then fail to find controls in `App`. Move the root component above the helper.
+Exact opens the first component in the file. If you put a helper above `App`, the app opens with just the helper on screen, and tests fail to find controls in `App`. Move the root component above the helper. The compiler warns with `lower-unshown-app` when nothing shows `App`, or a component of another name that uses the first one.
 
 ### A counter of elapsed time stands still
 

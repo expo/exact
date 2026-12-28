@@ -9857,6 +9857,23 @@ component A:
 `…` has no plan type
 ```
 
+### `lower-unshown-app`
+
+```contract
+component Masthead:
+  view:
+    text "The Village Post"
+component App:
+  view:
+    column:
+      Masthead()
+      text "Today's stories"
+```
+
+```text
+4:1 warning [lower-unshown-app] nothing shows `App`: the app opens the first component in the file, which is `Masthead`. Move `App` above `Masthead`
+```
+
 ### `lower-view-no-height`
 
 ```contract

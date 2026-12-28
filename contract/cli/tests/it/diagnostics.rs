@@ -688,7 +688,7 @@ fn unknown_component_props_report_all_names_and_declared_choices() {
     );
     app.write(
         "app.contract",
-        "component Empty\n  view\n    text \"No props\"\ncomponent App\n  view\n    Empty()\n",
+        "component App\n  view\n    Empty()\ncomponent Empty\n  view\n    text \"No props\"\n",
     );
     assert!(diagnostics(&app.run(&[root.to_str().unwrap(), "--json"]), 0).is_empty());
 }
