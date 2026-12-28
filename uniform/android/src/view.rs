@@ -528,10 +528,12 @@ impl View {
     pub fn shown(&self, node: u32) -> Vec<i32> {
         let surface = self.surfaces.get(&node);
         let Some((surface, look)) = surface.and_then(|it| Some((it, it.lowered?))) else {
-            return vec![0; 3];
+            return vec![0; 4];
         };
-        let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
-        surface.shown([(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale])
+        surface.shown(node, |node| {
+            let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
+            [(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale]
+        })
     }
 
     /// The textures that are gone, as [`Gpu::gone`] writes them.

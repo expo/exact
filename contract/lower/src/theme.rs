@@ -456,8 +456,8 @@ impl Lowerer<'_> {
         }
         crate::control_roles::note_accent(
             &mut self.cx,
-            forma::white_over(&folding.tokens, "AccentColor"),
-            forma::accent_as_text(&folding.tokens),
+            forma::white_over(&folding, "AccentColor"),
+            forma::accent_as_text(&folding),
         );
         for e in crate::params::folded(&kinded, &folding, &overridden, None) {
             self.push(e);
