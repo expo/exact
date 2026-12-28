@@ -80,7 +80,102 @@ pub fn run_providers(
     let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
+    let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
+    let linked = Linked {
+        release,
+        packages,
+        factories,
+    };
+    let launch = Launch {
+        entry,
+        dev,
+        flag: std::env::args_os().nth(1),
+        ..Default::default()
+    };
+    open_providers(app, plan, linked, launch)
+}
+
+/// An application that a program opens in its own process.
+#[cfg(feature = "providers")]
+pub struct Embedded<'a> {
+    /// The application package, as `exact_linux_api::encode` writes it.
+    pub bundle: &'a [u8],
+    /// The SHA-256 of `bundle`, recorded when the program was built.
+    pub identity: [u8; 32],
+    /// The JSON of the application's `exact_module_schema::local::Release`.
+    pub release: &'a [u8],
+    /// The providers that the release names, in its order.
+    pub packages: Vec<crate::providers::Package>,
+    pub factories: &'a [views::Bindings],
+    pub entry: LaunchUrl,
+    /// The folder that the paths of the application's font files start from.
+    pub folder: &'a std::path::Path,
+    /// The first width and height of the window in logical pixels, or the usual ones.
+    pub size: Option<(i32, i32)>,
+}
+
+/// Opens an application under the checks of `run_providers`, and returns when its window closes.
+/// It reads neither the program's arguments nor a package beside the program. Call it on the
+/// thread that uses GTK.
+#[cfg(feature = "providers")]
+pub fn present_providers(embedded: Embedded) -> Result<(), String> {
+    if embedded.size.is_some_and(|(w, h)| w < 1 || h < 1) {
+        return Err("Use a window size of at least 1 by 1.".into());
+    }
+    let (app, plan) = api::providers::decode(embedded.bundle, embedded.identity)?;
+    let linked = Linked {
+        release: embedded.release,
+        packages: embedded.packages,
+        factories: embedded.factories,
+    };
+    let launch = Launch {
+        entry: embedded.entry,
+        folder: Some(embedded.folder),
+        size: embedded.size,
+        ..Default::default()
+    };
+    open_providers(app, plan, linked, launch)
+}
+
+/// What the executable links for its application.
+#[cfg(feature = "providers")]
+struct Linked<'a> {
+    release: &'a [u8],
+    packages: Vec<crate::providers::Package>,
+    factories: &'a [views::Bindings],
+}
+
+#[cfg(feature = "providers")]
+#[derive(Default)]
+struct Launch<'a> {
+    entry: LaunchUrl,
+    dev: bool,
+    /// The first argument of a packaged program.
+    flag: Option<std::ffi::OsString>,
+    /// Where the fonts are, unless they are beside the program.
+    folder: Option<&'a std::path::Path>,
+    size: Option<(i32, i32)>,
+}
+
+#[cfg(feature = "providers")]
+fn open_providers(
+    mut app: api::App,
+    plan: exact_plan::Plan,
+    linked: Linked,
+    launch: Launch,
+) -> Result<(), String> {
+    let Linked {
+        release,
+        packages,
+        factories,
+    } = linked;
+    let Launch {
+        entry,
+        dev,
+        flag,
+        folder,
+        size,
+    } = launch;
     app.images.open_saved(&plan, data_dir(&app).ok());
     entry.check(&plan)?;
     if dev && !app.dev {
@@ -122,17 +217,20 @@ pub fn run_providers(
     }
     #[cfg(all(feature = "notifications", feature = "tray"))]
     let badges = Some(calls.badges());
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return entry::check_surfaces(&app);
     }
-    fonts::load(&plan)?;
+    match folder {
+        Some(folder) => fonts::register(&plan, folder)?,
+        None => fonts::load(&plan)?,
+    }
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
     #[cfg(feature = "notifications")]
     let (receiver, entry) = {
         let mut entry = entry;
-        let service = std::env::args_os().nth(1).is_some_and(|s| s == "--dbus");
+        let service = flag.is_some_and(|flag| flag == "--dbus");
         let receiver = if exact_module_schema::local::routed_reminders(&plan) {
             let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
             else {
@@ -160,6 +258,7 @@ pub fn run_providers(
         if let Some(envelope) = data.envelope()? {
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
+            options.size = size;
             options.hint_delays = app.hint_delays;
             #[cfg(feature = "surfaces")]
             {
@@ -208,6 +307,7 @@ pub fn run_providers(
         views,
         editors,
         entry,
+        size,
         dev,
         hint_delays: app.hint_delays,
         ..Default::default()
@@ -286,3 +386,7 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     });
     window(name, options, start)
 }
+
+#[cfg(all(test, feature = "clipboard"))]
+#[path = "start_tests.rs"]
+mod tests;
