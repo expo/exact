@@ -233,6 +233,11 @@ pub fn slug(id: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("invalid local module {id:?}, expected local/<lowercase-slug>"))
 }
 
+/// Only a Finder viewer can receive a document in its launch window.
+pub fn permits_launch_file(manifest: &Value) -> bool {
+    manifest["file_handlers"].get(0).is_some() && approves(manifest, "fs.read doc:/")
+}
+
 /// Whether an app grants its provider access to the session's temporary files.
 pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
     use exact_grants::{GrantSet, Operation};
@@ -854,11 +859,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
-        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
-        | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
+        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+        | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
@@ -878,8 +883,10 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG)
-        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
+            matches!(target, "ios" | "android")
+        }
+        (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
@@ -996,9 +1003,13 @@ pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
 }
 
 /// The Swift files of `@exact/clipboard` that only some calls of a slice need, with those calls.
-const CLIPBOARD_FILES: [(&str, &[&str]); 5] = [
+const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
     ("swift/ReadText.swift", &[clipboard::READ_TEXT]),
-    ("swift/Sanitizer.swift", &[clipboard::WRITE_HTML]),
+    (
+        "swift/Sanitizer.swift",
+        &[clipboard::WRITE_HTML, clipboard::WRITE_PNG],
+    ),
+    ("swift/WritePng.swift", &[clipboard::WRITE_PNG]),
     (
         "swift/Write.swift",
         &[
@@ -1267,8 +1278,10 @@ pub fn recording_schema(
         }
         _ => {}
     }
-    if matches!(target, Target::Ios | Target::Android) {
+    if matches!(target, Target::Ios | Target::Macos | Target::Android) {
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
+    }
+    if matches!(target, Target::Ios | Target::Android) {
         allowed.push((media::CAMERA, &[media::PHOTO]));
     }
     let mut schema = linked_slice(

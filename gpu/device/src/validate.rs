@@ -431,6 +431,12 @@ impl<'a> Validator<'a> {
                 | DrawIndexedIndirect(..)
                 | EndRenderPass
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let in_pass = in_pass
+            || matches!(
+                c,
+                MultiDrawIndexedIndirectCount(..) | MultiDrawIndirectCount(..)
+            );
         require(
             in_pass == self.pass.is_some(),
             "pass ordering; fix: place pass commands between BeginRenderPass and EndRenderPass",
@@ -609,6 +615,27 @@ impl<'a> Validator<'a> {
                     "draw range reversed; fix: order each span",
                 )?;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            MultiDrawIndexedIndirectCount(h, o, count, co, max)
+            | MultiDrawIndirectCount(h, o, count, co, max) => {
+                let indexed = matches!(c, MultiDrawIndexedIndirectCount(..));
+                self.drawable::<V>(indexed)?;
+                let stride = if indexed { 20 } else { 16 };
+                require(
+                    self.table.capabilities.contains(
+                        Capabilities::INDIRECT_FIRST_INSTANCE
+                            | Capabilities::MULTI_DRAW_INDIRECT_COUNT,
+                    ),
+                    "counted draws require MultiDrawIndirectCount and IndirectFirstInstance; fix: issue individual draws",
+                )?;
+                require(
+                    *max > 0 && o % 4 == 0 && co % 4 == 0,
+                    "invalid counted draw; fix: use positive capacity and four-byte aligned offsets",
+                )?;
+                self.table
+                    .buffer(h, BufferUsage::INDIRECT, *o, stride * u64::from(*max))?;
+                self.table.buffer(count, BufferUsage::INDIRECT, *co, 4)?;
+            }
             DrawIndirect(h, o) | DrawIndexedIndirect(h, o) => {
                 let indexed = matches!(c, DrawIndexedIndirect(..));
                 self.drawable::<V>(indexed)?;
@@ -629,6 +656,23 @@ impl<'a> Validator<'a> {
                 self.pass = None;
                 self.pass_extent = None;
                 self.pass_reads.clear();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            CopyBlocks { source, target } => {
+                let d = self.table.texture(target)?;
+                let row = d.format.row_bytes(d.size.width);
+                require(
+                    d.usage.contains(TextureUsage::COPY_DST)
+                        && d.format.is_compressed()
+                        && d.layers == 1
+                        && d.samples == SampleCount::One
+                        && row.is_multiple_of(256),
+                    "invalid block copy; fix: copy to a COPY_DST compressed array of one layer whose rows are multiples of 256 bytes",
+                )?;
+                let len = row
+                    .checked_mul(u64::from(d.format.block_rows(d.size.height)))
+                    .ok_or("block copy overflow; fix: reduce the texture size")?;
+                self.table.buffer(source, BufferUsage::COPY_SRC, 0, len)?;
             }
             CopyTexture {
                 source,
@@ -772,12 +816,14 @@ impl<'a> Validator<'a> {
                     BindingResource::Sampler(h) => {
                         self.table.get(Kind::Sampler, h)?;
                     }
-                    BindingResource::Texture(v) => {
-                        let t = self.table.view(v)?;
-                        require(
-                            self.pass_reads.contains(&t),
-                            "undeclared sampled texture; fix: add texture to pass reads",
-                        )?;
+                    BindingResource::Texture(_) | BindingResource::TextureHeap(_) => {
+                        for v in entry.resource.sampled_views() {
+                            let t = self.table.view(v)?;
+                            require(
+                                self.pass_reads.contains(&t),
+                                "undeclared sampled texture; fix: add texture to pass reads",
+                            )?;
+                        }
                     }
                 }
             }

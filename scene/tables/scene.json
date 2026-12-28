@@ -3191,7 +3191,7 @@
           "implicit_backgrounds",
           "u32",
           [0, 3],
-          "LLP 1263.001 D1. The route (bit 0) and its named scroll (bit 1) use default backgrounds that can yield to an attached sidebar or inspector."
+          "LLP 1263.001 D1. The route (bit 0) and its named scroll (bit 1) use default backgrounds that can yield to a sidebar, inspector or sheet material."
         ],
         [
           "selected_detent",
@@ -3210,6 +3210,12 @@
           "u32",
           [0, 6],
           "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden. Bit 2, on Android alone, lets the sheet reach the top of the screen."
+        ],
+        [
+          "sheet_stops",
+          "u32",
+          {"optional": "sheet_stops"},
+          "LLP 1212 D3. The route's stops that the page leaves available, a bit for each in declaration order. Zero is all of them."
         ],
         [
           "title",

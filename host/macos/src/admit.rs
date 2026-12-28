@@ -13,6 +13,9 @@ use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+pub const VIEWER_STANDALONE: &str =
+    "Use file_handlers in a standalone Mac app or remove the handlers.";
+
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
     let inspect = macos_checker(
@@ -163,6 +166,17 @@ pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), Maco
         "list.window-policy",
         r#"Opening a list with scroll-start="end" requires a standalone AppKit product with list placement. Use scroll-start="start" in a shared host."#,
     ))
+}
+
+fn audio_level_refusal(plan: &Plan, is_origin: bool) -> Option<MacosAdmissionRefusal> {
+    match exact_apple_tool::admit::reads_audio_level(plan) {
+        Err(message) => Some(keyed("module.playbackLevel", message)),
+        Ok(true) if is_origin => Some(keyed(
+            "module.playbackLevel",
+            "Build a standalone Mac app to read playbackLevel.",
+        )),
+        _ => None,
+    }
 }
 
 pub(super) fn plan_refusals(
@@ -443,6 +457,7 @@ pub(super) fn plan_refusals(
         ));
     }
     out.extend(refusals.into_values());
+    out.extend(audio_level_refusal(plan, is_origin));
     if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
         let refusal = if !exact_core_link::plan_uses_video(plan)
             && !exact_core_plan::native_tables::uses_audio(plan)
@@ -646,11 +661,11 @@ fn macos_checker<'a>(
             ..Default::default()
         };
         let general = |message| vec![refusal(message, None)];
-        let config = config
-            .as_ref()
-            .map_err(|e| vec![keyed("host.macos.manifest", e.clone())])?;
+        let config = config.as_ref().map_err(|r| vec![r.clone()])?;
         config.workspace_columns(plan).map_err(|r| vec![r])?;
-        config.admit_document(plan).map_err(|r| vec![r])?;
+        config
+            .admit_document(plan, !is_origin)
+            .map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {
@@ -668,6 +683,12 @@ fn macos_checker<'a>(
                         .map(|e| refusal(e.message, e.node))
                         .collect::<Vec<_>>()
                 })?;
+                // Give the playback remedy before the general refusal for calls in a collection.
+                if is_origin {
+                    if let Some(refusal) = audio_level_refusal(plan, true) {
+                        return Err(vec![refusal]);
+                    }
+                }
                 crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release)
                     .map_err(|refusal| vec![refusal])?;
                 if config.store {
@@ -754,11 +775,14 @@ pub(super) fn link_refusal(
 pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_diag::Range> {
     match key {
         "host.macos.collection" => exact_apple_tool::build::collection_declaration_range(map),
-        "host.macos.workspace" | "host.macos.workspace.rows" | "host.macos.manifest" => {
+        "file_handlers"
+        | "host.macos.workspace"
+        | "host.macos.workspace.rows"
+        | "host.macos.manifest" => {
             let (_, bytes) = map.admitted_manifest()?;
             let file = map.compiled_app_root().join("app.json");
             let text = std::str::from_utf8(bytes).ok()?;
-            crate::workspace::workspace_range(&file.to_string_lossy(), text, key)
+            crate::workspace::manifest_range(&file.to_string_lossy(), text, key)
         }
         _ => None,
     }

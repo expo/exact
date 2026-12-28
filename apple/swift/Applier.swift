@@ -178,6 +178,7 @@ final class SessionView: UIView {
       sceneHit(self, point, event)
     }
   #else
+    private var needsAppearanceRefresh: Bool { false }
     var objectIDs: Set<UInt32> { Set(views.keys) }
   #endif
   #if COLOUR_SCOPES
@@ -655,7 +656,7 @@ final class SessionView: UIView {
       }
     #endif
     #if NAV_CHROME
-      refreshChromeBadges(self, nil, nil)
+      if !needsAppearanceRefresh { refreshChromeBadges(self, nil, nil) }
       if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
         refreshChromeTitles(nil)
       }

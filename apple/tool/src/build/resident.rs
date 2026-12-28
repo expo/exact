@@ -540,6 +540,15 @@ fn inspect(
             admission.push(error, located(AdmissionSite::Node(node), &message));
         }
     }
+    let live_core = live && canvas.drawers.is_empty();
+    if !live_core && exact_core_plan::clipboard_writer_required(plan) {
+        let message = if canvas.drawers.is_empty() {
+            "The socket-driven iOS simulator has no clipboard writer for copyText, writeText or copyImage. Run the app with `exact dev ios` or build a standalone UIKit app."
+        } else {
+            "The iOS Canvas host has no clipboard writer for copyText, writeText or copyImage. Remove the Canvas drawer to copy from a UIKit app."
+        };
+        admission.push(message.into(), message.into());
+    }
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
         classify::unlinked_list_placement(plan),
@@ -548,7 +557,7 @@ fn inspect(
         classify::unlinked_geometry(plan),
         classify::unlinked_wakelock(plan),
         // Only the host that a person runs links the player.
-        classify::unlinked_sounds(plan).filter(|_| !live || !canvas.drawers.is_empty()),
+        classify::unlinked_sounds(plan).filter(|_| !live_core),
         classify::unlinked_audio(plan),
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),

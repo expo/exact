@@ -85,6 +85,9 @@ const types=await readFile(new URL('./src/types.rs',import.meta.url),'utf8');
 const conversion=await readFile(new URL('../wgpu/src/convert.rs',import.meta.url),'utf8');
 const flags=Object.fromEntries([...types.match(/flags!\(TextureUsage \{([^}]+)\}/)[1].matchAll(/(\w+)=(\d+)/g)].map(([,name,value])=>[name,Number(value)]));
 const usageRows=[...conversion.matchAll(/d::TextureUsage::(\w+),\s*wgpu::TextureUsages::(\w+)/g)].map(([,name,target])=>[flags[name],target]);
+// VOLUME selects the texture dimension and has no WebGPU usage bit.
+assert.equal(flags.VOLUME,64);
+delete flags.VOLUME;
 assert.equal(usageRows.length,Object.keys(flags).length,'every texture usage has one conversion');
 const baseUsageRows=usageRows.filter(([bit])=>bit!==32);
 const storageRow=usageRows.find(([bit])=>bit===32);

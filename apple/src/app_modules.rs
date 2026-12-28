@@ -127,6 +127,10 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
     let (kind, code) = match body {
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
+        #[cfg(feature = "clipboard-html")]
+        b"INVALID_PNG" | b"PAYLOAD_TOO_LARGE" => {
+            (CallFailureKind::Unavailable, std::str::from_utf8(body).ok())
+        }
         b"PermissionDenied"
         | b"Cancelled"
         | b"MissingEntitlement"

@@ -11,15 +11,19 @@ public class Intent {
     public String type;
     public int flags;
     public ClipData clip;
+    public Uri data;
+    /** Whether the platform's chooser asks for the app. */
+    public boolean chooser;
     public final HashMap<String, Object> extras = new HashMap<>();
 
     public Intent(String action) { this.action = action; }
-    public Intent(String action, Uri data) { this(action); }
+    public Intent(String action, Uri data) { this(action); this.data = data; }
+    public Intent setDataAndType(Uri uri, String value) { data = uri; type = value; return this; }
     public Intent setType(String value) { type = value; return this; }
     public Intent addFlags(int bits) { flags |= bits; return this; }
     public void setClipData(ClipData value) { clip = value; }
     public Intent putExtra(String key, String value) { extras.put(key, value); return this; }
     public Intent putExtra(String key, Parcelable value) { extras.put(key, value); return this; }
     public Intent putParcelableArrayListExtra(String key, ArrayList<?> value) { extras.put(key, value); return this; }
-    public static Intent createChooser(Intent send, CharSequence title) { return send; }
+    public static Intent createChooser(Intent send, CharSequence title) { send.chooser = true; return send; }
 }

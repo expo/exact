@@ -460,7 +460,11 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     // Within one list they are equal.
     shapes.map.insert(
         "ReorderEvent".into(),
-        vec![("from".into(), Ty::String), ("to".into(), Ty::String)],
+        vec![
+            ("from".into(), Ty::String),
+            ("to".into(), Ty::String),
+            ("dropEffect".into(), Ty::String),
+        ],
     );
     shapes.map.insert(
         "ListActionEvent".into(),

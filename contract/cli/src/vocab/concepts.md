@@ -2064,6 +2064,30 @@ component App
   space. Its controls and selectable text keep their own drag.
 - More: docs/site/pages/contract-grammar.md (lengths).
 
+## showFile: show a file in the viewer of the platform
+names: show-file, open-file, openFile, preview-file, previewFile, view-file, open-pdf, pdf, pdf-viewer, quicklook, quick-look, QLPreviewController, ACTION_VIEW, file-viewer
+
+`showFile("app:/data/plan.pdf", title="Plan.pdf")` shows one file of the app over the page,
+on Android and the web. The viewer gets a copy, and the app hears nothing when it closes.
+`title=` is optional.
+
+```contract
+component App
+  action open
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view
+    button "Open the plan" press=open
+```
+
+On Android, add `"fs.read app:/data"` to `grants` in `app.json`. The file can have up to 16 MiB
+and opens in the app that the person has for its type.
+
+On the web, enable `app-sources` and export `shareFiles(paths)` from `app.ts`, which returns a
+`File` for each path. A PDF, plain text, a picture, audio or video opens in a new tab. HTML, SVG,
+XML and other types are saved as a download.
+
+On iOS and macOS, a module of the app can open Quick Look.
+
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 

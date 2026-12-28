@@ -36,7 +36,10 @@ pub(super) fn extra_buffer(d: &mut MetalDevice) {
 
 pub(super) fn poison_new_buffer(buffer: &ProtocolObject<dyn MTLBuffer>) {
     // Do not depend on the driver handing out dirty memory.
-    ffi::write(buffer, 0, &[0xA5; 4][..buffer.length().min(4)]).unwrap();
+    use objc2::Message;
+    ffi::Upload::new(buffer.retain())
+        .unwrap()
+        .write(0, &[0xA5; 4][..buffer.length().min(4)]);
 }
 
 fn frame(commands: Vec<Command>) -> Frame {
@@ -747,5 +750,19 @@ fn seeded_metal_timestamp_queries_emit_some_nanos_and_survive_recovery() {
     assert!(
         run_pass(Seed::None, true).unwrap().is_some(),
         "recovered Metal device must recreate timestamp buffers and report Some(ns)"
+    );
+}
+
+#[test]
+fn mapped_upload_keeps_its_allocation_and_row_padding() {
+    let device = MetalDevice::new(Capabilities::default()).unwrap();
+    let page = ffi::Upload::new(transfer::shared(&device.raw, 16).unwrap()).unwrap();
+    page.write(0, &[9; 16]);
+    let recycled = page.clone();
+    drop(page);
+    recycled.write_rows(4, 4, &[1, 2, 0, 3, 4], 3, 2, 2);
+    assert_eq!(
+        ffi::read_bytes(recycled.buffer(), 16).unwrap(),
+        [9, 9, 9, 9, 1, 2, 9, 9, 3, 4, 9, 9, 9, 9, 9, 9]
     );
 }

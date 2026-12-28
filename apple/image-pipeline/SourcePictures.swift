@@ -4,6 +4,10 @@ import ImageIO
 /// A decoded cache entry needs the source name only in apps with picture sources.
 struct PictureSource {
   let name: String
+
+  init(name: String) {
+    self.name = name.hasPrefix("picture:") ? name : ""
+  }
 }
 
 /// URLSession validates one pixel off the UI thread. The loader decodes the displayed size.
