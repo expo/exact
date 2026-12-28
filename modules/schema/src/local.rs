@@ -80,6 +80,8 @@ struct Interface {
     push_line: Option<u32>,
 }
 
+#[path = "../../packages/app-icon/src/schema.rs"]
+pub mod app_icon;
 #[path = "../../packages/dictionary/src/schema.rs"]
 pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
@@ -857,6 +859,7 @@ pub fn provider_interface(id: &str) -> &str {
             | NOTIFICATIONS
             | MAPS
             | webview::PACKAGE_ID
+            | app_icon::PACKAGE_ID
             | background::PACKAGE_ID
             | browser::PACKAGE_ID
             | clipboard::PACKAGE_ID
@@ -1015,6 +1018,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
+        (app_icon::PACKAGE_ID, _, _) => target == "android",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
@@ -1237,6 +1241,16 @@ pub fn device_provider(
             (device::EXITS, &[device::EXIT_REASONS]),
         ],
         include_bytes!("../../registry/declarations/device.json"),
+    )
+}
+
+pub fn app_icon_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        app_icon::schema(),
+        &[(app_icon::CORE, app_icon::CALLS)],
+        include_bytes!("../../registry/declarations/app-icon.json"),
     )
 }
 

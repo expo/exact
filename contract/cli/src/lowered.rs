@@ -636,6 +636,7 @@ fn compile_loaded_once(
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .and(reminders::check_manifest(&file, manifest))
+        .and(app_icons::check_manifest(&file, manifest))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))

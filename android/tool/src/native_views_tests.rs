@@ -802,6 +802,8 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/app_icon_tests.rs"]
+mod app_icon;
 #[path = "native_views/maps_tests.rs"]
 mod maps;
 #[path = "native_views/media_tests.rs"]

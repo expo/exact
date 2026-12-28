@@ -5,7 +5,7 @@ use crate::active::events::replace_once;
 use crate::control_emission::{choose, pick};
 use crate::diagnostic::reject_if;
 use crate::events::Template;
-use crate::expr::request_expr;
+use crate::expr::{request_expr, request_refusal};
 use crate::plan::Plan;
 use crate::routes::select_template;
 use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
@@ -1106,9 +1106,19 @@ pub(crate) fn gates(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Vec<
         .collect()
 }
 
+/// Why the web cannot read this resource.
+pub(crate) fn refusal(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<String> {
+    let admitted = resource(plan, row).and_then(|_| identified(plan, row));
+    admitted.err().or_else(|| {
+        row.args
+            .iter()
+            .find_map(|a| request_refusal(plan, plan.arg(a).expr))
+    })
+}
+
 /// Outside a route's existing input mechanism, changing request arguments
 /// still needs an input identity; immutable state is a constant argument here.
-pub(crate) fn arguments(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+fn identified(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<()> {
     if plan.resource_pages.is_empty() && !crate::routes::enabled(plan) && !keyed(plan) {
         let written = crate::active::writable(plan);
         for arg in row.args.iter() {
@@ -1120,6 +1130,11 @@ pub(crate) fn arguments(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             }
         }
     }
+    Ok(())
+}
+
+pub(crate) fn arguments(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    identified(plan, row)?;
     row.args
         .iter()
         .map(|a| request_expr(plan, plan.arg(a).expr))

@@ -47,7 +47,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1B)
             .count(),
-        6
+        7
     );
     assert_eq!(
         roster
@@ -255,8 +255,8 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
         main_symbols.push(sym);
         chosen_packages.push(schema.package_id.clone());
     }
-    // `@exact/shader` draws on the web only.
-    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 1);
+    // `@exact/shader` draws on the web only, and `@exact/app-icon` runs on Android.
+    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 2);
 
     let plan = AppModulePlan {
         app_id: "com.example.fortycap".into(),

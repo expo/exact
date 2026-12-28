@@ -47,7 +47,8 @@ use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
 pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
-pub use version::{hybrid_settings, stage_icon};
+pub(crate) use version::adaptive_icon;
+pub use version::{hybrid_settings, record_icons, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -1334,12 +1335,19 @@ pub(crate) fn verify_hybrid_with(
 
     // Cryptographic signature, alignment, badging, extractNativeLibs, and cleartext policy.
     let (badge, tree) = tools.inspect()?;
+    let icons = match (&expected.manifest, &options.app_dir) {
+        (Some(manifest), Some(app)) => Some(manifest.launcher_icons(app)?),
+        _ => None,
+    };
+    let aliased = native_views::app_icon::check(&tree, icons.as_ref(), &entries, &dex_classes)?;
+    let activity = aliased.is_none().then_some(HYBRID_ACTIVITY);
+    let tree = aliased.unwrap_or(tree);
     launchable(
         &badge,
         &expected.package,
         expected.min_sdk,
         TARGET_SDK,
-        HYBRID_ACTIVITY,
+        activity,
     )?;
     if let Some(manifest) = &expected.manifest {
         options.apk_version(manifest)?.verify(&tree)?;
