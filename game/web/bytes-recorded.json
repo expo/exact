@@ -218,5 +218,10 @@
     "total": 184847,
     "grow": [],
     "tierAllowance": {"bytes": 21504, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
+  },
+  "stage-stable": {
+    "total": 267197,
+    "grow": [],
+    "tierAllowance": {"bytes": 45056, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"}
   }
 }
