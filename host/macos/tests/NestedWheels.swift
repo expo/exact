@@ -249,6 +249,10 @@ import AppKit
     let height = (0..<134).filter { column[300 * $0 + 60] == 0 }.count
     precondition(height == 132, "shelf painted \(height) points at offset \(x)")
   }
+  let border = NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+  shelf.applyRoundedClip(radius: 0, border: border, margin: CGSize(width: 0, height: 8))
+  precondition(shelf.hitTest(NSPoint(x: 60, y: 11)) === shelf, "the border lost its wheel")
+  precondition(shelf.hitTest(NSPoint(x: 60, y: 6)) == nil)
   shelf.resetForRecycle(oldId: 102, newId: 103, host: nil)
   precondition(shelf.contentView.clipsToBounds && shelf.layer?.mask == nil)
 }

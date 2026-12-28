@@ -3,10 +3,10 @@
 //! Whole-box clips with square corners or one circular radius can use the layer's bounds.
 //! A shape mask can cost an offscreen pass on every frame the view moves.
 
-use super::solid_direct_corner_radius::{compile_swift, BOX_HOST};
+use super::solid_direct_corner_radius::{compile_scene_with_defines, compile_swift, BOX_HOST};
 use exact_apple_tool::root;
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Output};
 
 #[test]
 fn whole_box_clip_uses_the_layer_bounds() {
@@ -190,6 +190,21 @@ fn a_shelf_paints_past_its_port_without_taking_the_parents_drag() {
 func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
   id == 1 ? CGSize(width: 0, height: 8) : .zero
 }
+#if SCROLL
+  extension Snapshot {
+    func role(_ id: UInt32) -> SceneRole? { nil }
+  }
+#endif
+final class Card: SceneControl {
+  var visits = 0
+  override var isHidden: Bool {
+    get {
+      visits += 1
+      return super.isHidden
+    }
+    set { super.isHidden = newValue }
+  }
+}
 @main @MainActor struct Shelf {
   static func main() {
     let host = SessionView()
@@ -204,7 +219,7 @@ func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
     host.snapshot!.clips[1] = r
     host.snapshot!.clips[2] = r
     // A child that can take the drag even in the shadow exposes a widened hit region.
-    let card = UIControl(frame: CGRect(x: 0, y: -8, width: 875, height: 136))
+    let card = Card(frame: CGRect(x: 0, y: -8, width: 875, height: 136))
     shelf.addSubview(card)
     host.clip(1, shelf)
     for x: CGFloat in [0, 175, 350] {
@@ -219,6 +234,12 @@ func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
         fputs("wrong drag owner", stderr)
         exit(2)
       }
+      card.visits = 0
+      _ = page.hitTest(CGPoint(x: 60, y: 164), with: nil)
+      guard card.visits == 0 else {
+        fputs("searched the cards for a drag outside the shelf", stderr)
+        exit(3)
+      }
     }
     var node = ExactSceneNode()
     (node.node, node.width, node.height) = (2, 300, 120)
@@ -226,6 +247,27 @@ func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
     shelf.tag = 2
     host.clip(2, shelf)
     precondition(shelf.clipsToBounds && shelf.layer.mask == nil)
+    #if SCROLL
+      let box = CGRect(x: 0, y: 40, width: 300, height: 120)
+      (node.node, r.x, r.y, r.width, r.height) = (1, 2, 2, 296, 116)
+      host.snapshot!.nodes[1] = node
+      host.snapshot!.clips[1] = r
+      var paint = ExactScenePaint()
+      (paint.top, paint.right, paint.bottom, paint.left) = (2, 2, 2, 2)
+      host.snapshot!.paints[1] = paint
+      host.views[1] = shelf
+      shelf.tag = 1
+      host.style(1)
+      shelf.frame = scrollBacking(shelf, box)
+      host.clip(1, shelf)
+      precondition(shelf.frame == box.insetBy(dx: 2, dy: 2))
+      guard page.hitTest(CGPoint(x: 60, y: 41), with: nil) === shelf,
+        page.hitTest(CGPoint(x: 60, y: 43), with: nil) === card,
+        page.hitTest(CGPoint(x: 60, y: 39), with: nil) === page else {
+        fputs("the border lost its pan", stderr)
+        exit(4)
+      }
+    #endif
   }
 }
 "#,
@@ -237,12 +279,15 @@ func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
         compile_swift(&[&style, source, &harness], &bin, true);
         Command::new(&bin).output().unwrap()
     };
-    let real = run(&paint);
-    assert!(
-        real.status.success(),
-        "{}",
-        String::from_utf8_lossy(&real.stderr)
-    );
+    let succeeds = |run: Output| {
+        let error = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{error}");
+    };
+    succeeds(run(&paint));
+    // Only a scroll whose border the host paints takes touches there.
+    let files = [style.as_path(), &paint, &harness];
+    compile_scene_with_defines(&files, &bin, true, false, &["SCROLL"]);
+    succeeds(Command::new(&bin).output().unwrap());
     let seed = temp.path().join("Widened.swift");
     let source = fs::read_to_string(&paint).unwrap();
     let widened = source.replace("mask.port = port", "mask.port = mask.frame");

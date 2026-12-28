@@ -267,6 +267,7 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
   if view.isHidden { return false }
   if view.point(inside: point, with: event) { return true }
   if view.clipsToBounds { return false }
+  if inScrollMargin(view, point) { return false }
   if remaining == 0 { return true }
   // Convert the point in the same direction as the full walk, even for a singular transform.
   if let mask = view.layer.mask as? CAShapeLayer, let path = mask.path {
@@ -298,11 +299,12 @@ func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   guard cssCanTraverse(view) else { return nil }
   let inside = view.point(inside: point, with: event)
-  if !inside && view.clipsToBounds { return nil }
-  if inScrollMargin(view, point) { return nil }
+  let inMargin = inScrollMargin(view, point)
+  if !inside && (view.clipsToBounds || inMargin) { return nil }
   let mask = view.layer.mask as? CAShapeLayer
   let clipped =
-    ((view as? SceneScroll)?.portBorder ?? 0 > 0 && view.clipsToBounds
+    inMargin
+    || ((view as? SceneScroll)?.portBorder ?? 0 > 0 && view.clipsToBounds
       && !view.bounds.contains(point))
     || (mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
       ?? inBoundsClipCutout(view.layer, point))

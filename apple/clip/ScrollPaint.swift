@@ -23,7 +23,11 @@ private final class ScrollPaintMask: CALayer {
     layer.mask = mask
   }
   let frame = port.insetBy(dx: -margin.width, dy: -margin.height)
-  if mask.frame != frame { mask.frame = frame }
+  if mask.frame != frame {
+    mask.frame = frame
+    // A pan or resize closes the room of a pressed glass.
+    mask.sublayers = nil
+  }
   mask.port = port
   if scroll.clipsToBounds { scroll.clipsToBounds = false }
   scroll.hasClipMask = true
