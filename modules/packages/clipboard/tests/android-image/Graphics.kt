@@ -39,7 +39,7 @@ class Bitmap(private val pixels: BufferedImage) {
     }
 }
 
-/** Decodes as Java does. On a device the decoder also turns the photo as its Exif says. */
+/** Decodes as Java does. A device turns every picture as its Exif says, and this only a PNG. */
 class ImageDecoder private constructor() {
     class Source(val bytes: ByteBuffer)
     class Size(val width: Int, val height: Int)
@@ -64,6 +64,16 @@ class ImageDecoder private constructor() {
         @JvmStatic
         fun createSource(bytes: ByteBuffer) = Source(bytes)
 
+        /** The PNG of the tests asks for a quarter turn to the right. */
+        private fun turned(stored: BufferedImage, source: Source): BufferedImage {
+            if ("eXIf" !in source.bytes.array().decodeToString()) return stored
+            val upright = BufferedImage(stored.height, stored.width, stored.type)
+            for (x in 0 until stored.width) for (y in 0 until stored.height) {
+                upright.setRGB(stored.height - 1 - y, x, stored.getRGB(x, y))
+            }
+            return upright
+        }
+
         @JvmStatic
         fun decodeBitmap(source: Source, listener: OnHeaderDecodedListener): Bitmap {
             val stream = ImageIO.createImageInputStream(source.bytes.array().inputStream())
@@ -74,7 +84,7 @@ class ImageDecoder private constructor() {
             listener.onHeaderDecoded(decoder, ImageInfo(Size(reader.getWidth(0), reader.getHeight(0))), source)
             check(decoder.allocator == ALLOCATOR_SOFTWARE && decoder.space != null)
             if (exhausted) throw OutOfMemoryError()
-            return Bitmap(reader.read(0)).also { Bitmap.decoded += 1 }
+            return Bitmap(turned(reader.read(0), source)).also { Bitmap.decoded += 1 }
         }
     }
 }

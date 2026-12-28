@@ -152,7 +152,7 @@ const checks = {
   // First: an earlier check's click would leave transient activation for the unactivated read.
   async clipboard() {
     const m = await load("clipboard", "clipboard.mjs");
-    const host = m.implementation({ grants: "clipboard.read\nclipboard.write", foreground: () => true, config: { images: { "assets/photo.jpg": "/photo.jpg" } } });
+    const host = m.implementation({ grants: "clipboard.read\nclipboard.write", foreground: () => true, config: { images: { "assets/photo.jpg": "/photo.jpg", "assets/turned.png": "/turned.png" } } });
     const bare = m.implementation({ grants: "", foreground: () => true });
     check("clipboard", "a read without user activation is refused", (await host.readText())?.error === "USER_ACTIVATION_REQUIRED");
     check("clipboard", "a write without its grant is refused", (await bare.writeText({ text: "x" }))?.error === "GRANT_DENIED");
@@ -187,7 +187,9 @@ const checks = {
     check("clipboard", "a photo of the app reaches the clipboard", photo === null, JSON.stringify(photo));
     const elsewhere = await gesture(() => host.writeImage({ source: `${origin.replace("127.0.0.1", "localhost")}/photo.jpg` }));
     check("clipboard", "a picture of another origin needs its permission", elsewhere?.error === "UNREADABLE_SOURCE", JSON.stringify(elsewhere));
-    if (engine === "chromium") {
+    const damaged = await gesture(() => host.writeImage({ source: "/damaged.png" }));
+    check("clipboard", "a damaged PNG names its reason", damaged?.error === "INVALID_IMAGE", JSON.stringify(damaged));
+    const uprightCopy = async () => {
       const [item] = await gesture(() => navigator.clipboard.read());
       const png = await item.getType("image/png");
       const bitmap = await createImageBitmap(png);
@@ -196,11 +198,19 @@ const checks = {
       const [top, bottom] = [2, 29].map((y) => [...canvas.getImageData(8, y, 1, 1).data]);
       const near = (color, wanted) => color.every((c, i) => Math.abs(c - wanted[i]) < 8);
       const upright = bitmap.width === 16 && bitmap.height === 32 && near(top, [255, 0, 0, 255]) && near(bottom, [0, 0, 255, 255]);
-      check("clipboard", "a copied photo is an upright PNG", upright && item.types.join() === "image/png", JSON.stringify({ types: item.types, size: [bitmap.width, bitmap.height], top, bottom }));
-      check("clipboard", "a copied photo names no place", !(await png.text()).includes("taken at home"));
+      return { png, upright: upright && item.types.join() === "image/png", detail: JSON.stringify({ types: item.types, size: [bitmap.width, bitmap.height], top, bottom }) };
+    };
+    if (engine === "chromium") {
+      const copy = await uprightCopy();
+      check("clipboard", "a copied photo is an upright PNG", copy.upright, copy.detail);
+      check("clipboard", "a copied photo names no place", !(await copy.png.text()).includes("taken at home"));
+      await gesture(() => host.writeImage({ source: "assets/turned.png" }));
+      const turned = await uprightCopy();
+      check("clipboard", "a copied PNG is upright", turned.upright, turned.detail);
     } else {
       skip("clipboard", "a copied photo is an upright PNG", "the engine asks the user before a read");
       skip("clipboard", "a copied photo names no place", "the engine asks the user before a read");
+      skip("clipboard", "a copied PNG is upright", "the engine asks the user before a read");
     }
     host.destroy();
     bare.destroy();

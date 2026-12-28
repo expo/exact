@@ -6,6 +6,7 @@ const { createClipboardSession, crc32Ieee, implementation, sanitizeHtml, sanitiz
 const SOURCE_PATH = new URL("./clipboard.mjs", import.meta.url);
 const VECTORS = JSON.parse(readFileSync(new URL("../vectors/sanitize.json", import.meta.url), "utf8"));
 const METADATA_VECTOR = VECTORS.png.find((v) => v.name === "keeps image and APNG chunks, strips metadata");
+const [BADGE, TURNED] = ["badge", "turned"].map((name) => readFileSync(new URL(`../tests/image/assets/${name}.png`, import.meta.url)));
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const GRANTED = { grants: "clipboard.read\nclipboard.write", userActivation: true, foreground: true };
 
@@ -130,7 +131,7 @@ async function mutated(name, edits) {
 /** An app's clipboard whose pictures all answer `body`, in a browser that draws a `bitmap`. */
 function pictures({ mod = clipboardModule, body = vectorPng(METADATA_VECTOR), status = 200, fails = false, bitmap = { width: 2, height: 1 }, canvas = {}, loading, grants = "clipboard.write", maxBytes } = {}) {
   const fake = makeClipboard();
-  const seen = { fake, fetched: [], asked: 0, drawn: 0, closed: 0 };
+  const seen = { fake, fetched: [], asked: 0, drawn: 0, opened: 0, closed: 0 };
   const write = fake.clipboard.write;
   // A browser rejects the write when the data of its item fails, and names no reason.
   fake.clipboard.write = async (list) => {
@@ -153,6 +154,7 @@ function pictures({ mod = clipboardModule, body = vectorPng(METADATA_VECTOR), st
     },
     async createImageBitmap() {
       if (!bitmap) throw new DOMException("no picture", "InvalidStateError");
+      seen.opened += 1;
       return { ...bitmap, close: () => { seen.closed += 1; } };
     },
     document: {
@@ -362,21 +364,28 @@ describe("@exact/clipboard web session", () => {
   });
 
   test("copies a picture of the app as a PNG without its metadata", async () => {
-    const png = pictures();
+    const png = pictures({ body: BADGE });
     expect(await png.copy("assets/badge.png")).toBeNull();
-    expect(png.fetched).toEqual(["/a/badge.1234.png"]);
-    expect(png.drawn).toBe(0);
+    for (const spelling of ["./assets/badge.png", "/assets/badge.png", "assets/badge.png?v=1#top"]) {
+      expect(await png.copy(spelling)).toBeNull();
+    }
+    expect(png.fetched).toEqual([...Array(3).fill("/a/badge.1234.png"), "/a/badge.1234.png?v=1#top"]);
+    expect([png.drawn, png.opened, png.closed]).toEqual([0, 4, 4]);
     expect(png.fake.items[0].promisedAtConstruction).toBe(true);
     const copied = async ({ fake }) => Buffer.from(await (await fake.items.at(-1).entries["image/png"]).arrayBuffer());
-    const kept = Buffer.from(vectorExpected(METADATA_VECTOR).bytes);
-    expect(await copied(png)).toEqual(kept);
+    expect(await copied(png)).toEqual(Buffer.from(sanitizePng(BADGE)));
+
+    // Only drawing turns a PNG as its EXIF data says.
+    const turned = pictures({ body: TURNED });
+    expect(await turned.copy("a")).toBeNull();
+    expect(turned.drawn).toBe(1);
 
     // The browser draws any other picture. Its PNG passes the sanitizer too.
     const jpeg = pictures({ body: "a photo" });
     expect(await jpeg.copy("https://example.org/a.jpg")).toBeNull();
     expect(jpeg.fetched).toEqual(["https://example.org/a.jpg"]);
     expect([jpeg.drawn, jpeg.closed]).toEqual([1, 1]);
-    expect(await copied(jpeg)).toEqual(kept);
+    expect(await copied(jpeg)).toEqual(Buffer.from(vectorExpected(METADATA_VECTOR).bytes));
   });
 
   test("a picture that cannot be copied has its reason", async () => {
@@ -387,6 +396,7 @@ describe("@exact/clipboard web session", () => {
       ["UNREADABLE_SOURCE", { fails: true }],
       ["UNREADABLE_SOURCE", { status: 404 }],
       ["INVALID_IMAGE", { body: "a text", bitmap: null }],
+      ["INVALID_IMAGE", { bitmap: null }],
       ["INVALID_IMAGE", { body: vectorPng(METADATA_VECTOR).subarray(0, 40) }],
       ["PAYLOAD_TOO_LARGE", { body: header }],
       ["PAYLOAD_TOO_LARGE", { body: "a photo", bitmap: { width: 8000, height: 8001 } }],
@@ -400,8 +410,19 @@ describe("@exact/clipboard web session", () => {
     }
   });
 
+  test("stops reading a picture at the limit", async () => {
+    let sent = 0;
+    const body = new ReadableStream({ pull(stream) {
+      sent += 1;
+      if (sent === 100) stream.close();
+      else stream.enqueue(new Uint8Array(1000));
+    } });
+    expect(await pictures({ body, maxBytes: 3000 }).copy("a")).toEqual({ error: "PAYLOAD_TOO_LARGE" });
+    expect(sent).toBeLessThan(10);
+  });
+
   test("seeded: a picture that skips the sanitizer keeps its metadata", async () => {
-    const mod = await mutated("raw picture", [["return sanitizePng(bytes, maxBytes);", "return bytes;"]]);
+    const mod = await mutated("raw picture", [["return sanitizePng(png, maxBytes);", "return png;"]]);
     const raw = pictures({ mod });
     expect(await raw.copy("a")).toBeNull();
     expect(await raw.fake.last("image/png")).toContain("tEXt");

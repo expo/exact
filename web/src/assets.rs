@@ -988,11 +988,15 @@ pub(crate) fn literals(plan: &Plan, code: Code, arm: Option<ArmsId>) -> BTreeSet
         .collect()
 }
 
-fn picture(name: &str) -> bool {
-    let kind = name.rsplit_once('.').map(|(_, kind)| kind);
+/// The file of a source that names a picture which `writeImage` can copy.
+pub(crate) fn picture(source: &str) -> Option<&str> {
+    let (name, _) = local_asset(source)?;
+    let (_, kind) = name.rsplit_once('.')?;
     let kinds = ["png", "jpg", "jpeg", "webp", "gif", "avif"];
-    local_asset_literal(name)
-        && kind.is_some_and(|k| kinds.iter().any(|p| k.eq_ignore_ascii_case(p)))
+    kinds
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(kind))
+        .then_some(name)
 }
 
 /// The images that the markers of a map can show.
@@ -1089,15 +1093,15 @@ pub(crate) fn collect(
     }
     if crate::modules::copies_pictures(plan) {
         // `writeImage` takes a computed name too, so each picture that the app names in full counts.
-        let pictures = plan.strings.iter().filter(|s| picture(s));
-        computed.extend(pictures.filter_map(|s| Some(local_asset(s)?.0.to_owned())));
+        let named = plan.strings.iter().filter_map(|s| picture(s));
+        computed.extend(named.map(str::to_owned));
         let listed = manifest.map(|_| contract::Manifest::read(app)?.assets(app, "web"));
         computed.extend(
             listed
                 .transpose()?
                 .into_iter()
                 .flatten()
-                .filter(|s| picture(s)),
+                .filter(|s| picture(s).is_some()),
         );
     }
     let fonts: BTreeSet<_> = plan

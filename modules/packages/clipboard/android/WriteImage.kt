@@ -30,12 +30,12 @@ internal suspend fun writeImage(context: ExactModuleContext, source: String) {
     val app = checkNotNull(context.androidContext) { "The call has ended" }.applicationContext
     val png = try {
         val bytes = open(app, source).use(::read)
-        if (bytes.size >= 24 && bytes.copyOf(PNG.size).contentEquals(PNG)) {
-            // The header comes first, with the width and the height.
-            ByteBuffer.wrap(bytes).run { checkSize(getInt(16), getInt(20)) }
-            bytes
-        } else {
-            encode(bytes)
+        val bitmap = decode(bytes)
+        try {
+            // A bitmap can change the pixels, so a PNG that is already upright keeps its own.
+            if (bytes.copyOf(PNG.size).contentEquals(PNG) && !hasExif(bytes)) bytes else encode(bitmap)
+        } finally {
+            bitmap.recycle()
         }
     } catch (_: OutOfMemoryError) {
         throw tooLarge()
@@ -52,8 +52,12 @@ private fun open(app: Context, source: String): InputStream {
         if (source.startsWith("app:/")) {
             val path = AppFiles.forApp(app.filesDir, app.cacheDir).path(source)
             if (path != null) return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)
-        } else if (source.startsWith("assets/") && source.split('/').none { it.isEmpty() || it.startsWith('.') }) {
-            return app.assets.open("app_$source")
+        } else {
+            // `image src` takes the same spellings.
+            val name = source.replace(Regex("^(\\./)+"), "")
+            if (name.startsWith("assets/") && name.split('/').none { it.isEmpty() || it.startsWith('.') }) {
+                return app.assets.open("app_$name")
+            }
         }
     } catch (_: IOException) {
         // The app has no such file.
@@ -73,19 +77,26 @@ private fun read(input: InputStream): ByteArray {
 }
 
 /** Decodes upright, as the file's EXIF orientation says, and in sRGB, since a PNG keeps no color profile here. */
-private fun encode(bytes: ByteArray): ByteArray {
-    val bitmap = try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
-            checkSize(info.size.width, info.size.height)
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-        }
-    } catch (_: IOException) {
-        throw ExactCallFailure("INVALID_IMAGE", "Android cannot decode the picture")
+private fun decode(bytes: ByteArray): Bitmap = try {
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        checkSize(info.size.width, info.size.height)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
     }
-    try {
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-    } finally {
-        bitmap.recycle()
-    }
+} catch (_: IOException) {
+    throw ExactCallFailure("INVALID_IMAGE", "Android cannot decode the picture")
 }
+
+/** Whether a PNG has EXIF data, which can turn it. */
+private fun hasExif(png: ByteArray): Boolean {
+    val chunks = ByteBuffer.wrap(png)
+    var at = 8L
+    while (at + 8 <= png.size) {
+        if (chunks.getInt(at.toInt() + 4) == 0x65584966) return true
+        at += (chunks.getInt(at.toInt()).toLong() and 0xffffffffL) + 12
+    }
+    return false
+}
+
+private fun encode(bitmap: Bitmap): ByteArray =
+    ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()

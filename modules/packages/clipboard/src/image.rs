@@ -11,7 +11,7 @@ pub(super) fn write() -> OperationDecl {
             name: "source".into(),
             ty: TypeRef::String { max_bytes: None },
             optional: false,
-            doc: "A picture that `image src` shows from the app itself.".into(),
+            doc: "The address of a picture of the app.".into(),
         }],
         result: TypeRef::Unit,
         errors: vec![

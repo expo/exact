@@ -111,12 +111,25 @@ fn a_page_finds_the_pictures_that_it_copies() {
     ] {
         std::fs::copy(sample.join(file), app.join(file)).unwrap();
     }
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    // The page looks a picture up by the name of its file, and copies no drawing.
+    let source = source
+        .replace("assets/badge.png", "./assets/badge.png?v=1")
+        .replace(
+            "gap=16:",
+            "gap=16:\n      image \"assets/mark.svg\" alt=\"Mark\" width=9 height=9",
+        );
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let mark =
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>"#;
+    std::fs::write(app.join("assets/mark.svg"), mark).unwrap();
     let html = crate::tests::publish(&app, &out);
     // Nothing names the photo in full.
     let published = std::fs::read_dir(out.join("assets")).unwrap();
-    let published: Vec<_> = published.map(|file| file.unwrap().path()).collect();
-    let [picture] = &published[..] else {
-        panic!("expected one picture: {published:?}")
+    let mut published: Vec<_> = published.map(|file| file.unwrap().path()).collect();
+    published.sort_by_key(|file| file.extension().map(ToOwned::to_owned));
+    let [picture, _drawing] = &published[..] else {
+        panic!("expected a picture and a drawing: {published:?}")
     };
     assert_eq!(
         std::fs::read(picture).unwrap(),

@@ -70,7 +70,12 @@ fun main() {
     check(Bitmap.decoded == 0) { "a bitmap was kept" }
 
     activity.assets.files["app_assets/badge.png"] = badge
-    copy("assets/badge.png").getOrThrow()
+    activity.assets.files["app_assets/turned.png"] = File(fixture, "turned.png").readBytes()
+    copy("assets/turned.png").getOrThrow()
+    val upright = ImageIO.read(pasted().inputStream())
+    check(upright.width == 16 && upright.height == 32) { "the picture lies on its side" }
+    check(upright.getRGB(8, 2) == 0xffff0000.toInt() && upright.getRGB(8, 29) == 0xff0000ff.toInt())
+    copy("./assets/badge.png").getOrThrow()
     check("private note" !in pasted().decodeToString()) { "the comment reached the other app" }
     val kept = pasted()
 
@@ -79,6 +84,9 @@ fun main() {
     Files.createSymbolicLink(File(data, "link.jpg").toPath(), File(activity.filesDir, "private.jpg").toPath())
     file(data, "notes.txt", "Tea at four".toByteArray())
     file(data, "short.png", badge.copyOf(60))
+    file(data, "damaged.png", File(fixture.parentFile, "damaged.png").readBytes())
+    file(data, "empty.png", header(0, 1))
+    file(data, "huge.png", header(Int.MIN_VALUE, 1))
     file(data, "wide.png", header(64_000_001, 1))
     file(data, "large.jpg", ByteArray((64 shl 20) + 1))
     fun refuses(code: String, vararg sources: String) {
@@ -94,7 +102,7 @@ fun main() {
         File(activity.filesDir, "private.jpg").path, "file://${activity.filesDir}/private.jpg",
         "assets/missing.png", "assets/../app_assets/badge.png", "https://example.org/a.png",
     )
-    refuses("INVALID_IMAGE", "app:/data/notes.txt", "app:/data/short.png")
+    refuses("INVALID_IMAGE", "app:/data/notes.txt", "app:/data/short.png", "app:/data/damaged.png", "app:/data/empty.png", "app:/data/huge.png")
     refuses("PAYLOAD_TOO_LARGE", "app:/data/wide.png", "app:/data/large.jpg")
     ImageDecoder.exhausted = true
     refuses("PAYLOAD_TOO_LARGE", "app:/tmp/photo.jpg")

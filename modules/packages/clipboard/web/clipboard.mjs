@@ -349,8 +349,24 @@ function checkPixels(width, height) {
   if (width * height > MAX_PIXELS) throw makeError("PAYLOAD_TOO_LARGE", "the picture has more than 64 million pixels");
 }
 
-/** Decodes a picture upright, as the page shows it, and draws its pixels into a PNG. */
-async function drawnPng(blob, env) {
+/** Whether a PNG has EXIF data, which can turn it. */
+function hasExif(png) {
+  const view = new DataView(png.buffer);
+  for (let at = 8; at + 8 <= png.length; at += view.getUint32(at) + 12) {
+    if (view.getUint32(at + 4) === 0x65584966) return true;
+  }
+  return false;
+}
+
+/** The PNG of a picture, upright as the page shows it, with its metadata. */
+async function pngOf(blob, env) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const isPng = bytes.length >= 24 && PNG_SIGNATURE.every((b, i) => bytes[i] === b);
+  if (isPng) {
+    // The header comes first, with the width and the height.
+    const header = new DataView(bytes.buffer);
+    checkPixels(header.getUint32(16), header.getUint32(20));
+  }
   let bitmap;
   try {
     bitmap = await env.createImageBitmap(blob);
@@ -359,6 +375,8 @@ async function drawnPng(blob, env) {
   }
   try {
     checkPixels(bitmap.width, bitmap.height);
+    // A canvas can change the pixels, so a PNG that is already upright keeps its own.
+    if (isPng && !hasExif(bytes)) return bytes;
     const canvas = env.document.createElement("canvas");
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
@@ -373,27 +391,38 @@ async function drawnPng(blob, env) {
   }
 }
 
-/** The sanitized PNG of the picture at `address`. */
-async function pictureAt(address, env, maxBytes) {
-  let blob;
+/** The file at `address`. The read stops at the limit, so a larger file does not fill the memory. */
+async function load(address, env, maxBytes, BlobCtor) {
+  const parts = [];
+  let size = 0;
   try {
     const response = await env.fetch(address);
     if (!response.ok) throw response.status;
-    blob = await response.blob();
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return new BlobCtor(parts, { type: response.headers.get("content-type") ?? "" });
+      size += value.byteLength;
+      if (size > maxBytes) {
+        reader.cancel().catch(() => {});
+        break;
+      }
+      parts.push(value);
+    }
   } catch {
     throw makeError("UNREADABLE_SOURCE", "the page cannot read the picture. Another origin has to allow it with CORS");
   }
-  if (blob.size > maxBytes) throw makeError("PAYLOAD_TOO_LARGE", `the picture exceeds ${maxBytes} byte cap`);
-  let bytes = new Uint8Array(await blob.arrayBuffer());
-  if (bytes.length >= 24 && PNG_SIGNATURE.every((b, i) => bytes[i] === b)) {
-    // The header comes first, with the width and the height.
-    const header = new DataView(bytes.buffer);
-    checkPixels(header.getUint32(16), header.getUint32(20));
-  } else {
-    bytes = await drawnPng(blob, env);
-  }
+  throw makeError("PAYLOAD_TOO_LARGE", `the picture exceeds ${maxBytes} byte cap`);
+}
+
+/** The sanitized PNG of the picture that `source` names. */
+async function pictureAt(source, env, maxBytes, BlobCtor) {
+  // A published picture has another address. `image src` takes the same spellings.
+  const [, name, rest] = /^\/?(?:\.\/)*([^?#]*)(.*)$/s.exec(source);
+  const address = Object.hasOwn(env.images ?? {}, name) ? env.images[name] + rest : source;
+  const png = await pngOf(await load(address, env, maxBytes, BlobCtor), env);
   try {
-    return sanitizePng(bytes, maxBytes);
+    return sanitizePng(png, maxBytes);
   } catch (err) {
     throw err.code === "PAYLOAD_TOO_LARGE" ? err : makeError("INVALID_IMAGE", err.code);
   }
@@ -527,9 +556,8 @@ export function createClipboardSession(env = globalThis) {
       if (typeof clipboard?.write !== "function" || typeof ClipboardItemCtor !== "function") {
         throw makeError("UNAVAILABLE", "navigator.clipboard.write is unavailable for writeImage");
       }
-      const address = Object.hasOwn(env.images ?? {}, source) ? env.images[source] : String(source);
       // Safari takes a write only inside the press, so the item holds the promise of its picture.
-      const png = pictureAt(address, env, maxBytes).then((clean) => new BlobCtor([clean], { type: "image/png" }));
+      const png = pictureAt(String(source), env, maxBytes, BlobCtor).then((clean) => new BlobCtor([clean], { type: "image/png" }));
       let reason;
       png.catch((err) => { reason = err; });
       try {

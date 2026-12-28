@@ -1099,6 +1099,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     if copies_pictures(plan) && !plan.facts.asset_urls.is_empty() {
         let urls = plan.facts.asset_urls.iter();
         let urls: Value = urls
+            .filter(|(name, _)| crate::assets::picture(name).is_some())
             .map(|(name, url)| (name.clone(), format!("/{url}")))
             .collect();
         configs.entry("clipboard".into()).or_default()["images"] = urls;

@@ -788,8 +788,7 @@ then keeps what it had.
 
 #### Copy a picture by its address
 
-On Android, Linux and the web, `writeImage` copies a picture that `image src`
-shows from the app itself:
+On Android, Linux and the web, `writeImage` copies a picture file of the app:
 
 ```contract
 use writeImage from "@exact/clipboard"
@@ -809,14 +808,15 @@ component App:
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
 
-The other app always gets a PNG. The host turns a photo as its orientation
-says, and leaves out the place, dates and other data of the file. The colors
-of a file with a color profile, such as Display P3, can change a little on
-Linux, and in a PNG on every host.
+The other app always gets a PNG. The host turns the picture as its orientation
+says, and leaves out the place, dates and other data of the file. Android
+turns a PNG only if `image` shows it turned there. The colors of a file with a
+color profile, such as Display P3, can change a little on Linux, and in a PNG
+on every host.
 
-If your app computes the source, write the full name of each picture that it
-can copy somewhere in the app, or list the picture in
-[`assets`](../contract/reference/APP-JSON.md). The web publishes only those.
+The web publishes only the pictures that Contract names in full or that
+[`assets`](../contract/reference/APP-JSON.md) in `app.json` lists. If `app.ts`
+names the picture, or your app computes the name, list the picture there.
 
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
@@ -827,7 +827,7 @@ and the web, the error's `code` is one of these:
 | Code | Reason |
 |---|---|
 | `UNREADABLE_SOURCE` | The app holds no such picture, or the page cannot fetch it |
-| `INVALID_IMAGE` | The host cannot decode the file |
+| `INVALID_IMAGE` | The host cannot decode the file, or it is damaged |
 | `PAYLOAD_TOO_LARGE` | The picture is over a limit |
 
 In a test, answer it with `answer call "writeImage" with null`.
