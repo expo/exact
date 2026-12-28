@@ -7,6 +7,10 @@ func sliderLimits(_ scene: Snapshot?, _ id: UInt32) -> (min: Float, max: Float)?
 }
 func linksSliderNeutral() -> Bool { true }
 
+func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {
+  (id == 7 || id == 8) && !scene.marks.isEmpty ? "goals" : ""
+}
+
 final class Snapshot {
   var item = ExactSceneNode()
   var form = ExactSceneFormControl(node: 7, flags: 4, value: 4, min: 2, max: 9, step: 2)
@@ -14,7 +18,18 @@ final class Snapshot {
   var valueText = ""
   var blocked = false
   var revision: UInt64 = 1
-  func node(_ id: UInt32) -> ExactSceneNode? { id == 7 ? item : nil }
+  var marks: [String] = []
+  func parent(_ id: UInt32) -> Int64 { id == 7 || id == 8 ? 1 : id >= 10 ? 8 : -1 }
+  func subtree(_ ids: [UInt32]) -> [UInt32] { ids }
+  func children(_ id: UInt32) -> [UInt32] {
+    id == 1 ? [7, 8] : marks.indices.map { UInt32($0) + 10 }
+  }
+  func option(_ id: UInt32) -> (value: String, name: String?) { (marks[Int(id) - 10], nil) }
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    var row = item
+    row.kind = id == 8 ? SceneKind.box.rawValue : SceneKind.range.rawValue
+    return id >= 7 ? row : nil
+  }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     return id == 7 && table == .formcontrol ? form as? T : nil
   }
@@ -307,6 +322,63 @@ struct Probe {
         slider.accessibilityIncrement()
         precondition(slider.value == 1 && host.values.suffix(2) == [1, 1])
       }
+
+      func checkMarks(_ width: CGFloat, _ positions: [Float]) {
+        slider.frame.size.width = width
+        slider.layoutIfNeeded()
+        let config = slider.trackConfiguration
+        let ticks = config?.ticks.map(\.position) ?? []
+        guard ticks.count == positions.count, config?.allowsTickValuesOnly != true,
+          zip(ticks, positions).allSatisfy({ abs($0 - $1) < 1e-6 })
+        else {
+          print("width \(width), expected \(positions), got \(ticks)")
+          exit(51)
+        }
+      }
+      snap.form = ExactSceneFormControl(
+        node: 7, flags: neutral.flags, value: 15, min: 5, max: 25, step: 5)
+      snap.marks = ["25", "5", "10", "20", "15", "15.0", "8", "30"]
+      host.syncSliderFace(7)
+      let positions: [Float] = [0, 0.25, 0.5, 0.75, 1]
+      checkMarks(300, positions)
+      snap.marks[2] = "12"
+      refreshSliderLists(host, snap, [12], false)
+      checkMarks(300, [])
+      snap.marks[2] = "10"
+      refreshSliderLists(host, snap, [12], false)
+      checkMarks(300, positions)
+      checkMarks(32, [])
+      checkMarks(300, positions)
+      precondition(abs(slider.trackConfiguration!.neutralValue - 1 / 3) < 1e-6)
+      for value: Float in [20, 25, 20, 15, 10, 5, 10, 15] {
+        let before = host.events.count
+        if slider.value < value {
+          slider.accessibilityIncrement()
+        } else {
+          slider.accessibilityDecrement()
+        }
+        precondition(slider.value == value && Float(slider.accessibilityValue!) == value)
+        precondition(host.events[before...] == [.controlinput, .controlchange])
+        precondition(host.values[before...] == [value, value])
+      }
+      snap.marks = ["5", "15", "25"]
+      refreshSliderLists(host, snap, [8], false)
+      checkMarks(300, [0, 0.5, 1])
+      slider.accessibilityIncrement()
+      precondition(slider.value == 20 && host.values.suffix(2) == [20, 20])
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 4, min: 2, max: 9, step: 2)
+      snap.marks = ["2", "4", "6", "8"]
+      host.syncSliderFace(7)
+      checkMarks(300, [])
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 0.2, min: 0, max: 0.5, step: 0.01)
+      snap.marks = (0...50).map { String(Double($0) / 100) }
+      host.syncSliderFace(7)
+      checkMarks(300, [])
+      checkMarks(600, (0...50).map { Float($0) / 50 })
+      checkMarks(300, [])
+      snap.marks = []
+      host.syncSliderFace(7)
+      checkMarks(600, [])
     }
 
     snap.valueText = ""

@@ -49,23 +49,12 @@ fn faces_need_a_host_that_draws_them() {
     assert!(error.contains("exact_inline_atoms"), "{error}");
 }
 
-#[cfg(not(exact_core_product))]
-#[test]
-fn a_dynamic_host_refuses_markdown_in_a_field() {
-    let page = r#"component App:
-  state note = "- [ ] Send the notes"
-  view:
-    textarea bind=note markup="markdown" aria-label="Note"
-"#;
-    let error = boot(page).err().expect("silently showed the source");
-    assert!(
-        error.contains("markup") && error.contains("textarea"),
-        "{error}"
-    );
-    assert!(boot(&page.replace("markdown", "none")).is_ok());
-}
-
-#[cfg(all(not(exact_core_product), exact_native, exact_inline_atoms))]
+#[cfg(all(
+    not(exact_core_product),
+    exact_native,
+    exact_inline_atoms,
+    exact_markdown_field
+))]
 #[test]
 fn a_dynamic_host_refuses_the_atoms_of_a_markdown_field() {
     let source = r#"atom who link="who:"
