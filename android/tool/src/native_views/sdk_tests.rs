@@ -478,7 +478,7 @@ fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
         &root,
         "one",
         "example.third",
-        "res/layout/card.xml res/raw/info res/raw/registry.binarypb",
+        "res/layout/card.xml res/raw/info res/raw/registry.binarypb res/raw/vertex_shader.glsl",
         r#"<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:text="@string/title"/>"#,
         "",
     );
@@ -486,12 +486,14 @@ fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
     assert!(out.join("resources.zip").is_file());
     let ids = fs::read_to_string(out.join("resource-ids.txt")).unwrap();
     assert_eq!(ids.matches("string/title").count(), 1, "{ids}");
+    assert_eq!(ids.matches("raw/vertex_shader").count(), 1, "{ids}");
     let files = fs::read_to_string(out.join("ExactResources.json")).unwrap();
     let inventory: serde_json::Value = serde_json::from_str(&files).unwrap();
     for file in [
         "res/layout/card.xml",
         "res/raw/info",
         "res/raw/registry.binarypb",
+        "res/raw/vertex_shader.glsl",
         "resources.arsc",
     ] {
         assert!(inventory["files"][file].is_string(), "{file}: {files}");

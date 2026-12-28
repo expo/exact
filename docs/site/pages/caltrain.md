@@ -98,9 +98,7 @@ When `selectedId` or `nowMs` changes, the resource asks again. In `data/`, one
 The crate also answers `nextTrains`, the `refresh` that `app.json` names for the
 widget. A widget of an iPhone or an Android device does not call a crate. It shows
 [a value of the app's root component](../../@main/contract/reference/APP-JSON.md#iphone-widgets),
-and Caltrain has none with that name. `exact build ios` and `exact build android`,
-the builds that add widgets, also refuse Caltrain, because the app has no `app.ts`
-to answer its resources.
+and Caltrain has none with that name.
 
 The [app.json reference](../../@main/contract/reference/APP-JSON.md#system-integration)
 describes the `widgets` and `live_activities` entries.
@@ -142,8 +140,13 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 
 ## Check a platform
 
-Both `exact check ios` and `exact check android` accept Caltrain. The phone builds
-and `exact dev ios` refuse the combination of its map drawer and Rust resources.
+On a Mac, `exact dev ios` opens the app in the Simulator and
+`exact build android` writes an APK. In both, the crate
+[answers the resources](rust-data.md#live-queries) while the app runs. On iOS it
+also draws the track and the trains of the line map. Android shows
+[only the stations](rust-data.md#draw-a-canvas-with-the-same-crate) there.
+The sky and the panel with the next stop are drawn by shaders, so on these
+platforms you see their text without the effects.
 
 The Apple Watch app reads the schedule directly from the data crate. On an
 Apple silicon Mac with Xcode, boot a paired watchOS simulator. From the checkout
@@ -167,6 +170,6 @@ before returning to `apps/caltrain`.
 
 | Command | What it refuses |
 | --- | --- |
-| `exact check macos` | `caltrain-logic`, until you configure `host.macos.store` with `store.rs` or supply `app.ts` |
+| `exact check macos` | `caltrain-logic`, because a Mac window [cannot show the canvas](rust-data.md#draw-a-canvas-with-the-same-crate) that it draws |
 | `exact check linux` | The service alert, until `app.json` names its public HTTPS address in `host.linux.activityUpdates` inside a signed drawing release (`delivery.json` and `host.linux.updates`) |
 | `exact check web` | The station data, because a static site needs [Rust resources](../../@main/web/REFERENCE.md#refusals) with arguments that are known when it is built |
