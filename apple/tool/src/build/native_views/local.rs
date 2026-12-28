@@ -44,6 +44,7 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
+    launch_file: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -1224,6 +1225,9 @@ impl Packages {
             }
             if self.playback_level {
                 runtime.push(sdk.join("ExactPlayback.swift"));
+            }
+            if self.launch_file {
+                runtime.push(sdk.join("ExactLaunchFile.swift"));
             }
             if self.documents {
                 runtime.push(sdk.join("ExactDocuments.swift"));

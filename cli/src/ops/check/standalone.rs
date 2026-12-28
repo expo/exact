@@ -17,6 +17,14 @@ pub(super) fn check_standalone(
         && !flag("export-host-pack")
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    if host == "macos"
+        && !standalone
+        && map
+            .admitted_manifest()
+            .is_some_and(|(m, _)| lists(m, "file_handlers"))
+    {
+        return Err("Use file_handlers in a standalone Mac app or remove the handlers.".into());
+    }
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();

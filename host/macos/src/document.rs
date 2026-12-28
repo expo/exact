@@ -77,7 +77,7 @@ impl MacosAppConfig {
         }
         reject_if!(!crate::launches_documents(manifest) =>
             "For macOS file_handlers, set launch_handler.client_mode to navigate-new.");
-        reject_if!(!manifest["grants"].as_array().is_some_and(|g| g.iter().any(|v| v == "fs.read doc:/")) =>
+        reject_if!(!local::approves(manifest, "fs.read doc:/") =>
             "For macOS file_handlers, add fs.read doc:/ to grants.");
         for Handler {
             action,

@@ -670,6 +670,27 @@ component App:
         assert_eq!(warning.actual.as_deref(), Some("shortcuts"));
     }
     assert!(run("exact check web", files).0.findings.is_empty());
+
+    let manifest = br#"{
+      "app": {"id":"org.example.reader","name":"Reader"},
+      "file_handlers":[{"action":"/","accept":{"application/epub+zip":[".epub"]}}],
+      "launch_handler":{"client_mode":"navigate-new"},
+      "grants":["fs.read doc:/"]
+    }"#;
+    let files: Files = &[("app.contract", source), ("app.json", manifest)];
+    assert!(run("exact check macos", files).0.findings.is_empty());
+    let (pack, _) = run("exact check macos --host-pack pack", files);
+    assert_ne!(pack.exit_code, 0);
+    assert!(pack
+        .findings
+        .iter()
+        .any(|f| f.message.contains("file_handlers") && f.message.contains("standalone")));
+    assert_eq!(
+        run("exact check ios", files).0.findings[0]
+            .actual
+            .as_deref(),
+        Some("file_handlers")
+    );
 }
 
 #[test]

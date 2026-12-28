@@ -875,6 +875,7 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         .arg(provider)
         .arg(sdk.join("ExactAppModules.swift"))
         .arg(sdk.join("ExactSDK.swift"))
+        .arg(sdk.join("UnsafeInteger.swift"))
         .arg(sdk.join("ExactTemporaryFiles.swift"))
         .arg(sdk.join("ExactPickedFiles.swift"))
         .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))

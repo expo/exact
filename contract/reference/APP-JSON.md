@@ -1127,6 +1127,12 @@ Each action must be a local route path without a query or fragment. A Mac viewer
 register `application/pdf` with `.pdf`, `text/plain` with `.txt` and `text/markdown` with `.md`.
 A workspace already edits plain text and Markdown. Give each type one handler.
 
+In a Swift module with `requires fs.read`, a call can use
+`try await self.context.readLaunchFile(context, offset: 0, count: 4096)`.
+The result is `Data?`. A window without a launch file gets `nil`. Each read returns up to
+1 MiB, with empty data at the end of the snapshot. The document grant gives no access
+to picked files under `app:/tmp`.
+
 `host.macos.document` declares the package that the app's Swift module saves. All three keys are required.
 
 - `name` is the kind that Finder shows, such as `"Lesson"`.
