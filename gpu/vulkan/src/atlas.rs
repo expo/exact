@@ -44,7 +44,8 @@ impl<M: Mode> GraphicsQueue<M> {
             (Kind::Texture as u32, handle.index),
             Object::Texture(Rc::new(texture)),
         );
-        self.atlas_work(&frame, staged)?;
+        self.atlas_work(&frame, staged, encode::Work::Commands)?;
+        self.wait_atlas()?;
         self.table.commit(changes);
         Ok(tile)
     }
@@ -64,7 +65,21 @@ impl<M: Mode> GraphicsQueue<M> {
         handle: Handle<Texture>,
         update: AtlasUpdate<'_>,
     ) -> Result<(), String> {
-        self.heed();
+        self.enqueue_atlas_tiles(handle, update)?;
+        // Even an unchanged working set may still be queued by an earlier call.
+        self.wait_atlas()
+    }
+
+    /// Queue residency changes and zero new tiles before subsequent graphics work.
+    /// Poll until [Self::has_pending_work] clears to observe completion. A full
+    /// queue waits for a free slot. This backend never returns `AtlasEnqueue::Busy`.
+    /// Devices without timelines order binding with binary semaphores.
+    pub fn enqueue_atlas_tiles(
+        &mut self,
+        handle: Handle<Texture>,
+        update: AtlasUpdate<'_>,
+    ) -> Result<AtlasEnqueue, String> {
+        self.settle();
         self.surface_live()?;
         if handle.generation != self.generation() {
             return Err("atlas generation is no longer live".into());
@@ -83,55 +98,53 @@ impl<M: Mode> GraphicsQueue<M> {
             .ok_or("texture is not a sparse atlas")?;
         let mut old = sparse.pages.borrow_mut();
         let Some(state) = old.state.plan(update)? else {
-            return Ok(());
+            return Ok(AtlasEnqueue::Unchanged);
         };
 
         let next = old.replace(state);
-        // Internal zero uploads use the same depth aspect, layout tracking and
-        // transfer belt as image copies. Public depth uploads remain invalid.
-        let mut clear = Frame {
+        let clear = next.clear_except(&old, handle.index)?;
+        let empty = Frame {
             commands: vec![],
             bytes: vec![],
         };
-        for &tile in next.state.resident().difference(old.state.resident()) {
-            let rect = next.state.region(tile).unwrap();
-            let pitch = rect.width * 4;
-            let length = pitch
-                .checked_mul(rect.height)
-                .ok_or("depth tile too large")?;
-            clear
-                .bytes
-                .resize(clear.bytes.len().max(length as usize), 0);
-            clear.commands.push(Command::WriteTexture(
-                handle,
-                rect,
-                ByteRange { offset: 0, length },
-                pitch,
-                0,
-            ));
-        }
+        let serial = self.reserve_submission()?;
         let result = self
             .cx
-            .bind_depth_pages(image, &old, &next, self.flight.back().map(|f| f.serial))
+            .bind_depth_pages(image, &old, &next, self.serial)
             .map_err(|e| self.stopped(0, e.into()).reason)
-            .and_then(|()| self.atlas_work(&clear, Objects::default()));
+            // Eviction-only updates need a serial too. Destroying the atlas
+            // must retire its image, memory and semaphores behind the bind.
+            .and_then(|wait| {
+                self.atlas_work(
+                    &empty,
+                    Objects::default(),
+                    encode::Work::Atlas {
+                        serial,
+                        wait,
+                        clear,
+                    },
+                )
+            });
         if let Err(reason) = result {
             // The driver may have applied only part of the binding delta.
             self.lose(reason.clone());
             return Err(reason);
         }
+        self.cx.sparse_bind_pending.set(false);
         *old = next;
-        Ok(())
+        Ok(AtlasEnqueue::Queued)
     }
 
-    fn atlas_work(&mut self, frame: &Frame, staged: Objects) -> Result<(), String> {
-        if frame.commands.is_empty() {
-            return Ok(());
-        }
+    fn atlas_work(
+        &mut self,
+        frame: &Frame,
+        staged: Objects,
+        work: encode::Work,
+    ) -> Result<(), String> {
         if let Err((refusal, submitted)) = self.submit_work(
             SubmissionId(0),
             frame,
-            encode::Work::Commands,
+            work,
             #[cfg(feature = "borrowed-presentation")]
             None,
             &staged,
@@ -144,7 +157,13 @@ impl<M: Mode> GraphicsQueue<M> {
             return Err(refusal.reason);
         }
         self.objects.extend(staged);
-        if let Err(e) = self.cx.wait(self.serial) {
+        Ok(())
+    }
+
+    fn wait_atlas(&mut self) -> Result<(), String> {
+        if !self.flight.is_empty()
+            && let Err(e) = self.cx.wait(self.serial)
+        {
             let reason = self.stopped(0, e.into()).reason;
             self.lose(reason.clone());
             return Err(reason);

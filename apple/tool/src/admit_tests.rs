@@ -770,6 +770,7 @@ component App:
               button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
                 image "symbol:heart"
                 text "Save"
+                text "Personal"
               button popovertarget=`inner-${e.id}` testId="opener":
                 text "Collections"
               column id=`inner-${e.id}` popover="auto" role="menu" testId="inner":

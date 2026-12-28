@@ -5437,6 +5437,12 @@ unknown component `…`; …
 
 ## Routes
 
+### `route-detent-target`
+
+```text
+Remove -exact-detent-change on … and display the requested stop or use responsive layout.
+```
+
 ### `route-detents`
 
 ```contract
@@ -5793,6 +5799,12 @@ component App:
 
 ```text
 3:74 [route-sheet-options] use a stop that occurs exactly once in each declared detent list for `undimmed` on a modal or modal-on-compact route (route `chooser`)
+```
+
+### `route-sheet-target`
+
+```text
+Omit `-exact-sheet-placement` on … to use the platform placement.
 ```
 
 ### `route-shell`

@@ -1314,7 +1314,13 @@ component App
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
-  its grey subtitle: `text "Name"` then `text "A to Z"`. Side by side they stay one title.
+  its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
+  `text "A to Z"`. Side by side or on older macOS versions they stay one title.
+- On iOS and macOS, put a symbol before the text. Give it an alternative such as
+  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+  includes the alternative in the accessible name unless the button has its own label.
+  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  or write `alt=""` for decoration to leave visibility to the system.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section

@@ -125,13 +125,11 @@ final class MacStatusItems: NSObject {
         continue
       }
       guard let node = snapshot.node(row.nodeId) else { continue }
-      let item = menu.addItem(
-        withTitle: row.title, action: #selector(selectRow(_:)), keyEquivalent: "")
+      let item = row.item(#selector(selectRow(_:)))
+      menu.addItem(item)
       item.target = self
       item.tag = Int(row.nodeId)
       item.representedObject = (id, row.nodeId, node.generation)
-      item.state = row.checked ? .on : .off
-      item.isEnabled = row.enabled
     }
     macMenuPalettes(snapshot, target, menu)
     if let quitTitle {

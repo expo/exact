@@ -5157,9 +5157,9 @@
           "u32",
           [
             0,
-            255
+            511
           ],
-          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted, 7 destructive"
+          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted, 7 destructive, 8 a horizontal direction in a popover (Apple hosts)"
         ],
         [
           "image_padding",
@@ -6965,8 +6965,12 @@
       79
     ],
     [
-      "url-result",
+      "detent-change",
       80
+    ],
+    [
+      "url-result",
+      81
     ]
   ],
   "geometry_events": [

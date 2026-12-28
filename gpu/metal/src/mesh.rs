@@ -204,13 +204,12 @@ impl MeshProgram {
     pub(super) fn create(
         &self,
         device: &ProtocolObject<dyn MTLDevice>,
+        native: &mut NativeLibraries,
+        count: &mut MetalCounters,
         portable: &MTLRenderPipelineDescriptor,
         d: &PipelineDesc,
     ) -> Result<Obj<dyn MTLRenderPipelineState>, String> {
-        let data = dispatch2::DispatchData::from_bytes(self.library);
-        let lib = device
-            .newLibraryWithData_error(&data)
-            .map_err(|e| ffi::error_text(Some(&e)))?;
+        let lib = native.load(device, self.library, count)?;
         let function = |name: &str| -> Result<_, String> {
             lib.newFunctionWithName(&*ffi::shader_name(name)?)
                 .ok_or_else(|| format!("missing Metal function {name}"))
