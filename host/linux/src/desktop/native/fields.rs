@@ -154,6 +154,34 @@ pub(in crate::desktop) fn editor(w: &Widget) -> Option<TextView> {
     w.downcast_ref::<ScrolledWindow>()?.child()?.downcast().ok()
 }
 
+/// A paste over a selection changes the buffer twice. Publishing the deletion
+/// would let the app save it even if the replacement is too large to save.
+pub(super) fn watch_buffer(buffer: &TextBuffer, changed: impl Fn(String) + 'static) {
+    let publish = Rc::new(move |b: &TextBuffer| {
+        let (start, end) = b.bounds();
+        changed(b.text(&start, &end, true).into());
+    });
+    // GTK signals only the outermost action. Outside it, changes are immediate.
+    let dirty = Rc::new(Cell::new(None));
+    let begin = dirty.clone();
+    buffer.connect_begin_user_action(move |_| begin.set(Some(false)));
+    let end = dirty.clone();
+    let commit = publish.clone();
+    buffer.connect_end_user_action(move |b| {
+        if end.take() == Some(true) {
+            commit(b);
+        }
+    });
+    buffer.connect_changed(move |b| {
+        keep_language(b);
+        if dirty.get().is_some() {
+            dirty.set(Some(true));
+        } else {
+            publish(b);
+        }
+    });
+}
+
 pub(super) struct FieldEdit {
     target: Target,
     serial: Rc<Cell<u64>>,

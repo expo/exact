@@ -351,6 +351,38 @@ fn mounted_field(c: &Control, tx: mpsc::Sender<Action>) -> (Native, Widget) {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_textarea_replacement_sends_one_edit() {
+    let mut frames = replies(note(), [Action::End]);
+    let c = frames[0].controls.iter_mut().find(|c| c.multiline).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (_native, editor) = mounted_field(c, tx);
+    let b = editor.downcast::<gtk4::TextView>().unwrap().buffer();
+    let expect = |serial, value: &str| {
+        assert!(matches!(rx.try_recv(), Ok(Action::Edit(t, n, s))
+            if t == c.target && n == serial && s == value));
+        assert!(rx.try_recv().is_err());
+    };
+
+    // GTK deletes the selection and inserts the paste in one user action.
+    b.select_range(&b.iter_at_offset(1), &b.iter_at_offset(4));
+    b.begin_user_action();
+    assert!(b.delete_selection(true, true));
+    assert!(rx.try_recv().is_err());
+    assert!(b.insert_interactive_at_cursor("o", true));
+    b.end_user_action();
+    expect(1, "dot");
+
+    b.select_range(&b.start_iter(), &b.end_iter());
+    assert!(b.delete_selection(true, true));
+    expect(2, "");
+    b.begin_user_action();
+    b.end_user_action();
+    b.insert_at_cursor("next");
+    expect(3, "next");
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_textarea_padding_moves_the_text_without_an_edit() {
     let plan = contract::compile(
         r#"component Note:

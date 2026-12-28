@@ -672,11 +672,7 @@ impl Native {
                     b.stop_signal_emission_by_name("insert-text");
                     b.insert(at, &text[..fits]);
                 });
-                field.buffer().connect_changed(move |b| {
-                    fields::keep_language(b);
-                    let (start, end) = b.bounds();
-                    changed(b.text(&start, &end, true).into());
-                });
+                fields::watch_buffer(&field.buffer(), changed);
                 ScrolledWindow::builder()
                     .child(&field)
                     .has_frame(true)
