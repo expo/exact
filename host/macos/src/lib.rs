@@ -222,10 +222,13 @@ impl MacosAppConfig {
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
-        Self::load_mapped(app_dir, None)
+        Self::load_mapped(app_dir, None).map_err(|r| r.message)
     }
 
-    fn load_mapped(app_dir: &Path, map: Option<&contract::SourceMap>) -> Result<Self, String> {
+    fn load_mapped(
+        app_dir: &Path,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<Self, MacosAdmissionRefusal> {
         let fallback_slug = app_dir
             .file_name()
             .and_then(|s| s.to_str())
@@ -238,19 +241,39 @@ impl MacosAppConfig {
         if !manifest_path.is_file() {
             return Ok(Self::defaults_for(fallback_slug));
         }
-        let text = std::fs::read_to_string(&manifest_path)
-            .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-        Self::parse_json(&text, fallback_slug)
+        let text = std::fs::read_to_string(&manifest_path).map_err(|e| {
+            admit::keyed(
+                "host.macos.manifest",
+                format!("read {}: {e}", manifest_path.display()),
+            )
+        })?;
+        Self::parse_manifest(&text, fallback_slug)
     }
 
     /// Parse `app.json` contents with deterministic defaults for omitted fields.
     pub fn parse_json(text: &str, fallback_slug: &str) -> Result<Self, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(text).map_err(|e| format!("parse app.json: {e}"))?;
+        Self::parse_manifest(text, fallback_slug).map_err(|r| r.message)
+    }
+
+    fn parse_manifest(text: &str, fallback_slug: &str) -> Result<Self, MacosAdmissionRefusal> {
+        let value = serde_json::from_str(text)
+            .map_err(|e| admit::keyed("host.macos.manifest", format!("parse app.json: {e}")))?;
         Self::from_value(&value, fallback_slug)
     }
 
-    fn from_value(value: &serde_json::Value, fallback_slug: &str) -> Result<Self, String> {
+    fn from_value(
+        value: &serde_json::Value,
+        fallback_slug: &str,
+    ) -> Result<Self, MacosAdmissionRefusal> {
+        let mut config = Self::settings(value, fallback_slug)
+            .map_err(|e| admit::keyed("host.macos.manifest", e))?;
+        config
+            .read_viewers(value)
+            .map_err(|e| admit::keyed("file_handlers", e))?;
+        Ok(config)
+    }
+
+    fn settings(value: &serde_json::Value, fallback_slug: &str) -> Result<Self, String> {
         let mut config = Self::defaults_for(fallback_slug);
         config.rust_package = value["rust"]["module"]["package"]
             .as_str()
@@ -385,7 +408,6 @@ impl MacosAppConfig {
             }
             w.background = win.get("background").map(window_background).transpose()?;
         }
-        config.read_viewers(value)?;
         config.validate()?;
         Ok(config)
     }

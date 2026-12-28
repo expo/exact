@@ -120,7 +120,7 @@ impl MacosAppConfig {
         standalone: bool,
     ) -> Result<(), MacosAdmissionRefusal> {
         if !self.viewers.is_empty() {
-            reject_if!(!standalone => keyed("file_handlers", "Use file_handlers in a standalone Mac app or remove the handlers."));
+            reject_if!(!standalone => keyed("file_handlers", crate::admit::VIEWER_STANDALONE));
             let routes = exact_core_route::route_table(plan);
             for viewer in self.viewers.values() {
                 let path = &viewer.action;

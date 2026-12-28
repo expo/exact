@@ -1270,6 +1270,15 @@ fn check_report(
                     }
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
+            } else if settings.is_some_and(|m| m["file_handlers"].get(0).is_some())
+                && !standalone::is_standalone(request, host)
+            {
+                refuse(
+                    exact_macos::admit::VIEWER_STANDALONE.into(),
+                    Some("file_handlers".into()),
+                    None,
+                    [].into(),
+                );
             } else if let Err(message) = exact_macos::MacosAppConfig::load(app_dir)
                 .and_then(|config| config.check_containers(app_dir))
             {

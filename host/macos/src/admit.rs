@@ -13,6 +13,9 @@ use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+pub const VIEWER_STANDALONE: &str =
+    "Use file_handlers in a standalone Mac app or remove the handlers.";
+
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
     let inspect = macos_checker(
@@ -637,9 +640,7 @@ fn macos_checker<'a>(
             ..Default::default()
         };
         let general = |message| vec![refusal(message, None)];
-        let config = config
-            .as_ref()
-            .map_err(|e| vec![keyed("host.macos.manifest", e.clone())])?;
+        let config = config.as_ref().map_err(|r| vec![r.clone()])?;
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
             .admit_document(plan, !is_origin)
@@ -744,11 +745,14 @@ pub(super) fn link_refusal(
 pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_diag::Range> {
     match key {
         "host.macos.collection" => exact_apple_tool::build::collection_declaration_range(map),
-        "host.macos.workspace" | "host.macos.workspace.rows" | "host.macos.manifest" => {
+        "file_handlers"
+        | "host.macos.workspace"
+        | "host.macos.workspace.rows"
+        | "host.macos.manifest" => {
             let (_, bytes) = map.admitted_manifest()?;
             let file = map.compiled_app_root().join("app.json");
             let text = std::str::from_utf8(bytes).ok()?;
-            crate::workspace::workspace_range(&file.to_string_lossy(), text, key)
+            crate::workspace::manifest_range(&file.to_string_lossy(), text, key)
         }
         _ => None,
     }

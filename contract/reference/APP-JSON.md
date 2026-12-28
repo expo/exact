@@ -1112,11 +1112,19 @@ The package must also have a Rust library target (`lib` or `rlib`), even when th
 
 ### macOS document type
 
-To register a Viewer in a standalone Mac app, add these keys to `app.json` and declare
-`read "/read" Reader` in `routes`. Registration alone does not deliver the book to the window.
+A Mac build treats every nonempty `file_handlers` list as a Finder registration, even
+when the app also ships on the web. Run `exact check macos` to check a shared manifest.
+The Mac requires a standalone build, `navigate-new`, a document read grant and one
+of the type pairs below. Omit `file_handlers` from the Mac build if only the web app
+opens those types.
+
+For a Mac reader, declare `read "/read" Reader` in `routes` and add these keys to
+`app.json`. Listing `macos` under `host` includes it in `exact check` without a target.
+Registration alone does not deliver the book to the window.
 
 ```json
 {
+  "host": {"macos": {}},
   "file_handlers": [{"action": "/read", "accept": {"application/epub+zip": [".epub"]}}],
   "launch_handler": {"client_mode": "navigate-new"},
   "grants": ["fs.read doc:/"]

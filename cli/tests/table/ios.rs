@@ -679,12 +679,36 @@ component App:
     }"#;
     let files: Files = &[("app.contract", source), ("app.json", manifest)];
     assert!(run("exact check macos", files).0.findings.is_empty());
-    let (pack, _) = run("exact check macos --host-pack pack", files);
-    assert_ne!(pack.exit_code, 0);
-    assert!(pack
-        .findings
-        .iter()
-        .any(|f| f.message.contains("file_handlers") && f.message.contains("standalone")));
+    for cmd in [
+        "exact build macos --plan --host-pack pack",
+        "exact build macos --plan --export-host-pack",
+        "exact check macos --host-pack pack",
+    ] {
+        let (pack, _) = run(cmd, files);
+        assert_ne!(pack.exit_code, 0, "{cmd}");
+        assert!(
+            pack.findings
+                .iter()
+                .any(|f| f.actual.as_deref() == Some("file_handlers")
+                    && f.message.contains("standalone")),
+            "{cmd}: {:?}",
+            pack.findings
+        );
+    }
+    let web = br#"{
+      "app": {"id":"org.example.reader","name":"Reader"},
+      "file_handlers":[{"action":"/","accept":{"image/png":[".png"]}}],
+      "launch_handler":{"client_mode":"navigate-existing"}
+    }"#;
+    let shared: Files = &[("app.contract", source), ("app.json", web)];
+    assert_eq!(run("exact check web", shared).0.exit_code, 0);
+    for cmd in ["exact check macos", "exact build macos --plan"] {
+        let (out, _) = run(cmd, shared);
+        let finding = &out.findings[0];
+        assert_eq!(finding.actual.as_deref(), Some("file_handlers"));
+        assert!(finding.message.contains("navigate-new"));
+        assert_eq!(finding.range.as_ref().unwrap().file, "app.json");
+    }
     assert_eq!(
         run("exact check ios", files).0.findings[0]
             .actual

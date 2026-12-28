@@ -1,5 +1,17 @@
 use super::*;
 
+pub(super) fn is_standalone(request: &Request, host: &str) -> bool {
+    matches!(host, "ios" | "macos" | "preview")
+        && request
+            .args
+            .get("host-pack")
+            .and_then(|_| request.string("host-pack"))
+            .is_none()
+        && request.flags.get("export-host-pack") != Some(&true)
+        && request.flags.get("allow-unpinned-host-pack") != Some(&true)
+        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
+}
+
 pub(super) fn check_standalone(
     request: &Request,
     host: &str,
@@ -12,19 +24,7 @@ pub(super) fn check_standalone(
     let lists = |m: &contract::Manifest, key: &str| m.json[key].get(0).is_some();
     let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
-    let standalone = matches!(host, "ios" | "macos" | "preview")
-        && arg("host-pack").is_none()
-        && !flag("export-host-pack")
-        && !flag("allow-unpinned-host-pack")
-        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
-    if host == "macos"
-        && !standalone
-        && map
-            .admitted_manifest()
-            .is_some_and(|(m, _)| lists(m, "file_handlers"))
-    {
-        return Err("Use file_handlers in a standalone Mac app or remove the handlers.".into());
-    }
+    let standalone = is_standalone(request, host);
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();

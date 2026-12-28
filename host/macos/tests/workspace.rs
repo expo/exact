@@ -860,7 +860,9 @@ fn seeded_finder_viewer_requires_one_local_destination_per_type() {
         std::fs::write(dir.path().join("app.json"), input.to_string()).unwrap();
         let errors = exact_macos::admit_plan(&plan, dir.path(), origin).unwrap_err();
         assert!(
-            errors.iter().any(|r| r.message.contains(reason)),
+            errors
+                .iter()
+                .any(|r| r.key.as_deref() == Some("file_handlers") && r.message.contains(reason)),
             "{input}: {errors:?}"
         );
     };
