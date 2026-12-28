@@ -3,7 +3,7 @@
 //! Compiled out of release `wasm32` builds (`0 B` in shipping web deliveries, `P9`) and listed
 //! in `CHECK_ONLY.exports` in `game/web/build.mjs`.
 
-use crate::{Session, WebGame};
+use crate::{OriginFactory, Prepare, Session, WebGame};
 use exact_game_core::{data, ForkBudget, Player};
 use exact_game_session::{split_with_content, Origin};
 
@@ -32,9 +32,6 @@ fn escape_json(text: &str) -> String {
     out
 }
 
-type OriginFactory =
-    fn(exact_game_core::Identity, Vec<u8>, u64, fn(&mut crate::Renderer)) -> Origin;
-
 impl Session {
     fn parse_adopt_payload(bytes: &[u8]) -> Result<(Vec<u8>, u64, &[u8]), &'static str> {
         if bytes.len() < 12 {
@@ -53,11 +50,14 @@ impl Session {
         Ok((args, seed, &bytes[save_at..]))
     }
 
-    fn adopt_staged_inner<G: WebGame>(
+    #[doc(hidden)]
+    pub fn adopt_staged_inner<G: WebGame>(
         &mut self,
         allow_restart: u32,
         make_origin: OriginFactory,
+        prepare: Option<Prepare>,
     ) -> u32 {
+        let renderer = self.renderer::<G>(prepare);
         self.queued.clear();
         self.pending_stamp = None;
         let (args, seed, blob) = match Self::parse_adopt_payload(&self.bytes) {
@@ -72,12 +72,13 @@ impl Session {
             Ok(parts) => parts,
             Err(err) => return self.code(Err(err)),
         };
-        let capabilities = self.session.capabilities();
         let done = self
             .session
-            .adopt_staged_with(
-                || Ok(make_origin(G::identity(), args, seed, G::producers)),
-                |generation, lifetime| G::renderer(capabilities, generation, lifetime),
+            .adopt_staged_using(
+                |generation, lifetime| {
+                    let origin = make_origin(G::identity(), args, seed, G::producers);
+                    Ok((origin, renderer(generation, lifetime)?))
+                },
                 bare_save,
                 content.as_ref(),
                 allow_restart != 0,
@@ -105,12 +106,12 @@ impl Session {
 
     /// Adopts a held save under `Policy::Staged` without running `setup` (`Origin::of`).
     pub fn adopt_staged<G: WebGame>(&mut self, allow_restart: u32) -> u32 {
-        self.adopt_staged_inner::<G>(allow_restart, Origin::of::<G>)
+        self.adopt_staged_inner::<G>(allow_restart, Origin::of::<G>, None)
     }
 
     /// Adopts a held save under `Policy::Staged` for a game supplying content (`Origin::supplied`).
     pub fn adopt_staged_supplied<G: WebGame>(&mut self, allow_restart: u32) -> u32 {
-        self.adopt_staged_inner::<G>(allow_restart, Origin::supplied::<G>)
+        self.adopt_staged_inner::<G>(allow_restart, Origin::supplied::<G>, None)
     }
 
     /// Runs a 1-tick CoW fork probe on the staged world and writes its JSON receipt to `output`.

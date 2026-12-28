@@ -11,7 +11,8 @@ import { placeStart } from './head.mjs';
 import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
 import { checkContent, commandsFrom } from '../dev/content.mjs';
-import { assetName, localName, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
+import { presentationPath, presentationSource, presentationWorker } from '../dev/presentation.mjs';
+import { assetName, declaredAsset, servedFile, localName, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
 const { rolldown } = await import('./bundler-pin.mjs');
@@ -253,6 +254,7 @@ export function withoutCompute(source, checkRing = true) {
 }
 /** Declares gates before authored seams, retaining each deletion-equivalent variant. */
 export function gateSeams(sources, game, sound, assets, bridge = false, warmup = false) {
+  if (game.presentation) sources['./worker.mjs'] = presentationWorker(sources['./worker.mjs']);
   for (const id of ['./worker.mjs', './ring/ring.mjs']) {
     if (!warmup && sources[id]) sources[id] = withoutWarmup(sources[id]);
   }
@@ -405,6 +407,7 @@ export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut =
   messagesOut,
 });
 export function assertContentExports(game, exports, development) {
+  assert.equal(exports.includes('presentation'), !!presentationPath(game), `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
   assert(game.assets || !exports.includes('pictures_facts'),
     `${game.name} exports pictures but its page has no assets directory; fix: set assets in page.mjs to the directory holding the asset manifest`);
   assert(game.assets || !exports.includes('content'),
@@ -501,14 +504,6 @@ export function assertCompilerLinks(bytes, { game, kind, sidecar = {}, heard = f
   if (!heard && !WebAssembly.Module.exports(new WebAssembly.Module(bytes)).some(e => e.name === 'messages_attach')) assertNoDeliveryQueue(game.name, names);
   assertTierLinks(game, links.rows);
 }
-export function declaredAsset(root, name, paths = path) {
-  const file = typeof name === 'string' && localName(root, paths.join(root, name), paths);
-  return file && file.replaceAll(paths.sep, '/') === name ? file : null;
-}
-export function servedFile(root, pathname, paths = path) {
-  const file = paths.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
-  return localName(root, file, paths) ? file : null;
-}
 export async function assertFreeSpace(destination, read = statfs, path = destination) {
   let disk;
   try { disk = await read(path); }
@@ -522,7 +517,7 @@ export async function assertFreeSpace(destination, read = statfs, path = destina
   const where = checked === destination ? destination : `${destination} (checked ${checked})`;
   throw Object.assign(Error(`disk capacity for ${where} is ${Math.floor(gib * 100) / 100} GiB free, below the 15 GiB minimum. fix: free space on this volume and retry`), { name: 'DiskCapacityError' });
 }
-export { pageHeaders };
+export { declaredAsset, servedFile, pageHeaders };
 export function serve(port, root, seen = () => {}) {
   return Bun.serve({ port, hostname: '127.0.0.1', async fetch(request) {
     const pathname = decodeURIComponent(new URL(request.url).pathname), answered = await seen(pathname);
@@ -699,6 +694,7 @@ async function buildPage(argv, game, place) {
   baseSources['./ring/shared/replies.mjs'] = await readSource('gpu/web/shared/replies.mjs');
   const omitted = Object.entries(schemaValues?.publications ?? {}).filter(([, shape]) => publication(shape).plain === null).map(([name]) => name);
   baseSources['./worker.mjs'] = baseSources['./worker.mjs'].replace('OMITTED_PUBLICATIONS', JSON.stringify(omitted));
+  if (game.presentation) baseSources['./presentation.mjs'] = presentationSource(await readSource(join(game.dir, presentationPath(game))));
   if (frameRate) baseSources['./frames.mjs'] = marked(await readSource('game/dev/frames.mjs'), development);
   if (game.embed) baseSources['./embed.mjs'] = embed;
   for (const [name, enabled] of Object.entries({ plain: game.embed, store: game.store, assets: game.assets, 'os-text': game.osText })) if (enabled) baseSources[`./${name}.mjs`] = await readSource(`game/web/${name}.mjs`);

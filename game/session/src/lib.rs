@@ -349,9 +349,7 @@ impl<V: ViewStorage> Session<V> {
         self.make_using(|generation, lifetime| Ok((of()?, renderer(generation, lifetime))))
     }
 
-    /// Makes a world for a mount's encoded output format. Selects that format
-    /// before the game is constructed or its producers register. Only
-    /// `Rgba8Unorm` and `Bgra8Unorm` are admitted.
+    /// Selects the mount's `Rgba8Unorm` or `Bgra8Unorm` format before making the world or registering producers.
     #[inline]
     pub fn make_with_format(
         &mut self,
@@ -368,8 +366,10 @@ impl<V: ViewStorage> Session<V> {
         })
     }
 
+    /// Builds the origin and renderer together under the session guard. A host
+    /// can refuse presentation data before the game's producers run.
     #[inline]
-    fn make_using(
+    pub fn make_using(
         &mut self,
         make: impl FnOnce(u32, u64) -> Result<(Origin, Renderer), Refusal>,
     ) -> Result<(), Refusal> {

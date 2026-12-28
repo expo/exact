@@ -151,7 +151,8 @@ impl<V: ViewStorage> Session<V> {
         )
     }
 
-    fn adopt_staged_using(
+    /// Save-first adoption with the same fallible renderer setup as [`Self::make_using`].
+    pub fn adopt_staged_using(
         &mut self,
         make: impl FnOnce(u32, u64) -> Result<(Origin, Renderer), Refusal>,
         save: &[u8],

@@ -175,6 +175,51 @@ bytes toward the page's size limit. Here `index.html` links to `./web/theme.css`
 which imports `./extra.js`. To check the list, serve only the output directory
 and open the page.
 
+## Load pixels before registering a producer
+
+A custom producer may need the original pixels to build a hit mask or texture
+for the first frame. Set `presentation` in `page.mjs` to a worker module.
+List the files it fetches in `files`. The build includes the module itself.
+
+```js
+presentation: 'web/load.mjs',
+files: ['web/sheet.rgba'],
+```
+
+The worker calls the module's default export as it starts compiling Wasm and
+requesting the adapter. In `web/load.mjs`, resolve paths against the page
+directory and pass the worker's abort signal to each fetch.
+
+```js
+export default async function load(base, signal) {
+  const response = await fetch(new URL('web/sheet.rgba', base), { signal });
+  if (!response.ok) throw Error(`sheet.rgba returned HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+```
+
+Keep the module self-contained. Return one nonempty `Uint8Array` in the format
+your producer expects. Pair it with a function in the game's crate.
+
+```rust
+fn prepare(r: &mut exact_game_web::Adding<'_>, rgba: Vec<u8>) -> Result<(), &'static str> {
+    if rgba.len() != 3 * 3 * 4 {
+        return Err("supply a 3 by 3 RGBA sheet");
+    }
+    r.add(Masked::from_rgba(rgba));
+    Ok(())
+}
+exact_game_web::export!(TheGame, presentation = prepare);
+```
+
+[The complete example](../web/fixture/tests/presentation.rs) builds a bit
+mask from alpha and gives the pixels to a sprite atlas. The function owns
+the bytes once per session, after device capabilities are known and before
+`WebGame::producers`. Validate the bytes before adding producers. A rejected
+load or an `Err` stops startup before the ordinary producers or world run.
+A reload starts a new loader. Saves and world hashes exclude these bytes.
+Keep anything a tick needs in simulation content.
+
 ## Check the release in Chromium
 
 A native window can accept a shader that a browser rejects. For example, WGSL

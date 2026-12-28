@@ -17,8 +17,8 @@ pub mod panic;
 
 use core::{data, Game, Identity, InputEvent, Sim, ViewId};
 use exact_game_session::Seed::{TimeTruncated, Unguarded};
-pub use exact_game_session::{core, Entry, Reader, Renderer, Unread, KEPT};
-use exact_game_session::{refusal, Origin, Refusal, CAP};
+pub use exact_game_session::{core, Adding, Entry, Origin, Reader, Renderer, Unread, KEPT};
+use exact_game_session::{refusal, Refusal, CAP};
 pub use exact_game_session::{DeliverySeed, Seed};
 pub use exact_gpu_device::Capabilities;
 use exact_gpu_device::{Command, Frame};
@@ -698,3 +698,72 @@ impl Session {
 #[cfg(exact_architecture)]
 #[doc(hidden)]
 pub use exact_game_scenario as scenario;
+
+type OriginFactory = fn(Identity, Vec<u8>, u64, fn(&mut Renderer)) -> Origin;
+/// Validates the page's payload and adds the producers that own it.
+pub type Prepare = fn(&mut Adding<'_>, Vec<u8>) -> Result<(), &'static str>;
+
+impl Session {
+    /// Until startup there is no output. Lend that buffer to the handoff so
+    /// the next allocation can hold the arguments without copying the sheet.
+    #[doc(hidden)]
+    pub fn presentation(&mut self) -> u32 {
+        let done = self.session.healthy().and_then(|()| {
+            if self.session.sim().is_some() {
+                return Err(refusal::world_exists());
+            }
+            if !self.output.is_empty() || self.bytes.is_empty() {
+                return Err(refusal::registration(
+                    "supply one nonempty presentation payload before make",
+                ));
+            }
+            std::mem::swap(&mut self.bytes, &mut self.output);
+            Ok(())
+        });
+        self.code(done)
+    }
+
+    fn renderer<G: WebGame>(
+        &mut self,
+        prepare: Option<Prepare>,
+    ) -> impl FnOnce(u32, u64) -> Result<Renderer, Refusal> {
+        let capabilities = self.session.capabilities();
+        let payload = prepare
+            .filter(|_| self.session.sim().is_none())
+            .map(|load| (load, std::mem::take(&mut self.output)));
+        move |generation, lifetime| {
+            let mut renderer = G::renderer(capabilities, generation, lifetime);
+            if let Some((load, bytes)) = payload {
+                if bytes.is_empty() {
+                    return Err(refusal::registration(
+                        "missing presentation bytes; supply the page's payload first",
+                    ));
+                }
+                load(&mut Adding::new(&mut renderer), bytes).map_err(refusal::registration)?;
+            }
+            Ok(renderer)
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn make_presented<G: WebGame>(&mut self, origin: OriginFactory, prepare: Prepare) -> u32 {
+        let renderer = self.renderer::<G>(Some(prepare));
+        let bytes = &self.bytes;
+        let done = self.session.make_using(|generation, lifetime| {
+            let at = bytes
+                .len()
+                .checked_sub(8)
+                .ok_or_else(refusal::missing_seed)?;
+            let seed = u64::from_le_bytes(bytes[at..].try_into().expect("eight bytes"));
+            let args = bytes[..at].to_vec();
+            let origin = origin(G::identity(), args, seed, G::producers);
+            Ok((origin, renderer(generation, lifetime)?))
+        });
+        if done.is_ok() {
+            self.inspect = G::inspect;
+            self.queued.clear();
+            self.pending_stamp = None;
+        }
+        self.code(done)
+    }
+}
