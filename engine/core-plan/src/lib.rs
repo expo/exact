@@ -63,7 +63,7 @@ pub use computed::{
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
     Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
-    Issued as IssuedCall, IssuedHttp, Picture, Target as WorkTarget, TicketState,
+    Issued as IssuedCall, IssuedHttp, Picture, Target as WorkTarget, TicketState, VisitLookup,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
@@ -1221,6 +1221,7 @@ impl Links {
                             || host == AdmissionHost::Gtk
                             || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
                     }
+                    "command.canOpenURL" | "command.openURL.reply" => uikit && cfg!(any(not(exact_core_product), exact_url_results)),
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

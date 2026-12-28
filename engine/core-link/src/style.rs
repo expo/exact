@@ -65,6 +65,19 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
+// Only UIKit reads a system role in a bound SVG paint. Tint roles still
+// resolve against the nearest accent and a design override still wins.
+fn vector_roles(plan: &Plan, b: &BindingsRow, column: Column, fallback: Roles) -> Roles {
+    if column == Column::Ios
+        && matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke))
+        && b.direct_text(plan).is_none()
+    {
+        Roles::Vector
+    } else {
+        fallback
+    }
+}
+
 // A class can omit a list's padding on one arm, and a conditional label can choose
 // a section margin. The product parses each arm instead of using the literal metric link.
 pub(super) fn product_literal(
@@ -82,6 +95,7 @@ pub(super) fn product_literal(
     } else {
         Roles::read(None)
     };
+    let allow_roles = vector_roles(plan, b, column, allow_roles);
     // A Mac session opens in the web column.
     let session = if column == Column::Mac {
         Column::Web
@@ -143,6 +157,7 @@ pub(super) fn appkit_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Opt
     let ink = || appkit_metric(plan, b, value, Column::Web);
     product_literal(plan, b, value, Column::Mac, true)
         .or_else(|| grouped_ink(b).then(ink).flatten())
+        .filter(|d| !follows_view(d))
 }
 
 // A bound disabled state can select a grouped colour metric as well as a role.
@@ -268,9 +283,12 @@ pub(super) fn in_column(
 pub(crate) enum Roles {
     /// The scene names every role.
     Scene,
+    Vector,
     /// The scene carries pairs. The engine resolves a role that follows `accent-color`, in a plan
     /// that sets one (LLP 1172.023.000).
-    Accent { macos: bool },
+    Accent {
+        macos: bool,
+    },
 }
 
 impl Roles {
@@ -294,6 +312,11 @@ impl Roles {
     fn keeps(self, plan: &Plan, id: u8) -> bool {
         match self {
             Self::Scene => true,
+            Self::Vector => {
+                Self::pairs(false).keeps(plan, id)
+                    || (!recoloured(plan, id)
+                        && roles::role_of(id).is_some_and(|role| !role.ios.starts_with('@')))
+            }
             Self::Accent { macos } => {
                 accent_use(id, macos).is_some() && !recoloured(plan, id) && has_accent_scope(plan)
             }
@@ -1053,7 +1076,7 @@ pub(super) fn parse_in_column(
     if b.is_style(StyleId::SafeArea) {
         return safe_area(value, column);
     }
-    let allow_roles = Roles::read(Some(column));
+    let allow_roles = vector_roles(plan, b, column, Roles::read(Some(column)));
     // Terminal cells take pairs. The engine resolves the accent under the implied root scope.
     #[cfg(exact_dials)]
     let allow_roles = match column {
@@ -1320,23 +1343,10 @@ pub(super) fn set_binding_style(
     Ok(style)
 }
 
-fn stack_keys(plan: &Plan) -> impl Iterator<Item = (String, u16)> + '_ {
-    plan.stacks.iter().enumerate().map(|(id, stack)| {
-        let names = stack.members.iter().map(|m| {
-            let member = plan.stack_member(m);
-            match member.family {
-                Some(f) => (true, plan.str(plan.familie(f).name)),
-                None => (false, member.kind.name()),
-            }
-        });
-        (typeface::family_key(names), id as u16)
-    })
-}
-
 /// The stack for a family that a page computes: one that the plan holds, or a generic one.
 pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     let key = typeface::family_key_of(family);
-    if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
+    if let Some((_, id)) = theme_batch::stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);
     }
     exact_core_plan::generic_font_stack(family).map(|(_, index)| index)
@@ -1345,59 +1355,6 @@ pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
 #[cfg(test)]
 thread_local! {
     pub(super) static THEME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The theme as `tuple` of the design's modes has it. The first is the default.
-fn plan_theme_table(
-    plan: &Plan,
-    tuple: usize,
-    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: theme_batch::Read,
-) -> exact_kernel_style::style::theme::Table {
-    #[cfg(test)]
-    THEME_BUILDS.set(THEME_BUILDS.get() + 1);
-    use exact_kernel_style::style::theme::{self, Kind};
-    use std::borrow::Cow;
-    let stacks: Vec<_> = stack_keys(plan).collect();
-    let stack = |family: &str| {
-        let key = typeface::family_key_of(family);
-        stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
-    };
-    let mut entries = Vec::new();
-    #[cfg_attr(not(exact_dials), allow(unused_variables))]
-    for (index, row) in plan.theme.iter().enumerate() {
-        let Some(kind) = Kind::of(row.kind) else {
-            continue;
-        };
-        let role = plan.str(row.role);
-        if roles::role(role).is_some_and(roles::tint) {
-            continue;
-        }
-        let varies = row.slices.len > 0;
-        let raw = if varies {
-            plan.str(plan.theme_slices[row.slices.start as usize + tuple].value)
-        } else {
-            plan.str(row.value)
-        };
-        let value = match kind {
-            Kind::Type | Kind::Family => {
-                typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)
-            }
-            #[cfg(exact_dials)]
-            Kind::Color => {
-                dials::read(plan, index, raw, read).map_or(Cow::Borrowed(raw), Cow::Owned)
-            }
-            _ => Cow::Borrowed(raw),
-        };
-        entries.push((plan.str(row.name), value, false, kind, varies));
-        if kind == Kind::Color && !role.is_empty() {
-            entries.push((role, Cow::Borrowed(raw), true, kind, varies));
-        }
-    }
-    theme::kinded(
-        entries
-            .iter()
-            .map(|(n, v, r, k, va)| (*n, v.as_ref(), *r, *k, *va)),
-    )
 }
 
 // A calculation can keep its spelling when one of its theme inputs changes.

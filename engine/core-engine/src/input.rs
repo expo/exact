@@ -287,6 +287,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // The file is ready after the app can have covered the canvas or made it inert.
             #[cfg(exact_canvas_capture)]
             E::Capture => native_kind(kind),
+            // A button can disable itself while waiting for the handoff.
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            E::UrlResult => native_kind(kind),
             _ => None,
         };
         // Which of its two handlers hears the end of a press is known at delivery.
@@ -863,6 +866,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let listener = |event| {
             let slot = if event == EventKind::Dragleave
                 || matches!(kind, NativeEvent::HoverLeave | NativeEvent::DragEnd)
+                || cfg!(any(not(exact_core_product), exact_url_results))
+                    && kind == NativeEvent::UrlResult
             {
                 session.shown_target(&self.view.numbers, target.node, target.generation)
             } else {
@@ -1225,6 +1230,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 }
                 self.cancel_file_pick(id, writes)
+            }
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            NativeEvent::UrlResult => {
+                if request != 0
+                    || !matches!(
+                        value.as_str(),
+                        "available" | "unavailable" | "opened" | "failed"
+                    )
+                {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(Value::str(value)), writes)
             }
             NativeEvent::Contextmenu | NativeEvent::ControlInput | NativeEvent::ControlChange => {
                 let Some(id) = self.live_native_slot(target, true) else {

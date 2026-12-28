@@ -404,64 +404,7 @@ pub(super) fn sheet_options(
 #[path = "window_hooks_tests.rs"]
 mod tests;
 
-const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
-
-impl super::SwiftHooks {
-    pub(crate) fn resizable_split(&self) -> bool {
-        self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
-    }
-
-    pub(crate) fn hides_panes(&self) -> bool {
-        self.window_host && self.route_split && self.pane_choice
-    }
-
-    pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
-        let root = crate::root();
-        if self.window_host {
-            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
-            sources.swift(self.back_history, "swift/HistoryPop");
-            sources.swift(!self.account_view, "swift/WindowHost");
-            sources.swift(self.route_split, "panes/SplitHost");
-        }
-        sources.swift(
-            self.window_split_acceptance,
-            "tests/swift/WindowSplitChecks",
-        );
-        if self.resident
-            || self.navigation_acceptance
-            || self.tabs_acceptance
-            || self.notes_acceptance
-        {
-            sources.push(root.join("apple/development/Visibility.swift"));
-        }
-        if self.resident {
-            sources.group("development", &["Input", "Listener", "FrameSpan"]);
-        }
-        sources.swift(self.tabs_acceptance, "development/Input");
-        if self.notes_acceptance {
-            let patterns = root.join(BORDER_PATTERNS);
-            if !sources.contains(&patterns) {
-                sources.push(patterns);
-            }
-            sources.push(root.join("apple/development/Input.swift"));
-            sources.group(
-                "tests/swift",
-                &[
-                    "Notes",
-                    "Comparison",
-                    "Fixtures",
-                    "Drawing",
-                    "SceneChecks",
-                    "Buttons",
-                    "Fields",
-                    "Timing",
-                    "Back",
-                    "WireNotes",
-                ],
-            );
-        }
-    }
-}
+pub(super) const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
 
 /// Emit `SessionView` extension methods for `WindowHost`, `SplitHost`, and `ExactApp` session
 /// creation (compiling to `@inline(__always)` zero-cost stubs when unselected, `P9`).
@@ -511,7 +454,14 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
+    if activity {
+        let host = swift(
+            hooks.restoration_lookup,
+            "RestoringWindowHost",
+            "WindowHost",
+        );
+        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
+    }
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
         activity || scenes, "drainWindowIntents()" =>
@@ -1507,7 +1457,7 @@ pub(crate) fn attach_effect_hosts(
     }
     let moves = enabled(exact_core_link::accent_follows_dial);
     sources.swift(moves, "accent/WindowAccent");
-    attach_colours(hooks, plan, canvas, reloadable, sources);
+    crate::build::system_colours::attach_colours(hooks, plan, canvas, reloadable, sources);
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
     hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
     hooks.transform = !canvas && (reloadable || hooks.uses_transform);
@@ -1528,30 +1478,3 @@ pub(crate) fn attach_effect_hosts(
 #[cfg(test)]
 #[path = "geometry_tests.rs"]
 mod geometry_tests;
-
-pub(crate) fn attach_colours(
-    hooks: &mut super::SwiftHooks,
-    plan: &exact_plan::Plan,
-    canvas: bool,
-    reloadable: bool,
-    sources: &mut Vec<PathBuf>,
-) {
-    let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
-    if reloadable {
-        hooks.vector_colours = crate::build::system_colours::all();
-    } else if !canvas {
-        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
-    }
-    hooks.vector_motion = enabled(exact_vector::uikit_moves);
-    hooks.vector_loops =
-        enabled(|plan| exact_vector::has_loops(plan, exact_vector::Catalogue::Uikit));
-    if !canvas && reloadable {
-        hooks.background_colours = crate::build::system_colours::all();
-    } else if !canvas {
-        hooks.background_colours = exact_core_link::system_backgrounds(plan);
-    }
-    let background = !hooks.background_colours.is_empty();
-    sources.swift(background, "accent/SystemBackground");
-    let accent = enabled(exact_core_link::plan_paints_accent);
-    sources.swift(accent, "accent/AccentPaint");
-}

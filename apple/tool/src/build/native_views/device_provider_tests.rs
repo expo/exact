@@ -198,11 +198,11 @@ class UISceneSession {{
 class SceneDelegate {{}}
 func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
 {hooks}
-class AppDelegate {{
+@MainActor class AppDelegate {{
 {method}
 }}
 let session = UISceneSession()
-func connect() -> UISceneConfiguration {{
+@MainActor func connect() -> UISceneConfiguration {{
   AppDelegate().application(UIApplication(), configurationForConnecting: session, options: .init())
 }}
 precondition(connect().delegateClass === SceneDelegate.self)
@@ -215,6 +215,7 @@ precondition(session.configuration.delegateClass == nil)
     let file = dir.path().join("main.swift");
     fs::write(&file, source).unwrap();
     assert!(std::process::Command::new("swift")
+        .args(["-swift-version", "6"])
         .arg(file)
         .status()
         .unwrap()

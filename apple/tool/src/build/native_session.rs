@@ -393,7 +393,7 @@ impl Host {
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
         let mut sources = Vec::new();
-        swift_hooks::window_hooks::attach_colours(hooks, plan, false, false, &mut sources);
+        super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
         let vectors = selected
             .vector_data(plan, false, false)
@@ -414,6 +414,7 @@ impl Host {
                 .collect(),
             required_cfgs: [
                 (commands.share_results, "exact_share_results"),
+                (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
@@ -550,7 +551,8 @@ impl Host {
         let answers = commands.reveal_results
             || commands.selection_results
             || commands.text_ranges
-            || commands.share_results;
+            || commands.share_results
+            || commands.url_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
