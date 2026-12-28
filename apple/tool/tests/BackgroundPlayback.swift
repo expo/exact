@@ -394,7 +394,13 @@ extension AudioPlayer {
     resume()
     guard let player else { fatalError() }
     precondition(player.rate == 0)
+    let session = AVAudioSession.sharedInstance()
+    try! session.setCategory(.playAndRecord, mode: .voiceChat)
     precondition(story.performCommand(commands.playCommand) == .success)
+    precondition(
+      session.category == .playAndRecord && session.mode == .voiceChat,
+      "Remote Play replaced a call's session")
+    try! session.setCategory(.soloAmbient, mode: .default)
     precondition(player.rate == 1.5)
     func set(_ flags: UInt32) {
       configure(source: "clip.mp4", flags: flags, volume: 1, rate: 1.5)

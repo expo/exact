@@ -3862,7 +3862,10 @@ In `app.json`, register the local module and set `audio_session` to
 `playback`. On the first audible play, the standalone iOS app selects
 [long-form audio for AirPlay](https://developer.apple.com/documentation/avfoundation/supporting-airplay-in-your-app).
 The [playback category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
-also lets the chapter play with the silent switch on.
+also lets the chapter play with the silent switch on. If a recording is
+under way, the chapter uses the recorder’s session settings. In an app
+with a `device.calls` provider, omit `audio_session` so the provider
+controls the session.
 
 ```json
 {

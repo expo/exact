@@ -23,13 +23,14 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
-        let audio = self.config.playback.audio;
-        return_if!(!self.config.sounds && !audio);
+        let playback = self.config.playback;
+        let player = playback.audio || playback.now_playing();
+        return_if!(!self.config.sounds && !player);
         if self.config.sounds {
             register(prefix, &files(plan), header, registry);
             sources.extend(SOURCES.map(|file| crate::root().join(file)));
         }
-        if !audio && plan.sounds.is_empty() {
+        if !player && plan.sounds.is_empty() {
             registry.push_str(BUNDLED_SESSION);
         } else {
             registry.push_str(&session(manifest["audio_session"].as_str()));

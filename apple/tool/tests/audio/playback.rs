@@ -13,6 +13,19 @@ fn player(choice: Option<&str>) -> String {
 }
 
 #[test]
+fn a_short_sound_cannot_take_the_route_from_a_chapter() {
+    let choice = exact_apple_tool::build::sounds::session(Some("playback"));
+    let session = include_str!("../../../sound/AudioSession.swift");
+    let (imports, body) = session.split_once("func activateSoundSession").unwrap();
+    let (check, write) = body.split_once("try session.setCategory").unwrap();
+    let order = include_str!("SessionOrder.swift");
+    let probe = format!(
+        "{imports}\n{choice}\n{order}\nextension SessionOrder {{\nfunc activateSoundSession{check}beforeWrite(longForm)\n    try session.setCategory{write}\n}}"
+    );
+    check_simulator_probe(&probe, "both orders passed");
+}
+
+#[test]
 fn the_first_play_selects_the_session_for_a_chapter() {
     let policy = exact_apple_tool::admit::Playback::default().swift();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");

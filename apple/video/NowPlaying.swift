@@ -173,11 +173,13 @@ final class StoryPlayback: NSObject {
     } else if player.rate == 0 {
       guard !(item.currentTime().seconds >= item.duration.seconds) else { return .noSuchContent }
       do {
-        let session = AVAudioSession.sharedInstance()
-        let policy: AVAudioSession.RouteSharingPolicy =
-          player is AVQueuePlayer ? .default : .longFormAudio
-        try session.setCategory(.playback, mode: .default, policy: policy)
-        try session.setActive(true)
+        if player is AVQueuePlayer {
+          let session = AVAudioSession.sharedInstance()
+          try session.setCategory(.playback, mode: .default)
+          try session.setActive(true)
+        } else {
+          try activateSoundSession(longForm: true)
+        }
       } catch { return .commandFailed }
       player.play()
     }

@@ -57,6 +57,26 @@ fn only_an_app_with_sounds_links_the_player() {
 }
 
 #[test]
+fn system_play_links_the_session_without_the_short_sound_player() {
+    let video = contract::compile(
+        r#"component App:
+  view:
+    video "clip.mp4" audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+"#,
+    )
+    .unwrap();
+    let mut product = Selected::of(&BuildAction::Link);
+    let manifest =
+        json!({"audio_session":"playback", "host":{"ios":{"backgroundModes":["audio"]}}});
+    product
+        .select_app_providers(&video, &manifest, true)
+        .unwrap();
+    let (header, registry, sources) = linked(&product, &video, "playback");
+    assert!(registry.contains("func activateSoundSession"));
+    assert!(header.is_empty() && sources.is_empty());
+}
+
+#[test]
 fn the_manifest_chooses_the_audio_session() {
     let pad = plan(PAD);
     let product = select(&pad, BuildAction::Link, true).unwrap();
