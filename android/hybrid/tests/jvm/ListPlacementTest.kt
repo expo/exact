@@ -220,8 +220,9 @@ object ListPlacementTest {
             check(fling.finalY == 17200 && scene.placements.owns(node))
             scene.beginGlide(fling, 1f)
             node.scrollY = if (shift == 0f) 9900f else 10200f
-            extent += 20f
-            snap = "1 0 0 0 100 100 1 120 99 100"
+            // Row 100 grew by 20 and another row arrived at the end.
+            extent += 120f
+            snap = "1 0 0 0 100 100 1 120 100 100"
             wrappers = listOf(listOf("8", "2", "10000", "120"))
             publish(sequence = 1, run = 1, total = shift, incremental = true)
             node.scrollY = fling.finalY + scene.glideShift(node, scene.scrollStart(node, false))
