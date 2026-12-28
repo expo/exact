@@ -77,6 +77,20 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
+/// `-exact-control-size` with `regular` written as `medium`, which it means.
+pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
+    let mut attr = a.clone();
+    result_arms(&mut attr.value, false, &mut |value| {
+        if let Expr::Str(word, _) = value {
+            if word == "regular" {
+                *word = "medium".into();
+            }
+        }
+        Ok(())
+    })?;
+    Ok(attr)
+}
+
 // A condition or match subject can use the same string for a different purpose.
 fn result_arms(
     value: &mut Expr,
@@ -840,18 +854,7 @@ impl Lowerer<'_> {
                         };
                         Some(vec![Attr { value, ..a.clone() }])
                     }
-                    _ if *rows == [StyleId::ControlSize] => {
-                        let mut attr = a.clone();
-                        result_arms(&mut attr.value, false, &mut |value| {
-                            if let Expr::Str(word, _) = value {
-                                if word == "regular" {
-                                    *word = "medium".into();
-                                }
-                            }
-                            Ok(())
-                        })?;
-                        Some(vec![attr])
-                    }
+                    _ if *rows == [StyleId::ControlSize] => Some(vec![control_size(a)?]),
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);

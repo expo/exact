@@ -98,8 +98,14 @@ struct PresentedApp {
 impl PresentedApp {
     fn select_modules(&self, config: &MacosAppConfig, release: bool) -> SelectedPlan {
         let views = self.packages.local_views();
-        let mut selected =
-            select::select_with_modules(&self.plan, config, release, views, self.packages.calls);
+        let mut selected = select::select_with_modules(
+            &self.plan,
+            config,
+            release,
+            views,
+            self.packages.calls,
+            self.account.is_some(),
+        );
         selected.picked_files = self.packages.calls && self.packages.picked_files;
         selected.protocol_handlers =
             self.packages.has_protocol_handlers() || self.packages.reminder_paths;
@@ -174,7 +180,7 @@ impl PresentedApp {
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
-        exact_apple_tool::build::stage_drag_reads(&dir, &self.plan, &self.map)?;
+        exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, None)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;
