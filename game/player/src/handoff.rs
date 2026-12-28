@@ -187,12 +187,20 @@ fn mix(
 ) -> u64 {
     let mut clipped = 0;
     let rate = player.rate;
-    player.unclamped = true;
+    if !player.started() && (player.paused != 0 || player.refused.is_some()) {
+        player.level = 0.0;
+    }
+    let mut started = false;
     player.mix_with(frames, |level, effects, padding| {
         if padding && interleaved.is_none() {
             return None;
         }
-        let music = if level == 0.0 { [0.0; 2] } else { read(rate) };
+        let music = if level == 0.0 {
+            [0.0; 2]
+        } else {
+            started = true;
+            read(rate)
+        };
         let frame = std::array::from_fn(|i| {
             exact_game_music::mix_sample(effects[i], music[i] * level, gain, master, &mut clipped)
         });
@@ -203,7 +211,7 @@ fn mix(
             Some(frame)
         }
     });
-    player.unclamped = false;
+    player.music_started |= started;
     if let Some(out) = interleaved {
         for frame in out.as_chunks_mut::<2>().0 {
             let gain = player.gain();

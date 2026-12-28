@@ -712,7 +712,7 @@ fn music_keeps_its_cursor_across_a_route_change() -> Check {
     let heard = heard_by(reader.clone(), &recorder, false).with_music(track());
     world.consume(reader, Box::new(heard));
     world.turn(PERIOD)?;
-    assert!(recorder.call(64, &mut |out| {
+    assert!(recorder.call(65, &mut |out| {
         assert_eq!(out[0], 0.0);
         assert_eq!(out[2], out[4] * 0.5);
         assert!(out[62] > 0.05);
@@ -720,8 +720,36 @@ fn music_keeps_its_cursor_across_a_route_change() -> Check {
     recorder.lose(Some(stereo(44_100)));
     world.turn(PERIOD * 2)?;
     assert!(recorder.call(32, &mut |out| {
-        assert!((out[0] - 0.125 * (32.0_f32 * 0.04).sin()).abs() < 0.005);
+        let mut reference = exact_game_audio_player::Player::new(48_000, 60, 2, false);
+        track().render(&mut reference, 34);
+        let [a, b] = [reference.output[32], reference.output[33]];
+        assert_ne!(a, b);
+        assert_eq!(out[0], a + (b - a) * 0.5);
         assert_eq!(out[0], out[1]);
     }));
+    Ok(())
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn music_opens_silently_in_a_paused_world() -> Check {
+    use exact_game_core::{InputEvent, InputKind, Player, Tick};
+    let mut world = world()?;
+    let reader = world.reader();
+    let recorder = Recorder::new(Some(stereo(48_000)));
+    let heard = heard_by(reader.clone(), &recorder, false).with_music(track());
+    world.consume(reader, Box::new(heard));
+    world.session.input(InputEvent {
+        at: Tick(0),
+        player: Player(0),
+        kind: InputKind::Arguments(data::encode(&Args {
+            paused: true,
+            ..Args::default()
+        })),
+    })?;
+    world.session.advance(1)?;
+    world.turn(PERIOD)?;
+    assert!(world.sim().is_paused());
+    assert!(recorder.call(64, &mut |out| assert!(out.iter().all(|&x| x == 0.0))));
     Ok(())
 }

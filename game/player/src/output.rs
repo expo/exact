@@ -471,13 +471,18 @@ impl AudioPull for AudioRenderNode {
         player.open_bank(&self.bank);
         player.input.reserve(MAX_BATCH_BYTES);
         player.reserve(MAX_REALTIME_COMMANDS, MAX_REALTIME_CHUNK);
-        player.paused = self.pause_bits.load(Ordering::Acquire);
 
         // Swap under locks; clear stale queued batches and advance generation
         // atomically so same-rate reconnects reopen `Sound` with fresh history.
         {
             let mut slot = self.mixer.lock().unwrap_or_else(|e| e.into_inner());
             let mut ring = self.ring.lock().unwrap_or_else(|e| e.into_inner());
+            player.paused = self.pause_bits.load(Ordering::Acquire);
+            if player.paused != 0 {
+                player.level = 0.0;
+            } else if let Some(previous) = &slot.player {
+                player.level = previous.level;
+            }
             ring.clear();
             let next_gen = slot.generation.wrapping_add(1).max(1);
             slot.player = Some(player);

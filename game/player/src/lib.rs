@@ -137,9 +137,12 @@ pub struct Player {
     /// The one-shots this history started or dropped, by key.
     pub ledger: Ledger,
     seed: Option<Fault>,
-    /// Render effects past ±1, for a music bridge that clamps its own sum.
+    /// Music can start before the first effects batch reaches a live output.
     #[cfg(feature = "music")]
-    unclamped: bool,
+    music_started: bool,
+    /// Effects-only clipping limits for the two sides of a clock correction.
+    #[cfg(feature = "music")]
+    fade_limits: Vec<f32>,
 }
 
 impl Player {
@@ -257,6 +260,8 @@ impl Player {
             mixer.make_room(commands, ticks, frames, &mut self.out);
         }
         self.fifo.reserve(frames * 2);
+        #[cfg(feature = "music")]
+        self.fade_limits.reserve(2 * stretch(self.rate) as usize);
         self.output.reserve(block * 2);
     }
 
@@ -304,9 +309,17 @@ impl Player {
         Ok(())
     }
 
+    fn started(&self) -> bool {
+        #[cfg(feature = "music")]
+        if self.music_started {
+            return true;
+        }
+        self.counts[Count::Frames as usize] != 0
+    }
+
     fn set_volume(&mut self, level: u16, stopped: bool) {
         let target = f32::from(level) / 1000.0;
-        if stopped || self.level == 0.0 || self.counts[Count::Frames as usize] == 0 {
+        if stopped || self.level == 0.0 || !self.started() {
             self.remaining = 0;
         } else if self.target != target {
             let current = self.target + self.slope * self.remaining as f32;
@@ -363,11 +376,13 @@ impl Player {
                 self.add(Count::Idle, 1);
                 continue;
             }
-            let (mut l, mut r) = (self.fifo[self.head], self.fifo[self.head + 1]);
+            let (l, r) = (self.fifo[self.head], self.fifo[self.head + 1]);
             let mixed = each(self.level, [l * self.level, r * self.level], false);
-            if cfg!(feature = "music") {
-                (l, r) = (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
-            }
+            #[cfg(feature = "music")]
+            let (l, r) = {
+                let limit = self.fade_limits.get(self.head / 2).copied().unwrap_or(1.0);
+                (l.clamp(-limit, limit), r.clamp(-limit, limit))
+            };
             let (l, r) = (l * self.level, r * self.level);
             [self.output[f], self.output[frames + f]] = mixed.unwrap_or([l, r]);
             self.head += 2;
@@ -395,6 +410,9 @@ impl Player {
     /// Renders what the clock says comes next into the fifo; false when the held
     /// clock has no tick to render, or nothing can play.
     fn produce(&mut self) -> bool {
+        #[cfg(feature = "music")]
+        self.fade_limits
+            .drain(..(self.head / 2).min(self.fade_limits.len()));
         self.fifo.drain(..self.head);
         self.head = 0;
         if self.mixer.is_none() || self.counts[Count::Refusals as usize] > 0 {
@@ -503,12 +521,11 @@ impl Player {
     /// Renders the ticks up to `to`; heard, into the fifo, or not.
     fn tick(&mut self, to: u64, heard: bool) -> bool {
         let mixer = self.mixer.as_mut().expect("a player plays once opened");
-        let render = Mixer::render;
+        // A track can attach after this tick enters the FIFO. Clamp at handoff.
         #[cfg(feature = "music")]
-        let render = match self.unclamped {
-            true => Mixer::render_unclamped,
-            false => render,
-        };
+        let render = Mixer::render_unclamped;
+        #[cfg(not(feature = "music"))]
+        let render = Mixer::render;
         if let Err(why) = render(mixer, Tick(self.next)..Tick(to), self.hz, &mut self.out) {
             return self.refuse(why) == 0;
         }
@@ -537,7 +554,9 @@ impl Player {
         let from = self.fifo.len();
         self.fifo.extend_from_slice(&self.out.samples[..samples]);
         let fade = (std::mem::take(&mut self.fade_in) as usize * 2).min(self.fifo.len() - from);
-        ramp(&mut self.fifo[from..from + fade], true);
+        if fade != 0 {
+            self.ramp(from..from + fade, true);
+        }
         true
     }
 
@@ -545,15 +564,24 @@ impl Player {
     fn fade(&mut self) {
         let n = (stretch(self.rate) as usize * 2).min(self.fifo.len() - self.head);
         let end = self.fifo.len();
-        ramp(&mut self.fifo[end - n..], false);
+        self.ramp(end - n..end, false);
     }
-}
 
-/// Scales interleaved frames by a ramp across them: rising from zero, or falling to it.
-fn ramp(frames: &mut [f32], rising: bool) {
-    let n = (frames.len() / 2).max(1) as f32;
-    for (i, x) in frames.iter_mut().enumerate() {
-        let k = (i / 2) as f32 / n;
-        *x *= if rising { k } else { 1.0 - k };
+    fn ramp(&mut self, samples: std::ops::Range<usize>, rising: bool) {
+        // Scaling the limit with the samples gives the effects-only output
+        // the same bits as clamping before the fade, even above unity.
+        #[cfg(feature = "music")]
+        self.fade_limits.resize(samples.end / 2, 1.0);
+        let n = (samples.len() / 2) as f32;
+        for (i, at) in samples.step_by(2).enumerate() {
+            let k = i as f32 / n;
+            let gain = if rising { k } else { 1.0 - k };
+            self.fifo[at] *= gain;
+            self.fifo[at + 1] *= gain;
+            #[cfg(feature = "music")]
+            {
+                self.fade_limits[at / 2] *= gain;
+            }
+        }
     }
 }

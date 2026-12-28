@@ -220,7 +220,7 @@ impl Heard {
 
     /// Asks the output to open, as the next generation, with a callback whose
     /// player is at its rate and whose storage is reserved.
-    fn open(&mut self) {
+    fn open(&mut self, paused: bool) {
         let seed = self.seed;
         let (handed, batches) = ring::ring(SLOTS, seed);
         let (spent, back) = ring::ring(SLOTS + 1, seed);
@@ -237,6 +237,8 @@ impl Heard {
             Box::new(move |format: Format| {
                 counts.opened(format);
                 let mut player = Player::new(format.rate, hz, DELAY, held);
+                // The device can call back before the first batch arrives.
+                player.paused = u32::from(paused);
                 player.open_bank(&bank);
                 if seed != Some(Seed::Grows) || !cfg!(debug_assertions) {
                     player.reserve(ROOM as usize, BLOCK);
@@ -381,7 +383,7 @@ impl Consume for Heard {
         let mut note = self.told();
         let suspended = self.suspended.load(Relaxed);
         if self.queue.is_none() && self.retry == 0 && !suspended {
-            self.open();
+            self.open(sim.is_paused());
         }
         self.retry = self.retry.saturating_sub(1);
         // Read now, though the output may not yet have opened, so its first batch

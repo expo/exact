@@ -390,7 +390,7 @@ fn music_bridge_renders_combined_player_and_exm1_stream() {
 #[cfg(feature = "music")]
 fn open_loud_player(n: u32) -> Player {
     use exact_game_audio::{AudioCommand, AudioKind, Batch, BusId, Pitch, Play, PLAY};
-    let samples = exact_game_audio::Samples::stereo(RATE, vec![29_491; 4_800 * 2]);
+    let samples = exact_game_audio::Samples::stereo(RATE, vec![29_491; 9_600 * 2]);
     let mut player = open_player(&Audio::new().sound("loud", Source::Samples(samples)));
     let plays = (0..n).map(|n| AudioKind::Play {
         key: exact_game_core::CueKey {
@@ -559,4 +559,53 @@ fn held_music_skips_padding_and_leaves_the_effects_digest_alone() {
     assert_eq!(mixed.output[0], plain.output[0]);
     assert_eq!(mixed.output[50], 1.0);
     assert!(mixed.output[160] < plain.output[160]);
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn music_attached_mid_tick_keeps_effects_headroom() {
+    use exact_game_audio_player::MusicStream;
+    let mut late = open_loud_player(2);
+    late.render(100);
+    let mut early = open_loud_player(2);
+    let blob = encode_exm1(
+        &[-0.9; 1024],
+        TrackMeta {
+            sample_rate: RATE,
+            channels: 1,
+            loop_start_frame: 0,
+            loop_end_frame: 1024,
+            frames_per_bar: RATE,
+        },
+    )
+    .unwrap();
+    MusicStream::new(blob.clone(), Gain::UNITY)
+        .unwrap()
+        .render(&mut early, 101);
+    MusicStream::new(blob, Gain::UNITY)
+        .unwrap()
+        .render(&mut late, 1);
+    assert!(early.output[100] > 0.8);
+    assert_eq!(late.output[0], early.output[100]);
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn music_never_starts_on_a_refused_player() {
+    let mut player = Player::new(RATE, HZ, 2, false);
+    assert_ne!(player.open(), 0);
+    let mut music =
+        exact_game_audio_player::MusicStream::new(synth_exm1_track(), Gain::UNITY).unwrap();
+    music.render(&mut player, 64);
+    assert!(player.output.iter().all(|&sample| sample == 0.0));
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn loud_effects_resynchronize_at_the_clamped_level() {
+    let mut player = open_loud_player(2);
+    player.held = false;
+    player.render(48);
+    assert!(player.counter(Count::Skipped) > 0);
+    assert_eq!(player.output[24], 0.5);
 }

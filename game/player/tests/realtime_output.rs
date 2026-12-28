@@ -682,8 +682,8 @@ fn music_resamples_through_loops_and_reconfiguration_without_allocating() {
     .unwrap();
     let mut queue = StreamQueue::new(parse_exm1_header(&blob).unwrap(), 8);
     queue.feed_from_blob(&blob).unwrap();
-    let mut expected = vec![0.0; 4802 * 2];
-    queue.render_add(4802, 1.0, &mut expected);
+    let mut expected = vec![0.0; 4804 * 2];
+    queue.render_add(4804, 1.0, &mut expected);
     let node = AudioRenderNode::new(bank().encode(), HZ, 2, false).unwrap();
     node.configure(44_100).unwrap();
     let last = blob.len() - queue.header().block_bytes() + 2;
@@ -692,14 +692,14 @@ fn music_resamples_through_loops_and_reconfiguration_without_allocating() {
     assert!(MusicStream::new(blob.clone(), Gain::UNITY).is_err());
     blob[last] = step;
     node.set_music(Some(MusicStream::new(blob, Gain::UNITY).unwrap()));
-    let mut out = vec![0.0; 4410 * 2];
+    let mut out = vec![0.0; 4411 * 2];
     let before = (ALLOC_EVENTS.get(), DEALLOC_EVENTS.get());
     COUNT_THIS_THREAD.with(|c| c.set(true));
     let mismatch = node.render_interleaved_realtime(&mut out, 44_100);
     COUNT_THIS_THREAD.with(|c| c.set(false));
     assert_eq!(before, (ALLOC_EVENTS.get(), DEALLOC_EVENTS.get()));
     assert_eq!(mismatch, 0);
-    for i in 0..4410 {
+    for i in 0..4411 {
         let j = (i * 160 / 147) * 2;
         let t = (i * 160 % 147) as f32 / 147.0;
         for ch in 0..2 {
@@ -713,8 +713,81 @@ fn music_resamples_through_loops_and_reconfiguration_without_allocating() {
         node.render_planar_realtime(&mut left, &mut right, 96_000),
         0
     );
-    assert_eq!([left[0], right[0], left[2], right[2]], expected[9600..]);
+    // 4411 output frames leave the cursor at 4801 + 13/147.
+    let fraction = (13 * 96_000 / 147) as f32 / 96_000.0;
+    for (i, pair) in left.into_iter().zip(right).enumerate() {
+        let j = 2 * (4801 + i / 2);
+        let t = fraction + (i % 2) as f32 * 0.5;
+        let sample = |k: usize| expected[k] + (expected[k + 2] - expected[k]) * t;
+        assert_eq!(pair, (sample(j), sample(j + 1)));
+    }
     node.set_music(None);
     assert_eq!(node.render_interleaved_realtime(&mut out, 96_000), 0);
     assert!(out.iter().all(|&x| x == 0.0));
+}
+
+#[cfg(feature = "music")]
+fn music_node(pcm: &[f32]) -> Arc<AudioRenderNode> {
+    use exact_game_music::{encode_exm1, TrackMeta};
+    let blob = encode_exm1(
+        pcm,
+        TrackMeta {
+            sample_rate: 48_000,
+            channels: 1,
+            loop_start_frame: 0,
+            loop_end_frame: 1024,
+            frames_per_bar: 1024,
+        },
+    )
+    .unwrap();
+    let node = AudioRenderNode::new(bank().encode(), HZ, 2, false).unwrap();
+    node.set_music(Some(
+        exact_game_audio_player::MusicStream::new(blob, Gain::UNITY).unwrap(),
+    ));
+    node
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn music_stays_paused_through_configuration() {
+    let pcm: Vec<_> = (0..1024).map(|i| 0.25 + i as f32 / 2048.0).collect();
+    for started in [true, false] {
+        let resume = |pull_while_paused| {
+            let node = music_node(&pcm);
+            let mut out = [0.0; 256];
+            if started {
+                node.configure(48_000).unwrap();
+                node.render_interleaved_realtime(&mut out, 48_000);
+            }
+            node.set_pause_bit(PAUSE_INTERRUPTED, true);
+            if started {
+                node.render_interleaved_realtime(&mut out, 48_000);
+                assert_eq!(out[254], 0.0);
+            }
+            node.configure(96_000).unwrap();
+            if pull_while_paused {
+                assert_eq!(node.render_interleaved_realtime(&mut out, 96_000), 0);
+                assert_eq!(out[0], 0.0);
+                assert!(out.iter().all(|&s| s == 0.0));
+            }
+            node.set_pause_bit(PAUSE_INTERRUPTED, false);
+            node.render_interleaved_realtime(&mut out, 96_000);
+            assert!(out[254] > 0.2);
+            out
+        };
+        assert_eq!(resume(true), resume(false));
+    }
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn music_alone_ramps_master_volume() {
+    let node = music_node(&[0.5; 1024]);
+    node.configure(48_000).unwrap();
+    let mut out = [0.0; 480];
+    node.render_interleaved_realtime(&mut out, 48_000);
+    node.set_master_volume(0).unwrap();
+    node.render_interleaved_realtime(&mut out, 48_000);
+    assert!((out[238] - 0.25).abs() < 0.001, "{}", out[238]);
+    assert_eq!(out[478], 0.0);
 }
