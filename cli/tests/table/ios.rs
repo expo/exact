@@ -265,7 +265,6 @@ fn multi_touch_worlds_are_refused_by_name_where_they_do_not_run() {
         run(&format!("exact check {host}"), files).0
     };
     for (host, instead) in [
-        ("ios", "name it in `apple.twoFingerWorlds` instead"),
         ("macos", "reads with `pointers()`"),
         ("linux", "reads with `pointers()`"),
         ("windows", "reads with `pointers()`"),
@@ -276,7 +275,7 @@ fn multi_touch_worlds_are_refused_by_name_where_they_do_not_run() {
         assert!(refused.message.contains(instead), "{}", refused.message);
         assert!(finding(&check(host, "[]"), "multiTouchWorlds").is_none());
     }
-    for host in ["web", "android"] {
+    for host in ["web", "android", "ios"] {
         let out = check(host, r#"["world"]"#);
         let warned = finding(&out, "multiTouchWorlds").map(|found| found.message.as_str());
         let opt_in = "Set `multiTouch: true` in the game's page.mjs";
