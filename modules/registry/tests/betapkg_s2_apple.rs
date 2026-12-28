@@ -118,17 +118,13 @@ pub const SLICES: &[Slice] = &[
         dir: "photos",
         slice: "picker",
         schema: exact_pkg_photos::schema,
-        swift: &[
-            "swift/ExactPhotos.swift",
-            "swift/Module.swift",
-            "swift/PickerProvider.swift",
-        ],
+        swift: &[],
     },
     Slice {
         dir: "photos",
         slice: "library",
         schema: exact_pkg_photos::schema,
-        swift: &["swift/Library.swift", "swift/Module.swift"],
+        swift: &[],
     },
     Slice {
         dir: "sign-in",
@@ -798,7 +794,15 @@ fn photo_provider() {
 fn photo_library() {
     let device = Device::create();
     for (tag, answer, checks, edits, failure) in [
-        ("pass", "grant", 9, ("\0", ""), ""),
+        ("pass", "grant", 11, ("\0", ""), ""),
+        ("limited", "grant", 3, ("\0", ""), ""),
+        (
+            "registry",
+            "grant",
+            0,
+            ("paths: [(path,", "paths: [(\"missing\","),
+            "a session copy",
+        ),
         ("refused", "revoke", 2, ("\0", ""), ""),
         ("bound", "grant", 0, ("\">=\"", "\">\""), "newest first"),
         (
@@ -834,8 +838,16 @@ fn photo_library() {
         };
         device.photo_access(answer);
         let result = run_probe(&device, &probe, &probe_tag(&probe, tag), &|_, _, src| {
-            src.replace("try context.registerPickedFiles", "keepFiles")
-                .replace(edits.0, edits.1)
+            if tag == "limited" {
+                // simctl can only grant or deny. Supply the two PhotoKit values the device cannot seed.
+                src.replace(
+                    "PHPhotoLibrary.authorizationStatus(for: .readWrite)",
+                    "PHAuthorizationStatus.limited",
+                )
+                .replace("asset.creationDate", "Optional<Date>.none")
+            } else {
+                src.replace(edits.0, edits.1)
+            }
         });
         if failure.is_empty() {
             assert_eq!(result.unwrap(), probe.checks, "{tag}");

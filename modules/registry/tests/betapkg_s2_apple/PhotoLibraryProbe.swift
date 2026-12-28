@@ -4,27 +4,26 @@ import Foundation
 import Photos
 import UIKit
 
-/// Stands for the session's registry of temporary files.
-@MainActor func keepFiles(
-  _ directory: URL, paths: [(path: String, suffix: String)], for call: CallContext
-) {
-  precondition(paths.count == 1)
-}
-
 @main
 struct PhotoLibraryProbe {
   @MainActor
   static func main() async throws {
     let checks = Checks()
     let module = ExactPhotosModule(context: ExactModuleContext())
-    func query(after: Double, before: Double, limit: Int64? = nil) async throws -> PhotoLibrary {
+    let host = ExactSDKHost()
+    let call = context()
+    host.begin(call) { true }
+    host.bind(module.context, call, grants: ["photos.library", "fs.read"])
+    func query(after: Double? = nil, before: Double? = nil, limit: Int64? = nil) async throws
+      -> PhotoLibrary
+    {
       try await module.queryLibrary(
-        context: context(),
+        context: call,
         args: ExactPhotos_QueryLibraryArgs(takenAfter: after, takenBefore: before, limit: limit))
     }
     func refusal(_ id: String) async -> String {
       do {
-        _ = try await module.openPhoto(context: context(), args: ExactPhotos_OpenPhotoArgs(id: id))
+        _ = try await module.openPhoto(context: call, args: ExactPhotos_OpenPhotoArgs(id: id))
         return "opened"
       } catch ModuleCallError.custom(let code, _) {
         return code
@@ -53,6 +52,14 @@ struct PhotoLibraryProbe {
         request.creationDate = Date(timeIntervalSince1970: (base + offset) / 1000)
       }
     }
+    let unbounded = try await query()
+    checks.that(!unbounded.photos.isEmpty, "a query without date bounds")
+    if unbounded.status == .limited {
+      checks.that(unbounded.photos.allSatisfy { $0.takenAt == nil }, "missing capture time")
+      checks.that(await refusal(unbounded.photos[0].id) == "opened", "open a shared photo")
+      host.close()
+      checks.finish()
+    }
     let all = try await query(after: base, before: base + 1000)
     checks.that(all.status == .granted, "full access")
     let offsets = all.photos.map { (($0.takenAt ?? 0) - base).rounded() }
@@ -66,10 +73,11 @@ struct PhotoLibraryProbe {
     checks.that(none.status == .granted && none.photos.isEmpty, "an empty answer has access")
 
     let opened = try await module.openPhoto(
-      context: context(), args: ExactPhotos_OpenPhotoArgs(id: all.photos[0].id))
+      context: call, args: ExactPhotos_OpenPhotoArgs(id: all.photos[0].id))
     let file = FileManager.default.temporaryDirectory
       .appendingPathComponent(String(opened.id.dropFirst("app:/tmp/".count)))
-    let size = UIImage(contentsOfFile: file.path)?.size
+    let bytes = try? await module.context.readFile(opened.id, for: call)
+    let size = bytes.flatMap { UIImage(data: $0)?.size }
     checks.that(
       opened.id.hasPrefix("app:/tmp/picked/") && opened.path == opened.id && opened.kind == .image
         && size == canvas.size, "a session copy of the chosen photo")
@@ -81,6 +89,10 @@ struct PhotoLibraryProbe {
     stopped.cancel()
     checks.that(await stopped.value == "\(CancellationError())", "a cancelled call ends")
     checks.that(try folders() == before, "a cancelled call leaves no copy")
+    host.close()
+    checks.that(
+      !FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path),
+      "session cleanup")
     checks.finish()
   }
 }
