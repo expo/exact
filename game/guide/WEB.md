@@ -66,6 +66,7 @@ goes to the console. These options belong to the page:
 | --- | --- |
 | `maxPixelRatio` | Limits the device pixel ratio the game draws at |
 | `renderScale` | Multiplies that ratio. More than 0, up to 4 |
+| `resume` | Opens a saved world for play when `page.mjs` declares `resume: true` |
 | `onError(reason)` | Receives a failure after the game has started |
 | `onPublish(name, value)`, `onMessage(name, value)` | Receive the game's publications and messages on a [bridge page](#describe-the-hud-to-the-page) |
 | `keyTarget` | The element whose keys the game hears, on a bridge or device page |
@@ -83,6 +84,25 @@ resolution without a restart. `await game.save()` and `await game.load(bytes)`
 read and replace the world (on a page with `away` in `page.mjs`, `save()`
 returns `{ bytes, wall }` and `load()` requires that pair), and `await
 game.close()` ends the session. The game also stops while the page is hidden.
+
+If your app manages save slots, add `resume: true` to the page description
+in `page.mjs` and rebuild. Choose either `resume` or `store` so only one
+source selects the starting world. Pass the value from `game.save()` when
+opening the selected slot. A byte array or `Uint8Array` works. For a page
+with `away`, pass the whole `{ bytes, wall }` pair.
+
+```js
+const game = await open(canvas, { resume: selectedSave });
+```
+
+The first frame shows the saved world. The session releases saved controls
+before accepting new input or running a tick. Omit `resume` to start fresh.
+For replay, `game.load(bytes)` keeps its usual input behavior.
+
+If the save is refused, `open` rejects before drawing and leaves your bytes
+intact. Show `error.message` and let the player choose another slot. Use a
+fresh canvas for the next attempt because the worker already took control
+of the first one.
 
 ## Share the keyboard with the page
 
