@@ -26,26 +26,8 @@ impl BodyFont {
     pub fn from_points(points: f32) -> Option<Self> {
         Self::at(points).ok().flatten()
     }
-    // Sizes are positive. Keep the source in the unused sign bit so switching
-    // between equal host and app sizes still invalidates native control fonts.
-    #[cfg(exact_host_appkit)]
-    pub fn from_app(mut self) -> Self {
-        self.size.precise |= 1 << 31;
-        self
-    }
-    #[cfg(exact_host_appkit)]
-    pub fn app_selected(self) -> bool {
-        self.size.precise >> 31 != 0
-    }
-    pub(super) fn precise(self) -> u32 {
-        if cfg!(exact_host_appkit) {
-            self.size.precise & 0x7fff_ffff
-        } else {
-            self.size.precise
-        }
-    }
     pub fn points(self) -> f32 {
-        range::points(self.size.units, self.precise())
+        range::points(self.size.units, self.size.precise)
     }
     /// This body, no larger than the platform's body at a text size category. Zero sets no limit.
     pub fn limited(self, category: u16) -> Self {

@@ -152,20 +152,6 @@ extension NSMenuItem {
   }
 }
 
-let macSelectSamples = MainActor.assumeIsolated {
-  (UInt32(1)...5).map { raw in
-    let popup = NSPopUpButton()
-    popup.addItem(withTitle: "Sample")
-    popup.controlSize = macControlSize(raw)
-    let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: popup.controlSize))
-    popup.font = font
-    let label = (popup.title as NSString).size(withAttributes: [.font: font])
-    let fit = popup.fittingSize
-    return MacControlSample(
-      inset: fit.width - ceil(label.width), height: fit.height, font: font.pointSize)
-  }
-}
-
 class SceneSelectView: MacFormView {
   let popup = MacSelectButton(frame: .zero, pullsDown: false)
   private var opening: UInt64 = 0

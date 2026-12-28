@@ -98,7 +98,7 @@ final class SceneScroll: SceneScrollBase {
         #endif
         notifyScrollRebalanceImages(host)
       }
-      if origin != oldValue.origin { canonicalScrollHook(self) }
+      if origin != oldValue.origin { uniformScrollHook(self) }
     }
   }
   override func layoutSubviews() {
@@ -658,7 +658,7 @@ extension SessionView {
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
     defer { refreshDirectPaint(id) }
-    #if !CANONICAL
+    #if !UNIFORM
       defer { syncGradient(self, id, snapshot) }
     #endif
     defer { boxShadowFaceHook(self, id) }
@@ -704,10 +704,10 @@ extension SessionView {
       if views[id] != nil { removePaintLayer(id) }
       return clipPaintCorners(id, nil)
     }
-    #if CANONICAL
-      if !CanonicalPages.isGround(self, id, p) {
+    #if UNIFORM
+      if !UniformPages.isGround(self, id, p) {
         guard let view = views[id] else { return removePaintLayer(id) }
-        if CanonicalPages.draws(view) { p.removeInk() }
+        if UniformPages.draws(view) { p.removeInk() }
       }
     #endif
     adjustInspectorPaint(self, id, &p)
@@ -1089,7 +1089,7 @@ private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { 
 private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 private func notifyScrollRebalanceImages(_: some UIView) {}
-private func canonicalScrollHook(_: some UIView) {}
+private func uniformScrollHook(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }

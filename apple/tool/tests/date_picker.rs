@@ -75,6 +75,7 @@ fn date_picker_release_links_only_for_date_inputs() {
         assert!(nm.status.success());
         let symbols = String::from_utf8(nm.stdout).unwrap();
         for unused in [
+            "PickerFocus",
             "ExactPickedFiles",
             "ExactAppFiles",
             "registerPickedFiles",
@@ -224,6 +225,15 @@ fn empty_day_is_unselected_until_chosen() {
     let file = fs::read_to_string(apple.join("swift/FilePicker.swift"))
         .unwrap()
         .replace("UIAccessibility.post", "self.host!.post");
+    let commands = fs::read_to_string(apple.join("controls/ShowPicker.swift"))
+        .unwrap()
+        .replace("UIAccessibility.post", "self.post");
+    let stale_focus = commands.replace(
+        "generation: generation)",
+        "generation: snapshot.node(id)!.generation)",
+    );
+    let exposed_picker =
+        commands.replace("scene.node(id)?.kind == SceneKind.file.rawValue", "false");
     let history = fs::read_to_string(apple.join("calendar/DateSuggestions.swift")).unwrap();
     // Both pickers of a time share one file here.
     let time = ["swift/TimePicker.swift", "swift/DateTimePicker.swift"]
@@ -287,7 +297,15 @@ fn empty_day_is_unselected_until_chosen() {
     let clock = ("TimePicker.swift", time, None);
     let suggestions = ("DateSuggestions.swift", history, Some("--history-only"));
     let multiple = ("MultipleDates.swift", multiple, Some("--multiple-only"));
-    let sources = [&calendar, &files, &clock, &suggestions, &multiple];
+    let commands = ("ShowPicker.swift", commands, Some("--files-only"));
+    let sources = [
+        &calendar,
+        &files,
+        &clock,
+        &suggestions,
+        &multiple,
+        &commands,
+    ];
     for (name, source, _) in sources {
         fs::write(dir.path().join(name), source).unwrap();
     }
@@ -342,6 +360,8 @@ fn empty_day_is_unselected_until_chosen() {
         (&calendar, grey, "Transparent date painted its button"),
         (&calendar, sheet, "The calendar covers the page"),
         (&calendar, stale_date, "Stale date revision"),
+        (&commands, stale_focus, "Focused replaced opener"),
+        (&commands, exposed_picker, "Hidden picker exposed"),
         (&files, covered, "Covered picker stayed open"),
         (&files, retained, "Removed input received cancel"),
         (&files, stale_cancel, "Stale cancel revision"),
@@ -395,10 +415,25 @@ fn show_picker_only_opens_a_live_enabled_control() {
   state visible = true
   state locked = true
   state time = "08:00"
+  state soon = false
+  state waiting = false
+  task shortly when soon:
+    after(100, choose)
+  action again:
+    soon = true
+  task later when waiting:
+    after(10000, late)
+  action schedule:
+    waiting = true
+  action late:
+    log = "Timer fired"
+    showPicker("attachment")
   action choose:
     showPicker("attachment")
+  action preview(files: Picked[]):
+    log = files.length.toString()
   action picked(files: Picked[]):
-    log = files.slice(0, 1).map(f => f.name).join(",")
+    log = log + " " + files.slice(0, 1).map(f => f.name).join(",")
   action cancelled:
     log = "Cancelled"
   action clock:
@@ -417,7 +452,10 @@ fn show_picker_only_opens_a_live_enabled_control() {
   view:
     column padding=60 gap=14:
       button "Choose" press=choose
-      input type="file" display="none" id="attachment" change=picked cancel=cancelled aria-label="Attachment"
+      column display="none":
+        input type="file" id="attachment" accept=".epub,.txt" multiple input=preview change=picked cancel=cancelled aria-label="Attachment"
+      button "Again" press=again
+      button "Later" press=schedule
       text log
       button "Clock" press=clock
       button "Hidden" press=hidden
@@ -502,8 +540,27 @@ fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     let source = dir.path().join("app.contract");
     fs::write(&source, contract).unwrap();
     let product = build::build_simulator_app(name, &source).unwrap();
+    // Files opens the app's Documents folder when the app shares it.
+    if test == "testShowPicker" {
+        for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"] {
+            assert!(Command::new("plutil")
+                .args(["-replace", key, "-bool", "YES"])
+                .arg(product.bundle.join("Info.plist"))
+                .status()
+                .unwrap()
+                .success());
+        }
+    }
     let sim = Simulator::create().unwrap();
     simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
+    if test == "testShowPicker" {
+        let data = simctl(&["get_app_container", &sim.id, &id, "data"]).unwrap();
+        fs::write(
+            std::path::Path::new(data.trim()).join("Documents/story.txt"),
+            "story",
+        )
+        .unwrap();
+    }
     let run = ui::run_xctest(&sim, test, &swift.replace("BUNDLE", &id));
     simctl(&["uninstall", &sim.id, &id]).unwrap();
     run.unwrap();

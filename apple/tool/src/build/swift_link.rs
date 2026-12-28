@@ -454,7 +454,7 @@ pub(super) fn select_opt_in_hosts(
         resident,
         canvas,
         tier2_text: own.is_tier2(),
-        canonical: own.config.canonical,
+        uniform: own.config.uniform,
         video,
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
@@ -470,8 +470,6 @@ pub(super) fn select_opt_in_hosts(
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
-        sized_select: reloadable
-            || selection::sized_control(plan, exact_schema::text::ControlSample::Select),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         option_groups: reloadable || exact_core_plan::option_groups(plan).next().is_some(),
         option_lines: reloadable || exact_core_plan::option_lines(plan).next().is_some(),
@@ -704,7 +702,7 @@ pub(super) fn host_defines(
         (flags.status_announcements, "STATUS_ANNOUNCEMENTS"),
         (flags.authored_inert, "AUTHORED_INERT"),
         (hooks.colour_scopes, "COLOUR_SCOPES"),
-        (hooks.canonical, "CANONICAL"),
+        (hooks.uniform, "UNIFORM"),
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
@@ -775,8 +773,8 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
     pub world_archive: Option<PathBuf>,
-    /// The canonical renderer, for an app that chooses it.
-    pub canonical: Option<PathBuf>,
+    /// The uniform renderer, for an app that chooses it.
+    pub uniform: Option<PathBuf>,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,
@@ -1051,8 +1049,8 @@ pub(super) fn compile_and_link(
             args.extend(["-I".into(), jobs.transport.display().to_string()]);
         }
     }
-    let renderer = ctx.canonical.as_ref();
-    let renderer = renderer.map(|_| root().join("canonical/apple/include"));
+    let renderer = ctx.uniform.as_ref();
+    let renderer = renderer.map(|_| root().join("uniform/apple/include"));
     let directories = [ctx.out.to_path_buf(), root().join("apple/include")];
     for directory in directories.into_iter().chain(renderer) {
         args.extend(["-I".into(), directory.display().to_string()]);

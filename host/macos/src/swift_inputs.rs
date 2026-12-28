@@ -12,7 +12,7 @@ pub(super) fn swift_imports(work: &Path) -> Vec<String> {
         "-I",
         root().join("apple/include").to_str().unwrap(),
         "-I",
-        root().join("canonical/apple/include").to_str().unwrap(),
+        root().join("uniform/apple/include").to_str().unwrap(),
     ])
 }
 
@@ -23,11 +23,11 @@ pub(super) fn frameworks(s: &SelectedPlan) -> Vec<String> {
     names.extend((s.video || s.worlds).then_some("AVFoundation"));
     names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
     names.extend(s.video_controls.then_some("AVKit"));
-    if s.worlds || s.canonical {
+    if s.worlds || s.uniform {
         names.extend(["Metal", "MetalPerformanceShaders"]);
     }
     names.extend(s.worlds.then_some("GameController"));
-    names.extend(s.canonical.then_some("Accelerate"));
+    names.extend(s.uniform.then_some("Accelerate"));
     names
         .into_iter()
         .flat_map(|name| strings(&["-framework", name]))
@@ -75,8 +75,8 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
         (s.tier2, "GlyphText"),
-        (s.canonical, "Canonical"),
-        (s.canonical, "DrawnTexts"),
+        (s.uniform, "Uniform"),
+        (s.uniform, "DrawnTexts"),
         (s.character_ranges, "CharacterRange"),
         (s.definitions, "Definitions"),
         (s.definitions && s.tier2, "GlyphDefinitions"),
@@ -99,7 +99,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
-        (s.canonical, "apple/canonical/Pages.swift"),
+        (s.uniform, "apple/uniform/Pages.swift"),
         (s.tier2, "apple/selection/GlyphInks.swift"),
         (
             s.tier2 && s.character_ranges,

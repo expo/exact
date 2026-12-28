@@ -930,7 +930,7 @@ extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool =
         let select = if selected.archive_plan.live_options {
             "LiveSelectView"
         } else {
-            "MacMenuView"
+            "SceneSelectView"
         };
         let controls = [
             (true, "select", select, node),

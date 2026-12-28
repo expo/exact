@@ -379,43 +379,6 @@ fn smoothed_text_typechecks_without_a_field() {
 }
 
 #[test]
-fn only_the_sized_control_samples_its_bezel() {
-    let config = super::MacosAppConfig::defaults_for("Editor");
-    for (view, sample) in [
-        (r#"input aria-label="Title""#, ""),
-        ("select aria-label=\"Status\":\n      option \"Open\"", ""),
-        (
-            r#"input aria-label="Title" -exact-control-size="small""#,
-            "Field",
-        ),
-        (
-            r#"select aria-label="Status" -exact-control-size="small":
-      option "Open""#,
-            "Select",
-        ),
-        (r#"button "Save" -exact-control-size="small""#, "Button"),
-    ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
-        let selected = super::select_for_plan(&plan, &config, true);
-        let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
-        assert_eq!(links.contains("macFieldFont("), sample == "Field", "{view}");
-        assert_eq!(
-            links.contains("popup.controlSize"),
-            sample == "Select",
-            "{view}"
-        );
-        assert!(!include_str!("../swift/FormControls.swift").contains("macFormSize("));
-        for kind in ["Field", "Select", "Button"] {
-            assert_eq!(
-                links.contains(&format!("_ = mac{kind}Samples")),
-                kind == sample,
-                "{view}"
-            );
-        }
-    }
-}
-
-#[test]
 fn only_an_app_with_a_field_asks_appkit_for_its_border() {
     let mut config = super::MacosAppConfig::defaults_for("Notes");
     for (element, field) in [
@@ -975,27 +938,27 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
 }
 
 #[test]
-fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() {
+fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
     let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
     let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
-    for (source, canonical) in [(text, false), (text, true), (&picture, true)] {
+    for (source, uniform) in [(text, false), (text, true), (&picture, true)] {
         let plan = contract::compile(source).unwrap();
         let mut config = super::MacosAppConfig::defaults_for("Drawn");
-        config.canonical = canonical;
+        config.uniform = uniform;
         let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
         let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
-        assert_eq!(header.contains("#include \"Canonical.h\""), canonical);
-        let line = links.lines().find(|line| line.contains("macosIsCanonical"));
-        assert!(line.unwrap().ends_with(&canonical.to_string()), "{line:?}");
-        assert_eq!(links.contains("CanonicalPages.of(host)?.show()"), canonical);
+        assert_eq!(header.contains("#include \"Uniform.h\""), uniform);
+        let line = links.lines().find(|line| line.contains("macosIsUniform"));
+        assert!(line.unwrap().ends_with(&uniform.to_string()), "{line:?}");
+        assert_eq!(links.contains("UniformPages.of(host)?.show()"), uniform);
         let args = args.join(" ");
         for flag in [
-            "canonical-text",
+            "uniform-text",
             "exact_tier2_text",
             "exact_typography",
             "exact_vectors",
         ] {
-            assert_eq!(args.contains(flag), canonical, "{flag}: {args}");
+            assert_eq!(args.contains(flag), uniform, "{flag}: {args}");
         }
         // Only an app that shows pictures has their rows, with either renderer.
         assert_eq!(args.contains("exact_canvas_images"), source == picture);

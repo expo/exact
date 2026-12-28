@@ -3,6 +3,7 @@
 //! `fr` rows that share space, no baselines, no out-of-flow children).
 mod patch;
 mod patch_env;
+mod placer;
 pub(crate) mod support;
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -11,13 +12,13 @@ use crate::no_std_prelude::*;
 use crate::sizing::finalize_simple_tracks;
 use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
+use placer::{search_cells, Cell, Placer};
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
     follows_content, grid_columns, grow_flexible_track, init_simple_cols,
     insert_or_reuse_childless, is_simple_space, least_height, least_width, max_content_sum,
-    positioned_item_offset, record_grid_child_obs, room_for_only_column, search_cells,
-    simple_item_geometry, solve_childless_item, widths_read, Cell, ItemNat, PlacedGridItem, Placer,
-    PrebuiltGuard,
+    positioned_item_offset, record_grid_child_obs, room_for_only_column, simple_item_geometry,
+    solve_childless_item, widths_read, ItemNat, PlacedGridItem, PrebuiltGuard,
 };
 use support::{has_equal_columns, holds_empty_tiles, is_square_tile, tiles_fill_rows};
 
@@ -360,7 +361,7 @@ fn try_answer_cold_grid_intrinsic(
         };
         geom.intrinsic_widths(s, input, raw, calc).ok()
     };
-    let mut placer = Placer::new(s, ncols, kids.len());
+    let mut placer = Placer::new(s, ncols, kids.len(), any_auto_col);
     let mut item_len = 0usize;
     let mut empty_tiles = false;
     for &ch in kids {
@@ -515,12 +516,13 @@ pub(crate) fn try_answer_cold_grid(
         );
     };
     let basis_x = geom.basis[0]?;
-    let columns = grid_columns(s);
-    let ncols = columns.len();
+    let implicit;
+    let mut columns = grid_columns(s);
+    let mut ncols = columns.len();
 
     // 1. Initialize and verify explicit column tracks.
     let mut col_tracks = SmallBuf::<Track, 8>::from_elem(Track::collapsed(), ncols);
-    let cols: &mut [Track] = &mut col_tracks;
+    let mut cols: &mut [Track] = &mut col_tracks;
     let Some((any_auto_min_col, any_auto_col)) =
         init_simple_cols(columns, Some(basis_x), calc, cols)
     else {
@@ -534,7 +536,7 @@ pub(crate) fn try_answer_cold_grid(
     // 2. Scan and place items in sparse row order (validating eligibility in one pass).
     let mut items_buf = SmallBuf::<PlacedGridItem, 4>::with_capacity(kids.len());
     let (mut has_containers, mut ordered, mut searches) = (false, false, false);
-    let mut placer = Placer::new(s, ncols, kids.len());
+    let mut placer = Placer::new(s, ncols, kids.len(), any_auto_col);
     let mut max_row = 0usize;
     for &ch in kids {
         let cinfo = tree.node_info(ch);
@@ -590,7 +592,7 @@ pub(crate) fn try_answer_cold_grid(
     if ordered {
         // Items are placed and laid out in `order` (CSS Grid 2 §6.3).
         items.sort_by_cached_key(|it| tree.style(it.node).order);
-        placer = Placer::new(s, ncols, kids.len());
+        placer = Placer::new(s, ncols, kids.len(), any_auto_col);
         max_row = 0;
         searches = false;
         for it in items.iter_mut() {
@@ -604,11 +606,20 @@ pub(crate) fn try_answer_cold_grid(
         }
     }
     if searches {
-        let Some(last) = search_cells(tree, node, ncols, items) else {
+        let Some([count, last]) = search_cells(tree, node, ncols, items) else {
             cold.note_misfit(node);
             return None;
         };
         max_row = last;
+        if count != ncols {
+            // Columns without a template are alike.
+            ncols = count;
+            implicit = alloc::vec![columns[0].clone(); ncols];
+            columns = &implicit;
+            col_tracks = SmallBuf::from_elem(Track::collapsed(), ncols);
+            cols = &mut col_tracks;
+            init_simple_cols(columns, Some(basis_x), calc, cols)?;
+        }
     }
     let tall = placer.spans_rows;
     // The first and the last in row order (CSS Grid 2 §10.6).
@@ -875,10 +886,12 @@ pub(crate) fn try_answer_cold_grid(
         let wider = |it: &PlacedGridItem| {
             rows[usize::from(it.row)].base > cols[usize::from(it.col_start)].base && is_tile(it)
         };
-        let tiles_change = solvers.admits_tiles
-            && info.hints.intrinsic_depends_on_block != 0
-            && (content > i64::from(inner_y.raw()) || items.iter().any(wider));
-        if tiles_change || geom.shrinks_rows(inner_y, content, false) {
+        // The general solver sizes rows above a maximum height again for content that reads them.
+        let overflows = content > i64::from(inner_y.raw());
+        let reads_rows = info.hints.intrinsic_depends_on_block != 0
+            && (overflows && (solvers.admits_tiles || geom.basis[1].is_none())
+                || solvers.admits_tiles && items.iter().any(wider));
+        if reads_rows || geom.shrinks_rows(inner_y, content, false) {
             return None;
         }
     }

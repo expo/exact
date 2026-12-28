@@ -73,6 +73,15 @@ pub(super) struct WindowState {
     /// The foreground interval of the press being dispatched, consumed by its first save.
     #[cfg(exact_mac_text_export)]
     pub(super) export_activation: u32,
+    /// Only a UIKit product that links showPicker keeps a press across turns.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(
+            exact_show_picker,
+            all(not(exact_core_product), any(test, target_os = "ios"))
+        )
+    ))]
+    pub(super) picker: Option<Box<host_commands::PickerActivation>>,
     /// Host commands in action order, before field names resolve.
     #[cfg(not(exact_core_no_std))]
     pub(super) pending_host_commands: Vec<PendingHostCommand>,

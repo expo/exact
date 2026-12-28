@@ -5101,9 +5101,9 @@
           "u32",
           [
             0,
-            5
+            4
           ],
-          "0 platform default, 1 mini, 2 small, 3 medium/regular, 4 large, 5 extra-large (1 + index in kernel ControlSize)"
+          "0 platform default, 1 mini, 2 small, 3 medium/regular, 4 large (1 + index in kernel ControlSize)"
         ],
         [
           "image_placement",
