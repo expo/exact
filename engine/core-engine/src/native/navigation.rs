@@ -220,8 +220,8 @@ impl Navigation {
             None
         };
         let scrolls = matches!(node_type, NodeType::ScrollView | NodeType::List);
-        let implicit_background =
-            (route.is_some() || (scrolls && name.is_some())) && site.implicit_background(plan);
+        let implicit_background = (route.is_some() || (scrolls && name.is_some()))
+            && site.implicit_background(plan, route.is_some());
         Ok(NavUpdate {
             props: NavProps {
                 facts,

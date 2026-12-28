@@ -511,13 +511,14 @@ impl Site {
         }
     }
 
-    /// Only a compiler default can yield to the native column or sheet material.
+    /// A pushed page can have no background binding at all. A named scroll
+    /// yields only a fill the compiler supplied.
     #[cfg(exact_native)]
-    pub fn implicit_background(&self, p: &Plan) -> bool {
+    pub fn implicit_background(&self, p: &Plan, page: bool) -> bool {
         if self.declaration == crate::lists::VIEW {
             return false;
         }
-        let mut found = false;
+        let mut found = page;
         for b in node_bindings(p, &p.node(NodesId(self.declaration))) {
             if b.is_style(StyleId::BackgroundColor) {
                 if b.written {
