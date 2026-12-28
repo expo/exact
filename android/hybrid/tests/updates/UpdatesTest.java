@@ -27,6 +27,7 @@ public final class UpdatesTest {
         anOpenWindowKeepsItsRelease();
         windowsOpenInTurn();
         collectionsOpenWithTheirRelease();
+        unreadableRecordsRefuseTheWindow();
         endsOfALaunch();
         aLaunchOfAnotherApk();
         aFailedDownloadKeepsTheApp();
@@ -89,12 +90,41 @@ public final class UpdatesTest {
         check(session == 0 && busy.refused, "report the final refusal");
     }
 
+    private static void unreadableRecordsRefuseTheWindow() throws Exception {
+        for (String name : List.of("app.plan", "app.collection")) {
+            for (String path : List.of("launch", "second window", "rollback")) {
+                ExactActivity activity = new ExactActivity();
+                ExactDelivery client = ExactDeliveryKt.getDelivery(activity);
+                ReleaseFiles files = client.getFiles();
+                if (path.equals("launch")) files.setUpdate(CompletableFuture.completedFuture(null));
+                if (path.equals("second window")) {
+                    client.getWindows().open((release, start) -> 7L);
+                    files.getUpdate().get().remove(name);
+                }
+                client.apk.damaged = name;
+                long opened = ExactDeliveryKt.openRelease(activity, (plan, start) -> {
+                    boolean update = new String(plan).equals("new plan");
+                    long app = path.equals("rollback") ? CollectionNative.INCOMPATIBLE : CollectionNative.UPDATED;
+                    CollectionKt.bindCollection(activity, update ? app : CollectionNative.EMBEDDED);
+                    return 8L;
+                });
+                check(opened == 0 && activity.refused, path + " must report unreadable " + name);
+                check((files.getUpdate().get() != null) == path.equals("second window"), "keep the open release");
+            }
+        }
+    }
+
     /** The windows of a process that runs an update, whose refusal selects the APK's release. */
     static ReleaseWindows windows(List<String> dropped) {
+        return windows(dropped, new AssetManager());
+    }
+
+    static ReleaseWindows windows(List<String> dropped, AssetManager apk) {
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());
         update.put("app.collection", "new declaration".getBytes());
-        ReleaseFiles files = release(update);
+        ReleaseFiles files = new ReleaseFiles(apk);
+        files.setUpdate(CompletableFuture.completedFuture(update));
         return new ReleaseWindows(files, refusal -> {
             dropped.add(String.valueOf(refusal));
             files.setUpdate(CompletableFuture.completedFuture(null));
@@ -309,7 +339,8 @@ final class ExactActivity extends Context {
 
 /** Start with a selected update without starting the download worker. */
 final class ExactDelivery extends RefusedUpdates {
-    private final ReleaseWindows windows = UpdatesTest.windows(new ArrayList<>());
+    final AssetManager apk = new AssetManager();
+    private final ReleaseWindows windows = UpdatesTest.windows(new ArrayList<>(), apk);
     ExactDelivery(ExactDeliveryApplication app) {}
     public ReleaseWindows getWindows() { return windows; }
     public ReleaseFiles getFiles() { return windows.getFiles(); }
