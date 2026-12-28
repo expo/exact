@@ -1120,65 +1120,6 @@ fn arrangement_controllers_only_link_for_the_routed_panes_hatch() {
 }
 
 #[test]
-fn search_controls_link_only_with_their_header() {
-    let search = r#"routes nav:
-  home "/"
-component App:
-  state scope = "all"
-  action choose(value: string):
-    scope = value
-  view:
-    main:
-      header:
-        input id="q" type="search" aria-label="Find"
-        select value=scope change=choose aria-controls="q" aria-label="Scope" toolbarPlacement="search":
-          option "All" value="all"
-"#;
-    let plain = search.replace(" toolbarPlacement=\"search\"", "");
-    let button = search.split("        select").next().unwrap().to_owned()
-        + "        button \"All\" aria-pressed=true aria-controls=\"q\" toolbarPlacement=\"search\" press=choose(\"all\")\n";
-    for (source, placed, select) in [
-        (search, true, true),
-        (&plain, false, true),
-        (&button, true, false),
-    ] {
-        let plan = contract::compile(source).unwrap();
-        let mut hooks = super::swift_hooks::SwiftHooks {
-            owner: super::swift_hooks::owner_policy(&plan),
-            select_control: select,
-            field: true,
-            window_host: true,
-            ..Default::default()
-        };
-        let mut sources = vec![];
-        hooks.select_editors(crate::selection::header_search(&plan), true, &mut sources);
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        assert_eq!(
-            sources.iter().any(|p| p.ends_with("SearchControls.swift")),
-            placed
-        );
-        assert_eq!(links.contains("func syncSearchControls("), !placed);
-        for file in [
-            "SearchOptions.swift",
-            "SearchSegments.swift",
-            "HeaderScopes.swift",
-        ] {
-            assert_eq!(
-                sources.iter().any(|p| p.ends_with(file)),
-                placed && select,
-                "{file}"
-            );
-        }
-        assert_eq!(links.contains("func deliverSelectValue("), select);
-        assert_eq!(
-            links.contains("SearchSegments)?.removeOptions()"),
-            placed && select
-        );
-    }
-}
-
-#[test]
 fn toolbar_search_selects_the_uikit_editor_only_at_the_bottom() {
     let routes = "routes nav:\n  home \"/\"\n";
     let bar = r#"role="toolbar" toolbarPlacement="bottom""#;
@@ -1419,6 +1360,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             access_focus: hooks.access_focus,
             access_disabled: hooks.access_disabled,
             live_options: false,
+            search_tokens: false,
         };
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;

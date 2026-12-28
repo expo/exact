@@ -231,3 +231,57 @@ fn a_page_without_forget_carries_none_of_it() {
         assert!(!page(&assigned).contains(name), "{name}");
     }
 }
+
+/// A root state that only this tab keeps, beside one for all of them.
+const TAB: &str = r#"component App:
+  state selection = "" restore
+  state units = "C" persist
+  action choose:
+    selection = "A"
+    units = "F"
+  view:
+    column:
+      text `${selection} ${units}`
+      button "A" press=choose
+"#;
+
+#[test]
+fn a_restored_state_is_kept_in_the_tab_under_the_apps_key() {
+    let check = "const tab=new Map();globalThis.sessionStorage={getItem:k=>tab.get(k)??null,setItem:(k,v)=>tab.set(k,v)};\
+                 const row=PERSIST_SLOTS.find(r=>r[1].endsWith(':selection'))[0],first=row?['C','']:['','C'];\
+                 slots=first.map((v,i)=>persistHydrate(i,v));persistSave();const untouched=tab.size+store.size;\
+                 slots=row?['F','A']:['A','F'];persistSave();\
+                 console.log(JSON.stringify([untouched,[...tab],[...store]]))";
+    let key = "exact:persist:v1:dev.exact.test:";
+    assert_eq!(
+        on_page(TAB, "", "[]", check),
+        format!(r#"[0,[["{key}selection","\"A\""]],[["{key}units","\"F\""]]]"#)
+    );
+}
+
+#[test]
+fn web_settings_and_routed_accounts_refuse_a_restored_state_by_name() {
+    let refusal = |source: &str, manifest: &str| {
+        let (_temp, request) = fixture(source);
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        crate::prepare(&request).err().unwrap()[0].message.clone()
+    };
+    let listed = r#"{"app":{"id":"dev.exact.test","name":"Test"},
+        "web_settings":{"version":1,"slots":{"selection":{"scope":"window"}}}}"#;
+    let said = refusal(TAB, listed);
+    assert!(
+        said.contains("web_settings.slots.selection must name a root state declared persist"),
+        "{said}"
+    );
+    let account = "type Account = { state: string, subject: string, error: string }\n\
+                   component App:\n  resource account = exactAccount() as shape Account\n";
+    let routed = TAB
+        .replace("component App:\n", account)
+        .replace("  state units = \"C\" persist\n", "");
+    let routed = "routes nav:\n  home \"/\"\n  about \"/about\"\n\n".to_owned()
+        + &routed
+            .replace("    units = \"F\"\n", "")
+            .replace(" ${units}", "");
+    let said = refusal(&routed, include_str!("../tests/auth-cookie/app.json"));
+    assert!(said.contains("Remove `restore`"), "{said}");
+}

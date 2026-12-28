@@ -149,6 +149,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pull-refresh", link::plan_uses_refresh),
     ("--has-reduced-motion", link::plan_uses_reduced_motion),
     ("--has-resize", link::plan_uses_resize),
+    ("--has-restoration-state", |plan| {
+        plan.has_restoration_state()
+    }),
     ("--has-reveal-results", |plan| {
         !plan.reveal_actions().is_empty()
     }),

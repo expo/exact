@@ -636,6 +636,7 @@ for option in \
     "$has_share_pictures:android_share_pictures" \
     "$has_shared_elements:shared_elements" \
     "$has_sounds:sounds" \
+    "$has_restoration_state:restoration_state" \
     "$has_root_settings:root_settings" \
     "$has_shared_settings:shared_settings" \
     "$has_swipe_rows:swipe_rows" \

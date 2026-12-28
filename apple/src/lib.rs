@@ -79,6 +79,8 @@ mod inset_clip;
 mod keyboard_context;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(exact_scroll_clip)]
+mod scroll_clip;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;

@@ -280,6 +280,8 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
     assert!(segments(&compile(&source.replace("h2 \"Page\"", tabs))));
     let large = source.replace("h2 ", r#"h1 text-align="start" "#);
     assert!(!crate::selection::leading_titles(&compile(&large)));
+    assert!(crate::selection::large_titles(&compile(&large)));
+    assert!(!crate::selection::large_titles(&plan));
     for (attr, selected) in [
         (r#""left""#, true),
         (r#"(checked ? "start" : "center")"#, true),
