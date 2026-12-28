@@ -397,6 +397,11 @@ theme
             text "Data source"
           row testId="card-3":
             text "Four"
+        section:
+          header testId="medium" font-weight=500:
+            strong "This week"
+          row:
+            text "Five"
 "#;
             let looped = r#":
         for s in range(20) key=s:

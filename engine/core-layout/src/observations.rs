@@ -230,7 +230,8 @@ impl CoreLayoutDriver {
                                 let key = node.key.ok_or(CoreFault::StaleSlot)?;
                                 for &child in tree.children(key) {
                                     if tree.style(child).display != Display::None {
-                                        opening = self.key_to_slot.find(&child).map(|&s| (s, top));
+                                        opening =
+                                            self.key_to_slot.find(&child).map(|&s| (id, s, top));
                                         break;
                                     }
                                     slices.charge().await;
@@ -245,10 +246,13 @@ impl CoreLayoutDriver {
                     }
                 }
             }
-            if let (Some((section, top)), Some(margins)) = (opening, &mut query.minimum_margins) {
+            if let (Some((list, section, top)), Some(margins)) =
+                (opening, &mut query.minimum_margins)
+            {
                 // A window wraps each section in one row. A leading spacer
                 // consumes the opening position when the first row is absent.
-                if section == slot
+                if list == slot
+                    || section == slot
                     || self
                         .nodes
                         .find(&slot_key(slot))

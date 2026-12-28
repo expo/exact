@@ -1046,6 +1046,10 @@ fn parse_metric(
             "-exact-grouped-section-top-first" | "-exact-grouped-section-top",
             Some(P::MARGIN_TOP),
         ) => StyleValue::ControllerMargin(length.length(0).ok()??),
+        (
+            "-exact-grouped-compact-list-top" | "-exact-grouped-compact-padding-top",
+            Some(P::PAD_TOP),
+        ) if column == Column::Ios => StyleValue::ControllerMargin(length.length(0).ok()??),
         ("-exact-grouped-label-inset", Some(P::PAD_LEFT | P::PAD_RIGHT))
             if column == Column::Ios =>
         {

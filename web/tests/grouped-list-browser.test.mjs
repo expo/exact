@@ -1143,14 +1143,14 @@ test('compact spacing keeps the first card and closes the gaps, whole and window
 test('a strong heading is larger than the ordinary one, wraps and names its rows', async () => {
   for (const mode of modes) {
     await navigate(page, `look-days-${mode}`);
-    const [strong, ordinary] = await page.evaluate(`['heading','ordinary'].map(id=>{
+    const [strong, ordinary, medium] = await page.evaluate(`['heading','ordinary','medium'].map(id=>{
       const header=document.querySelector('[data-testid='+id+']'), label=header.firstElementChild;
       const s=getComputedStyle(label), b=label.getBoundingClientRect();
       const card=header.parentElement.querySelector('[role=list]');
       return {tag:label.localName, size:parseFloat(s.fontSize), weight:s.fontWeight, height:b.height,
         left:b.left, named:card.getAttribute('aria-labelledby')===header.id};
     })`);
-    expect([strong.tag, strong.weight, strong.named, ordinary.named]).toEqual(['strong', '700', true, true]);
+    expect([strong.tag, strong.weight, medium.weight, strong.named, ordinary.named]).toEqual(['strong', '700', '500', true, true]);
     expect(strong.size).toBeGreaterThan(ordinary.size);
     expect(strong.left).toBe(ordinary.left);
     expect(strong.height).toBeGreaterThan(strong.size * 2);

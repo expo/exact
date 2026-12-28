@@ -451,6 +451,11 @@ pub(crate) fn section_margin(sheet: &mut [Attr], authored: &mut [Attr]) {
             }
         }
         let mut value = under.clone();
+        // A block margin sets both edges. Project only its top here so
+        // the padding fallback never becomes the bottom margin.
+        for block in authored.iter().filter(|a| a.name == "margin-block") {
+            value = crate::states::over(block.value.clone(), &value);
+        }
         padding(&mut value);
         sheet[at].value = value;
     }

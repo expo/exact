@@ -131,9 +131,17 @@ fn a_section_margin_replaces_the_compact_space_on_its_side() {
     assert_eq!(gap(0), 8.);
     assert_eq!(gap(1), 6.);
     for (choice, expected) in [("true ? 8 : none", 8.), ("false ? 8 : none", 6.)] {
-        let chosen = list.replace("margin-top=8", &format!("margin-top=({choice})"));
-        let result = rows(Column::Ios, &chosen, &["a", "b"]);
-        assert_eq!(result[1].0 - result[0].0 - result[0].1, expected);
+        let placed = |attrs: &str| {
+            let chosen = list.replace("margin-top=8 margin-bottom=0", attrs);
+            rows(Column::Ios, &chosen, &["a", "b", "c"])
+        };
+        let edges = placed(&format!("margin-top=({choice}) margin-bottom=({choice})"));
+        assert_eq!(edges[1].0 - edges[0].0 - edges[0].1, expected);
+        assert_eq!(
+            placed(&format!("margin-block=({choice})")),
+            edges,
+            "{choice}"
+        );
     }
 }
 

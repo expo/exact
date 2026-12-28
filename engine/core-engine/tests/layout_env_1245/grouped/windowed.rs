@@ -385,8 +385,7 @@ fn a_permanent_footer_shares_the_gap_between_windowed_sections() {
 
 #[test]
 fn the_controller_can_remove_the_opening_gap_through_a_window_slot() {
-    let plan = compile(
-        r#"routes nav:
+    let source = r#"routes nav:
   home "/"
 component App:
   view:
@@ -396,35 +395,56 @@ component App:
           list listStyle="inset-grouped" height=400 testId="days" virtualized=true:
             for i in range(20) key=i:
               section testId=`s${i}`:
-                row min-height=52:
+                row testId=`row-${i}` min-height=52:
                   text "Mount Fuji"
-"#,
-    );
-    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(466., 678.).viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    let owner = mounted(&mut engine, &scene, "owner");
-    let report = OwnerSample {
-        width: 466.,
-        height: 678.,
-        cover: 1,
-        ..Default::default()
-    };
-    let margins = exact_engine_api::ControllerMargins {
-        left: 20.,
-        right: 0.,
-        first_section_top: 0.,
-    };
-    let verdict = engine.update_controller_native(
-        owner,
-        report,
-        None,
-        margins,
-        Default::default(),
-        Default::default(),
-    );
-    assert!(matches!(verdict, Verdict::Accepted | Verdict::Idle));
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(frame(&mut engine, &scene, "s0").1, 0.);
+"#;
+    for (style, gap) in [
+        ("inset-grouped", 35.),
+        ("inset-grouped compact", 12.),
+        ("grouped compact", 12.),
+    ] {
+        for window in ["", "virtualized=true estimated-item-height=90"] {
+            let plan = compile(
+                &source
+                    .replace("inset-grouped", style)
+                    .replace("virtualized=true", window),
+            );
+            let mut inputs = host(sample_at(466., 678.).viewport());
+            inputs.column = Column::Ios;
+            let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            sync_snapshot(&mut engine, &mut scene);
+            let owner = mounted(&mut engine, &scene, "owner");
+            let report = OwnerSample {
+                width: 466.,
+                height: 678.,
+                cover: 1,
+                ..Default::default()
+            };
+            for top in [35., 0., 12., 35.] {
+                let margins = exact_engine_api::ControllerMargins {
+                    left: 20.,
+                    right: 0.,
+                    first_section_top: top,
+                };
+                let verdict = engine.update_controller_native(
+                    owner,
+                    report,
+                    None,
+                    margins,
+                    Default::default(),
+                    Default::default(),
+                );
+                assert!(matches!(verdict, Verdict::Accepted | Verdict::Idle));
+                sync_snapshot(&mut engine, &mut scene);
+                // Grouped cards include a border outside each row.
+                let [a, b] = ["row-0", "row-1"].map(|name| {
+                    let card = scene.parent(node_id(&mut engine, name)).unwrap();
+                    frame_of(&mut engine, &scene, card)
+                });
+                assert_eq!((a.1, b.1 - a.1 - a.3), (top, gap), "{style} {window}");
+            }
+        }
+    }
 }

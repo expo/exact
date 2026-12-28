@@ -1190,7 +1190,10 @@ component App:
 "#;
     let plan = contract::compile(source).unwrap();
     use exact_core_plan::AdmissionHost;
-    for (host, units) in [(AdmissionHost::UIKit, 29 * 64), (AdmissionHost::AppKit, 0)] {
+    for (host, value) in [
+        (AdmissionHost::UIKit, "ControllerMargin(1856)"),
+        (AdmissionHost::AppKit, "Length(0)"),
+    ] {
         let (code, _) = exact_core_link::emit_apple_with_sites(
             &plan,
             false,
@@ -1202,7 +1205,7 @@ component App:
         )
         .unwrap();
         let padding = format!(
-            r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length({units})))"#
+            r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set({value}))"#
         );
         assert!(code.contains(&padding), "missing {padding}");
     }
