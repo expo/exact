@@ -50,69 +50,12 @@ mod orientation;
 mod pan;
 #[path = "jvm/quiet.rs"]
 mod quiet;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn collect_files(dir: &Path, ext: &str, exclude_suffix: Option<&str>, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|d| d.path())).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            collect_files(&path, ext, exclude_suffix, out);
-        } else if path.extension().and_then(|s| s.to_str()) == Some(ext) {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if exclude_suffix.is_none_or(|suf| !name.ends_with(suf)) {
-                out.push(path);
-            }
-        }
-    }
-}
+#[path = "jvm/steps.rs"]
+mod steps;
+use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
 
 /// Android sends the `Host` that a client sets. A JVM does so only with this switch.
 const SEND_HOST: &str = "-Dsun.net.http.allowRestrictedHeaders=true";
-
-fn run_checked(cmd: &mut Command, label: &str) -> String {
-    let out = cmd
-        .output()
-        .unwrap_or_else(|e| panic!("failed to spawn {label}: {e}"));
-    let stdout = tools::diagnostic(&out.stdout);
-    let stderr = tools::diagnostic(&out.stderr);
-    assert!(
-        out.status.success(),
-        "{label} failed ({}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        out.status
-    );
-    stdout
-}
-
-struct TempDir(PathBuf);
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn native_event_tags<const N: usize>(names: [&str; N]) -> [u64; N] {
-    let scene: serde_json::Value =
-        serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
-    let events = scene["native_events"].as_array().unwrap();
-    names.map(|name| {
-        events
-            .iter()
-            .find(|row| row[0] == name)
-            .unwrap_or_else(|| panic!("missing native event {name}"))[1]
-            .as_u64()
-            .unwrap()
-    })
-}
 
 #[test]
 #[ignore = "compiles Android hybrid Kotlin host against android-36/android.jar and runs AndroidHybridRegressionTest on the JVM"]
