@@ -1,7 +1,8 @@
 use crate::delivery::{apk_id, feature_host};
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
 use crate::hybrid_verify::delivery::{
-    check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE,
+    check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE, REFUSALS,
+    REFUSAL_METHODS,
 };
 use crate::hybrid_verify::{parse_verify_hybrid_args, verify_hybrid_with};
 use crate::hybrid_verify::{HybridExpectation, HybridVerifyOptions};
@@ -22,6 +23,8 @@ struct Built {
     dex: HashSet<String>,
     tools: MockTools,
     cleartext: bool,
+    refusals: bool,
+    all_features: bool,
 }
 
 impl Built {
@@ -61,6 +64,8 @@ impl Built {
             dex: [NATIVE, APPLICATION].map(str::to_owned).into(),
             tools,
             cleartext: false,
+            refusals: false,
+            all_features: false,
         };
         built.identify();
         built
@@ -86,6 +91,8 @@ impl Built {
         let entries = self.entries.iter().map(|(n, bytes)| (&**n, &**bytes));
         let apk = Apk {
             expected,
+            refusals: self.refusals,
+            all_features: self.all_features,
             allow_cleartext: self.cleartext,
             entries: &entries.collect(),
             contents: &self.contents(),
@@ -140,6 +147,43 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
         },
         "libc++_shared.so",
     );
+}
+
+#[test]
+fn an_apk_says_why_it_refused_an_update_only_if_its_plan_reads_it() {
+    let exports =
+        REFUSAL_METHODS.map(|m| format!("Java_exact_android_DeliveryRefusals_{m} T 0 1\n"));
+    // A development build has the parts of every feature.
+    for (all_features, reads, class, exported, fits) in [
+        (false, false, false, false, true),
+        (false, false, false, true, false),
+        (false, false, true, false, false),
+        (false, false, true, true, false),
+        (false, true, false, false, false),
+        (false, true, false, true, false),
+        (false, true, true, false, false),
+        (false, true, true, true, true),
+        (true, false, true, true, true),
+        (true, false, true, false, false),
+        (true, false, false, true, false),
+        (true, true, true, true, true),
+        (true, true, false, false, false),
+    ] {
+        let mut built = Built::new();
+        built.refusals = reads;
+        built.all_features = all_features;
+        if class {
+            built.dex.insert(REFUSALS.into());
+        }
+        if exported {
+            built.tools.android_exports.push_str(&exports.concat());
+        }
+        assert_eq!(
+            built.check(true).is_ok(),
+            fits,
+            "{all_features}, {reads}, {class}, {exported}"
+        );
+    }
 }
 
 #[test]

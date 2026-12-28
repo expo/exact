@@ -91,7 +91,7 @@ pub(crate) struct List {
     bytes: usize,
     zeroes: Rc<RefCell<Zeroes>>,
     mounted: Rc<Vec<Mounted>>,
-    /// The port's height and width and the session's body at the last report: what the
+    /// The port's height and width, turned for a horizontal list, and the session's body at the last report: what the
     /// measured heights were measured under.
     port: Option<(f64, f64, exact_core::style_ir::BodyFont)>,
     offset: f64,
@@ -1100,9 +1100,11 @@ impl List {
             (Vec::with_capacity(rows + ranges.len() + 1), 0, 0);
         for Range { start, end } in ranges.into_iter().chain([index.len()..index.len()]) {
             if start > cursor {
-                let gap = index.prefix(start).unwrap() - index.prefix(cursor).unwrap();
-                if gap > 0. {
-                    children.push(Child::Space(space, gap));
+                // The list's own gap follows a spacer as it follows a row.
+                let size =
+                    index.prefix(start).unwrap() - index.prefix(cursor).unwrap() - index.gap();
+                if size > 0. {
+                    children.push(Child::Space(space, size));
                     space += 1;
                 }
             }
@@ -1348,6 +1350,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
+#[cfg(test)]
+mod across_tests;
 #[cfg(test)]
 mod follow_tests;
 #[cfg(test)]

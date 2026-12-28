@@ -62,7 +62,7 @@ pub use computed::{
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
     Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
-    Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
+    Issued as IssuedCall, IssuedHttp, Picture, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
@@ -83,6 +83,7 @@ pub enum TextMethod {
     Select,
     SelectionRange,
     RangeText,
+    Format,
 }
 
 pub fn text_method(name: &str) -> Option<TextMethod> {
@@ -90,6 +91,7 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
         "selectText" => Some(TextMethod::Select),
         "setSelectionRange" => Some(TextMethod::SelectionRange),
         "setRangeText" => Some(TextMethod::RangeText),
+        "format" => Some(TextMethod::Format),
         _ => None,
     }
 }
@@ -913,6 +915,10 @@ impl Links {
         self.with_provider(links::SURFACE_ERRORS, linked)
     }
 
+    pub const fn with_windows_fields(self, linked: bool) -> Self {
+        self.with_provider(links::WINDOWS_FIELDS, linked)
+    }
+
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
         self.with_provider(CLIPBOARD_WRITER, linked)
     }
@@ -1112,6 +1118,16 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
+            let windows_fields =
+                host == AdmissionHost::Portable && self.property_mask & links::WINDOWS_FIELDS != 0;
+            if windows_fields
+                && matches!(
+                    key,
+                    "command.setSelectionRange" | "handlers.event.compositionstart"
+                )
+            {
+                return Some(Lower::Metadata);
+            }
             #[cfg(feature = "scroll-spacing")]
             let spacing = self.native.is_some_and(|tables| tables.scroll_spacing);
             #[cfg(not(feature = "scroll-spacing"))]
@@ -1174,7 +1190,7 @@ impl Links {
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
             }
-            support::lookup_for(key, uikit, host)
+            support::lookup_for(key, uikit, host, windows_fields)
                 .filter(|rule| {
                     (canvas_styles || host == AdmissionHost::Gtk && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))

@@ -108,7 +108,7 @@ internal class WidgetPainter(private val context: Context) {
         val canvas = Canvas(bitmap)
         val scene = SceneState()
         val node = item.node(dark)
-        val painter = CanvasPrimitives(density, TextMeasurer(density), ExactVectorRenderer(context.releaseFiles()), ExactThemeState())
+        val painter = CanvasPrimitives(density, TextMeasurer(density), ExactVectorRenderer(context.assets), ExactThemeState())
         val gradient = if (dark) item.darkGradient else item.lightGradient
         if (gradient.isNotEmpty()) scene.gradients.applyTail(gradientTail(node.id, gradient), scene, whole = true)
         painter.drawBackground(canvas, scene, node, w, h, node.isRound)

@@ -200,6 +200,92 @@ fn an_app_keeps_its_ios_file_when_it_builds_for_android() {
     }
 }
 
+/// Windows need the system, so the calls that tell them of a refusal are checked in the source.
+fn tells_windows(delivery: &str) -> bool {
+    [
+        "UpdateDownload(app, session).run() }\n                    publishRefusal(session)",
+        "publishRefusal(session) { handle }\n            appHandle = handle",
+        "followRefusals()\n    delivery.windows.open",
+    ]
+    .iter()
+    .all(|call| delivery.contains(call))
+}
+
+#[test]
+fn windows_hear_of_a_refusal_before_they_open_and_after_the_check() {
+    let delivery = read("delivery/ExactDelivery.kt");
+    assert!(tells_windows(&delivery));
+    for call in [
+        "publishRefusal(session) { sync",
+        "publishRefusal(session) { h",
+        "followRefusals()",
+    ] {
+        assert!(!tells_windows(&delivery.replacen(call, "", 1)), "{call}");
+    }
+}
+
+/// An app that does not read the reason gets the library and the Kotlin of one without it.
+#[cfg(unix)]
+#[test]
+fn only_an_app_that_reads_the_reason_builds_its_parts() {
+    let choice = include_str!("../build.sh")
+        .lines()
+        .find(|line| line.contains("$refusals_source"))
+        .unwrap();
+    let script = format!(
+        r#"set -eu
+app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2; has_collection=$4
+. "$1"
+has_delivery=$3
+host_library() {{ echo "$1 $2 $4"; }}
+delivery_library 3>/dev/null
+set --
+{choice}
+echo "$@"
+"#
+    );
+    for (reads, delivery, collection, parts) in [
+        (
+            "0",
+            "1",
+            "0",
+            "delivery Delivery* \nhost/delivery/*.kt host/delivery/refusals/RefusalsStub.kt\n",
+        ),
+        (
+            "1",
+            "1",
+            "0",
+            "delivery Delivery* refusals\nhost/delivery/*.kt host/delivery/refusals/Refusals.kt\n",
+        ),
+        (
+            "0",
+            "1",
+            "1",
+            "delivery Delivery* collection\nhost/delivery/*.kt host/delivery/refusals/RefusalsStub.kt\n",
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            "delivery Delivery* refusals,collection\nhost/delivery/*.kt host/delivery/refusals/Refusals.kt\n",
+        ),
+        ("1", "0", "1", "\n"),
+    ] {
+        let output = Command::new("/bin/sh")
+            .args(["-c", &script, "sh"])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/delivery.sh"))
+            .args([reads, delivery, collection])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            parts,
+            "{reads}{delivery}"
+        );
+        assert!(output.status.success());
+    }
+}
+
 fn run(command: &mut Command, label: &str) -> std::process::Output {
     let output = command
         .output()
@@ -269,6 +355,9 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
     // Markdown without pills has its own copy of what `Atoms.kt` declares.
     kt.retain(|path| !path.ends_with("RustSources.kt") && !path.ends_with("MarkdownLabels.kt"));
+    // The build writes the list of an app's widgets that these files read.
+    kt.retain(|path| !path.parent().unwrap().ends_with("android/widget"));
+    kt.push(Path::new(HOST).join("WidgetValuesStub.kt"));
     kt.retain(|path| {
         !path.ends_with("world/ExactSurfaceHost.kt") && !path.ends_with("world/SurfaceNative.kt")
     });
@@ -285,7 +374,15 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     javac(
         &[&android],
         &stubs,
-        &["AssetManager.java", "Log.java"].map(|name| hybrid.join("tests/updates").join(name)),
+        &[
+            "AssetManager.java",
+            "Context.java",
+            "DeliveryNative.java",
+            "DeliveryRefusals.java",
+            "JSONObject.java",
+            "Log.java",
+        ]
+        .map(|name| hybrid.join("tests/updates").join(name)),
     );
     javac(
         &[&stubs, &host, &android, &stdlib],
@@ -308,6 +405,25 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         )
     };
     assert!(passes(&[&host]).0);
+    // The same client in an app that does not read why an update was refused.
+    let mut plain = walk(&Path::new(HOST).join("delivery"), "kt");
+    plain.retain(|path| !path.ends_with("refusals/Refusals.kt"));
+    let classes = folder("plain");
+    kotlin(&[&host, &android, &shell, &stdlib], &classes, &plain);
+    // Without R8, the APK holds every class that the build does not remove.
+    let classes = classes.join("exact/android");
+    let removed = include_str!("../compile/compile-only.txt");
+    let stub = b"\0\x1cexact/android/RefusalsStubKt";
+    let left = walk(&classes, "class").into_iter().filter(|class| {
+        let name = class.strip_prefix(&classes).unwrap().to_str().unwrap();
+        !removed.lines().any(|line| line == name)
+            && (name.starts_with("RefusalsStub")
+                || std::fs::read(class)
+                    .unwrap()
+                    .windows(stub.len())
+                    .any(|w| w == stub))
+    });
+    assert_eq!(left.collect::<Vec<_>>(), [PathBuf::new(); 0]);
     const WINDOWS: &str = "ReleaseWindows.kt";
     for (file, protection, without, reason) in [
         (
@@ -346,10 +462,22 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             "catch (failure: Exception)",
             "a failed download ends the app",
         ),
+        (
+            "UpdateDownload.kt",
+            "copy(it, METADATA_BYTES, metadata, ",
+            "copy(it, 1, metadata, ",
+            "the reason of a failed download",
+        ),
+        (
+            "refusals/Refusals.kt",
+            "if (!expected(failure)) ",
+            "",
+            "a refusal is reported once",
+        ),
     ] {
         let source = read(&format!("delivery/{file}"));
         let seeded = folder(reason);
-        let seed = seeded.join(file);
+        let seed = seeded.join(Path::new(file).file_name().unwrap());
         assert_eq!(source.matches(protection).count(), 1, "{protection}");
         std::fs::write(&seed, source.replacen(protection, without, 1)).unwrap();
         kotlin(

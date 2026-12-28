@@ -720,9 +720,15 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
                 asset: VECTORS,
                 kept: false,
             },
-            #[cfg(any(exact_collection, not(any(target_os = "android", target_os = "ios"))))]
+            #[cfg(any(
+                feature = "android-collection",
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
             ANDROID_COLLECTION,
         ],
         starts_embedded: true,
     },
 ];
+
+#[cfg(all(feature = "refusals", not(target_arch = "wasm32")))]
+pub use store::{Refusal, RefusedReason};

@@ -1292,7 +1292,7 @@ The source bars are 209/209 block, 871/889 replaced and 1,094/1,094 flex. The pi
 - **`hyphens: auto`.** Dictionaries per language are a separate optional module with its own document.
 - **Vertical writing modes in the first slices.** The types carry `Writing` from the start, so adding them changes no interface; job dispatch refuses an offer or a participating box with a vertical writing mode as `UnsupportedWritingMode`, before cache lookup or solver selection.
 - **Parallel layout** (§6a).
-- **`text-wrap: pretty`.** Its cost function is not specified; it waits for captured cases.
+- **`text-wrap: pretty`.** Browsers choose their own breaks. Native hosts use `auto` until captured cases define a cost function.
 
 ## 9. The path
 

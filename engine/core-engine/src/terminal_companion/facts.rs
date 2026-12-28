@@ -7,6 +7,7 @@ pub struct FieldPreferences {
     pub autofocus: bool,
     pub autocorrect: Option<String>,
     pub spellcheck: Option<bool>,
+    pub writing_suggestions: Option<bool>,
     pub text_replacement: Option<bool>,
     pub input_mode: Option<String>,
     pub max_length: Option<u32>,
@@ -41,6 +42,8 @@ pub(super) fn preferences(
         autofocus: carried_bool(row, PropId::Autofocus),
         autocorrect: carried_str(row, PropId::Autocorrect),
         spellcheck: carried_str(row, PropId::Spellcheck).and_then(|v| v.parse().ok()),
+        writing_suggestions: carried_str(row, PropId::WritingSuggestions)
+            .and_then(|v| v.parse().ok()),
         text_replacement: row.properties.flag(PropId::TextReplacement as u16),
         input_mode: carried_str(row, PropId::InputMode),
         max_length: carried_int(row, PropId::Maxlength).and_then(|n| {
@@ -208,7 +211,7 @@ pub(super) fn presentation<const SPARSE: bool>(
             line_height: text.start.line_height(size),
             spacing: f32::from_bits(typo.spacing),
             clamp: typo.clamp,
-            balance: typo.text_wrap_style != 0,
+            balance: typo.text_wrap_style == 1,
             break_words: typo.overflow_wrap != 0,
             rtl: text.directed().then_some(layout.direction() as u32 != 0),
         });

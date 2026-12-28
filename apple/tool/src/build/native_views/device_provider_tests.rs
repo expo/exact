@@ -1090,3 +1090,10 @@ component App:
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scene_refusal_belongs_to_the_latest_request() {
+    let provider = provider_source("scenes").replace("import UIKit", "");
+    run_provider(include_str!("../../../tests/ScenesTest.swift"), &provider);
+}

@@ -14,6 +14,41 @@ fn a_signed_update_host_needs_the_release_bridge_even_when_the_apk_never_reads_s
 }
 
 #[test]
+fn an_update_host_has_the_refusal_bridge_only_if_the_plan_reads_it() {
+    let release = "00000100 T Java_exact_android_ExactDelivery_bindRelease\n";
+    let refusal = "00000100 T Java_exact_android_RefusalNative_set\n\
+                   00000100 T Java_exact_android_RefusalNative_show\n";
+    let host = [
+        super::super::delivery::APPLICATION,
+        "exact.android.ExactDelivery",
+    ];
+    let bridge = "exact.android.RefusalNative";
+    for (field, read) in [
+        ("seq: number", false),
+        ("refusedReason: string", true),
+        ("refusedSeq: number", true),
+    ] {
+        let source = format!(
+            "type Release = {{ {field} }}\ncomponent App:\n  resource release = exactDelivery() as shape Release\n  view:\n    text \"Hello\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        for (updates, bridged) in [(true, false), (true, true), (false, false), (false, true)] {
+            let classes = host.iter().filter(|_| updates);
+            let classes = classes.chain(bridged.then_some(&bridge));
+            let dex = classes.map(|class| class.to_string()).collect();
+            let symbols = [updates.then_some(release), bridged.then_some(refusal)];
+            let symbols: String = symbols.into_iter().flatten().collect();
+            let fits = verify(&plan, false, &dex, &symbols).is_ok();
+            assert_eq!(
+                fits,
+                bridged == (updates && read),
+                "{field}, {updates}, {bridged}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     for (request, class, method) in [
         ("wakelock=\"screen\"", "power.WakeNative", "takeDelta"),
@@ -39,6 +74,27 @@ fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn only_an_app_that_reads_its_frame_counts_ships_the_counter() {
+    let reads = "type Frames = { late: number }\ncomponent App:\n  resource frames = exactFrames() as shape Frames\n  view:\n    text `${frames.late}`\n";
+    let plain = "component App:\n  view:\n    text \"Hello\"\n";
+    let names = ["open", "add", "close", "refresh"];
+    let exports = names.map(|n| format!("00000100 T Java_exact_android_FrameCountNative_{n}\n"));
+    for (source, reads) in [(reads, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        for (class, exports, whole) in [
+            (true, &exports[..], reads),
+            (true, &exports[..3], false),
+            (false, &exports[..], false),
+            (false, &[], !reads),
+        ] {
+            let dex = class.then(|| "exact.android.FrameCountNative".to_owned());
+            let verdict = verify(&plan, false, &dex.into_iter().collect(), &exports.concat());
+            assert_eq!(verdict.is_ok(), whole, "{class:?} {exports:?}: {verdict:?}");
         }
     }
 }
