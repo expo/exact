@@ -471,9 +471,9 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "SeparateTab.swift",
-                anchor: "$0.flags & 1 << 5 != 0",
-                replacement: "$active || $0.flags & 1 << 5 != 0",
-                failure: "tab flags 4 set com.apple.UIKit.Search apart",
+                anchor: "row.flags & 1 << 5 != 0",
+                replacement: "$active || row.flags & 1 << 5 != 0",
+                failure: "tab flags on a second search tab moved the first",
             },
             Mutation {
                 file: "SeparateTab.swift",

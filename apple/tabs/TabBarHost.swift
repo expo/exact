@@ -23,7 +23,8 @@ private func placeAtList(
 
 // Apps with `tabPlacement="separate"` link SeparateTab.swift.
 @available(iOS 18.0, *)
-@inline(__always) private func separateSearchTab(_: some UIViewController, _: some Any, _: UInt32) {
+@inline(__always) private func separateSearchTab(_: some UIViewController, _: some Any, _: some Any)
+{
 }
 
 // Apps with `inert` link InertTabs.swift.
@@ -949,7 +950,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           return tab
         }
         tbc.tabs = uiTabs
-        if let scene = session.snapshot { separateSearchTab(tbc, scene, barNode) }
+        if let scene = session.snapshot { separateSearchTab(tbc, scene, items) }
         if let barItems = authoredItems(in: tbc) {
           for (idx, spec) in items.enumerated() where idx < barItems.count {
             barItems[idx].accessibilityIdentifier = spec.identifier

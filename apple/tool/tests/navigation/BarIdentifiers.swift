@@ -1178,6 +1178,14 @@ enum Main {
 
     if #available(iOS 27.0, *) {
       print("UIKit can set a tab apart")
+      snap.tabBarItems[41]?.flags = 1 | 1 << 2
+      snap.tabBarItems[42]?.flags = 1 << 2 | 1 << 5
+      session.syncTabBarHost()
+      let bar = rootVC.children.compactMap { $0 as? UITabBarController }.first!
+      check(
+        bar.tabs.first is UISearchTab && !(bar.tabs.last is UISearchTab), "duplicate search tab")
+      check(bar.prominentTabIdentifier == nil, "tab flags on a second search tab moved the first")
+      snap.tabBarItems[41]?.flags = 1
       // The two flags mark a search tab, and one that stands apart.
       for (flags, apart) in [(1 << 2, false), (1 << 2 | 1 << 5, true), (1 << 2, true)]
         as [(UInt32, Bool)]
