@@ -252,8 +252,14 @@ fn widget_choice() -> ShapeDecl {
     ShapeDecl {
         name: "WidgetChoice".into(),
         fields: vec![
-            text("name", "The `name` of a parameter of the widget's `configuration`."),
-            text("value", "One of its values, or the `id` of a row of the app."),
+            text(
+                "name",
+                "The `name` of a parameter of the widget's `configuration`.",
+            ),
+            text(
+                "value",
+                "One of its values, or the `id` of a row of the app.",
+            ),
         ],
         doc: "What a widget shows from the start.".into(),
     }
