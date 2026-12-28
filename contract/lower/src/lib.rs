@@ -118,6 +118,7 @@ mod popover_surface;
 mod region_nodes;
 mod resource_args;
 mod roles;
+pub use roles::applied as applied_role;
 mod root_names;
 mod route_parts;
 mod routes;

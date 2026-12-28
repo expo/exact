@@ -587,7 +587,7 @@ fn access(table: &Value, rust: &mut String) -> String {
          struct SceneAccess {{ let element: Bool; let traits: UIAccessibilityTraits; let container: UIAccessibilityContainerType; let named: Bool; let modal: Bool; let percent: Bool }}\n\
          extension SceneRole {{\n    /// The accessibility source's presentation, or nil for a role the core applier presents.\n    var access: SceneAccess? {{\n        switch self {{\n{access}        default: return nil\n        }}\n    }}\n    \
          /// A role a person operates: its content names it and is not read apart.\n    var control: Bool {{ {control_body} }}\n}}\n\
-         /// The traits a node's state adds to its role's.\nfunc stateTraits(_ state: UInt32) -> UIAccessibilityTraits {{ state & ({selected}) != 0 ? .selected : [] }}\n"
+         /// The traits a node's state adds to its role's.\nfunc stateTraits(_ state: UInt32) -> UIAccessibilityTraits {{\n    var traits: UIAccessibilityTraits = state & ({selected}) != 0 ? .selected : []\n    if state & SceneState.ariaDisabled != 0 {{ traits.insert(.notEnabled) }}\n    return traits\n}}\n"
     );
     swift
 }

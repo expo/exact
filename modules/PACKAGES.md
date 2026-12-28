@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 28 standard packages, named `@exact/<name>`. Their
+Exact includes 29 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -104,6 +104,7 @@ Check each package's entry for browser requirements.
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
+| [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
@@ -137,7 +138,8 @@ view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `hingeChanges` stream from
-`@exact/sensors`, the `clipboardKinds` stream from
+`@exact/sensors`, the `state`, `scan` and `notifications` streams from
+`@exact/bluetooth`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
@@ -613,6 +615,23 @@ name the package in `app.json`:
 
 `"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
 files.
+
+### `@exact/bluetooth`
+
+In a standalone iOS or Android app without collections, grant
+`device.bluetooth` and explain the permissions. Call `requestBluetooth()`
+from a press. Read `state()` for availability and `scan(services=["180D"])`
+for nearby devices. An empty filter fails with `InvalidServices`.
+
+Read `notifications(device, service, characteristic)` with named arguments
+to connect and subscribe. Each packet has a sequence number and a hex value.
+Use `write` with the same arguments and a hex `value` for an acknowledged
+write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
+
+| Operation | Options | Result |
+|---|---|---|
+| `requestBluetooth` | none | `bool` |
+| `write` | `device: string`, `service: string`, `characteristic: string`, `value: string` (hex) | `bool` |
 
 ### `@exact/calls`
 

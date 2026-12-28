@@ -31,6 +31,7 @@ pub(super) struct Configuration {
     pub(super) access_options: bool,
     pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
+    pub(super) access_disabled: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
     pub(super) apple_backdrop: bool,
@@ -158,6 +159,7 @@ impl Configuration {
             access_options: exact_core_plan::access_options(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
+            access_disabled: crate::selection::access_disabled(plan),
         }
     }
 
@@ -193,6 +195,7 @@ impl Configuration {
             self.access_options = true;
             self.accessibility_actions = true;
             self.access_focus = true;
+            self.access_disabled = true;
             self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))

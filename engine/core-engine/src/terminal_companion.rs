@@ -384,6 +384,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     RevealTicket(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_text_ranges))]
                     CommitRange(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_share_results))]
+                    ShareTicket(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_)
                     | SetPageZoom(_)
