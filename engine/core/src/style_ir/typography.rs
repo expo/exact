@@ -116,7 +116,7 @@ pub struct TypographyRows {
     pub overflow_wrap: u8,
     /// `0` = unset (`manual`), otherwise `1 + Hyphens` wire ordinal (`1=none, 2=manual, 3=auto`).
     pub hyphens: u8,
-    /// `0` = `auto`, `1` = `balance` (CSS Text 4 `text-wrap-style`).
+    /// `0` = `auto`, `1` = `balance`, `2` = `pretty` (CSS Text 4 `text-wrap-style`).
     pub text_wrap_style: u8,
     /// Two trim bits, three edge bits and the vertical writing bit.
     pub text_box: u8,

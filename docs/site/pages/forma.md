@@ -224,7 +224,7 @@ A token, together with its `pair`, can follow one such dial. A token that replac
 
 A run-time dial works on the web, iOS, macOS, Linux, Android and Windows. A native app saves a kept value with the app's own data, and its first frame has the saved colours.
 
-On Android, iOS and macOS, use fixed colours for an `atom` and for the `color` and `backgroundColor` of an `AtomFace`. On Android and iOS, a `decoration` also needs a fixed colour. macOS refuses `decorations` on a text field.
+On Android, iOS and macOS, use fixed colours for an `atom` and for the `color` and `backgroundColor` of an `AtomFace`. A `decoration` also needs a fixed colour on these three hosts.
 
 Use fixed colours in iOS widgets and Live Activities. If an entry uses a colour token that follows a dial, `exact check ios` names the token.
 
