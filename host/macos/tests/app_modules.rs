@@ -109,13 +109,12 @@ fn seeded_launch_requires_declared_local_sources_and_preserves_order() {
         r#"[""]"#,
         r#"["A"]"#,
         r#"["2a"]"#,
-        r#"["x-y"]"#,
         "null",
     ] {
         assert!(check(names).is_err(), "{names}");
     }
-    let both = r#"["timer","cache2"]"#;
-    let timer = app.join("modules/timer/apple/launch");
+    let both = r#"["ti-mer","cache2"]"#;
+    let timer = app.join("modules/ti-mer/apple/launch");
     let cache = app.join("modules/cache2/apple/launch");
     fs::create_dir_all(&timer).unwrap();
     fs::write(timer.join("Timer.swift"), "").unwrap();
@@ -142,7 +141,12 @@ fn seeded_launch_requires_declared_local_sources_and_preserves_order() {
         emit_links(&select_for_plan(&plan, &config, true)).1
     };
     let active = links();
-    assert!(active.find("TimerLaunch.self").unwrap() < active.find("Cache2Launch.self").unwrap());
+    assert!(active.find("TiMerLaunch.self").unwrap() < active.find("Cache2Launch.self").unwrap());
+    let split = r#"{"launch":["cache2"],"host":{"macos":{"launch":["ti-mer"]}}}"#;
+    fs::write(app.join("app.json"), split).unwrap();
+    admit_plan(&plan, app, false).unwrap();
+    let own = links();
+    assert!(own.find("Cache2Launch.self").unwrap() < own.find("TiMerLaunch.self").unwrap());
     check("[]").unwrap();
     let plain = links();
     assert!(!plain.contains("ExactLaunchPart"));

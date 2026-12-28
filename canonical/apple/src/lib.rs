@@ -4,6 +4,7 @@
 #![allow(clippy::missing_safety_doc)] // `include/Canonical.h` says what a caller keeps to.
 
 mod encoded;
+mod fonts;
 pub mod layers;
 mod view;
 mod workers;
@@ -12,6 +13,7 @@ use encoded::Encoded;
 use exact_canonical::Scheme;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
+use fonts::{Fonts, Lend};
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGImage;
@@ -98,6 +100,15 @@ pub unsafe extern "C" fn exact_canonical_drawings(
     if let Err(why) = unsafe { held(view).drawings(bytes(catalogue, count)) } {
         eprintln!("The canonical renderer cannot read the app's drawings: {why}");
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_fonts(
+    view: *mut c_void,
+    context: *mut c_void,
+    lend: Lend,
+) {
+    unsafe { held(view) }.fonts(Fonts { context, lend });
 }
 
 #[unsafe(no_mangle)]

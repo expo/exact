@@ -1,6 +1,10 @@
 import ObjectiveC
 import QuartzCore
 
+/// Gives a `CTFont` for a session, the index of a face in its engine and the bits of a size.
+typealias CanonicalFont =
+  @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> UnsafeRawPointer?
+
 /// Shows each page as the canonical renderer draws it (LLP 1172.023.007 D11), below what the page's
 /// view holds. The views keep input, scrolling, accessibility and what is the platform's, and draw
 /// nothing else. What a scroller holds is drawn in the layer that its view moves.
@@ -73,6 +77,7 @@ import QuartzCore
 
   func apply(_ revision: Revision, _ snapshot: Snapshot) {
     applying = true
+    if let session = host?.session { exact_canonical_fonts(view, session, canonicalFont) }
     if takes(revision.raw) { return }
     guard let whole = exact_snapshot_whole(snapshot.raw) else { return }
     _ = takes(whole)

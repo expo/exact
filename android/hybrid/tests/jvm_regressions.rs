@@ -1461,3 +1461,19 @@ fn a_copy_that_is_too_large_is_refused_once_and_keeps_the_clipboard() {
     ];
     provider::check("ClipboardWriterTest", "exact.android", &sources);
 }
+
+#[test]
+#[ignore = "compiles the installed camera with a stand-in lens"]
+fn camera_waits_for_close_and_keeps_review_until_retake() {
+    let root = repo_root();
+    let mut sources =
+        vec![root
+            .join("android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt")];
+    for path in [
+        "modules/schema/src/local/install/camera",
+        "android/hybrid/tests/jvm/camera",
+    ] {
+        collect_files(&root.join(path), "kt", None, &mut sources);
+    }
+    provider::check("CameraTest", "exact.local.camera", &sources);
+}
