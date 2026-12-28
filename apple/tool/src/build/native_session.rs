@@ -485,7 +485,15 @@ impl Host {
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
-        captured_inputs::emit_installers(header, swift, carrier.prefix(), false, receivers);
+        let elapsed = !hooks.clock && exact_engine_origin::reads_elapsed_clock(plan);
+        captured_inputs::emit_session_installers(
+            header,
+            swift,
+            carrier.prefix(),
+            false,
+            receivers,
+            elapsed.then_some("session"),
+        );
         if hooks.test_identifiers {
             carrier.emit_identifiers(header, swift, false);
         }

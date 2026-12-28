@@ -616,6 +616,9 @@ fn build_at(
             origin.check_view(text_styles, scroll || reports)?;
         }
         let clock = enabled(selection::clock);
+        // Collection openers and wake handlers already lend a live clock.
+        let elapsed_only =
+            origin.is_none() && !clock && exact_engine_origin::reads_elapsed_clock(&plan);
         selected_inputs = if canvas {
             None
         } else if reloadable {
@@ -633,6 +636,10 @@ fn build_at(
                         || own.config.share_results,
                 ),
             )
+            .or(elapsed_only.then_some(CapturedInputs {
+                clock: false,
+                shown: false,
+            }))
         };
         // Swift must pass a registry to every general archive, including a literal
         // whose manifest selects captured inputs. Resolve the archive before emitting it.
@@ -993,7 +1000,7 @@ fn build_at(
                 },
             );
         }
-        emit_installers(
+        captured_inputs::emit_session_installers(
             &mut header,
             &mut registry,
             swift(canvas, "exact_canvas_", CapturedInputs::publisher(false)),
@@ -1007,6 +1014,7 @@ fn build_at(
                 hooks.hover,
                 hooks.gesture_commits && origin.is_none(),
             ],
+            elapsed_only.then_some(swift(worker_engine, "worker", "session")),
         );
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
