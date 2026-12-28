@@ -929,7 +929,7 @@ test "Add one in the browser" on web:
   expect text "count" == "2"
 ```
 
-Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launch-lines) before the first input or check. The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order that no other route covers.
+Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launch-lines) before the first input or check. The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order that no other route covers. `exactTime().seed` is 0, as in a hostless test.
 
 | Step | What must happen for the step to pass |
 | --- | --- |

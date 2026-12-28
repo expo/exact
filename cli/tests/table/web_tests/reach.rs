@@ -181,6 +181,11 @@ component App:
             if page.name == "home":
               text "Only here" testId="home-only"
 "#;
+    let clock = r#"component App:
+  resource time = exactTime()
+  view:
+    text `${time.seed}` testId="seed"
+"#;
     let suite = r#"test "the page in front":
   tap "card"
   expect state seen == "home"
@@ -194,4 +199,6 @@ component App:
   expect text "title" == "detail" // wrong
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+    let suite = "test \"the seed\":\n  expect text \"seed\" == \"0\"\n";
+    only_the_wrong_lines_fail(MANIFEST, clock, "", suite);
 }
