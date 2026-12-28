@@ -226,6 +226,7 @@ fn build_at(
             &out,
             options,
             app_canvas,
+            own.config.uikit.widget_values,
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
@@ -1169,6 +1170,11 @@ fn build_at(
         );
         sources.applier_sources(&hooks, app == "notes");
         hooks.emit(&mut registry);
+        if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
+            header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
+            registry
+                .push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
+        }
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);

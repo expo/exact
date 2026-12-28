@@ -123,6 +123,7 @@ fn local_origin_separates_development_and_optional_controls() -> Result<()> {
             (false, true, false),
             (false, true, true),
         ] {
+            archive.widget_values = gestures;
             let hooks = swift_hooks::SwiftHooks {
                 gestures,
                 select_control,
@@ -139,6 +140,7 @@ fn local_origin_separates_development_and_optional_controls() -> Result<()> {
             let name = Path::new(directory).file_name().unwrap().to_str().unwrap();
             for (enabled, suffix, cfg) in [
                 (development, "-development", "exact_ios_development"),
+                (archive.widget_values, "-widgets", "exact_widget_values"),
                 (gestures, "-gestures", "exact-apple-session/gestures"),
                 (select_control, "-select", "exact_select_control"),
                 (live_options, "-live-options", "exact_live_options"),
@@ -183,6 +185,7 @@ fn origin_archive_matches_the_swift_readers() {
         let mut swift = String::new();
         hooks.emit(&mut swift);
         let mut selected = crate::selection::OriginArchive {
+            widget_values: false,
             collection: OriginCollection::Flat,
             markdown_runs: false,
             list_pins: false,

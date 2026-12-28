@@ -21,6 +21,7 @@ pub(super) struct Configuration {
     pub(super) wall_clock: bool,
     pub(super) page: bool,
     pub(super) activities: bool,
+    pub(super) widget_values: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
     pub(super) app_http: bool,
@@ -154,6 +155,7 @@ impl Configuration {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
+            widget_values: false,
             activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
@@ -238,6 +240,7 @@ pub(super) fn prepare(
     out: &Path,
     options: Options,
     selected: crate::selection::CanvasSelection,
+    widget_values: bool,
     host: Host,
     plan: &exact_plan::Plan,
     queries: Option<&queries::Selection>,
@@ -248,6 +251,7 @@ pub(super) fn prepare(
         ..
     } = options;
     let mut configuration = Configuration::for_host(plan, host);
+    configuration.widget_values = widget_values;
     configuration.live_queries = queries.is_some();
     let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;
     let target = catalogue::target(simulator);

@@ -383,7 +383,9 @@ pub(crate) fn inspect_entries<T>(
         }
     };
     sources.manifest = Some(manifest.clone());
-    contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
+    if widgets.is_empty() || !activities.is_empty() || watch.is_some() {
+        contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
+    }
     let mut entries = BTreeMap::new();
     let mut errors = Vec::new();
     for widget in widgets
@@ -767,14 +769,18 @@ pub fn compile(src: &str, widget: &Widget) -> Result<Plan, Vec<CompileError>> {
 }
 
 fn compile_widget(
-    file: File,
+    mut file: File,
     widget: &Widget,
     component: &str,
     props: &str,
     app: Option<(&Path, &Manifest)>,
     capture: CaptureSites,
 ) -> Result<EntryPlan, Vec<CompileError>> {
-    contract_lower::check_collection_port(&file).map_err(CompileError::from)?;
+    if app.is_some() {
+        file.clear_collections();
+    } else {
+        contract_lower::check_collection_port(&file).map_err(CompileError::from)?;
+    }
     let admission_families: Vec<_> = widget
         .families
         .iter()

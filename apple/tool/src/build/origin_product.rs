@@ -300,6 +300,7 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (selected.widget_values, "-widgets", "exact_widget_values"),
         (selected.markdown_runs, "-markdown", "exact_apple_markdown"),
         (hooks.select_control, "-select", "exact_select_control"),
         (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
