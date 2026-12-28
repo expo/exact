@@ -823,9 +823,9 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
         ),
         (
             "clipped-route",
-            "if canPlaceTabs(in: parent, over: outletParent)",
-            "if true",
-            "clipped route: the bar is covered",
+            "if parent.isDescendant(of: outletParent)",
+            "if !parent.clipsToBounds",
+            "the clipped route covers the control",
         ),
         (
             "hidden-chrome",
@@ -877,9 +877,9 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
         ),
         (
             "cut",
-            "view.clipsToBounds, !view.bounds.contains(whole)",
+            "holder.clipsToBounds",
             "false",
-            "clipped: the tabs are in another view",
+            "clipped: the tabs fill",
         ),
         (
             "moves-first",
@@ -901,19 +901,19 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
         ),
         (
             "masked",
-            "!shape.contains(",
-            "shape.isNull && shape.contains(",
-            "masked: the tabs are in another view",
+            "frame.intersection(holder.layer.convert(shape, from: mask))",
+            "frame.union(holder.layer.convert(shape, from: mask))",
+            "masked: the tabs fill",
         ),
         (
             "scrolls",
-            "!(at is UIScrollView), ",
-            "",
-            "scrolled: the tabs are in another view",
+            "dy: -scroll.contentOffset.y",
+            "dy: 0",
+            "scrolled: the tabs fill",
         ),
         (
             "reduced",
-            "targetBounds = holder.convert(targetBounds, from: target)",
+            "targetBounds = tabFrame(targetBounds, from: target, in: holder)",
             "targetBounds = holder.bounds",
             "short: the tabs fill",
         ),

@@ -67,15 +67,21 @@ struct ListPlaceProbe {
     func tabs() -> UITabBarController? {
       owner.children.compactMap { $0 as? UITabBarController }.first
     }
-    func sync(_ step: String, holder: UIView? = root) {
+    func sync(_ step: String, bottom: CGFloat = 778, offset: CGFloat = 0) {
       session.syncTabBarHost()
       guard let tabs = tabs() else { return check(false, "\(step): no tab controller") }
       tabs.view.layoutIfNeeded()
-      check(tabs.view.superview === holder, "\(step): the tabs are in another view")
+      check(tabs.view.superview === root, "\(step): the tabs are in another view")
       check(
-        tabs.view.convert(tabs.view.bounds, to: session) == session.bounds,
+        tabs.view.convert(tabs.view.bounds, to: session)
+          == CGRect(x: 0, y: -offset, width: 402, height: bottom),
         "\(step): the tabs fill \(tabs.view.frame)")
-      check(hit(725)?.isDescendant(of: tabs.tabBar) == true, "\(step): the bar is covered")
+      if bottom - offset < 725 {
+        check(hit(725)?.isDescendant(of: tabs.view) != true, "\(step): hit outside the clip")
+      }
+      check(
+        hit(bottom - offset - 53)?.isDescendant(of: tabs.tabBar) == true,
+        "\(step): the bar is covered")
     }
     func order() -> [String] {
       let names = [
@@ -203,7 +209,8 @@ struct ListPlaceProbe {
 
     root.frame.size.height = 695
     root.clipsToBounds = true
-    sync("clipped route", holder: session)
+    sync("clipped route", bottom: 695)
+    check(hit(400) === earlier, "the clipped route covers the control")
     root.clipsToBounds = false
     root.frame = session.bounds
     sync("unclipped route")
@@ -211,7 +218,7 @@ struct ListPlaceProbe {
     session.addSubview(scroller)
     scroller.addSubview(root)
     scroller.contentOffset.y = 55
-    sync("scrolling route", holder: session)
+    sync("scrolling route", offset: 55)
     session.addSubview(root)
     scroller.removeFromSuperview()
     sync("restored route")
@@ -246,18 +253,24 @@ struct ListPlaceProbe {
     root.frame.size.height = 695
     sync("short")
     root.clipsToBounds = true
-    sync("clipped", holder: session)
+    sync("clipped", bottom: 695)
+    check(hit(400) === drawer, "the clipped drawer is covered")
     root.clipsToBounds = false
     let mask = CAShapeLayer()
     mask.path = CGPath(rect: root.bounds, transform: nil)
+    root.frame = session.bounds
     root.layer.mask = mask
-    sync("masked", holder: session)
+    sync("masked", bottom: 695)
+    check(hit(400) === drawer, "the masked drawer is covered")
     root.layer.mask = nil
+    root.frame.size.height = 695
     sync("whole again")
     let scroll = UIScrollView(frame: session.bounds)
     session.addSubview(scroll)
     scroll.addSubview(root)
-    sync("scrolled", holder: session)
+    scroll.contentOffset.y = 85
+    sync("scrolled", offset: 85)
+    check(hit(315) === drawer, "the drawer in the scroller is covered")
 
     if failures.isEmpty {
       print("LIST_PLACE_PASSED")

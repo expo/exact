@@ -101,23 +101,23 @@ final class PageTabController: UITabBarController {
   }
 }
 
-/// A tab controller placed beside the route or the list must still cover the outlet.
-@MainActor func canPlaceTabs(in parent: UIView, over target: UIView) -> Bool {
-  var at = parent
-  while at !== target {
-    guard !(at is UIScrollView), !cuts(at, target), let next = at.superview else { return false }
-    at = next
+/// Fit the outlet through the clips shared by the list and its pages. A scroll view moves its
+/// children itself, so measure its viewport at rest even after a scroll or a new revision.
+@MainActor func tabFrame(_ rect: CGRect, from target: UIView, in holder: UIView) -> CGRect {
+  guard holder !== target, let parent = holder.superview else { return rect }
+  let outer = tabFrame(rect, from: target, in: parent)
+  var frame = holder.convert(outer, from: parent)
+  if let scroll = holder as? UIScrollView {
+    frame = frame.intersection(scroll.bounds).offsetBy(
+      dx: -scroll.contentOffset.x, dy: -scroll.contentOffset.y)
+  } else if holder.clipsToBounds {
+    frame = frame.intersection(holder.bounds)
   }
-  return true
-}
-
-/// Whether `view` clips a part of what fills `target`.
-@MainActor private func cuts(_ view: UIView, _ target: UIView) -> Bool {
-  let whole = view.convert(target.bounds, from: target)
-  if view.clipsToBounds, !view.bounds.contains(whole) { return true }
-  guard let mask = view.layer.mask else { return false }
-  let shape = (mask as? CAShapeLayer)?.path?.boundingBoxOfPath ?? mask.bounds
-  return !shape.contains(mask.convert(whole, from: view.layer))
+  if let mask = holder.layer.mask {
+    let shape = (mask as? CAShapeLayer)?.path?.boundingBoxOfPath ?? mask.bounds
+    frame = frame.intersection(holder.layer.convert(shape, from: mask))
+  }
+  return frame.isNull ? .zero : frame
 }
 
 extension SessionView {
