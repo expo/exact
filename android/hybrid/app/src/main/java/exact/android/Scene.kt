@@ -1285,7 +1285,7 @@ class SceneState : CanvasOwner() {
     fun columnOf(id: Int): SceneEntry? =
         if (entryByNode.isEmpty()) null else entryByNode[id]?.takeIf { it.colW > 0f && it.modalGroup == 0 }
 
-    /** The visit identifier of the nearest enclosing `SceneEntry` for `nodeId`, or `0L` if unrouted. */
+    /** The visit of the nearest page around `nodeId`. It is `0L` in an app's first page, and also outside of all pages. */
     fun enclosingEntryVisit(nodeId: Int): Long {
         var cur = nodeId
         var depth = 0
@@ -1301,7 +1301,6 @@ class SceneState : CanvasOwner() {
     }
 
     fun hasEntryVisit(visit: Long): Boolean {
-        if (visit == 0L) return false
         for (i in 0 until entries.size) {
             if (entries[i].visit == visit) return true
         }
