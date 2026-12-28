@@ -92,7 +92,7 @@ pub fn run_providers(
         flag: std::env::args_os().nth(1),
         ..Default::default()
     };
-    open_providers(app, plan, linked, launch)
+    show_providers(app, plan, linked, launch)
 }
 
 /// An application that a program opens in its own process.
@@ -134,20 +134,20 @@ pub fn present_providers(embedded: Embedded) -> Result<(), String> {
         size: embedded.size,
         ..Default::default()
     };
-    open_providers(app, plan, linked, launch)
+    show_providers(app, plan, linked, launch)
 }
 
 /// What the executable links for its application.
 #[cfg(feature = "providers")]
-struct Linked<'a> {
-    release: &'a [u8],
-    packages: Vec<crate::providers::Package>,
-    factories: &'a [views::Bindings],
+pub(super) struct Linked<'a> {
+    pub release: &'a [u8],
+    pub packages: Vec<crate::providers::Package>,
+    pub factories: &'a [views::Bindings],
 }
 
 #[cfg(feature = "providers")]
 #[derive(Default)]
-struct Launch<'a> {
+pub(super) struct Launch<'a> {
     entry: LaunchUrl,
     dev: bool,
     /// The first argument of a packaged program.
@@ -158,7 +158,7 @@ struct Launch<'a> {
 }
 
 #[cfg(feature = "providers")]
-fn open_providers(
+pub(super) fn show_providers(
     mut app: api::App,
     plan: exact_plan::Plan,
     linked: Linked,
@@ -306,6 +306,7 @@ fn open_providers(
         surfaces: surface::App::new(&app),
         views,
         editors,
+        before_unload: Rc::new(Cell::new(api::before_unload(&plan))),
         entry,
         size,
         dev,

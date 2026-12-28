@@ -311,6 +311,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
+            Action::RequestClose => self.request_desktop_close(),
             #[cfg(feature = "activities")]
             Action::Activity(event) => {
                 if let Some(service) = self.activities.as_mut() {
