@@ -872,13 +872,16 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     enforce.push_if(guards, "routeGuardEnforce();");
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
+    // In a full storage the number of the reset found no room, and the other tabs need it.
+    let forget =
+        "if(saved.forget){keptDrop();const last=routeAfRead();if(last)routeAfStore(last);}";
     let code = |codes: [(bool, &str); 4]| codes.map(|(on, code)| pick(on, code)).concat();
     Ok([
         ("/*guard.enforce*/", enforce),
         (
             "/*guard.commit*/",
             pick(calls, "if(saved.ended)routeFenceEnd();").to_owned()
-                + pick(forgets, "if(saved.forget)keptDrop();")
+                + pick(forgets, forget)
                 + pick(tabs, "routeCleanStore();"),
         ),
         (

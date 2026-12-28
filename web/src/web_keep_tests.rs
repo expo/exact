@@ -233,7 +233,15 @@ shows('Fir', 'bo', 'an answer from after the reset was not stored');
 // The headers that let a server hold an ask are no part of the request.
 const plain = ask('bo');
 reply({{ ...plain, plain, headers: [['Prefer', 'wait=7']] }}, 'Ash');
-shows('Ash', 'bo', 'a held answer is not found');"
+shows('Ash', 'bo', 'a held answer is not found');
+const same = (req, status) => keptHeard(0, req, {{ status, cc: 'no-store', vary: '' }});
+same(plain, 412);
+shows('Ash', 'bo', 'an error deleted the answer');
+for (const status of [304, 412]) {{
+  reply(ask('bo'), 'Ash');
+  same({{ ...plain, plain }}, status);
+  shows('none', 'bo', 'an answer stayed after `no-store` with ' + status);
+}}"
     );
     let output = Command::new("bun").args(["-e", &script]).output().unwrap();
     let error = String::from_utf8_lossy(&output.stderr);

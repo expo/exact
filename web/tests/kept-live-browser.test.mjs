@@ -185,6 +185,22 @@ test('after a reset no tab stores an answer to an ask from before it',()=>visit(
   expect(await app.relaunch()).toBe('Pine');
 }));
 
+test('a reset reaches the other tabs although the storage is full',()=>visit(async app=>{
+  const first=await app.open();
+  await press(first,'Ann');
+  await shows(first,'rows','Oak');
+  const second=await app.open();
+  await shows(second,'rows','Oak');
+  await first.evaluate(()=>{
+    for(let size=1<<22;size;size>>=1)
+      for(let i=0;;i++)try{localStorage.setItem('fill:'+size+':'+i,'x'.repeat(size));}catch{break;}
+  });
+  await press(first,'Leave');
+  await shows(first,'rows','');
+  expect(await kept(first)).toBe(0);
+  expect(await second.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('exact:af:')).length)).toBe(1);
+}));
+
 test('a held answer with the same rows and `no-store` deletes them, and `Unchanged` does not',()=>visit(async app=>{
   const page=await app.open();
   await press(page,'Ann');
