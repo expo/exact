@@ -1240,21 +1240,14 @@ fn build_at(
             "keyboard/KeyboardDrag",
         );
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
-        let chrome = flags.nav_chrome;
-        let menus = own.config.uikit.bar_menus && hooks.alerts;
-        let popover = [exact_schema::PropId::ContextPopover];
-        let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover))
-            || hooks.native_tab_bar && selection::tab_menus(&plan)
-            || hooks.context_events && selection::tab_menu_actions(&plan);
-        hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
-        own.config.header_default = hooks.header_default;
-        own.config.bar_axis = hooks.bar_axis;
-        hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
-        let row_previews = menus && contexts && (reloadable || selection::row_menus(&plan));
-        sources.swift(row_previews, "swift/RowPreview");
-        if row_previews && !appearance {
-            registry += "extension SessionView { func independentPaint(_ id: UInt32) -> CALayer? { nil } }\n";
-        }
+        hooks.select_plan_chrome(
+            &mut registry,
+            &mut sources,
+            &plan,
+            &mut own.config,
+            flags.nav_chrome,
+            reloadable,
+        );
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
         let sandbox = simulator || development;

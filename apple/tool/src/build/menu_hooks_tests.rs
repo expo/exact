@@ -329,6 +329,22 @@ fn only_links_in_rows_select_the_row_preview() {
         ),
     ] {
         let plan = menu_plan(container, other);
-        assert_eq!(selection::row_menus(&plan), row, "{container}");
+        for appearance in [false, true] {
+            let mut config = CoreArchivePlan::default();
+            config.uikit.bar_menus = true;
+            let mut hooks = swift_hooks::SwiftHooks {
+                alerts: true,
+                hrefs: true,
+                appearance,
+                ..Default::default()
+            };
+            let mut out = String::new();
+            let mut sources = Vec::new();
+            hooks.select_plan_chrome(&mut out, &mut sources, &plan, &mut config, false, false);
+            let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
+            assert!(linked("LinkMenu.swift"));
+            assert_eq!(linked("RowPreview.swift"), row, "{container}");
+            assert_eq!(out.contains("func independentPaint("), row && !appearance);
+        }
     }
 }
