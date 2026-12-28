@@ -104,9 +104,14 @@ final class Observe: XCTestCase {
     XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertEqual(slider.value as? String, "100%")
     slider.adjust(toNormalizedSliderPosition: 0)
-    shows("Solid #00ff0000")
+    // The drag ends near zero, not always on it.
+    let faded = app.staticTexts.matching(
+      NSPredicate(format: "label MATCHES %@", "Solid #00ff000[0-9a-f]")
+    ).firstMatch
+    XCTAssertTrue(faded.waitForExistence(timeout: 5), app.debugDescription)
+    let answer = faded.label.dropFirst("Solid ".count)
     app.buttons["close"].firstMatch.tap()
     closed()
-    shows("Saved #ffffff;#ff8c82;#ffff0000;#00ff0000;")
+    shows("Saved #ffffff;#ff8c82;#ffff0000;\(answer);")
   }
 }
