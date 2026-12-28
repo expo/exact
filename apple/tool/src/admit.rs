@@ -22,7 +22,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use AdmissionSite::{Binding, NodeBinding};
 
-/// One structured iOS target admission refusal with actionable guidance.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IosAdmissionRefusal {
     pub key: Option<String>,

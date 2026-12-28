@@ -444,12 +444,7 @@ impl Host {
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
-        if hooks.inset_clip {
-            super::text_size_limit::emit_inset_clip(false, header, swift);
-        }
-        if hooks.text_size_limit {
-            super::text_size_limit::emit(false, header, swift);
-        }
+        super::text_size_limit::emit(hooks, false, header, swift);
 
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);

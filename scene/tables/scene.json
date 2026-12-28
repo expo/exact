@@ -5582,7 +5582,7 @@
         ["left", "f32"],
         ["percent", "u32", [0, 15], "One bit per edge in field order."]
       ],
-      "raises": {"uikit": "View", "appkit": "Nothing", "painted": "Nothing", "android": "Nothing"}
+      "raises": {"uikit": "View", "appkit": "View", "painted": "Nothing", "android": "Nothing"}
     },
     {
       "name": "BoxEdges",

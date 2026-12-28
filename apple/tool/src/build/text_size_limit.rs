@@ -1,4 +1,4 @@
-//! The functions through which Swift reads the largest text size of a control.
+//! Optional snapshot readers for text and controls.
 
 const HEADER: &str = "\
 typedef struct { uint32_t node, category; } ExactTextSizeLimit;
@@ -7,7 +7,18 @@ uint32_t exact_snapshot_text_size_limit(const void *, uint32_t);
 ";
 
 /// The host with images has a scene of another type, whose functions have names of their own.
-pub(super) fn emit(images: bool, header: &mut String, swift: &mut String) {
+pub(super) fn emit(
+    hooks: &super::swift_hooks::SwiftHooks,
+    images: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if hooks.inset_clip {
+        emit_inset_clip(images, header, swift);
+    }
+    if !hooks.text_size_limit {
+        return;
+    }
     if !images {
         return header.push_str(HEADER);
     }
@@ -17,7 +28,7 @@ pub(super) fn emit(images: bool, header: &mut String, swift: &mut String) {
     *header += &HEADER.replace("exact_", "exact_images_");
 }
 
-pub(super) fn emit_inset_clip(images: bool, header: &mut String, swift: &mut String) {
+fn emit_inset_clip(images: bool, header: &mut String, swift: &mut String) {
     let prefix = if images {
         *swift += "let exact_snapshot_inset_clip = exact_images_snapshot_inset_clip\n";
         "exact_images"
