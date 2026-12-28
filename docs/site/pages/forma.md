@@ -234,7 +234,7 @@ theme
   AccentColor = light-dark(oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((hue - 295) * 1deg)), 3)) hue), oklch(0.8 0.15 hue))
 ```
 
-Checkboxes, switches, sliders, prominent buttons, links and the text cursor change where they take the design's accent. [Accent colour on controls](controls.md#accent-colour-on-controls) lists those that keep the platform's. Text, fills and borders in `AccentColor` change with them, and `AccentColorText` stays black or white, whichever has more contrast. An element with its own `accent-color` keeps it. No other colour role can follow a dial: `exact check` names the role and asks for a token with a name of its own.
+Checkboxes, switches, sliders, prominent buttons, links and the iOS text cursor change where they take the design's accent. [Accent colour on controls](controls.md#accent-colour-on-controls) lists those that keep the platform's. Text, fills and borders in `AccentColor` change with them, and `AccentColorText` stays black or white, whichever has more contrast. An element with its own `accent-color` keeps it. No other colour role can follow a dial: `exact check` names the role and asks for a token with a name of its own.
 
 A run-time dial works on the web, iOS, macOS, Linux, Android and Windows. A native app saves a kept value with the app's own data, and its first frame has the saved colours.
 
