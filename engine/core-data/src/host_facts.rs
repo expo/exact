@@ -79,7 +79,7 @@ pub struct DeliveryFacts {
     pub check_status: u8,
     /// Why the device last refused an update, and that update's sequence.
     #[cfg(any(
-        exact_delivery_refusals,
+        exact_update_refusals,
         not(any(exact_core_product, exact_android_delivery))
     ))]
     pub refused: (String, u64),
@@ -100,7 +100,7 @@ impl Default for DeliveryFacts {
             production: cfg!(target_os = "ios").then_some(!cfg!(exact_ios_development)),
             check_status: 0,
             #[cfg(any(
-                exact_delivery_refusals,
+                exact_update_refusals,
                 not(any(exact_core_product, exact_android_delivery))
             ))]
             refused: Default::default(),
@@ -339,12 +339,12 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
             "checkStatus" => Value::str(DELIVERY_CHECK_STATES.get(d.check_status as usize)?),
             #[cfg(any(
-                exact_delivery_refusals,
+                exact_update_refusals,
                 not(any(exact_core_product, exact_android_delivery))
             ))]
             "refusedReason" => Value::str(&d.refused.0),
             #[cfg(any(
-                exact_delivery_refusals,
+                exact_update_refusals,
                 not(any(exact_core_product, exact_android_delivery))
             ))]
             "refusedSeq" => Value::Number(d.refused.1 as f64),

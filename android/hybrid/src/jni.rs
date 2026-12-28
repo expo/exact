@@ -88,7 +88,7 @@ mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
 mod player;
 mod raw;
-#[cfg(all(exact_android_delivery, exact_delivery_refusals))]
+#[cfg(all(exact_android_delivery, exact_update_refusals))]
 mod refusal;
 #[cfg(exact_event_streams)]
 mod streams;

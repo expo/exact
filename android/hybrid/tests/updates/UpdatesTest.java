@@ -31,6 +31,7 @@ public final class UpdatesTest {
         aFailedDownloadKeepsTheApp();
         aFailedStepIsReportedOnce();
         aFailedDownloadNamesItsReason();
+        aRefusalThatCannotBeToldKeepsTheApp();
         System.out.println("UpdatesTest passed");
     }
 
@@ -225,6 +226,17 @@ public final class UpdatesTest {
             cache.delete();
         }
         taking(cache, "", "network");
+    }
+
+    private static void aRefusalThatCannotBeToldKeepsTheApp() {
+        DeliveryRefusals.failure = new OutOfMemoryError("no room for the reason");
+        try {
+            new RefusedUpdates().publishRefusal(3, () -> 7L);
+        } catch (OutOfMemoryError failure) {
+            throw new AssertionError("a refusal that cannot be told ends the app", failure);
+        } finally {
+            DeliveryRefusals.failure = null;
+        }
     }
 
     private static void taking(File cache, String missing, String reason) {

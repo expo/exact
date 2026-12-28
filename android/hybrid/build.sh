@@ -526,7 +526,7 @@ for option in \
     "$has_event_streams:--cfg exact_event_streams --cfg exact_packaged_streams" \
     "$has_socket_streams:--cfg exact_socket_streams" \
     "$has_page:--cfg exact_page" \
-    "$has_delivery_refusals:--cfg exact_delivery_refusals" \
+    "$has_delivery_refusals:--cfg exact_update_refusals" \
     "$has_collection:--cfg exact_collection" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \

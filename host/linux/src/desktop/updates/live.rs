@@ -320,14 +320,16 @@ impl Handoff<Host> for Owner {
             return Ok(false);
         }
         let release = self.session.active_release();
+        let refused = refused::facts(&self.session);
         let mut prepared = None;
         let retired = self
             .session
             .adopt_live_pinned(id, host, |generation, current| {
-                let content = self
+                let mut content = self
                     .install
                     .candidate(id, generation)
                     .map_err(|_| Error::Schema("Invalid live GTK package"))?;
+                content.facts.refused = refused;
                 if !api::delivery::compatible(
                     (&self.app, current.engine.plan()),
                     (&content.app, &content.plan),

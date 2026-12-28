@@ -38,14 +38,18 @@ internal inline fun <T> refusing(
 internal open class RefusedUpdates {
     private val windows = ArrayList<WeakReference<ExactActivity>>()
 
-    fun publishRefusal(session: Long, app: () -> Long) {
+    fun publishRefusal(session: Long, app: () -> Long) = attempt {
         val handle = app()
-        if (session == 0L || handle == 0L) return
+        if (session == 0L || handle == 0L) return@attempt
         RefusalNative.set(handle, DeliveryRefusals.refused(session))
         val open = synchronized(windows) { windows.mapNotNull { it.get() } }
         for (window in open) window.owner.post {
-            val shown = window.sessionHandle
-            if (shown != 0L && RefusalNative.show(handle, shown, window.nowMs())) window.drainOwner()
+            var changed = false
+            attempt {
+                val shown = window.sessionHandle
+                changed = shown != 0L && RefusalNative.show(handle, shown, window.nowMs())
+            }
+            if (changed) window.drainOwner()
         }
     }
 

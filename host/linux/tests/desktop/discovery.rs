@@ -255,10 +255,30 @@ fn seeded_network_gtk_says_why_it_refused_an_update_until_one_is_selected() {
         assert_eq!(refused::facts(&app.launch().unwrap()), is("sequence", 2));
         pending.select(|| Some(NOW)).unwrap();
     });
+    // A launch that ends here would count against the release, so this reads the store.
+    let kept = || {
+        app.store()
+            .unwrap()
+            .refused()
+            .unwrap()
+            .map(|r| (r.reason, r.sequence))
+    };
+    assert_eq!(kept(), None);
+    let install = |sequence| {
+        let meta = signed(&f, sequence, &package);
+        app.install_at(&meta, &package, || Some(NOW)).is_ok()
+    };
+    assert!(!install(2));
+    assert_eq!(kept(), Some((Sequence, 2)));
+    // Release 6 is selected already.
+    assert!(install(6));
+    assert_eq!(kept(), Some((Sequence, 2)));
+    assert!(install(7));
+    assert_eq!(kept(), None);
     for _ in 0..2 {
         let session = app.launch().unwrap();
         assert_eq!(refused::facts(&session), is("", 0));
         finish(session, false, false, false);
     }
-    assert_eq!(refused::facts(&app.launch().unwrap()), is("boot", 6));
+    assert_eq!(refused::facts(&app.launch().unwrap()), is("boot", 7));
 }

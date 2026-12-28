@@ -24,6 +24,7 @@ struct Built {
     tools: MockTools,
     cleartext: bool,
     refusals: bool,
+    all_features: bool,
 }
 
 impl Built {
@@ -64,6 +65,7 @@ impl Built {
             tools,
             cleartext: false,
             refusals: false,
+            all_features: false,
         };
         built.identify();
         built
@@ -90,6 +92,7 @@ impl Built {
         let apk = Apk {
             expected,
             refusals: self.refusals,
+            all_features: self.all_features,
             allow_cleartext: self.cleartext,
             entries: &entries.collect(),
             contents: &self.contents(),
@@ -150,27 +153,35 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
 fn an_apk_says_why_it_refused_an_update_only_if_its_plan_reads_it() {
     let exports =
         REFUSAL_METHODS.map(|m| format!("Java_exact_android_DeliveryRefusals_{m} T 0 1\n"));
-    for (reads, class, exported) in [
-        (false, false, false),
-        (false, false, true),
-        (false, true, false),
-        (true, false, true),
-        (true, true, false),
-        (true, true, true),
+    // A development build has the parts of every feature.
+    for (all_features, reads, class, exported, fits) in [
+        (false, false, false, false, true),
+        (false, false, false, true, false),
+        (false, false, true, false, false),
+        (false, false, true, true, false),
+        (false, true, false, false, false),
+        (false, true, false, true, false),
+        (false, true, true, false, false),
+        (false, true, true, true, true),
+        (true, false, true, true, true),
+        (true, false, true, false, false),
+        (true, false, false, true, false),
+        (true, true, true, true, true),
+        (true, true, false, false, false),
     ] {
         let mut built = Built::new();
         built.refusals = reads;
+        built.all_features = all_features;
         if class {
             built.dex.insert(REFUSALS.into());
         }
         if exported {
             built.tools.android_exports.push_str(&exports.concat());
         }
-        let fits = built.check(true).is_ok();
         assert_eq!(
+            built.check(true).is_ok(),
             fits,
-            reads == class && reads == exported,
-            "{reads}, {class}, {exported}"
+            "{all_features}, {reads}, {class}, {exported}"
         );
     }
 }

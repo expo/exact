@@ -203,11 +203,15 @@ fn seeded_live_gtk_shows_a_refusal_in_the_open_window_and_after_a_rollback() {
 
     let next = package(&source.replace("Morning", "Evening"), SLOTS).unwrap();
     publish(&f, &owner.install, 7, &next);
+    // A check that ends after the selection leaves its refusal in the store.
+    let later = Failure::new(Network, 8, "");
+    later.record(owner.session.store());
     owner.healthy(1, start + Duration::from_secs(30)).unwrap();
     owner.check(&mut host).unwrap();
     press(&mut host, "apply", Some(Request::Activate));
     assert!(owner.adopt(&mut host).unwrap());
-    shows(&mut host, "Refused 0");
+    assert_eq!(host.text("period").as_deref(), Some("Evening"));
+    shows(&mut host, "Refused 8 network");
     owner.painted(2, start).unwrap();
     assert!(owner.recover(&mut host, start).unwrap());
     assert_eq!(host.text("period").as_deref(), Some("Morning"));

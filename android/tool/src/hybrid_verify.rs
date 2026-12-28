@@ -1345,6 +1345,7 @@ pub(crate) fn verify_hybrid_with(
     let apk = delivery::Apk {
         expected: options.expect_delivery,
         refusals: exact_core_plan::host_facts::reads_delivery_refusal(&decoded_plan),
+        all_features: options.all_features,
         allow_cleartext: expected.allow_cleartext,
         entries: &entries,
         contents: &contents,

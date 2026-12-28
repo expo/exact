@@ -22,6 +22,8 @@ pub(crate) struct Apk<'a> {
     pub expected: bool,
     /// The plan reads why the last update was refused.
     pub refusals: bool,
+    /// A development host, which has the parts of features that its plan does not use.
+    pub all_features: bool,
     pub allow_cleartext: bool,
     pub entries: &'a HashMap<&'a str, &'a [u8]>,
     /// The SHA-256 of each entry's content.
@@ -55,7 +57,8 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     for class in [NATIVE, APPLICATION] {
         reject_if!(!apk.dex.contains(class) => "signed updates need DEX class {class}");
     }
-    reject_if!(apk.dex.contains(REFUSALS) != apk.refusals =>
+    let refusals = apk.dex.contains(REFUSALS);
+    reject_if!(refusals != apk.refusals && (apk.refusals || !apk.all_features) =>
         "{} DEX class {REFUSALS}", if apk.refusals { "add" } else { "remove" });
     let entry = |name: &str| {
         let entry = apk.entries.get(name).copied();
@@ -65,7 +68,7 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
         ("DeliveryNative", &METHODS),
         ("DeliveryRefusals", &REFUSAL_METHODS),
     ];
-    let classes = &classes[..1 + usize::from(apk.refusals)];
+    let classes = &classes[..1 + usize::from(refusals)];
     check_host_library(LIB, classes, entry(LIB)?, tools)?;
 
     let (bootstrap, _) = DeliveryBootstrap::parse_for_launch(entry(BOOTSTRAP)?)

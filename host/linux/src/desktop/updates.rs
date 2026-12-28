@@ -179,8 +179,10 @@ impl Installation {
         now: impl Fn() -> Option<u64>,
     ) -> Result<ReleaseId, Failure> {
         let mut store = self.store()?;
+        let before = store.selection().map_err(Failure::of(0))?.release;
         let installed = self.install_in(&mut store, metadata, package, now);
         match &installed {
+            Ok(id) if before == ActiveRelease::Staged(*id) => {}
             Ok(_) => refused::keep(&store, None),
             Err(failure) => failure.record(&store),
         }
