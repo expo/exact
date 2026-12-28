@@ -595,7 +595,10 @@ impl<'a, const META: bool> Lowering<'a, META> {
             matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse);
         let gradient = matches!(ty, NodeType::SvgLinearGradient | NodeType::SvgRadialGradient);
         if gradient && clip.is_none() && self.catalogue == Catalogue::Uikit {
-            return self.gradient(site, ty, inherited);
+            let rows = self.scratch.record.rows.len();
+            self.gradient(site, ty, inherited);
+            self.check_definition_rows(site, rows);
+            return;
         }
         if clip.is_some() && (!supported || ty == SvgGroup) {
             return self.refuse(site, "a definition containing more than plain shapes", "Use literal shape geometry");
@@ -759,6 +762,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         let rows = self.scratch.record.rows.len();
         let mut paint = self.paint(site, &b, inherited);
+        if definition {
+            self.check_definition_rows(site, rows);
+        }
         let list = self.transitions(site, ty, definition);
         paint.motion = Self::paint_motion(&b, &list, inherited.motion);
         let outline_motion = self.outline_motion(site, ty, &b, radius, &list);
@@ -1006,6 +1012,17 @@ impl<'a, const META: bool> Lowering<'a, META> {
         };
         let fix = "Give each definition a unique literal id";
         self.refuse_binding(site, BindingKind::Prop, PropId::Id as u16, problem, fix);
+    }
+
+    // Definitions have no part template to supply a row when an arm mounts.
+    fn check_definition_rows(&mut self, site: u32, before: usize) {
+        if self.scratch.in_loop && self.scratch.record.rows.len() > before {
+            self.refuse(
+                site,
+                "a paint that needs a live value inside a repeated or conditional SVG definition",
+                "Use a literal colour, or set color on a group around the gradient and its shapes and use stop-color=\"currentColor\"",
+            );
+        }
     }
 
     fn row(&mut self, site: u32, what: Dynamic) -> Paint {

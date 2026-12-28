@@ -193,3 +193,79 @@ fn each_arm_resolves_its_own_definitions() {
     let missing = source.replacen("id=\"ink\"", "id=\"other\"", 1);
     assert!(refusals(&missing).iter().any(|r| r.contains("missing gradient")));
 }
+
+#[test]
+fn a_conditional_gradient_cannot_leave_a_stop_row_without_a_supplier() {
+    let source = r##"component App:
+  state on = true
+  view:
+    column:
+      svg width=20 height=20:
+        g:
+          if on:
+            linearGradient id="ink" color="AccentColor":
+              stop stop-color="currentColor"
+              stop offset=1 stop-color="white"
+            rect width=10 height=10 fill="url(#ink)"
+"##;
+    let issues = refusals(source);
+    assert!(issues.iter().any(|r| r.contains("set color on")), "{issues:?}");
+    let fixed =
+        source.replace("g:", "g color=\"AccentColor\":").replace("id=\"ink\" color=\"AccentColor\"", "id=\"ink\"");
+    lower(&fixed);
+}
+
+#[test]
+fn a_repeated_gradient_needs_its_colour_on_a_common_ancestor() {
+    let source = r##"component App:
+  view:
+    svg width=20 height=20:
+      for k in range(2) key=k:
+        g color=(k == 0 ? "red" : "blue"):
+          linearGradient id="ink":
+            stop stop-color="currentColor"
+            stop offset=1 stop-color="white"
+        rect width=10 height=10 fill="url(#ink)"
+"##;
+    let issues = refusals(source);
+    assert!(issues.iter().any(|r| r.contains("common ancestor")), "{issues:?}");
+    lower(&source.replace("        rect", "          if k > 0:\n            rect"));
+}
+
+const OUTER_GRADIENT: &str = r##"component App:
+  view:
+    svg width=20 height=20:
+      for k in range(2) key=k:
+        linearGradient id="ink":
+          stop stop-color="red"
+          stop offset=1 stop-color="white"
+        circle r=4 fill="url(#ink)"
+        if k > 0:
+          rect width=10 height=10 fill="url(#ink)"
+"##;
+
+fn first_stops(source: &str) -> [Paint; 2] {
+    let drawing = lower(source);
+    assert_eq!(drawing.gradients.len(), 2);
+    [0, 1].map(|i| drawing.gradients[i].stops[0].paint)
+}
+
+#[test]
+fn an_inner_arm_inherits_an_outer_gradient() {
+    let [outer, inner] = first_stops(OUTER_GRADIENT);
+    assert_eq!(outer, inner);
+}
+
+#[test]
+fn an_inner_definition_shadows_an_outer_gradient() {
+    let shadow = OUTER_GRADIENT.replace(
+        "          rect",
+        r#"          linearGradient id="ink":
+            stop stop-color="blue"
+            stop offset=1 stop-color="white"
+          rect"#,
+    );
+    let [outer, inner] = first_stops(&shadow);
+    assert_eq!(outer, first_stops(OUTER_GRADIENT)[0]);
+    assert_ne!(outer, inner);
+}

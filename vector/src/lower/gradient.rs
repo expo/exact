@@ -3,6 +3,31 @@
 
 use super::*;
 
+// A copied shape finds a copied colour only along its chain of parents.
+fn supplies(plan: &Plan, owner: u32, site: u32) -> bool {
+    // A definition's own rows are checked when it is read.
+    if plan.node(NodesId(owner)).node_type != NodeType::SvgGroup as u8 || scope(plan, inside(owner)).is_none() {
+        return true;
+    }
+    let mut place = inside(site);
+    loop {
+        place = match place {
+            (_, Some(id)) => {
+                if id.0 == owner {
+                    return true;
+                }
+                let node = plan.node(id);
+                (node.arm, node.parent)
+            }
+            (Some(arm), None) => {
+                let region = plan.region(plan.arm(arm).region);
+                (region.arm, region.parent)
+            }
+            _ => return false,
+        };
+    }
+}
+
 /// A coordinate before the shape or viewport that measures it is known.
 #[derive(Clone, Copy)]
 enum Coordinate {
@@ -187,7 +212,22 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let paints = std::mem::take(&mut self.scratch.paints);
         for (site, style, id) in &paints {
             match definition(self.plan, &mut self.scratch.definitions, *site, id) {
-                Some(def) if def.gradient.is_some() => def.used = true,
+                Some(Definition { gradient: Some(source), used, .. }) => {
+                    *used = true;
+                    if source.stops.iter().any(|stop| {
+                        let Paint::Row(row) = stop.paint else { return false };
+                        let owner = self.scratch.record.rows[usize::from(row)].site;
+                        !supplies(self.plan, owner, *site)
+                    }) {
+                        self.refuse_binding(
+                            *site,
+                            BindingKind::Style,
+                            *style as u16,
+                            format!("gradient {id:?} reads a colour from another group in this item"),
+                            "Set color on a common ancestor of the gradient and the shape, or use literal stop colours",
+                        );
+                    }
+                }
                 _ => self.refuse_binding(
                     *site,
                     BindingKind::Style,

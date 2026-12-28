@@ -245,7 +245,8 @@ extension SessionView {
         let none = (UInt32.max, UInt32.max, UInt32.max)
         while view.paints.count <= supply.row { view.paints.append(none) }
         if supply.isNew { view.paints[supply.row] = none }
-        set(supply.row, supply.what, supply.shape, values[supply.part]!)
+        guard let value = values[supply.part] else { return }
+        set(supply.row, supply.what, supply.shape, value)
       }
     #else
       guard !record.rows.isEmpty else { return }

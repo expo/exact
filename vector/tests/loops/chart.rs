@@ -68,7 +68,7 @@ fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
     } else {
         ("", "")
     };
-    format!(
+    let drawing = format!(
         r##"svg width=240 height=180 viewBox="0 0 80 60" fill="none" testId="chart":
 {window}        path d="M4 56H76" stroke="#888888"
         g opacity=0.5{clipped}:
@@ -78,7 +78,8 @@ fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
 "##,
         each(SERIES),
         if ticks { each(TICKS) } else { String::new() },
-    )
+    );
+    if clip { drawing.replace(INKS[3], "-exact-system-red") } else { drawing }
 }
 
 fn still(body: &str, s: &Series, clipped: bool) -> String {
