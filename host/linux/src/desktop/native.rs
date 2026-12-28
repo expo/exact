@@ -812,7 +812,10 @@ impl Native {
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
-            let slider = c.kind == Kind::Range;
+            let slider = match &kept {
+                Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
+                _ => None,
+            };
             contacts::attach(&widget, target, c.meta.pointer, slider, contacts);
         }
         #[cfg(feature = "context-menus")]

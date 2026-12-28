@@ -29,12 +29,12 @@ impl Trail {
     }
 }
 
-/// Scrollers around an element with `touch-action="none"`, which take no finger during its press.
+/// The scrollers at and around an element with `touch-action="none"`, which take no finger during its press.
 struct Still(Vec<ScrolledWindow>);
 
 impl Still {
     fn around(widget: &Widget) -> Self {
-        let around = std::iter::successors(widget.parent(), WidgetExt::parent);
+        let around = std::iter::successors(Some(widget.clone()), WidgetExt::parent);
         let scrollers = around
             .filter_map(|w| w.downcast::<ScrolledWindow>().ok())
             .filter(ScrolledWindow::is_kinetic_scrolling)
@@ -66,7 +66,7 @@ struct Listener {
     hears: PointerHandlers,
     tx: Sender<Action>,
     held: RefCell<Option<Hold>>,
-    trail: Trail,
+    trail: Rc<Trail>,
 }
 
 impl Listener {
@@ -129,7 +129,7 @@ impl Listener {
             gesture.set_state(Denied);
             return;
         }
-        let free = !finger || !scrolls_around(&widget);
+        let free = !finger || !scrolls_at(&hold.hit);
         let claims = self.hears.moves && hold.dragged && free && !hold.claimed;
         hold.claimed |= claims;
         let hit = hold.hit.clone();
@@ -184,9 +184,9 @@ fn room(scroller: &ScrolledWindow) -> [bool; 2] {
     })
 }
 
-/// Whether a scroller around an element can take a finger from it.
-fn scrolls_around(widget: &Widget) -> bool {
-    std::iter::successors(widget.parent(), WidgetExt::parent)
+/// Whether a scroller around the press can take its finger.
+fn scrolls_at(hit: &Widget) -> bool {
+    std::iter::successors(Some(hit.clone()), WidgetExt::parent)
         .filter_map(|w| w.downcast::<ScrolledWindow>().ok())
         .any(|scroller| room(&scroller) != [false; 2])
 }
@@ -205,25 +205,27 @@ fn scrolls_inside(hit: &Widget, widget: &Widget, [dx, dy]: [f64; 2]) -> bool {
         .any(|scroller| room(&scroller)[along])
 }
 
-/// Tell `target` of the pointer over its widget. A slider tells its own presses.
+/// Tell `target` of the pointer over its widget. A slider tells its own presses, and shares the
+/// trail of them.
 pub(super) fn attach(
     widget: &Widget,
     target: Target,
     hears: PointerHandlers,
-    slider: bool,
+    slider: Option<Rc<Trail>>,
     tx: Sender<Action>,
 ) {
+    let tells_presses = slider.is_some();
     let listener = Rc::new(Listener {
         target,
         hears,
         tx,
         held: RefCell::default(),
-        trail: Trail::default(),
+        trail: slider.unwrap_or_default(),
     });
     if hears.moves {
         hover(widget, listener.clone());
     }
-    if slider {
+    if tells_presses {
         return;
     }
     let gesture = GestureDrag::new();

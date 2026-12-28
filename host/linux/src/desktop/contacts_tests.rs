@@ -73,14 +73,17 @@ const LOCK: f32 = 270.;
 const LEVEL: f32 = 300.;
 const DROP: f32 = 330.;
 
+fn on_surface(hand: &Hand, [x, y]: [f32; 2]) -> [f64; 2] {
+    let page = native::aim::viewport(&hand.0).unwrap();
+    let place = page.compute_point(&hand.0, &gtk4::graphene::Point::new(x, y));
+    let (place, (dx, dy)) = (place.unwrap(), hand.0.surface_transform());
+    [f64::from(place.x()) + dx, f64::from(place.y()) + dy]
+}
+
 /// Move the pointer to a place in the element whose top is at `top` in the page, and then do the
 /// rest.
 async fn at(hand: &Hand, top: f32, [x, y]: [f32; 2], then: &[&str]) {
-    let page = native::aim::viewport(&hand.0).unwrap();
-    let place = page.compute_point(&hand.0, &gtk4::graphene::Point::new(x, top + y));
-    let (place, (dx, dy)) = (place.unwrap(), hand.0.surface_transform());
-    let [x, y] =
-        [place.x() + dx as f32, place.y() + dy as f32].map(|v| (v.round() as i32).to_string());
+    let [x, y] = on_surface(hand, [x, top + y]).map(|v| (v.round() as i32).to_string());
     hand.run(&[&["mousemove", "--window", "%1", &x, &y], then].concat())
         .await;
 }
@@ -210,4 +213,136 @@ async fn logs(hand: &Hand, text: &str) {
 fn seeded_elements_hear_one_end_of_each_press_in_a_real_window() {
     let name = "contacts::tests::seeded_elements_hear_one_end_of_each_press_in_a_real_window";
     in_window(name, contract::compile(PAGE).unwrap(), use_page());
+}
+
+const PANES: &str = r#"component App:
+  state log = ""
+  state way = 0
+  action down(id: string, e: PointerEvent):
+    log = `${log}${id}:down ${e.pointerType}; `
+  action move(e: PointerEvent):
+    way = round(e.movementX)
+  action up(id: string):
+    log = `${log}${id}:up; `
+  action lost(id: string):
+    log = `${log}${id}:cancel; `
+  view:
+    column width=400 height=300:
+      box width=200 height=60 pointerdown=down("pane") pointermove=move pointerup=up("pane") pointercancel=lost("pane"):
+        scroll width=200 height=60:
+          column width=200 height=600:
+            text "Pane"
+      scroll width=200 height=60 touch-action="none" pointerdown=down("still") pointerup=up("still") pointercancel=lost("still"):
+        column width=200 height=600:
+          text "Still"
+      input type="range" value=50 pointermove=move pointerup=up("level") aria-label="Level" width=200 height=30
+      box width=200 height=40 pointerdown=down("form"):
+        input type="checkbox" checked=false aria-label="Check" width=30 height=30
+      text `Log ${log}.`
+      text `Way ${way}`
+"#;
+
+const STILL: f32 = 60.;
+const RANGE: f32 = 120.;
+const FORM: f32 = 150.;
+
+/// Drag a finger up from a place in the page. No X11 tool sends a touch, so this fills in the event
+/// of GDK's backends (`_GdkTouchEvent` in GTK's gdkeventsprivate.h) and hands it to the surface.
+async fn swipes(hand: &Hand, [x, y]: [f32; 2]) {
+    use gdk::EventType::{TouchBegin, TouchEnd, TouchUpdate};
+    use glib::{gobject_ffi, translate::*};
+    #[repr(C)]
+    struct Touch {
+        class: *const (),
+        count: i32,
+        kind: i32,
+        surface: *mut gdk::ffi::GdkSurface,
+        device: *mut gdk::ffi::GdkDevice,
+        time: u32,
+        flags: u16,
+        state: u32,
+        at: [f64; 2],
+        axes: *const f64,
+        sequence: usize,
+        touch_emulating: i32,
+        pointer_emulated: i32,
+    }
+    let surface = hand.0.surface().unwrap();
+    let device = surface.display().default_seat().unwrap().pointer();
+    let device = device.unwrap();
+    let ways = [0., 3., 6., 9., 15., 30., 45.];
+    let moves = ways.map(|way| (if way == 0. { TouchBegin } else { TouchUpdate }, way));
+    for (kind, way) in moves.into_iter().chain([(TouchEnd, 45.)]) {
+        // SAFETY: GObject fills in the class of a zeroed instance, whose size is checked. The shared
+        // count (`grefcount`, below zero) never ends, so nothing frees what the event points to.
+        unsafe {
+            let class = gdk::ffi::gdk_touch_event_get_type();
+            let mut query = std::mem::zeroed();
+            gobject_ffi::g_type_query(class, &mut query);
+            assert_eq!(query.instance_size as usize, size_of::<Touch>());
+            let event = gobject_ffi::g_type_create_instance(class).cast::<Touch>();
+            (*event).count = -1000;
+            (*event).kind = kind.into_glib();
+            (*event).surface = surface.to_glib_none().0;
+            (*event).device = device.to_glib_none().0;
+            (*event).time = (glib::monotonic_time() / 1000) as u32;
+            (*event).at = on_surface(hand, [x, y - way]);
+            (*event).sequence = 7;
+            (*event).touch_emulating = 1;
+            let mut handled = 0;
+            let from = (*event).surface.cast();
+            let handled: *mut i32 = &mut handled;
+            gobject_ffi::g_signal_emit_by_name(from, c"event".as_ptr(), event, handled);
+        }
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// How far the scroller at a place in the page has scrolled.
+fn scrolled(hand: &Hand, [x, y]: [f32; 2]) -> f64 {
+    let page = native::aim::viewport(&hand.0).unwrap();
+    let hit = page.pick(x.into(), y.into(), gtk4::PickFlags::DEFAULT);
+    let scroller = hit.and_then(|w| w.ancestor(ScrolledWindow::static_type()));
+    let axis = scroller.and_downcast::<ScrolledWindow>().unwrap();
+    axis.vadjustment().value()
+}
+
+async fn use_panes() {
+    let hand = Hand::opened("Pane").await;
+    // A checkbox and a scroll bar keep their press.
+    at(&hand, FORM, [15., 15.], &["click", "1"]).await;
+    at(&hand, 0., [197., 20.], &["mousedown", "1"]).await;
+    at(&hand, 0., [197., 40.], &["mouseup", "1"]).await;
+    // A finger scrolls what is under it, unless that has `touch-action="none"`.
+    swipes(&hand, [50., STILL + 50.]).await;
+    logs(&hand, "still:down touch; still:up; ").await;
+    assert_eq!(scrolled(&hand, [50., STILL + 30.]), 0.);
+    let before = scrolled(&hand, [50., 30.]);
+    assert!(before > 0., "the bar scrolls");
+    at(&hand, 0., [197., 40.], &["mousedown", "1"]).await;
+    at(&hand, 0., [197., 0.], &["mouseup", "1"]).await;
+    for _ in 0..250 {
+        if scrolled(&hand, [50., 30.]) == 0. {
+            break;
+        }
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    swipes(&hand, [50., 50.]).await;
+    let log = "still:down touch; still:up; pane:down touch; pane:cancel; ";
+    logs(&hand, log).await;
+    assert!(scrolled(&hand, [50., 30.]) > 0.);
+    // The first move after a press on a slider measures from the release.
+    at(&hand, RANGE, [20., 15.], &["mousedown", "1"]).await;
+    at(&hand, RANGE, [80., 15.], &["mouseup", "1"]).await;
+    logs(&hand, &format!("{log}level:up; ")).await;
+    at(&hand, RANGE, [90., 15.], &[]).await;
+    hand.shows("Way 10").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_scrollers_and_controls_keep_their_press_in_a_real_window() {
+    let name = "contacts::tests::seeded_scrollers_and_controls_keep_their_press_in_a_real_window";
+    in_window(name, contract::compile(PANES).unwrap(), use_panes());
 }

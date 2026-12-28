@@ -647,6 +647,54 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_collection_elements_hear_the_pointer() {
+    use exact_engine_api::{Contact, ContactEdge, MouseRelease, PointerType};
+    let saved = saved_by_controls(
+        r#"  state way = 0
+  action begin:
+    write notes.add(Note(title="Talk", updatedAt=1))
+  action slide(e: PointerEvent):
+    way = way + e.movementX
+  action finish(e: PointerEvent):
+    write notes.add(Note(title=`Way ${way}`, updatedAt=1))"#,
+        r#"button "Talk" pointerdown=begin
+        box testId="grip" pointermove=slide pointerup=finish:
+          text "Grip""#,
+        |list, input| {
+            let talk = target(list, "Talk").unwrap();
+            let mut controls = list.controls.iter();
+            let grip = controls.find(|c| c.meta.test_id.as_deref() == Some("grip"));
+            let grip = grip.unwrap().target;
+            for (t, edge, way) in [
+                (talk, ContactEdge::Down, 0.),
+                (talk, ContactEdge::Up, 0.),
+                (grip, ContactEdge::Down, 0.),
+                (grip, ContactEdge::Move, 3.),
+                (grip, ContactEdge::Move, 4.),
+                (grip, ContactEdge::Up, 0.),
+            ] {
+                let at = MouseRelease {
+                    client: [8., 8.],
+                    border: Some([4., 4.]),
+                    modifiers: 0,
+                    detail: 1,
+                };
+                let contact = Contact {
+                    edge,
+                    at,
+                    pointer: PointerType::Mouse,
+                    pressure: 0.5,
+                    moved: [way, 0.],
+                };
+                input.send(Action::Contact(t, Box::new(contact))).unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["Talk", "Way 7"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_toggle_keeps_only_accepted_writes() {
     use exact_core_engine::forms::ControlEdit::Toggle;
     // Eight more writes exceed the public turn's limit only if input already wrote.

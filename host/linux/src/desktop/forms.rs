@@ -356,7 +356,7 @@ pub(super) struct Slide {
     marks: RefCell<Vec<f64>>,
     padding: RefCell<native::Background>,
     drag: RefCell<Option<Drag>>,
-    trail: contacts::Trail,
+    pub trail: Rc<contacts::Trail>,
     /// Whether the app hears each move of a press.
     moves: bool,
     target: Target,
@@ -398,7 +398,7 @@ impl Slide {
             marks: RefCell::default(),
             padding: RefCell::default(),
             drag: RefCell::new(None),
-            trail: contacts::Trail::default(),
+            trail: Rc::default(),
             moves,
             target,
             tx,
