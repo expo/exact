@@ -10,9 +10,9 @@ export function webGpuDeviceDescriptor(adapter,optionalFeatures=[]) {
 }
 const extendedStorage=raw=>computeCommands&&!!raw.features?.has('texture-formats-tier1');
 const tier1StorageFormat=name=>name==='R8Unorm'||name==='Rg16Float';
-const storageWriteSupported=(raw,name)=>computeCommands&&(
-  ['Rgba8Unorm','Rgba16Float','R32Float','R32Uint'].includes(name)||
-  (tier1StorageFormat(name)&&extendedStorage(raw)));
+const storageWriteSupported=(raw,name,layers=0)=>computeCommands&&(
+  ['Rgba8Unorm','Rgba16Float','R32Float'].includes(name)||
+  (!layers&&(name==='R32Uint'||tier1StorageFormat(name)&&extendedStorage(raw))));
 const capabilitiesOf=raw=>{
   const f=raw?.features;let bits=0;
   if(f?.has){for(const [k,v] of FEATURES)if(f.has(k))bits|=v;if(gpuTimestamps&&f.has('timestamp-query'))bits|=256;}
@@ -96,6 +96,18 @@ function tsReadback(device,slot,passes,id,live,reply){
 /* TIMESTAMPS_END */
 /* COMPUTE */
 function preflightCompute(c,frame,limits,desc,arena){
+  if(c.name==='BeginComputePass') {
+    // A u32 texture extent has at most 32 mips. Reads may alias each other,
+    // but a write must be disjoint from every preceding read and write.
+    const used=new Map();
+    for(const write of [false,true])for(const h of write?c.desc.writes:c.desc.reads) {
+      const {texture,base,count}=desc('TextureView',h),d=desc('Texture',texture),levels=count??d.mips??1;
+      if(write?!(d.usage&32)||levels!==1:!(d.usage&4))fail('compute pass usage','sample readable views and write single-mip storage views');
+      const mask=(2**levels-1)<<base,previous=used.get(texture.index)??0;
+      if(write&&(previous&mask))fail('compute pass overlap','keep each written texture mip disjoint from reads and other writes');
+      used.set(texture.index,previous|mask);
+    }
+  }
   if(c.name==='CreateComputePipeline')arena(frame,c.desc.entry);
   if(c.name==='CreateTextureViewMip') {
     const d=desc('Texture',c.texture),mips=d.mips??1;
@@ -490,7 +502,7 @@ export class RingDevice {
         for(const e of c.entries) {
           if(e.kind.tag===13)noHeap();
           if(!(e.visibility.tag<3||(computeCommands&&e.visibility.tag===3)))fail('binding visibility');
-          if(!(e.kind.tag<7||e.kind.tag===17||(computeCommands&&e.kind.tag<=24)))fail('binding kind');
+          if(!(e.kind.tag<7||e.kind.tag===17||(computeCommands&&(e.kind.tag<=24||e.kind.tag===30))))fail('binding kind');
         }break;
       case 'CreateTextureView':get('Texture',c.texture);break;
       case 'CreateBindGroup':
@@ -529,8 +541,7 @@ export class RingDevice {
         case 'CreateComputePipeline':get('PipelineLayout',c.desc.layout);get('ShaderModule',c.desc.shader);break;
         case 'BeginComputePass':
           if(s.pass||s.cpass)fail('nested compute pass');
-          for(const h of c.desc.reads)get('TextureView',h);
-          for(const h of c.desc.writes)get('TextureView',h);
+          for(const views of [c.desc.reads,c.desc.writes])for(const h of views)get('Texture',get('TextureView',h).desc.texture);
           s.cpass=true;break;
         case 'SetComputePipeline':if(!s.cpass)fail('pass ordering');get('ComputePipeline',c.handle);break;
         case 'SetComputeBindGroup':if(!s.cpass)fail('pass ordering');get('BindGroup',c.handle);break;
@@ -546,6 +557,7 @@ export class RingDevice {
     if(kind) {
       // Deferred draws keep this entry. Staging fills it only after the whole frame passes.
       c.entry={generation:this.#epoch,desc:c.desc??c.entries};
+      if(computeCommands&&kind==='TextureView')c.entry.desc={texture:c.texture,base:c.base_mip??0,count:c.mip_count};
       this.#insert(overlay,kind,c.handle.index,c.entry);
     }
   }
@@ -584,8 +596,9 @@ export class RingDevice {
         const block=blockSize(d.format.name);
         if(block>1&&(!(this.#caps&(d.format.name.startsWith('Bc')?64:32))||d.size.width%block||d.size.height%block||d.samples.tag!==1||d.usage&56))
           fail('compressed texture descriptor','enable compression and use block-aligned single-sample dimensions');
-        if(computeCommands&&d.usage&32&&!storageWriteSupported(this.#raw,d.format.name))
-          fail(tier1StorageFormat(d.format.name)?'storage format requires texture-formats-tier1':'unsupported storage format','choose a supported storage format');
+        if(computeCommands&&d.usage&32&&(d.samples.tag!==1||d.usage&16))fail('storage texture descriptor','use a single-sample non-transient texture');
+        if(computeCommands&&d.usage&32&&!storageWriteSupported(this.#raw,d.format.name,d.layers))
+          fail(!d.layers&&tier1StorageFormat(d.format.name)?'storage format requires texture-formats-tier1':'unsupported storage format','choose a supported storage format');
         if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||block>1||d.format.name==='Depth32Float'))fail('invalid volume texture');
         if(mipCommands) {
           d.mips=c.levels??1;
@@ -843,6 +856,7 @@ export class RingDevice {
               const [shape,format]=e.kind.name.slice('StorageTexture'.length).split('Write');
               b.storageTexture={access:'write-only',format:format.toLowerCase(),...(shape?{viewDimension:shape==='3d'?'3d':'2d-array'}:{})};
             }
+            else if(e.kind.name==='TextureArrayUnfilterable')b.texture={sampleType:'unfilterable-float',viewDimension:'2d-array'};
             else if(e.kind.name==='Texture3dUnfilterable')b.texture={sampleType:'unfilterable-float',viewDimension:'3d'};
             else if(e.kind.name==='TextureUnfilterable')b.texture={sampleType:'unfilterable-float'};
             else if(e.kind.name==='TextureUint')b.texture={sampleType:'uint'};
