@@ -222,6 +222,12 @@ pub(super) fn admit(
             own.packages = Default::default();
             own.packages.receipt = receipt;
         }
+        #[cfg(target_os = "macos")]
+        if development && !compile_only && !shared_host && resident.is_none() {
+            own.packages
+                .prepare_editor(app_dir, exact_module_schema::Target::Ios)
+                .map_err(Failure::check)?;
+        }
         own.configure_plan_providers(
             &compiled.0,
             &manifest.json,

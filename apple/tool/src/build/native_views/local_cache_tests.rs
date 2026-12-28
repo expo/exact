@@ -177,8 +177,18 @@ public func number() -> Int32 { packageVersion() }",
             write("Package.swift", lexicon);
         }
         let mut sources = vec![];
+        let platform = if sdk_name == "macosx" {
+            Target::Macos
+        } else {
+            Target::Ios
+        };
+        packages.prepare_editor(app, platform).unwrap();
         let links = packages.attach(&ctx, &mut sources).unwrap();
-        let entries = editor_commands(&out);
+        let entries = editor_commands(
+            &app.join(".exact/build")
+                .join(platform.as_str())
+                .join("work"),
+        );
         let command = &entries[0];
         assert_eq!(
             command["file"],
@@ -241,7 +251,7 @@ public func number() -> Int32 { packageVersion() }",
 #[test]
 #[ignore = "compiles Swift providers with the Mac SDK"]
 fn editor_refresh_survives_a_broken_first_provider_and_deselection() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(".").unwrap();
     let app = temp.path();
     let out = app.join("compiler work");
     fs::create_dir(&out).unwrap();
@@ -288,29 +298,99 @@ fn editor_refresh_survives_a_broken_first_provider_and_deselection() {
         bindings: "struct Words {}".into(),
         package: "local/words".into(),
     });
-    let build = |packages: &Packages| packages.attach(&ctx, &mut vec![]);
-    build(&packages).unwrap();
-    let entries = editor_commands(&out);
-    assert_eq!(entries.len(), 3);
+    let work = app.join(".exact/build/macos/work");
+    let build = |packages: &mut Packages| {
+        let relative = Path::new(app.file_name().unwrap());
+        packages.prepare_editor(relative, Target::Macos)?;
+        packages.attach(&ctx, &mut vec![])
+    };
+    packages
+        .attach_swift(&ctx, &mut vec![], None, true)
+        .unwrap();
+    assert!(!out.join("ExactEditor").exists());
+    assert!(!work.exists());
+    let link = work.join("ExactEditor/ExactModules/ExactModules.swiftmodule");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("wrong", &link).unwrap();
+    build(&mut packages).unwrap();
+    let entries = editor_commands(&work);
+    assert_eq!(entries.len(), 2);
+    assert!(link.is_file());
     assert_eq!(
         entries[0]["file"],
         serde_json::json!(module.join("Stock.swift").canonicalize().unwrap())
     );
+    let words = app.join("Words.swift");
+    fs::write(&words, "struct Words {}").unwrap();
+    packages.providers[1].sources.push(words);
     packages.providers[0].bindings = bindings(&schema.replace("change", "delta"));
     packages.providers[1].bindings = "struct UpdatedWords {}".into();
-    let error = build(&packages).unwrap_err();
+    let error = build(&mut packages).unwrap_err();
     assert!(error.contains("no member 'change'"), "{error}");
-    assert!(fs::read_to_string(out.join("LocalWordsBindings.swift"))
-        .unwrap()
-        .contains("UpdatedWords"));
-    packages.providers.pop();
-    build(&packages).unwrap_err();
-    let entries = editor_commands(&out);
-    assert_eq!(entries.len(), 2);
-    assert!(!format!("{entries:?}").contains("LocalWords"));
-    assert!(out.join("libLocalWords.a").exists());
-    build(&Packages::default()).unwrap();
-    assert!(editor_commands(&out).is_empty());
+    assert!(
+        fs::read_to_string(work.join("ExactEditor/LocalWordsBindings.swift"))
+            .unwrap()
+            .contains("UpdatedWords")
+    );
+    packages.providers[0].bindings = bindings(&schema);
+    assert_eq!(editor_commands(&work).len(), 4);
+    for removed in [1, 0] {
+        build(&mut packages).unwrap();
+        let provider = packages.providers.remove(removed);
+        build(&mut packages).unwrap();
+        let entries = editor_commands(&work);
+        assert_eq!(entries.len(), 2);
+        let name = &provider.module;
+        assert!(out.join(format!("lib{name}.a")).is_file());
+        assert!(out.join(format!("{name}.swiftmodule")).is_file());
+        let source = &packages.providers[0].sources[0];
+        let previous = fs::read_to_string(source).unwrap();
+        fs::write(
+            source,
+            format!("{previous}\n#if canImport({name})\n#error(\"stale import\")\n#endif\n"),
+        )
+        .unwrap();
+        let args: Vec<String> = serde_json::from_value(entries[0]["arguments"].clone()).unwrap();
+        for pair in args.windows(2) {
+            if matches!(pair[0].as_str(), "-I" | "-F") {
+                assert!(Path::new(&pair[1]).is_absolute(), "{pair:?}");
+            }
+        }
+        let check = |extra: &[&str]| {
+            std::process::Command::new(&args[0])
+                .args(&args[1..])
+                .args(extra)
+                .arg("-typecheck")
+                .output()
+                .unwrap()
+        };
+        let seeded = check(&["-I", out.to_str().unwrap()]);
+        assert!(String::from_utf8_lossy(&seeded.stderr).contains("error: stale import"));
+        let clean = check(&[]);
+        assert!(
+            clean.status.success(),
+            "{}",
+            String::from_utf8_lossy(&clean.stderr)
+        );
+        fs::rename(&out, app.join("evicted")).unwrap();
+        let clean = check(&[]);
+        assert!(
+            clean.status.success(),
+            "{}",
+            String::from_utf8_lossy(&clean.stderr)
+        );
+        fs::rename(app.join("evicted"), &out).unwrap();
+        fs::write(source, previous).unwrap();
+        packages.providers.insert(removed, provider);
+    }
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, "keep").unwrap();
+    assert!(build(&mut packages)
+        .unwrap_err()
+        .contains(link.to_str().unwrap()));
+    assert_eq!(fs::read_to_string(link).unwrap(), "keep");
+    build(&mut Packages::default()).unwrap();
+    assert!(editor_commands(&work).is_empty());
 }
 
 #[cfg(target_os = "macos")]

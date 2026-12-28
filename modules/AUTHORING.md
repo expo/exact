@@ -1956,8 +1956,8 @@ that is not called on the main thread and whose type is not marked
 given to `installTap`. Create the closure in a `nonisolated` function outside
 the class, and pass it what it needs as arguments.
 
-For completion and Go to Definition in SourceKit-LSP, build the app from
-source for the target you edit. For example, in Stocktake’s app directory,
+For completion and Go to Definition in SourceKit-LSP, make a development
+build for the target you edit. For example, in Stocktake’s app directory,
 run these commands once with no existing compilation database at the root.
 
 ```sh
@@ -1972,12 +1972,19 @@ Exact writes the bindings and commands for all selected local providers before
 compiling the first one. Even if Swift rejects an old argument name, the editor
 can show the new one. Removing the last provider leaves an empty database.
 
-With a custom Mac output, use `result.compiler_work` from the build’s `--json`
-output in place of `.exact/build/macos/work`. For an iOS app linked from source
-with `exact build ios --sdk simulator`, link the database under
-`.exact/build/ios/simulator/ExactEditor/` instead. Use `device` for a device
-build. Prebuilt hosts have no persistent compiler work directory. Keep the
-link local to your machine and select one target at a time.
+For the iOS Simulator, run `exact build ios --sdk simulator` with an installed
+toolchain. From a checkout, first build the simulator host with
+`cargo run --locked -p exact-apple-tool -- pack-dev-sim ../ios-host-simulator`
+and pass `--host-pack ../ios-host-simulator` to the build in the same app
+directory. Link the iOS database at the workspace root instead of the Mac one.
+
+```sh
+ln -s .exact/build/ios/work/ExactEditor/compile_commands.json compile_commands.json
+```
+
+The last development build for each platform sets its target, including the
+choice of simulator or device. The database stays in the app directory even
+with a custom output. Keep the link local and select one platform at a time.
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).

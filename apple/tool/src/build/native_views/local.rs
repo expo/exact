@@ -19,10 +19,14 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 #[path = "editor.rs"]
 mod editor;
+#[cfg(target_os = "macos")]
+pub use editor::clear_ios_editor;
 
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
+    #[cfg(target_os = "macos")]
+    editor: Option<PathBuf>,
     #[cfg(test)]
     capture_access: Option<PathBuf>,
     temporary_files: bool,
@@ -1204,10 +1208,23 @@ impl Packages {
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];
-        search.extend(graph.build(ctx, &self.lock, &mut libs).map_err(readable)?);
+        // SwiftPM and Rust produce import paths that must outlive staging too.
+        #[cfg(target_os = "macos")]
+        let editor = self.editor.as_deref();
+        #[cfg(not(target_os = "macos"))]
+        let editor = None;
+        let dependencies = Build {
+            out: editor.unwrap_or(ctx.out),
+            ..*ctx
+        };
+        search.extend(
+            graph
+                .build(&dependencies, &self.lock, &mut libs)
+                .map_err(readable)?,
+        );
         for provider in &self.providers {
             if let Some(library) = &provider.library {
-                let built = library.build(&provider.module, ctx)?;
+                let built = library.build(&provider.module, &dependencies)?;
                 search.extend(["-I".into(), built.interface.display().to_string()]);
                 libs.extend(built.link);
             }
@@ -1245,8 +1262,8 @@ impl Packages {
             inputs.push((provider, files));
         }
         #[cfg(target_os = "macos")]
-        if !matches!(mode, Composition::Installed(_)) {
-            editor::export(ctx, &inputs, &search)?;
+        if let Some(dir) = editor {
+            editor::export(dir, ctx, mode, &self.providers, &search)?;
         }
         let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
             ctx.compile(&provider.module, files, &search, product, flags)
@@ -1265,6 +1282,10 @@ impl Packages {
             })?;
             for ((provider, _), output) in group.iter().zip(outputs) {
                 let name = &provider.module;
+                #[cfg(target_os = "macos")]
+                if let Some(dir) = editor.filter(|_| !matches!(mode, Composition::Installed(_))) {
+                    editor::snapshot(dir, ctx.out, name)?;
+                }
                 if separate {
                     registry.push_str("internal ");
                 }
@@ -1355,8 +1376,6 @@ impl Packages {
         development_help: Option<&str>,
         mac_release: bool,
     ) -> Result<Vec<String>, String> {
-        #[cfg(target_os = "macos")]
-        editor::clear(ctx.out)?;
         let development = development_help.filter(|_| self.can_reuse_host());
         let separate = development.is_some();
         let mut registry = String::new();
