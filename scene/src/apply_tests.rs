@@ -403,6 +403,7 @@ pub(super) fn populate_all_sides_for_node(
         sides.foreground_blurs.insert(key, (ForegroundBlur::new(node, 3.), String::new()));
         sides.scroll_edges.insert(key, (ScrollEdge::new(node, 1, 0, 0, 0), String::new()));
         sides.sparse.slider_limits.insert(key, (SliderLimits::new(node, 2., 4.), String::new()));
+        sides.sparse.keyboard_contexts.insert(key, (KeyboardContext::new(node), "word".into()));
         sides.sparse.suggestions.insert(key, (Suggestion::new(node), "とうきょう".into()));
         sides
             .form_controls
