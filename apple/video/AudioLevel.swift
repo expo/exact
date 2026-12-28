@@ -21,14 +21,18 @@ private final class AudioPeaks: Sendable {
     var value: Float = 0
   }
   private struct State {
-    var floats = true
+    var floats: Bool
     /// Where the last look was, and the place that the player went to last.
-    var (last, from) = (0, 0)
+    var last = 0, from = 0
     // Twenty seconds, since a fast player reads far ahead.
     var peaks = [Peak](repeating: Peak(), count: 2000)
   }
   private static let perSecond = 100.0
-  private let state = OSAllocatedUnfairLock(initialState: State())
+  private let state: OSAllocatedUnfairLock<State>
+
+  init(floats: Bool = false) {
+    state = OSAllocatedUnfairLock(initialState: State(floats: floats))
+  }
 
   static func of(_ tap: MTAudioProcessingTap) -> AudioPeaks {
     Unmanaged<AudioPeaks>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
@@ -109,7 +113,8 @@ private final class AudioPeaks: Sendable {
   /// playlist can supply minutes of audio ahead of the player.
   @available(iOS 27, macOS 27, *)
   private final class PlaylistOutput: AVPlayerItemSampleBufferOutput, @unchecked Sendable {
-    private let peaks = AudioPeaks()
+    @MainActor private var peaks = AudioPeaks(floats: true)
+    @MainActor private var lastRead = 0.0
     @MainActor private var through = 0.0
 
     override init() {
@@ -120,17 +125,28 @@ private final class AudioPeaks: Sendable {
     }
 
     @MainActor func level(at seconds: Double, rate: Float) -> Double {
+      level(at: seconds, rate: rate, next: __copyNextSampleBuffer)
+    }
+
+    @MainActor func level(at seconds: Double, rate: Float, next: () -> CMSampleBuffer?) -> Double {
       guard seconds.isFinite else { return 0 }
-      if through > seconds + 0.5 { through = 0 }
-      for _ in 0..<32 {
-        if through > seconds + 0.1 { break }
-        guard let sample = __copyNextSampleBuffer() else { break }
+      if seconds < lastRead || seconds - lastRead >= 20 {
+        peaks = AudioPeaks(floats: true)
+        through = 0
+      }
+      lastRead = seconds
+      let earliest = seconds - 0.06 * Double(rate)
+      var remaining = 32
+      while remaining > 0, through <= seconds + 0.1, let sample = next() {
         let start = sample.outputPresentationTimeStamp
+        let time = CMTimeRange(start: start, duration: sample.duration)
+        // A reader can join a playing sound with many old packets waiting.
+        if time.end.isNumeric, time.end.seconds <= earliest { continue }
+        remaining -= 1
         guard sample.numSamples > 0, start.isNumeric, sample.duration.isNumeric,
           let format = sample.formatDescription?.audioStreamBasicDescription,
           format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel == 32
         else { continue }
-        let time = CMTimeRange(start: start, duration: sample.duration)
         try? sample.withAudioBufferList { buffers, _ in
           peaks.add(buffers, sample.numSamples, time)
         }

@@ -2373,7 +2373,8 @@ each row its own `id`, such as `id=note.id`.
 
 On iOS and macOS, the player measures each sound as it decodes it. For an HLS
 playlist, use a URL ending in `.m3u8` and build with the iOS or macOS 27 SDK
-or later. On earlier systems the resource fails and the sound plays on.
+or later. A playlist without an audio track reads 0. On earlier systems the
+resource fails and the sound plays on.
 
 When a sound starts to play, a web page or an Android app also reads its file
 for the level. Until it has that part of the file, the level is 0. The resource
