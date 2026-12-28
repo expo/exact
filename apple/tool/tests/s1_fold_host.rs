@@ -184,6 +184,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
+    let visibility = exact_apple_tool::build::wakelock::visibility_sources();
     let compile = |fold: &Path, out: &Path| {
         compile_with_bridge(
             tmp.path(),
@@ -193,6 +194,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &app_path,
                 fold,
                 &vp_path,
+                &visibility[0],
+                &visibility[1],
                 &owner_path,
                 &pane_path,
                 &root.join("apple/swift/SessionChain.swift"),
@@ -471,7 +474,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         );
         stdout.into_owned()
     };
-    let stdout = check(&bin, &["S1_FOLD_HOST_SIM_PASSED"]);
+    let stdout = check(&bin, &["S1_FOLD_HOST_SIM_PASSED", "COMPACT_SPLIT_PASSED"]);
     eprintln!("s1_fold_host stdout:\n{stdout}");
     let has_ios_27_1 = stdout.contains("IOS_27_1_APIS_EXECUTED=true");
     if stdout.contains("ANIMATED_SCROLL_EXECUTED") {

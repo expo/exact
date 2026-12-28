@@ -173,10 +173,10 @@ pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, hears_paste, list_seek_required, lossless_changes,
-    lossless_stream, modal_back_required, needs_dialogs, never_wakes, open_url_required,
-    opens_find, paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    secret_header_names, share_html_required, share_preview_required, share_required,
+    haptic_commands_required, has_app_sources, has_focus_stops, hears_paste, list_seek_required,
+    lossless_changes, lossless_stream, modal_back_required, needs_dialogs, never_wakes,
+    open_url_required, opens_find, paste_html_required, root_font_command_required, route_sheets,
+    routes_keys, secret_header_names, share_html_required, share_preview_required, share_required,
     share_results_required, shares_stream, shares_streams, shows_time, sounds_required,
     surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
     uses_motion_transaction, uses_range_frame, uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
@@ -607,6 +607,16 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
 /// Whether any bar button requests an axis.
 pub fn bar_axis(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::BarAxis)
+}
+
+/// Whether a route can show the title of its Back control.
+pub fn back_display(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NavigationBackDisplay)
+}
+
+/// Whether the search tab stands apart from the others.
+pub fn tab_placement(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::TabPlacement)
 }
 
 /// Whether a controller needs a system gesture preference.
@@ -1103,10 +1113,7 @@ impl Links {
             }
             #[cfg(exact_restoration_state)]
             if key == "table.restoration_state" {
-                return metadata(matches!(
-                    host,
-                    AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-                ));
+                return Some(Lower::Metadata);
             }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
@@ -1362,7 +1369,8 @@ pub use style_selection::{
     OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
-    linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,
+    linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,
+    plan_uses_hrefs, plan_uses_link_role, rel_search,
 };
 mod style_selection;
 use style_selection::{binding_name, ordinal};

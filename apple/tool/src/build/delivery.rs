@@ -755,6 +755,10 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
         (
+            account.is_some_and(|a| a.archive.scroll_clip),
+            "-scroll-clip",
+        ),
+        (
             account.is_some_and(|a| a.archive.text_language),
             "-language",
         ),
@@ -826,6 +830,7 @@ pub(super) fn archive_command(
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
+            (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
             (

@@ -7,6 +7,7 @@ import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,6 +30,32 @@ internal fun CharSequence.inlinePaintAt(at: Int): TextPaint? =
 
 internal fun CharSequence.nextInlineChange(at: Int): Int =
     (this as? Spanned)?.nextSpanTransition(at, length, InlineStyle::class.java) ?: length
+
+/** Whether a run has a font of another height than [strut], the text's own. */
+internal fun CharSequence.mixesHeights(strut: TextPaint): Boolean {
+    val own = strut.fontMetricsInt
+    return this is Spanned && getSpans(0, length, InlineStyle::class.java).any {
+        val run = it.style.fontMetricsInt
+        run.ascent != own.ascent || run.descent != own.descent
+    }
+}
+
+/** Gives the line at [index], the last that shows, its height in [whole], the same text without an ellipsis. */
+internal fun Spannable.keepLastLine(whole: Layout, index: Int) {
+    if (whole.lineCount <= index + 1) return
+    val first = whole.getLineStart(index)
+    val ascent = whole.getLineAscent(index)
+    val descent = whole.getLineDescent(index)
+    val height = LineHeightSpan { _, start, _, _, _, metrics ->
+        if (start == first) {
+            metrics.ascent = ascent
+            metrics.descent = descent
+            metrics.top = ascent
+            metrics.bottom = descent
+        }
+    }
+    setSpan(height, 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+}
 
 /** The room of a run's language tag, which zeros fill (`exact_schema::Language`). */
 private const val LANGUAGE_BYTES = 11

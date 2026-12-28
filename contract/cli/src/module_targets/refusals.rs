@@ -54,6 +54,18 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::back_display,
+        site: |sites| sites.back_display,
+        message: "cannot show a title in place of the Back chevron. Remove `navigationBackDisplay` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::tab_placement,
+        site: |sites| sites.tab_placement,
+        message: "cannot set a tab apart from the others. Remove `tabPlacement` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,
         message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
@@ -394,10 +406,10 @@ pub(crate) fn option_refusals<'a>(
 }
 
 pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` cuts the content of a `scroll` at its edges. Remove `-exact-scroll-clip-margin` and leave room for a shadow inside the `scroll`, such as `padding-top=8 padding-bottom=8`, which makes it 16 taller. The web and Android draw past the edges."),
+        message: format!("`{target}` cuts the content of a `scroll` at its edges. Remove `-exact-scroll-clip-margin` and leave room for a shadow inside the `scroll`, such as `padding-top=8 padding-bottom=8`, which makes it 16 taller. iOS, macOS, Android and the web draw past the edges."),
     }.into())
 }
 

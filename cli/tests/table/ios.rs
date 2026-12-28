@@ -122,7 +122,7 @@ fn a_timer_that_waits_names_the_hosts_that_run_it() {
 }
 
 #[test]
-fn a_host_typesets_a_text_in_its_language_or_names_lang() {
+fn a_host_typesets_a_text_in_its_language() {
     let source = "component App:\n  view:\n    text \"骨\" lang=\"ja\"\n";
     let manifest = br#"{"app":{"id":"org.example.language","name":"Language"}}"#;
     let files = [
@@ -131,14 +131,7 @@ fn a_host_typesets_a_text_in_its_language_or_names_lang() {
     ];
     for host in ["web", "android", "linux", "ios", "macos", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        if host != "windows" {
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-            continue;
-        }
-        let [error] = &out.findings[..] else {
-            panic!("{host}: {:?}", out.findings)
-        };
-        assert!(error.message.contains("Remove `lang`"), "{}", error.message);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 

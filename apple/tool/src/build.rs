@@ -806,6 +806,10 @@ fn build_at(
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
+        if own.config.scroll_clip {
+            scroll_clip::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "clip/ScrollPaint");
+        }
         text_size_limit::emit(&hooks, companion, &mut header, &mut registry);
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
@@ -1202,7 +1206,12 @@ fn build_at(
         if own.config.motion_transaction
             && (hooks.transform || hooks.gestures || hooks.vector_motion)
         {
-            header += "bool exact_revision_still(const void *);\n";
+            if companion {
+                header += "bool exact_images_revision_still(const void *);\n";
+                registry += "let exact_revision_still = exact_images_revision_still\n";
+            } else {
+                header += "bool exact_revision_still(const void *);\n";
+            }
             sources.swift(true, "transform/MotionTransaction");
             if hooks.vector_motion {
                 registry += r#"

@@ -560,5 +560,10 @@ fn only_motion_actions_override_vector_timing_after_creation() {
             linked.links.contains("vector.animation ="),
             !policy.is_empty()
         );
+        // A build with the image archive reads the policy from that archive's revision.
+        let link = BuildAction::LinkOwn(Own::Seed);
+        let linked = Linked::of(link, Options::release(false), &source, &Included::new()).unwrap();
+        let reader = "let exact_revision_still = exact_images_revision_still";
+        assert_eq!(linked.links.contains(reader), !policy.is_empty());
     }
 }

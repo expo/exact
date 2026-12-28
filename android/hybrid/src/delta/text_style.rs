@@ -88,7 +88,7 @@ impl Session {
             };
             #[cfg(exact_typography)]
             {
-                if ts.overflow == 2 {
+                if ts.overflow == crate::measure::CUTS_MIDDLE {
                     text_align |= 0x40;
                 }
                 if ts.line_height_set != 0 {
@@ -99,9 +99,17 @@ impl Session {
                     text_flags |= ((ts.decoration & 3) as u8) << 2;
                 }
                 max_lines = crate::measure::line_limit(ts.whitespace, ts.clamp);
-                // Bit 7 without bit 6 announces a multiline limit after font_family.
+                // Bit 7 without bit 6 announces the limit of a text that wraps, after font_family.
                 text_flags |= match max_lines {
                     0 => 0,
+                    1 if crate::measure::wraps_into_one_line(
+                        ts.whitespace,
+                        ts.clamp,
+                        ts.overflow,
+                    ) =>
+                    {
+                        0x80
+                    }
                     1 if ts.clamp != 1 && ts.overflow == 0 => 0x40,
                     1 => 0xc0,
                     _ => 0x80,
@@ -150,7 +158,7 @@ impl Session {
         push_f32(&mut buf, opacity);
         buf.push(object_fit);
         push_u16(&mut buf, font_family);
-        if max_lines > 1 {
+        if text_flags & 0xc0 == 0x80 {
             push_u32(&mut buf, max_lines);
         }
         if spacing != 0. {

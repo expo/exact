@@ -593,6 +593,7 @@ component App
   source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
   keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
 - The action statement `forget units` removes it (web, Linux).
+- `state open = false restore` keeps a value with its window or browser tab instead.
 
 More: `contract vocab persisted-setting`
 
@@ -1429,7 +1430,9 @@ More: `contract vocab list-rows`
 and later, UIKit shows a `UISearchTab` with the tab's own symbol and label.
 
 With no search field, iOS 26.5 sets the tab apart at the trailing end of the bar.
-iOS 27.0 and 27.2 group it with the other tabs. The Mac's sidebar and Android keep the
+iOS 27 and later group it with the other tabs by default. Write `tabPlacement="separate"`
+on the search tab to set it apart without requesting focus. Only iOS takes that word.
+The Mac's sidebar and Android keep the
 tab where it is written. The web, Linux and Windows refuse `rel` on a tab; leave it out
 in an app for them.
 
