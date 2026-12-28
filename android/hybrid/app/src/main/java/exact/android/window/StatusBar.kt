@@ -16,7 +16,7 @@ internal const val STATUS_BAR_STYLE = true
 
 open class StatusHost : PlacementOwner() {
     internal val icons = HashMap<SceneNode, Boolean>()
-    /** Whether a sheet that reaches the top of the screen needs light icons. */
+    /** Whether the status bar over a sheet that can reach the top of the screen needs light icons. */
     internal val sheets = WeakHashMap<ExactCanvasView, Boolean>()
     internal var projection: StatusProjection? = null
 

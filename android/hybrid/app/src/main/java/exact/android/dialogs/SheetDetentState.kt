@@ -7,6 +7,7 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Insets
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -123,11 +124,29 @@ internal fun WindowManager.LayoutParams.configureSheet(apiLevel: Int) {
     }
 }
 
+/** Lay the window out behind a camera cutout, or beside it as Android does by default. */
+internal fun Window.fillCutout(fill: Boolean) {
+    attributes = attributes.apply {
+        layoutInDisplayCutoutMode = when {
+            !fill -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            Build.VERSION.SDK_INT >= 30 -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+}
+
+/** What the page stays clear of. A window that fills the cutout counts it on every edge. */
 @Suppress("DEPRECATION")
-internal fun WindowInsets.sheetInsets() = if (Build.VERSION.SDK_INT >= 30) {
-    getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-} else {
-    systemWindowInsets
+internal fun WindowInsets.sheetInsets(cutout: Boolean = false): Insets {
+    if (Build.VERSION.SDK_INT >= 30) {
+        val bars = WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
+        return getInsets(if (cutout) bars or WindowInsets.Type.displayCutout() else bars)
+    }
+    val camera = displayCutout.takeIf { cutout } ?: return systemWindowInsets
+    return Insets.max(
+        systemWindowInsets,
+        Insets.of(camera.safeInsetLeft, camera.safeInsetTop, camera.safeInsetRight, camera.safeInsetBottom),
+    )
 }
 
 /** The upper corners of a full-size sheet are square at the top of the screen and round [topPx] pixels below it. */
@@ -163,8 +182,8 @@ internal fun sheetBars(
     val scrim = if (!lightIcons && (narrow || ground == null)) minOf(insets.extension, insets.bottom) else 0
     // The controller may ignore icon colors set before attachment.
     if (previous != null && previous.attached == attached && previous.groundLuminance == ground &&
-        previous.lightStatusIcons == lightStatus && previous.scrimHeight == scrim &&
-        previous.left == insets.left && previous.right == insets.right
+        previous.lightStatusIcons == lightStatus && previous.lightNavigationIcons == lightIcons &&
+        previous.scrimHeight == scrim && previous.left == insets.left && previous.right == insets.right
     ) return previous
     return SheetBars(ground, lightStatus, lightIcons, scrim, insets.left, insets.right, attached)
 }

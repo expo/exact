@@ -171,6 +171,8 @@ internal class ExactDialogHost(
         var lastAvailH: Int = -1,
         /** How far a sheet as tall as the window goes on behind the status bar. */
         var reach: Int = 0,
+        /** Whether the window goes on behind a camera cutout, as a full-size sheet needs. */
+        var fillsCutout: Boolean = false,
         var backdropInsetsApplied: Boolean = false,
         var lastCardGravity: Int = 0,
         var lastSurfaceBg: Int = Int.MIN_VALUE,
@@ -1015,7 +1017,7 @@ internal class ExactDialogHost(
         )
         recordRef = record
         record.sheetBackdrop?.setOnApplyWindowInsetsListener { v, insets ->
-            val sys = insets.sheetInsets()
+            val sys = insets.sheetInsets(cutout = FULL_SIZE_SHEETS && record.fillsCutout)
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
             // On API 29 the decor consumes stable insets before dispatch to the backdrop.
             val bars = if (Build.VERSION.SDK_INT < 30) v.rootWindowInsets ?: insets else insets
@@ -1195,7 +1197,13 @@ internal class ExactDialogHost(
             val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             record.lastAvailW = availW
             record.lastAvailH = availH
-            if (FULL_SIZE_SHEETS) record.reach = if (spec.fullSize) backdrop?.paddingTop ?: 0 else 0
+            if (FULL_SIZE_SHEETS) {
+                record.reach = if (spec.fullSize) backdrop?.paddingTop ?: 0 else 0
+                if (record.fillsCutout != spec.fullSize) {
+                    record.fillsCutout = spec.fullSize
+                    record.dialog.window?.fillCutout(spec.fullSize)
+                }
+            }
             val detentState = record.detentState
             val detentsChanged = spec.kind == 1 && detentState != null && spec.syncSheet(detentState)
             if (detentsChanged) {
@@ -1276,13 +1284,15 @@ internal class ExactDialogHost(
                 record.lastGround = ground
             }
             val narrow = record.lastCardW < record.lastAvailW
-            // The sheet has the icons once it is behind more than half of the status bar.
-            val under = if (!narrow && overlap * 2 > record.reach) scene.gradients.topColor(node.id, surfaceBg) else Color.TRANSPARENT
-            val lightStatus = if (under == Color.TRANSPARENT) null else needsLightIcons(Color.luminance(under))
-            record.sheetCanvas?.let { scene.suitStatus(it, lightStatus) }
+            // The sheet has the icons once it is behind more than half of the status bar and hides more than it shows.
+            val top = if (node.bgColor ushr 24 in 128..254) node.bgColor or Color.BLACK else surfaceBg
+            val under = if (!narrow && overlap * 2 > record.reach) scene.gradients.topColor(node.id, top) else Color.TRANSPARENT
+            val lightStatus = if (under == Color.TRANSPARENT) darkMode else needsLightIcons(Color.luminance(under))
+            // The canvas would take the panel's scheme, also where the page is behind the icons.
+            record.sheetCanvas?.let { scene.suitStatus(it, lightStatus.takeIf { fullSize }) }
             val bars = sheetBars(
                 record.barInsets, card.paddingBottom, record.surfaceLuminance,
-                narrow, darkMode, backdrop.isAttachedToWindow, record.lastBars, lightStatus ?: darkMode,
+                narrow, darkMode, backdrop.isAttachedToWindow, record.lastBars, lightStatus,
             )
             if (bars !== record.lastBars) {
                 record.dialog.window?.let { backdrop.applySheetBars(it, bars) }

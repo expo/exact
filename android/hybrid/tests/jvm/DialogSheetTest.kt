@@ -52,6 +52,9 @@ private fun testSheetBars() {
     requireHybridEquals(false, under.lightStatusIcons, "dark icons over a white sheet in dark mode")
     val lowered = sheetBars(buttons, 126, 1f, false, true, true, under)
     requireHybridEquals(true, lowered.lightStatusIcons, "the page has the icons again")
+    val day = sheetBars(hidden, 0, 1f, false, false, true, lightStatus = false)
+    val night = sheetBars(hidden, 0, 1f, false, true, true, day, lightStatus = false)
+    requireHybridEquals(true, night.lightNavigationIcons, "the buttons turn light under the same status icons")
 }
 
 /** A window of 2424 pixels with a status bar of 142 and buttons of 63. */
