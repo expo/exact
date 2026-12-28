@@ -770,10 +770,7 @@ pub(super) fn editor_placement(attr: &Attr) -> Result<bool, LowerError> {
     }
     err(
         "lower-menu-placement",
-        format!(
-            r#"`{}` can select a field action. Write `{}="{placement}"` as a literal so the button can be paired with its editor."#,
-            attr.name, attr.name
-        ),
+        r#"Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor. For other actions, choose between literal values."#,
         attr.span,
     )
 }
