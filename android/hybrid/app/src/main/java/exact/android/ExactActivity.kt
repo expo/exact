@@ -258,6 +258,7 @@ open class ExactActivity : ShareActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
+                if (CANONICAL) scene.canonical.join(h)
                 if (VIDEO_PICTURE) offerPicture(h)
                 if (FRAME_COUNTS) countFrames(h)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
@@ -1332,6 +1333,7 @@ open class ExactActivity : ShareActivity() {
             val h = sessionHandle
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
+            if (CANONICAL) scene.canonical.close()
             if (OWNS_APP && application !is ExactAppHost) {
                 val app = appHandle
                 appHandle = 0L

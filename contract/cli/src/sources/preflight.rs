@@ -200,7 +200,7 @@ impl Loader<'_, '_> {
                 format!("Remove controls for {host}. Recording controls require a standalone iOS development build."),
             );
         }
-        if let Some(host) = target.filter(|host| *host != "ios") {
+        if let Some(host) = target.filter(|host| !matches!(*host, "ios" | "android")) {
             if manifest.json["alternate_icons"]
                 .as_array()
                 .is_some_and(|sets| !sets.is_empty())
@@ -208,7 +208,7 @@ impl Loader<'_, '_> {
                 issues.add(
                     "contract-module-target-unsupported",
                     "/alternate_icons",
-                    format!("Remove alternate_icons for {host} or build for iOS."),
+                    format!("Remove alternate_icons for {host} or build for iOS or Android."),
                 );
             }
         }

@@ -272,6 +272,7 @@ host_tool exact-android-tool \
 world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
 world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
 has_surfaces=$(awk -F= '$1=="surfaces"{print $2}' "$stage/world-table.meta")
+has_canonical=$(awk -F= '$1=="canonical"{print $2}' "$stage/world-table.meta")
 # What libexact_surface.so draws. Most apps have no such library.
 drawn=""
 if [ "$has_surfaces" = 1 ]; then
@@ -311,12 +312,7 @@ if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collec
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
-# A Play worker adds its own icon.
-icon_res="$nv_stage/icon"
-if [ -z "$play_input" ]; then
-    host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
-    if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
-fi
+. "$root/android/hybrid/icons.sh"
 . "$root/android/hybrid/widgets.sh"
 set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
@@ -420,7 +416,7 @@ if [ "$has_fonts" = "1" ]; then
     host_tool exact-core-link \
         --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
 fi
-if [ "$force_tier2" = "1" ]; then
+if [ "$force_tier2" = 1 ] || [ "$has_canonical" = 1 ]; then
     has_tier2="1"
 fi
 delivery_assets
@@ -704,6 +700,7 @@ for option in \
     "$has_hit_slop:hit-slop" \
     "$has_image_blur:image-blur" \
     "$has_press:press" \
+    "$has_canonical:canonical" \
     "$has_select:select" \
     "$has_toggles:toggles"; do
     if [ "${option%:*}" = 1 ]; then
@@ -756,6 +753,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
+    "$has_canonical:canonical:Java_exact_android_CanonicalScenes_join;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
@@ -961,6 +959,9 @@ widget_library
 if [ -f "$nv_stage/src/RustModule.kt" ]; then
     . "$root/android/hybrid/rust-modules.sh"
 fi
+if [ "$has_canonical" = 1 ]; then
+    . "$root/android/hybrid/canonical.sh"
+fi
 if [ -n "$drawn" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for $drawn..." >&3
     require_ndk
@@ -1009,6 +1010,7 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/capture/CanvasCapture.kt"
     fi
     case "$base" in
+        CanonicalStub.kt) [ "$has_canonical" != 1 ] || f="$host_dir/canonical/Canonical.kt" ;;
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
         FocusPairsStub.kt) [ "$has_focus_pairs" = 0 ] || f="$host_dir/fields/FocusPairs.kt" ;;
@@ -1394,15 +1396,13 @@ if [ -n "$world_game" ]; then
 elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi
-if [ "$has_quiet_push" = 1 ]; then
-    set -- "$@" "$host_dir/push/QuietPush.kt"
-fi
-if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
-    if [ "$has_native_views$has_local_calls" = "00" ]; then
-        set -- "$@" "$nv_stage/src/ExactProtocol.kt"
-    else
-        set -- "$@" "$root/android/hybrid/compile/ExactProtocol.kt"
-    fi
+[ "$has_quiet_push" = 0 ] || set -- "$@" "$host_dir/push/QuietPush.kt"
+if [ "$has_native_views$has_local_calls" = 00 ]; then
+    for name in ExactProtocol LauncherIcons; do
+        [ ! -f "$nv_stage/src/$name.kt" ] || set -- "$@" "$nv_stage/src/$name.kt"
+    done
+elif [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
+    set -- "$@" "$root/android/hybrid/compile/ExactProtocol.kt"
 fi
 printf '%s\0' "$@" > "$stage/kt-sources.list"
 
@@ -1431,25 +1431,28 @@ else
         set --
         for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
             [ -e "$nvf" ] || continue
-            # The host compiled the routes itself when it has no provider API.
-            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt) continue ;; esac
+            # The host compiled these itself when it has no provider API.
+            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt | 00/LauncherIcons.kt) continue ;; esac
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \
             -classpath "$app_module_cp" -d "$stage/app-module-classes" "$@"
     fi
 
-    has_app_modules_jar=0
+    set -- "$stage/app-classes.jar"
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
         if [ -d "$nv_stage/src/META-INF/services" ]; then
             (cd "$nv_stage/src" && zip -q "$stage/app-modules.jar" META-INF/services/*)
         fi
-        has_app_modules_jar=1
+        set -- "$@" "$stage/app-modules.jar"
+        for lib in "$nv_stage"/src/*.jar; do
+            [ ! -f "$lib" ] || set -- "$@" "$lib"
+        done
     fi
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
-            --pg-conf "$root/android/hybrid/app/proguard-rules.pro"
+            --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
         for option in "$has_ibc:ibex" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
@@ -1466,24 +1469,8 @@ else
         if [ -n "$play_input" ]; then
             set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"
         fi
-        set -- "$@" --output "$stage/dex" "$stage/app-classes.jar"
-        if [ "$has_app_modules_jar" = "1" ]; then
-            set -- "$@" "$stage/app-modules.jar"
-            for lib in "$nv_stage"/src/*.jar; do
-                [ -f "$lib" ] || continue
-                set -- "$@" "$lib"
-            done
-        fi
         app_java -cp "$r8_jar" com.android.tools.r8.R8 "$@" "$kotlin_stdlib"
     else
-        set -- "$stage/app-classes.jar"
-        if [ "$has_app_modules_jar" = "1" ]; then
-            set -- "$@" "$stage/app-modules.jar"
-            for lib in "$nv_stage"/src/*.jar; do
-                [ -f "$lib" ] || continue
-                set -- "$@" "$lib"
-            done
-        fi
         "$build_tools/d8" \
             --release \
             --min-api "$api_level" \

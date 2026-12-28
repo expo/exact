@@ -7,7 +7,6 @@ mod encoded;
 mod fonts;
 pub mod layers;
 mod view;
-mod workers;
 
 use encoded::Encoded;
 use exact_canonical::Scheme;
