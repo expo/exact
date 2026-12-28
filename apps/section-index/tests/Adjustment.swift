@@ -12,6 +12,7 @@ struct Adjustment {
     precondition(
       control.isAccessibilityElement && control.accessibilityTraits.contains(.adjustable))
     precondition(control.accessibilityValue == "Search")
+    precondition(!control.isOpaque)
     precondition(control.track(y: 75, began: true))
     precondition(control.track(y: 80, began: false))
     precondition(control.track(y: 225, began: false))

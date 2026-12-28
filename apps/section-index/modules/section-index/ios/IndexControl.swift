@@ -15,6 +15,7 @@ final class IndexControl: UIControl {
     let label = entries.isEmpty ? nil : entries[selectedIndex].label
     entries = next
     selectedIndex = next.firstIndex { $0.label == label } ?? 0
+    isOpaque = false
     isAccessibilityElement = !next.isEmpty
     accessibilityTraits = .adjustable
     accessibilityLabel = "Section index"
