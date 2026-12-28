@@ -16,6 +16,7 @@ mod slots;
 mod state;
 mod tree;
 mod undo;
+pub use overflow::SAFE_ALIGNMENT;
 pub use resolve::*;
 use slots::{DependencyWalk, KeywordWalk};
 pub(crate) use undo::{

@@ -77,6 +77,22 @@ pub fn uses_fixed(p: &Plan) -> bool {
     p.bindings.iter().any(|b| fixed_position(p, &b))
 }
 
+/// Whether an alignment can be `safe` or `unsafe`. `justify-items` is CSS text in any case.
+pub fn uses_safe_alignment(p: &Plan) -> bool {
+    use crate::vocab::StyleId::*;
+    const ALIGNMENTS: [crate::vocab::StyleId; 5] = [
+        JustifyContent,
+        AlignContent,
+        AlignItems,
+        AlignSelf,
+        JustifyItems,
+    ];
+    p.bindings.iter().any(|b| {
+        ALIGNMENTS.into_iter().any(|id| b.is_style(id))
+            && may_supply(p, &b, |s| s.to_ascii_lowercase().contains("safe"))
+    })
+}
+
 /// Only external destinations need the URL launcher.
 pub fn plan_uses_hrefs(p: &Plan) -> bool {
     let external = |s: &str| !s.is_empty() && (!s.starts_with('/') || s.starts_with("//"));

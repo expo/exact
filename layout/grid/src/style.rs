@@ -5,18 +5,20 @@ use exact_layout::*;
 
 /// The alignment that `align-items` gives the items of a grid.
 pub(crate) fn as_self(value: AlignItems) -> GridAlignment {
-    use GridAlignment::{Safe, Standard};
-    match value {
-        AlignItems::Normal => Standard(AlignSelf::Normal),
-        AlignItems::Stretch => Standard(AlignSelf::Stretch),
-        AlignItems::Start | AlignItems::FlexStart => Standard(AlignSelf::Start),
-        AlignItems::End | AlignItems::FlexEnd => Standard(AlignSelf::End),
-        AlignItems::Center => Standard(AlignSelf::Center),
-        AlignItems::Baseline => Standard(AlignSelf::Baseline),
-        AlignItems::LastBaseline => Standard(AlignSelf::LastBaseline),
-        AlignItems::SafeFlexStart => Safe(AlignSelf::Start),
-        AlignItems::SafeEnd | AlignItems::SafeFlexEnd => Safe(AlignSelf::End),
-        AlignItems::SafeCenter => Safe(AlignSelf::Center),
+    let (value, safe) = value.split_safe();
+    let align = match value {
+        AlignItems::Stretch => AlignSelf::Stretch,
+        AlignItems::Start | AlignItems::FlexStart => AlignSelf::Start,
+        AlignItems::End | AlignItems::FlexEnd => AlignSelf::End,
+        AlignItems::Center => AlignSelf::Center,
+        AlignItems::Baseline => AlignSelf::Baseline,
+        AlignItems::LastBaseline => AlignSelf::LastBaseline,
+        _ => AlignSelf::Normal,
+    };
+    if safe {
+        GridAlignment::Safe(align)
+    } else {
+        GridAlignment::Standard(align)
     }
 }
 
@@ -78,40 +80,44 @@ pub(crate) enum ContentAlign {
     SafeCenter,
 }
 
+impl ContentAlign {
+    fn with_safety(self, safe: bool) -> Self {
+        match self {
+            Self::End if safe => Self::SafeEnd,
+            Self::Center if safe => Self::SafeCenter,
+            _ => self,
+        }
+    }
+}
+
 impl From<JustifyContent> for ContentAlign {
     fn from(v: JustifyContent) -> Self {
-        match v {
+        let (v, safe) = v.split_safe();
+        let align = match v {
             JustifyContent::Normal | JustifyContent::Stretch => Self::Stretch,
-            JustifyContent::Start | JustifyContent::FlexStart => Self::Start,
             JustifyContent::End | JustifyContent::FlexEnd => Self::End,
             JustifyContent::Center => Self::Center,
             JustifyContent::SpaceBetween => Self::Between,
             JustifyContent::SpaceAround => Self::Around,
             JustifyContent::SpaceEvenly => Self::Evenly,
-            JustifyContent::SafeFlexStart => Self::Start,
-            JustifyContent::SafeEnd | JustifyContent::SafeFlexEnd => Self::SafeEnd,
-            JustifyContent::SafeCenter => Self::SafeCenter,
-        }
+            _ => Self::Start,
+        };
+        align.with_safety(safe)
     }
 }
 
 impl From<AlignContent> for ContentAlign {
     fn from(v: AlignContent) -> Self {
-        match v {
+        let (v, safe) = v.split_unsafe().0.split_safe();
+        let align = match v {
             AlignContent::Normal | AlignContent::Stretch => Self::Stretch,
-            AlignContent::Start | AlignContent::FlexStart | AlignContent::Baseline => Self::Start,
-            AlignContent::End
-            | AlignContent::FlexEnd
-            | AlignContent::LastBaseline
-            | AlignContent::UnsafeEnd
-            | AlignContent::UnsafeFlexEnd => Self::End,
-            AlignContent::Center | AlignContent::UnsafeCenter => Self::Center,
+            AlignContent::End | AlignContent::FlexEnd | AlignContent::LastBaseline => Self::End,
+            AlignContent::Center => Self::Center,
             AlignContent::SpaceBetween => Self::Between,
             AlignContent::SpaceAround => Self::Around,
             AlignContent::SpaceEvenly => Self::Evenly,
-            AlignContent::SafeFlexStart => Self::Start,
-            AlignContent::SafeEnd | AlignContent::SafeFlexEnd => Self::SafeEnd,
-            AlignContent::SafeCenter => Self::SafeCenter,
-        }
+            _ => Self::Start,
+        };
+        align.with_safety(safe)
     }
 }

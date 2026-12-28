@@ -40,7 +40,7 @@ impl Alignment {
     }
 
     pub(super) fn begin(&mut self, free: U) -> bool {
-        let free = if self.allows_overflow {
+        let free = if SAFE_ALIGNMENT && self.allows_overflow {
             free
         } else {
             free.max(Z)

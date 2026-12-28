@@ -1,6 +1,10 @@
 //! `safe` and `unsafe` alignment (CSS Align 3 §4.4).
 use super::{AlignContent, AlignItems, AlignSelf, GridAlignment, JustifyContent};
 
+/// Whether the solvers read `safe` and `unsafe` alignment: a product whose plan has neither
+/// links no code for them.
+pub const SAFE_ALIGNMENT: bool = cfg!(exact_safe_alignment);
+
 macro_rules! safe_positions {
     ($($name:ident),+) => {
         $(impl $name {
@@ -17,7 +21,11 @@ macro_rules! safe_positions {
             }
 
             /// The position without `safe`, and whether it had it.
+            #[inline]
             pub fn split_safe(self) -> (Self, bool) {
+                if !SAFE_ALIGNMENT {
+                    return (self, false);
+                }
                 match self {
                     Self::SafeCenter => (Self::Center, true),
                     Self::SafeEnd => (Self::End, true),
@@ -44,7 +52,11 @@ impl AlignContent {
     }
 
     /// The position without `unsafe`, and whether it had it.
+    #[inline]
     pub fn split_unsafe(self) -> (Self, bool) {
+        if !SAFE_ALIGNMENT {
+            return (self, false);
+        }
         match self {
             Self::UnsafeCenter => (Self::Center, true),
             Self::UnsafeEnd => (Self::End, true),

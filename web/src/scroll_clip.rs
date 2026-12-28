@@ -126,6 +126,11 @@ fn check(
                 "safe center",
                 "safe end",
                 "safe flex-end",
+                "unsafe start",
+                "unsafe flex-start",
+                "unsafe center",
+                "unsafe end",
+                "unsafe flex-end",
             ],
         )
     {

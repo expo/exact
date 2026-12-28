@@ -347,17 +347,14 @@ impl CoreLayoutDriver {
             },
             align_self: self_alignment(style.align_self)?.0,
             order: style.order(),
-            justify_content: match pick(&CONTENT, style.justify & 15)?.0 {
-                position if style.justify >> 4 == SAFE => position.safe(),
-                position => position,
+            justify_content: match split_overflow(style.justify) {
+                (code, SAFE) => pick(&CONTENT, code)?.0.safe(),
+                (code, _) => pick(&CONTENT, code)?.0,
             },
-            align_content: match (
-                pick(&CONTENT, style.align_content & 15)?.1,
-                style.align_content >> 4,
-            ) {
-                (position, SAFE) => position.safe(),
-                (position, UNSAFE) => position.allow_overflow(),
-                (position, _) => position,
+            align_content: match split_overflow(style.align_content) {
+                (code, SAFE) => pick(&CONTENT, code)?.1.safe(),
+                (code, UNSAFE) => pick(&CONTENT, code)?.1.allow_overflow(),
+                (code, _) => pick(&CONTENT, code)?.1,
             },
             writing,
             leaf_sizing,
@@ -561,10 +558,20 @@ const INTRINSIC: [(SizeKeyword, IntrinsicSizeKeyword); 3] = [
 const SAFE: u16 = 1;
 const UNSAFE: u16 = 2;
 
+/// Splits an alignment keyword into its position and `SAFE`, `UNSAFE` or 0.
+fn split_overflow(code: u16) -> (u16, u16) {
+    if exact_layout::SAFE_ALIGNMENT {
+        (code & 15, code >> 4)
+    } else {
+        (code, 0)
+    }
+}
+
 /// The alignment of a flex item, and that of a grid item or a positioned box.
 fn self_alignment(code: u16) -> Result<(AlignSelf, GridAlignment), CoreFault> {
-    let align = pick(&SELF_ALIGNMENT, code & 15)?;
-    Ok(match code >> 4 {
+    let (code, overflow) = split_overflow(code);
+    let align = pick(&SELF_ALIGNMENT, code)?;
+    Ok(match overflow {
         SAFE => (align.safe(), GridAlignment::Safe(align)),
         UNSAFE => (align, GridAlignment::Unsafe(align)),
         _ => (align, GridAlignment::Standard(align)),
