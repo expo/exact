@@ -15,6 +15,7 @@ enum SceneKind: UInt32 {
   case text = 2
   case progress = 3
   case button = 4
+  case pressable
 }
 enum SceneFlag {
   static let disabled: UInt32 = 1 << 0
@@ -49,11 +50,19 @@ enum SceneRole: UInt32 {
   case spinbutton = 7
   case list = 8
   case listitem = 9
+  case group, tablist, option
   var control: Bool { self == .button || self == .spinbutton }
   func traits(for kind: @autoclosure () -> UInt32?) -> UIAccessibilityTraits {
     self == .button ? .button : .staticText
   }
-  var access: RoleAccess? { self == .separator ? RoleAccess(percent: true) : nil }
+  var access: RoleAccess? {
+    switch self {
+    case .group: return RoleAccess(element: false, container: .semanticGroup, named: true)
+    case .tablist: return RoleAccess(element: false, traits: .tabBar)
+    case .separator: return RoleAccess(percent: true)
+    default: return nil
+    }
+  }
 }
 func stateTraits(_ state: UInt32) -> UIAccessibilityTraits {
   state & SceneState.selected != 0 ? .selected : []
@@ -434,8 +443,39 @@ struct AccessObsMain {
     }
   }
 
+  static func checkGroup() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    scene.roles = [1: .group, 2: .tablist, 3: .button]
+    scene.texts = [1: "Library", 3: "Read"]
+    scene.childrenMap = [1: [2]]
+    for id in scene.roles.keys {
+      scene.nodes[id] = ExactSceneNode(node: id, generation: 1)
+      host.views[id] = UIView()
+      host.views[id]?.accessibilityLabel = scene.name(id)
+      host.presentAccess(host.views[id]!, id)
+    }
+    let group = host.views[1]!
+    func singleStop() -> Bool {
+      let items = host.accessibleTree(1) as! [NSObject]
+      return items == [group] && group.isAccessibilityElement
+        && group.accessibilityLabel == "Library" && group.accessibilityElements == nil
+    }
+    let empty = singleStop()
+    scene.childrenMap[1] = [3]
+    host.covered = [3]
+    let covered = singleStop()
+    check(empty && covered, "group with empty tabs: \(empty), covered button: \(covered)")
+    host.covered = nil
+    let items = host.accessibleTree(1) as! [NSObject]
+    check(
+      items == [group] && !group.isAccessibilityElement
+        && group.accessibilityElements as? [UIView] == [host.views[3]!], "visible button")
+  }
+
   static func main() {
     checkButtonSelection()
+    checkGroup()
     if #available(iOS 17.0, *) {
       checkSeparator()
       checkSpinbutton()
@@ -590,6 +630,12 @@ struct AccessObsMain {
     s.nodes[6] = ExactSceneNode(node: 6, generation: 1)
     s.parents[1] = 6
     s.childrenMap[6] = [1]
+    func resultLabels() -> [String] {
+      host.accessibleTree(6, forAutomation: true).compactMap {
+        ($0 as? NSObject)?.accessibilityLabel
+      }
+    }
+    let beforeHiding = resultLabels()
     s.authoredRows[6] = ExactSceneAuthored(
       node: 6, role: SceneRole.none.rawValue, state: SceneState.displayNone)
     check(
@@ -614,9 +660,8 @@ struct AccessObsMain {
       "revealing a retained alert must announce its current text once")
     s.texts[3] = "Try again"
     check(
-      host.accessibleTree(6, forAutomation: true).compactMap {
-        ($0 as? NSObject)?.accessibilityLabel
-      } == labels,
+      resultLabels() == beforeHiding
+        && beforeHiding.filter { !$0.isEmpty } == labels.filter { !$0.isEmpty },
       "revealed results did not return to automation")
     check(
       !host.accessibleTree(1).isEmpty && !host.accessibleTree(1, forAutomation: true).isEmpty,
