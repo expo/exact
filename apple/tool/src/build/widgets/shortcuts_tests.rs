@@ -120,16 +120,26 @@ component App:
             false,
         )
     };
-    fs::write(&provider, "// AppShortcutsProvider")?;
+    fs::write(&provider, "// struct Sample: AppShortcutsProvider {}")?;
     admit()?;
     fs::write(
-        provider,
-        "import AppIntents\nstruct Shortcuts: AppShortcutsProvider {}",
+        &provider,
+        "import AppIntents\nstruct Shortcuts:\n  AppIntents.AppShortcutsProvider {}",
     )?;
+    let compiled =
+        contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("expected ordinary plan");
+    };
+    let refusals = crate::admit::admit_ios_plan(&plan, dir, false).unwrap_err();
     let error = admit()
         .err()
         .expect("admitted conflicting intents")
         .to_string();
+    assert!(
+        refusals.iter().any(|r| error.contains(&r.message)),
+        "{refusals:?}"
+    );
     assert!(
         error.contains("LocalDictation") && error.contains("placedWidgets"),
         "{error}"

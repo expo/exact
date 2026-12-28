@@ -267,24 +267,44 @@ pub(crate) fn check_shortcuts(
 
 // Catch direct declarations at admission. Swift resolves conditional and indirect conformances.
 fn declares_shortcuts(text: &str) -> bool {
+    if !text.contains("AppShortcutsProvider") {
+        return false;
+    }
     let mut conditional = 0;
+    let mut header = String::new();
     for line in text.lines() {
-        let line = line.trim();
+        let line = line.split_once("//").map_or(line, |(code, _)| code).trim();
         if line.starts_with("#if") {
             conditional += 1;
         } else if line.starts_with("#endif") {
             conditional -= 1;
-        } else if conditional == 0 {
-            let Some((header, protocols)) = line.split_once(':') else {
-                continue;
-            };
-            if !header.contains(['/', '"'])
-                && header
-                    .split_whitespace()
-                    .any(|word| matches!(word, "struct" | "enum" | "class" | "extension" | "actor"))
-                && protocols.split(['{', ',']).any(|word| {
+        }
+        if conditional != 0 || line.is_empty() {
+            continue;
+        }
+        // Leave ambiguous source to the compiler.
+        if line.contains("/*") || line.contains("\"\"\"") {
+            break;
+        }
+        if line
+            .split_whitespace()
+            .any(|word| matches!(word, "struct" | "enum" | "class" | "extension" | "actor"))
+        {
+            header.clear();
+        } else if header.is_empty() {
+            continue;
+        }
+        let Some((part, _)) = line.split_once('{') else {
+            header.push_str(line);
+            continue;
+        };
+        header.push_str(part);
+        if let Some((name, protocols)) = header.split_once(':') {
+            let mut types = protocols.split(',').map(str::trim);
+            if !name.contains('"')
+                && types.any(|p| {
                     matches!(
-                        word.trim(),
+                        p,
                         "AppShortcutsProvider" | "AppIntents.AppShortcutsProvider"
                     )
                 })
@@ -292,6 +312,7 @@ fn declares_shortcuts(text: &str) -> bool {
                 return true;
             }
         }
+        header.clear();
     }
     false
 }

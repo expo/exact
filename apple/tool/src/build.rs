@@ -189,11 +189,9 @@ fn build_at(
         qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
     let unpublished = compile_only || options.reference;
     let source = &std::path::absolute(source)?;
-    let app_dir = match source.parent() {
-        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
-        Some(dir) => dir,
-        None => return Err("app source needs a parent directory".into()),
-    };
+    let app_dir = source
+        .parent()
+        .ok_or("app source needs a parent directory")?;
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
     let any = manifest
         .updates_use_any_expression("ios")
