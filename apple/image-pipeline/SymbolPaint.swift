@@ -19,7 +19,8 @@ private func symbolInk(_ light: UInt32, _ dark: UInt32, _ role: UInt32) -> Symbo
   #if canImport(UIKit)
     return UIColor { rgba($0.userInterfaceStyle == .dark ? dark : light) }
   #else
-    return NSColor(name: nil) {
+    // AppKit finds two dynamic colors equal by their name.
+    return NSColor(name: "\(light) \(dark)") {
       rgba($0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light)
     }
   #endif
@@ -31,7 +32,8 @@ func symbolForeground(_ style: ExactSceneImageStyle?) -> SymbolInk? {
 }
 
 func symbolPaint(_ style: ExactSceneImageStyle?, _ tint: SymbolInk?) -> SymbolConfig? {
-  guard let s = style, let mode = SceneKernelSymbolRendering(rawValue: s.symbol_rendering) else {
+  guard let s = style, let mode = SceneKernelSymbolRendering(rawValue: s.symbol_rendering & 3)
+  else {
     return nil
   }
   switch mode {

@@ -21,6 +21,10 @@ pub mod revision {
 mod observation {
     include!(concat!(env!("OUT_DIR"), "/observation.rs"));
 }
+#[cfg(exact_box_edges)]
+mod box_edges {
+    include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));
+}
 #[cfg(exact_text_language)]
 mod language {
     include!(concat!(env!("OUT_DIR"), "/language.rs"));
@@ -239,14 +243,8 @@ impl ImageSession {
             | Verdict::Dropped
             | Verdict::WrongSession
             | Verdict::StaleGeneration => Ok(verdict),
-            v => {
-                if recorded && v == Verdict::CommitRefused {
-                    if let Some(error) = self.base.engine()?.engine.layout_error() {
-                        return Err(error);
-                    }
-                }
-                Err(format!("turn {v:?}; inspect the image input and queue"))
-            }
+            v if recorded => Err(self.base.engine()?.engine.turn_error(v)),
+            v => Err(format!("turn {v:?}; inspect the image input and queue")),
         }
     }
 

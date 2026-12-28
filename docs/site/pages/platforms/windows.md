@@ -421,6 +421,26 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
+If a picture needs a token, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = `net.fetch https://photos.example.com
+fs.write app:/data/photos`;
+
+export function cover(token: string): string {
+  const reply = fetch("https://photos.example.com/thumbs/1", {
+    headers: { Authorization: "Bearer " + token },
+    exactBodyTo: "app:/data/photos/7/1.png"
+  });
+  if (!reply.exactBodyTo) throw new Error("Could not load the cover");
+  return reply.exactBodyTo.path;
+}
+```
+
+Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
+
 ## Show large photos
 
 An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.

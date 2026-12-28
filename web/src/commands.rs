@@ -854,7 +854,12 @@ pub(crate) fn lower(
         }
         ("share", args) => return crate::outbound::share(plan, args),
         ("copyText", [text]) if plan.facts.modules.copies => {
-            return Ok(format!("browserCommands.push([copyText,{text}]);"))
+            if crate::admission::auth::declared(plan) {
+                return Ok(format!(
+                    "browserCommands.push([text=>{{if(!accountHold)copyText(text)}},{text}]);"
+                ));
+            }
+            return Ok(format!("browserCommands.push([copyText,{text}]);"));
         }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())

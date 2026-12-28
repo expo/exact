@@ -83,6 +83,7 @@ macro_rules! export {
             reconcile_actions(s) -> u32 = s.reconcile_actions();
             holding_actions(s) -> u32 = s.holding_actions();
         }
+        $crate::page_resume!();
         $crate::proof_exports!($game);
     };
     (@hooks frame_default) => {
@@ -139,4 +140,21 @@ macro_rules! proof_exports {
 #[macro_export]
 macro_rules! proof_exports {
     ($game:ty) => {};
+}
+
+/// Exports the session's input reconciliation for a live start.
+#[macro_export]
+macro_rules! export_resume {
+    () => {
+        $crate::calls! {
+            resume_live(s) -> u32 = $crate::resume_live(s);
+        }
+    };
+}
+
+#[cfg(not(exact_game_resume))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! page_resume {
+    () => {};
 }
