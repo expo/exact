@@ -71,6 +71,12 @@ component App:
 
 const ROWS: &str = r#","event_streams":{"line":{"on_event":"record"}}"#;
 
+fn socket() -> String {
+    STREAM
+        .replace("https:", "wss:")
+        .replace("  header \"Accept\" \"application/x-ndjson\"\n", "")
+}
+
 fn write(app: &Path, source: &str) {
     write_contract(app, source);
     let streams = if source.contains("resource line") {
@@ -129,9 +135,7 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    let socket = STREAM
-        .replace("https:", "wss:")
-        .replace("  header \"Accept\" \"application/x-ndjson\"\n", "");
+    let socket = socket();
     // `plan-features.sh` answers most variables from the plan. `build.sh` sets these others,
     // and adds the files of the last column after the loop.
     for (source, selected, after) in [
@@ -176,31 +180,34 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
 fn each_app_links_its_flags_and_exports_alone() {
     let dir = tempfile::tempdir().unwrap();
     let counter = TURNED.replace(" rotate=\"30deg\"", "");
-    let features = [&counter, FIELDS, SOUND, STREAM].map(|source| features(dir.path(), source));
-    for (flag, app) in [
-        ("exact_transforms", 1),
-        ("exact_clock", 2),
-        ("exact_sounds", 2),
-        ("exact_event_streams", 3),
-        ("exact_packaged_streams", 3),
+    let features =
+        [&counter, FIELDS, SOUND, STREAM, &socket()].map(|source| features(dir.path(), source));
+    for (flag, apps) in [
+        ("exact_transforms", &[1][..]),
+        ("exact_clock", &[2]),
+        ("exact_sounds", &[2]),
+        ("exact_event_streams", &[3, 4]),
+        ("exact_packaged_streams", &[3, 4]),
+        ("exact_socket_streams", &[4]),
     ] {
         let flag = format!("--cfg={flag}");
         for (i, features) in features.iter().enumerate() {
             assert_eq!(
                 features.link_flags.contains(&&*flag),
-                i == app,
+                apps.contains(&i),
                 "{flag} {i}"
             );
         }
     }
-    for (class, app) in [("SoundNative", 2), ("StreamNative", 3)] {
+    for (class, apps) in [("SoundNative", &[2][..]), ("StreamNative", &[3, 4])] {
         for (i, features) in features.iter().enumerate() {
-            assert_eq!(features.jni_map().contains(class), i == app, "{class} {i}");
+            let exported = features.jni_map().contains(class);
+            assert_eq!(exported, apps.contains(&i), "{class} {i}");
         }
     }
     for (i, features) in features.iter().enumerate() {
         let modules = features.cargo_features().any(|name| name == "app-modules");
-        assert_eq!(modules, i == 3, "{i}");
+        assert_eq!(modules, i >= 3, "{i}");
     }
 }
 
@@ -258,7 +265,12 @@ fn a_host_pack_has_no_mixer_and_no_reader() {
 #[test]
 fn an_input_sound_or_stream_app_keeps_the_other_refusals() {
     let dir = tempfile::tempdir().unwrap();
+    let say = "source say(text: string) -> bool:\n  socket lines\n  body json\ncomponent App:";
+    let stop = "  mutation said as shape bool queue\n  action stop:\n    send said = say(\"x\")\n";
     for source in [
+        socket()
+            .replace("component App:", say)
+            .replace("  action stop:\n", stop),
         FIELDS.replace("submit=send", "change=edit"),
         FIELDS.replace(
             "rotate=\"30deg\"",
@@ -313,5 +325,12 @@ fn source_build_packages_sound_from_checkout() {
 #[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn source_build_packages_stream_from_checkout() {
     let entries = entries(&package_app(STREAM, "EXACT_ANDROID_STREAM_APK"));
+    assert!(entries.contains_key(STREAMS_ASSET));
+}
+
+#[test]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
+fn source_build_packages_socket_from_checkout() {
+    let entries = entries(&package_app(&socket(), "EXACT_ANDROID_SOCKET_APK"));
     assert!(entries.contains_key(STREAMS_ASSET));
 }
