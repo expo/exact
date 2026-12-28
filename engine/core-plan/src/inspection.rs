@@ -1402,27 +1402,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     a.count_str("nodes.arm", arm_nodes, true);
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    {
-        use presentation::{swipe_cue, SWIPE_HAPTIC};
-        if host == AdmissionHost::Gtk {
-            presentation::gesture_option_sites(p, swipe_cue, |at| {
-                if let Some(at) = at {
-                    site(at, SWIPE_HAPTIC);
-                }
-                a.count_str(SWIPE_HAPTIC, 1, true);
-            });
-        }
+    if host == AdmissionHost::Gtk {
+        events::swipe_haptics(p, &mut a, &mut site);
     }
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
     let node = |i: usize| p.node(NodesId(i as u32));
     let layout_parent = |i| parent(&node(i)).map(|n| n.0 as usize);
-    let choices = if const { links::positions(SELECT) } {
-        choices.as_deref().unwrap()
-    } else {
-        &[]
-    };
+    let choices = choices.as_deref().unwrap_or_default();
     let zero_minima = style_selection::positioned_gaps::<SELECT>(
         choices,
         p,

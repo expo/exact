@@ -45,6 +45,20 @@ fn status_style_reaches_the_window_without_a_fill_change() {
 }
 
 #[test]
+fn glyph_shadow_changes_without_moving_the_label() {
+    let frames = frames_of(
+        "label",
+        "",
+        r##"      text "78" testId="label" font-size=26 text-shadow=(on ? "0 1px 3px #000000CC" : "none")"##,
+    );
+    let shadow = Some(([0., 1., 3., 0.], 0xcc000000));
+    assert!(frames
+        .iter()
+        .all(|n| n.frame == frames[0].frame && n.shadows.is_empty()));
+    assert_eq!(frames.map(|n| n.glyph_shadow), [shadow, None, shadow]);
+}
+
+#[test]
 fn outer_shadow_changes_without_a_fill_change() {
     let frames = toggle_frames(r##"box-shadow=(on ? "0 12px 22px #06445AC0" : "none")"##);
     let expected = vec![(false, [0., 12., 22., 0.], 0xc006445a)];

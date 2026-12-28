@@ -372,8 +372,9 @@ than the beta still needs that reason answered.
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
   Android app, with the camera, size, frame rate and length that an app
-  chooses. The owner released still capture from a live `Viewfinder` on iOS
-  and Android under the same waiver. A preview during video recording,
+  chooses. The owner released still capture from a live `Viewfinder` on iOS,
+  Android and the web under the same waiver. This includes
+  `object-fit` and `zoom` on the web. A preview during video recording,
   muting on Android and the options on other hosts remain outside it.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).

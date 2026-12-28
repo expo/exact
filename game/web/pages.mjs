@@ -49,15 +49,13 @@ export async function selectGame(argv) {
   const game = await readPage(dir);
   if (argv.includes('--looks')) game.looks = relative(game.own ? await realpath(game.dir) : game.dir, resolve(argv[argv.indexOf('--looks') + 1])) || '.';
   if (!argv.includes('--store')) return game;
-  assert(argv.includes('--check') && game.check?.instrument && game.check.store, '--store needs --check and an instrumented game; fix: pass --game drift or --game sounding with --check --store');
-  return {
-    ...game,
-    entry: game.check.store,
-    dist: `${game.dist}-kept`,
-    record: { nightly: `${game.name}-kept-nightly`, stable: `${game.name}-kept-stable` },
-    store: { save: 'whole-save', settings: 'player-settings', persist: true },
-    ceiling: game.ceiling + STORE,
-  };
+  assert(argv.includes('--check') && game.check?.instrument && game.check.store && !game.resume, '--store needs --check and an instrumented game without resume; fix: pass --game drift or --game sounding with --check --store');
+  game.entry = game.check.store;
+  game.dist += '-kept';
+  game.record = { nightly: `${game.name}-kept-nightly`, stable: `${game.name}-kept-stable` };
+  game.store = { save: 'whole-save', settings: 'player-settings', persist: true };
+  game.ceiling += STORE;
+  return game;
 }
 /** What `start`'s object cannot be evaluated with alone, where the worker pastes it: each with its line and column in `text`. */
 const ALONE = ['options', 'BigInt'];
@@ -75,7 +73,6 @@ function notAlone(object, text) {
   visit(object);
   return found.sort((a, b) => a.at - b.at).map(({ what, at }) => { const lines = text.slice(0, at).split('\n'); return `${what} at ${lines.length}:${lines.at(-1).length + 1}`; });
 }
-/** A page's description, refused field by field before anything compiles. */
 export async function readPage(dir) {
   const file = `${dir}/page.mjs`, text = await readFile(file, 'utf8'), page = (await import(resolve(file))).default ?? {};
   for (const [field, form] of Object.entries(FIELDS)) assert(page[field] !== undefined || (field === 'keys' && page.devices), `${file} has no ${field}; fix: add ${field}: ${form}`);
@@ -89,6 +86,7 @@ export async function readPage(dir) {
   assert(Object.entries(page.keys ?? {}).every(([code, action]) => /^\w+$/.test(code) && /^[\w-]+$/.test(action)), `${file}'s keys are not key codes to action names; fix: write keys: ${FIELDS.keys}`);
   const { module, exports } = page.check ?? {};
   assert(!module || (Array.isArray(exports) && exports.length && exports.every(name => /^[A-Za-z_$][\w$]*$/.test(name))), `${file} has check.module and no check.exports; fix: add check.exports: ['the names the page imports from ${module}']`);
+  if (page.resume !== undefined) assert(page.resume === true && page.store === undefined, `${file}'s resume is invalid; fix: write resume: true without store for app-managed saves`);
   if (page.store !== undefined) {
     const { save, settings, persist } = page.store ?? {};
     const name = value => { try { return validName(value) === value; } catch { return false; } }; // the store's own rule
@@ -110,13 +108,15 @@ export function assertTierLinks(page, rows) {
   const fits = Object.keys(TIERS).find(tier => linked.every(({ kind }) => TIERS[tier].admits.includes(kind)));
   assert(!outside.length, `${page.name}'s page links ${outside.map(({ crate, kind }) => `${crate} (${kind})`).join(', ')}, which its tier ${page.tier} does not admit; fix: write tier: '${fits}' in ${page.dir}/page.mjs`);
 }
-/** A page's seams, each written once: its keys, optional store, and encoded start arguments. */
+/** The save a page opens with, its bytes checked before conversion could make them another save's. */
+const SLOT = `const slot = options.resume, bytes = away ? slot?.bytes : slot; if (away && !(Number.isSafeInteger(slot?.wall) && slot.wall >= 0)) throw Error('invalid resume; fix: pass the { bytes, wall } pair from save()'); if (!(bytes instanceof Uint8Array || (Array.isArray(bytes) && Array.from(bytes).every(n => Number.isInteger(n) && n >= 0 && n <= 255)))) throw Error('invalid resume; fix: pass the bytes from save()');`;
 export function pageSeams(sources, game) {
   const keys = `{ ${Object.entries(game.keys ?? {}).map(([code, action]) => `${code}: '${action}'`).join(', ')} }`;
   const setup = game.store ? `const keeper = await import('./store.mjs').then(m => m.default('page', ${keys}, ${JSON.stringify(game.store)})).catch(error => { ${game.away ? 'abort.abort(); ' : ''}worker.terminate(); throw error; }), keys = keeper.keys; ${game.embed ? `mountClose.storeClose = () => keeper.close(); if (options.signal?.aborted) { keeper.close(); throw Error('mount cancelled'); }` : ''} if (keeper.error) report(String(keeper.error)); if (keeper.holding) report(keeper.holding);` : game.devices ? DEVICE_PAGE(game) : `const keys = ${keys};`;
-  const seams = [['./host.mjs', 'PAGE_KEYS_SETUP', setup], ['./host.mjs', '/* PAGE_STORE_OPTIONS */', (game.store ? 'workerOptions.stored = keeper.stored; ' : '') + (game.away ? 'workerOptions.hidden = document.hidden;' : '')], ['./host.mjs', '/* PAGE_STORE_STARTED */', game.store ? 'if (started.storeError) { report(started.storeError); await keeper.reject(report); }' : ''], ['./host.mjs', '/* PAGE_STORE_API */', game.store ? '...keeper.controls({ request, release, stop: () => worker.terminate() }), record: keeper.stored?.resume?.page,' : ''], ['./host.mjs', '/* PAGE_STORE_CLOSE */', game.store ? 'keeper.close();' : ''], ['./worker.mjs', '/* PAGE_STORE_RESTORE */', game.store ? "startRefusal = await wait(import('./store.mjs').then(m => m.default('restore', options.stored, { put, invoke }))); current();" : ''], ['./worker.mjs', 'PAGE_START', game.startText]];
+  const seams = [['./host.mjs', 'PAGE_KEYS_SETUP', setup], ['./host.mjs', '/* PAGE_STORE_OPTIONS */', (game.store ? 'workerOptions.stored = keeper.stored; ' : '') + (game.away ? 'workerOptions.hidden = document.hidden;' : '')], ['./host.mjs', '/* PAGE_STORE_STARTED */', game.store ? 'if (started.storeError) { report(started.storeError); await keeper.reject(report); }' : ''], ['./host.mjs', '/* PAGE_STORE_API */', game.store ? '...keeper.controls({ request, release, stop: () => worker.terminate() }), record: keeper.stored?.resume?.page,' : ''], ['./host.mjs', '/* PAGE_STORE_CLOSE */', game.store ? 'keeper.close();' : ''], ['./worker.mjs', '/* PAGE_STORE_RESTORE */', game.store ? "startRefusal = await wait(import('./store.mjs').then(m => m.default('restore', options.stored, { put, invoke }))); current();" : game.resume ? `if (options.resume !== undefined) { ${SLOT} put(bytes); invoke('load'); invoke('resume_live'); if (away) options.stored = { resume: slot }; }` : ''], ['./worker.mjs', 'PAGE_START', game.startText]];
   if (sources['./store.mjs']) seams.push(['./store.mjs', '/* PAGE_AWAY_ENABLED */ true', String(!!game.away)]);
-  seams.push(['./worker.mjs', '/* PAGE_AWAY */ null', JSON.stringify(game.away ?? null)], ['./host.mjs', '/* PAGE_SAVE */', '']);
+  // Before the first frame the bridge counts pending messages, but resume_live owns the releases.
+  seams.push(...(game.resume ? [['./worker.mjs', 'for (const name of new Set(', 'if (submission) for (const name of new Set(']] : []), ['./worker.mjs', '/* PAGE_AWAY */ null', JSON.stringify(game.away ?? null)], ['./host.mjs', '/* PAGE_SAVE */', '']);
   if (game.away) seams[0][2] = `let frozen = false, ready = false;
   const visibility = () => { if (ready) { if (document.hidden || frozen) release(); request('suspend', { value: resting() }).catch(failure); } };
   listen(document, 'visibilitychange', visibility);

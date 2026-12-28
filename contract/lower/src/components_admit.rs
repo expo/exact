@@ -5,7 +5,7 @@ use crate::components::{
     component_inputs, component_reads, reads_outer, reads_own_resource, router_read, ContextKey,
     SiteContexts,
 };
-use crate::components_frames::{Signatures, SVG_INNER_TAGS};
+use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
 use crate::components_inputs::{expanded_style_refusals, shared_inputs, text_menu_needs_caller};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span};
 #[cfg(test)]
@@ -18,8 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// pure-display bodies; `LLP 1243.002` D4). A `canvas` or a bare `button` changes only the
 /// look of a button ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
 const BAD_TAGS: &[&str] = &[
-    "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time",
-    "tr", "ul",
+    "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time", "tr", "ul",
 ];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
@@ -33,7 +32,7 @@ const BODY_TAGS: &[&str] = &[
 /// a `view` whose semantic tag leaves child lowering unchanged.
 const PLAIN: &[&str] = &[
     "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
-    "aside", "footer", "fieldset", "legend",
+    "aside", "dialog", "footer", "fieldset", "legend",
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which no use under a [`PLAIN`] container is in.
@@ -200,15 +199,15 @@ type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&
 /// nearest element is a [`PLAIN`] container with no tainting ancestor and the
 /// caller supplies suitable SVG tints and action bindings.
 fn use_contexts<'a>(
-    caller: &'a Component,
+    (caller, types): (&'a Component, &contract_types::ComponentTypes),
     task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     untyped_actions: &BTreeMap<&str, Signatures<'_>>,
     boxed: &dyn Fn(&str) -> bool,
+    around: &Around<'_>,
     strict: bool,
 ) -> UseContexts<'a> {
-    let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
     let mut out = UseContexts::new();
     // A press may supply a MouseEvent even with no explicit arguments.
     // Check each binding after expansion resolves injects and captures.
@@ -220,23 +219,28 @@ fn use_contexts<'a>(
         let index = actions.get_or_init(|| {
             crate::root_names::first(caller.actions.iter().map(|a| a.name.as_str()))
         });
+        let takes = |target: &str| {
+            if let Some(&i) = index.get(target) {
+                return Some(caller.actions[i].params.len());
+            }
+            // A shared body can pass on an action that it was given.
+            let mut inputs = component_inputs(caller).zip(&types.props);
+            let (_, ty) = inputs.find(|(p, _)| p.name == target)?;
+            let found = untyped_actions.get(caller.name.as_str());
+            let found = found.and_then(|found| found.get(target)).map(Vec::as_slice);
+            Some(found.or(action_prop_params(ty))?.len())
+        };
         props.iter().all(|(prop, params)| {
             args.iter()
                 .find(|a| a.name == *prop)
                 .and_then(|a| crate::components_frames::split_action_arg(&a.value))
-                .is_some_and(|(target, bound)| {
-                    index.get(target).is_some_and(|&i| {
-                        caller.actions[i].params.len() == bound.len() + params.len()
-                    })
-                })
+                .is_some_and(|(target, bound)| takes(target) == Some(bound.len() + params.len()))
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell, where a button is a box)
-    let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, false, false, false, false, false, false))
-        .collect();
-    while let Some((n, plain, pop, merged, bad, cell, inside)) = stack.pop() {
-        let (plain, pop, merged, bad, cell, inside) = match n {
+    let start = Place::default();
+    let mut stack: Vec<_> = caller.view.iter().rev().map(|n| (n, start)).collect();
+    while let Some((n, mut at)) = stack.pop() {
+        match n {
             Node::Use {
                 name,
                 args,
@@ -245,21 +249,24 @@ fn use_contexts<'a>(
             } => {
                 let tint_ok =
                     crate::components_svg_tint::use_tint_proved(name, args, svg_tint_props);
+                let reads_place = at.dialog && around.reads_dialog(name, children)
+                    || at.scroller && around.scrollers.contains(name.as_str());
                 let (context, bad_kind) = if !fully_bound(name, args) {
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
                     (None, Some("unproved_tint"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
-                } else if plain
-                    && !bad
-                    && !(inside && boxed(name))
-                    && (!cell || task_frames.contains_key(name))
+                } else if at.plain
+                    && !at.bad
+                    && !reads_place
+                    && !(at.boxed && boxed(name))
+                    && (!at.cell || task_frames.contains_key(name))
                 {
                     (
                         Some(ContextKey {
-                            popover_child: pop,
-                            a11y_merged: merged,
+                            popover_child: at.popover,
+                            a11y_merged: at.merged,
                             style: 0,
                         }),
                         None,
@@ -270,54 +277,200 @@ fn use_contexts<'a>(
                 out.entry(name.as_str())
                     .or_default()
                     .push((*span, context, bad_kind));
-                // Also inspect uses inside slot fill children.
-                if !children.is_empty() {
-                    stack.extend(
-                        children
-                            .iter()
-                            .rev()
-                            .map(|c| (c, plain, pop, merged, bad, cell, inside)),
-                    );
-                }
-                continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell, inside),
+            Node::WithStyle { .. } => at.bad |= strict,
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
                 let styled_list =
                     tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none");
                 let virtual_cell = styled_list && crate::collection::is_virtual_list(tag, attrs);
-                let a11y_merge = attrs
-                    .iter()
-                    .any(|a| a.name == "a11y-merge" && matches!(a.value, Expr::Bool(true, _)));
-                let bad_a11y_merge = attrs
-                    .iter()
-                    .any(|a| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(..)));
-                (
-                    PLAIN.contains(&tag.as_str()) && !bad_button,
-                    contract_syntax::inline::is_popover(attrs),
-                    merged || a11y_merge,
-                    bad || BAD_TAGS.contains(&tag.as_str())
-                        || bad_button
-                        || (styled_list && !virtual_cell)
-                        || bad_a11y_merge
-                        || attrs.iter().any(|a| a.name == "role" && scoped(&a.value)),
-                    cell || virtual_cell,
-                    inside || crate::buttons::boxes_buttons(n),
-                )
+                let merges = attrs.iter().filter(|a| a.name == "a11y-merge");
+                let bad_a11y_merge = merges.clone().any(|a| !matches!(a.value, Expr::Bool(..)));
+                let dialog = tag == "dialog";
+                at.plain = PLAIN.contains(&tag.as_str()) && !bad_button;
+                at.popover = contract_syntax::inline::is_popover(attrs);
+                at.merged |= merges
+                    .clone()
+                    .any(|a| matches!(a.value, Expr::Bool(true, _)));
+                at.bad |= BAD_TAGS.contains(&tag.as_str())
+                    || bad_button
+                    || (styled_list && !virtual_cell)
+                    || bad_a11y_merge
+                    || attrs.iter().any(|a| {
+                        a.name == "role"
+                            && match &a.value {
+                                Expr::Str(role, _) => role == "alertdialog",
+                                _ => dialog,
+                            }
+                    });
+                at.cell |= virtual_cell;
+                at.boxed |= crate::buttons::boxes_buttons(n);
+                at.dialog |= dialog;
+                at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
             }
-            _ => (plain, pop, merged, bad, cell, inside),
-        };
+            _ => {}
+        }
+        // This also visits the calls in the children of a call.
         for kids in n.child_lists().into_iter().rev() {
-            stack.extend(
-                kids.iter()
-                    .rev()
-                    .map(|c| (c, plain, pop, merged, bad, cell, inside)),
-            );
+            stack.extend(kids.iter().rev().map(|c| (c, at)));
         }
     }
     out
+}
+
+/// What the elements around a node say about a call there.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// The nearest element is a [`PLAIN`] container.
+    plain: bool,
+    /// The nearest element is a popover.
+    popover: bool,
+    /// Inside `a11y-merge`.
+    merged: bool,
+    /// Inside an element that every shared body would have to know.
+    bad: bool,
+    /// Inside a virtualized list with the platform's rows.
+    cell: bool,
+    /// Where a button is a box.
+    boxed: bool,
+    dialog: bool,
+    /// Where an element around it changes how a scroller lowers.
+    scroller: bool,
+}
+
+/// The components that read more of their place than the others, also through a component that
+/// they call.
+struct Around<'a> {
+    /// Those with an `id` that an element elsewhere may name, or that name one. The web finds
+    /// the element for a constant reference in the reference's own tree.
+    tied: BTreeSet<&'a str>,
+    /// Those with a `list` or a `scroll`.
+    scrollers: BTreeSet<&'a str>,
+}
+
+impl<'a> Around<'a> {
+    fn new(components: &'a [Component]) -> Self {
+        let naming: BTreeSet<_> = (components.iter())
+            .filter(|c| names_elsewhere(c))
+            .map(|c| c.name.as_str())
+            .collect();
+        let ids = |c: &Component| Node::walk(&c.view).any(|n| attrs_of(n).any(|a| a.name == "id"));
+        let scrolls = |n: &Node| matches!(n, Node::Element { tag, .. } if is_scroller(tag));
+        Self {
+            tied: holding(components, |c| {
+                naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
+            }),
+            scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
+        }
+    }
+
+    /// Whether the component `name`, or the `children` of its call, can name an element of the
+    /// dialog around the call or have one that the dialog names.
+    fn reads_dialog(&self, name: &str, children: &[Node]) -> bool {
+        self.tied.contains(name)
+            || Node::walk(children).any(|n| {
+                attrs_of(n).any(|a| a.name == "id" || ID_REFS.contains(&a.name.as_str()))
+                    || matches!(n, Node::Use { name, .. } if self.tied.contains(name.as_str()))
+            })
+    }
+}
+
+/// Attributes that name another element by its `id`.
+const ID_REFS: &[&str] = &[
+    "aria-activedescendant",
+    "aria-controls",
+    "aria-describedby",
+    "aria-details",
+    "aria-labelledby",
+    "commandfor",
+    "popovertarget",
+];
+
+fn attrs_of(n: &Node) -> impl Iterator<Item = &Attr> {
+    let attrs = match n {
+        Node::Element { attrs, .. } => &attrs[..],
+        _ => &[],
+    };
+    attrs.iter()
+}
+
+/// Whether `c` names an `id` that it does not write itself in the same arm or in one around it.
+fn names_elsewhere(c: &Component) -> bool {
+    let mut arms = vec![(c.view.iter().collect::<Vec<_>>(), Vec::new())];
+    while let Some((mut nodes, mut ids)) = arms.pop() {
+        let (mut refs, mut inner) = (Vec::new(), Vec::new());
+        while let Some(n) = nodes.pop() {
+            for a in attrs_of(n) {
+                if a.name == "id" {
+                    ids.push(&a.value);
+                } else if ID_REFS.contains(&a.name.as_str()) {
+                    refs.push(&a.value);
+                }
+            }
+            match n {
+                Node::When { .. }
+                | Node::Match { .. }
+                | Node::MatchArms { .. }
+                | Node::Each { .. } => inner.extend(n.child_lists()),
+                _ => nodes.extend(n.child_lists().flatten()),
+            }
+        }
+        let known = |id: &Expr| ids.iter().any(|at| contract_syntax::same::same(at, id));
+        if !refs.into_iter().all(known) {
+            return true;
+        }
+        arms.extend((inner.into_iter()).map(|arm| (arm.iter().collect(), ids.clone())));
+    }
+    false
+}
+
+/// The components that `holds` accepts, and those that call one.
+fn holding(components: &[Component], holds: impl Fn(&Component) -> bool) -> BTreeSet<&str> {
+    let names = components.iter().filter(|c| holds(c));
+    let mut found: BTreeSet<_> = names.map(|c| c.name.as_str()).collect();
+    loop {
+        let before = found.len();
+        for c in components {
+            let calls =
+                |n: &Node| matches!(n, Node::Use { name, .. } if found.contains(name.as_str()));
+            if Node::walk(&c.view).any(calls) {
+                found.insert(c.name.as_str());
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
+/// scroller of its route, or decides with a grouped list the ground of its route.
+fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    let Node::Element {
+        attrs, children, ..
+    } = n
+    else {
+        return false;
+    };
+    let places = |a: &Attr| {
+        a.name.starts_with("-exact-safe-area")
+            || matches!(a.name.as_str(), "navigationScroll" | "viewport-fit")
+    };
+    let grouped = |n: &Node| {
+        matches!(n, Node::Element { tag, attrs, .. }
+            if tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none")
+                && attrs.iter().any(|a| matches!(a.name.as_str(), "listStyle" | "class")))
+    };
+    attrs.iter().any(|a| {
+        places(a)
+            || a.name == "navigationKey" && Node::walk(children).any(grouped)
+            || a.name == "class"
+                && (a.value.walk()).any(|e| {
+                    matches!(e, Expr::Ident(style, _)
+                        if styles.get(style.as_str()).is_some_and(|rows| rows.iter().any(places)))
+                })
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -570,6 +723,10 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
+    let around = std::cell::LazyCell::new(|| Around::new(&file.components));
+    let signatures = std::cell::LazyCell::new(|| {
+        crate::components_frames::bare_signatures(file, types, &around.tied)
+    });
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
@@ -634,9 +791,11 @@ pub(crate) fn prepare_with_expanded_tier(
             crate::components_frames::framed_candidate(
                 c,
                 ct,
-                types,
+                &signatures,
                 classes,
+                &style_map,
                 (keyed.contains(c.name.as_str()), strict),
+                &around.tied,
             )
         } else if !typed {
             Err("incomplete-or-action-prop-types")
@@ -749,6 +908,13 @@ pub(crate) fn prepare_with_expanded_tier(
     }
     // A child copied into a shared wrapper also loses the caller's ancestors.
     copied.retain(|name| !placed_vars.contains(name) && !expands(name));
+    for c in file.components.iter().filter(|c| !c.resources.is_empty()) {
+        let calls = |n: &Node| matches!(n, Node::Use { name, .. } if *name == c.name);
+        let tied = |by: &&Component| around.tied.contains(by.name.as_str());
+        if (file.components.iter().skip(1).filter(tied)).any(|by| Node::walk(&by.view).any(calls)) {
+            copied.remove(c.name.as_str());
+        }
+    }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
@@ -809,12 +975,13 @@ pub(crate) fn prepare_with_expanded_tier(
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
-            &ex.root,
+            (&ex.root, &types.components[0]),
             &expanded.task_frames,
             &style_map,
             &svg_tint_props,
             &untyped_actions,
             &boxed,
+            &around,
             strict,
         );
         // A key on another call can keep the frame of a page's component. The page's own call still
@@ -832,15 +999,17 @@ pub(crate) fn prepare_with_expanded_tier(
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
-            for c in called.iter().skip(1) {
+            for caller in called.iter().zip(&types.components).skip(1) {
+                let c = caller.0;
                 if keep.contains(&c.name) {
                     let body_ctxs = use_contexts(
-                        c,
+                        caller,
                         &expanded.task_frames,
                         &style_map,
                         &svg_tint_props,
                         &untyped_actions,
                         &boxed,
+                        &around,
                         strict,
                     );
                     for (name, list) in body_ctxs {
