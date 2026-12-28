@@ -1,7 +1,7 @@
 #[cfg(unix)]
 #[test]
 fn only_a_development_host_has_features_that_the_plan_does_not_use() {
-    let build = include_str!("../../build.sh");
+    let build = super::BUILD;
     let (_, take) = build.split_once("app_ibc=$has_ibc").unwrap();
     let (take, _) = take
         .split_once(". \"$root/android/hybrid/sounds.sh\"")
@@ -51,7 +51,7 @@ set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
 #[cfg(unix)]
 #[test]
 fn apk_builds_one_library_per_abi_and_shares_the_dex() {
-    let script = include_str!("../../build.sh");
+    let script = super::BUILD;
     let selection = include_str!("../../abis.sh");
     let icons = include_str!("../../icons.sh");
     let refusal = script

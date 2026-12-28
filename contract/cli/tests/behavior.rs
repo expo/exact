@@ -382,6 +382,63 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 }
 
 #[test]
+fn apple_share_checks_each_literal_against_the_manifest_read_grants() {
+    let dir = std::env::temp_dir().join(format!("contract-share-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let entry = dir.join("app.contract");
+    let source = r##"type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state path = "app:/data/words.csv"
+  action send:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+      share(text="Words", files=["#card", path, `app:/data/export/words.csv`])
+  view:
+    button "Share" id="card" press=send
+"##;
+    let direct = source
+        .replace("    if page.canShareFiles:\n", "")
+        .replace("      share(", "    share(");
+    let check = |source: &str, grant: &str, host| {
+        let json = serde_json::json!({
+            "app": {"id": "org.example.words", "name": "Words"},
+            "grants": ["storage.files", "media.microphone", grant]
+        });
+        std::fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        let (plan, map) = contract::compile_path_source_mapped(&entry, source).unwrap();
+        contract::check_plan_target(&plan, host, Some(&map), &entry)
+    };
+    let read = "fs.read app:/data";
+    for host in ["ios", "macos"] {
+        check(source, read, host).unwrap();
+        assert_eq!(check(&direct, read, host).unwrap_err().len(), 2);
+        for other in [
+            "fs.write app:/data",
+            "fs.read app:/tmp",
+            "fs.read app:/database",
+        ] {
+            let errors = check(&direct, other, host).unwrap_err();
+            assert_eq!(errors.len(), 2, "{errors:?}");
+        }
+        assert_eq!(
+            check(source, "fs.read app:/tmp", host).unwrap_err().len(),
+            2
+        );
+        for forbidden in ["database", "cache", "data/../cache", "data/%2e%2e"] {
+            let mixed = source.replace("data/export", forbidden);
+            let errors = check(&mixed, read, host).unwrap_err();
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].id, "share-file-target");
+            assert_eq!(errors[0].span.line, 8);
+            assert!(errors[0].message.contains("fs.read"));
+        }
+    }
+    assert_eq!(check(&direct, read, "android").unwrap_err().len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     let path = std::path::Path::new("app.contract");
     let source = r##"component App:
