@@ -71,10 +71,14 @@ impl WgpuDevice {
                 for entry in entries {
                     let kind = entry.kind;
                     #[cfg(not(target_arch = "wasm32"))]
-                    if kind == BindingKind::StorageTextureAtomicR64Uint {
+                    if matches!(
+                        kind,
+                        BindingKind::StorageTextureAtomicR64Uint
+                            | BindingKind::StorageTextureAtomicR32Uint
+                    ) {
                         return Err(Refusal {
                             command_index: index as u32,
-                            reason: "64-bit image atomics require native Vulkan; fix: keep the keys in a storage buffer".into(),
+                            reason: "image atomics require native Vulkan; fix: keep the values in a storage buffer".into(),
                         });
                     }
                     if kind.texture_heap_width().is_some() {

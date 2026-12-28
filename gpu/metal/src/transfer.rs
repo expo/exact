@@ -1234,7 +1234,7 @@ fn clear_multisample(
     count: &mut MetalCounters,
 ) -> Result<(), String> {
     let pass = ffi::pass_descriptor()?;
-    if t.desc.format == Format::Depth32Float {
+    if t.desc.format.is_depth() {
         let a = ffi::pass_depth(&pass)?;
         a.setTexture(Some(&t.raw));
         a.setLoadAction(MTLLoadAction::Clear);

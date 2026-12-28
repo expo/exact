@@ -959,6 +959,13 @@ fn atlas_evicts_and_zeroes_remapped_tiles() {
         assert!(!d.raw.supportsFamily(MTLGPUFamily::Apple6) || cfg!(target_env = "sim"));
         return;
     }
+    let Object::Texture(t) = &d.resources[&(Kind::Texture as u32, h.index)] else {
+        unreachable!()
+    };
+    assert_eq!(
+        t.raw.heap().unwrap().size(),
+        2 * d.raw.sparseTileSizeInBytes()
+    );
     assert!(d.prepare(write.clone()).is_err());
     d.set_atlas_tiles(h, &[a]).unwrap();
     assert!(d.set_atlas_tiles(h, &[a, b]).is_err());
@@ -1280,3 +1287,5 @@ fn registration_makes_a_detached_replay_validate_again() {
     }
     assert_eq!(validations, 1);
 }
+
+mod atlas;

@@ -16,6 +16,8 @@ impl BindingKind {
             | BindingKind::StorageTextureArrayWriteR32Float
             | BindingKind::StorageTextureWriteR32Float => Some(Format::R32Float),
             #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR32Uint => Some(Format::R32Uint),
+            #[cfg(not(target_arch = "wasm32"))]
             BindingKind::StorageTextureAtomicR64Uint => Some(Format::R64Uint),
             BindingKind::StorageTextureWriteR32Uint => Some(Format::R32Uint),
             BindingKind::StorageTextureWriteRg16Float => Some(Format::Rg16Float),
@@ -120,7 +122,7 @@ pub(crate) fn validate_compute_binding(
                 )?;
             } else {
                 require(
-                    d.format != Format::R32Uint && d.format != Format::Depth32Float,
+                    d.format != Format::R32Uint && !d.format.is_depth(),
                     "unfilterable float texture format; fix: bind a float or normalized colour texture",
                 )?;
             }

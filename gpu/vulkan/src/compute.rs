@@ -85,7 +85,8 @@ pub(super) fn pass(
                             image,
                             range,
                             Layout::GENERAL,
-                            if image.desc.format.is_atomic_image() {
+                            // A write-only alias can precede an atomic binding of this mip.
+                            if matches!(image.desc.format, Format::R32Uint | Format::R64Uint) {
                                 COMPUTE_STORAGE_RW
                             } else {
                                 COMPUTE_STORAGE_WRITE
