@@ -10,10 +10,8 @@ before adding a package to
 ## Where packages run
 
 On **iOS, Android, macOS and Linux**, Contract can call
-`writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
-it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
-it with collections. Linux refuses it in the same apps as
-[`copyText`](BUILTINS.md#copy-text), such as apps with an account collection.
+`writeText(text=value)` from `@exact/clipboard` as a statement. Check the
+[clipboard limits by host](#clipboard-limits-by-host).
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -46,8 +44,8 @@ a host that cannot link these providers.
 - Standalone iOS apps without collections or Canvas drawers in `data/`
   can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- The same iOS apps, standalone macOS apps without collections and web apps
-  can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
+- The same iOS apps, standalone macOS apps without collections, Linux apps and installed
+  web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
 - Standalone iOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -61,7 +59,7 @@ a host that cannot link these providers.
   [`@exact/dictionary`](#exactdictionary).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
-  `subscribePush` and `unsubscribePush`.
+  `subscribePush` and `unsubscribePush`, and read `pushEvents`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -111,7 +109,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
@@ -544,11 +542,8 @@ web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
 On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
-be present and it has no effect. On macOS, an app with collections cannot
-use this package. On Linux, an app with an account collection cannot use this
-package. An app with a device-local collection can use every call, but then it
-can use no other package except `@exact/notifications`, and no network requests
-or remote images.
+be present and it has no effect. For other restrictions, see
+[clipboard limits by host](#clipboard-limits-by-host).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -791,6 +786,24 @@ component App:
 The web refuses it, because a page can learn what the clipboard holds only
 by asking to read it. In a test, answer it with
 `answer events "kinds" with [at 0 {"text":true,"url":false,"html":false,"image":false}]`.
+
+#### Clipboard limits by host
+
+- On a web page with account sign-in, use `copyText`, `writeText` or
+  `writeHtml`. The page cannot read the clipboard or write a URL or PNG.
+- On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
+  cannot use `writeText` or `copyText`. Without collections, it can use
+  `readText`, `writeHtml`, `writeUrl` and `clipboardKinds` when built
+  [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
+- On macOS, omit collections.
+- On Linux, omit account collections. With `app.ts` or a device-local
+  collection, omit network requests and remote images. With a collection,
+  use a press to read text or call `copyText` or `writeText`. The only other
+  package the app can use is `@exact/notifications`.
+- A Linux app with [reminders](#exactnotifications) can use `readText`,
+  `writeHtml`, `writeUrl` and `clipboardKinds`, even with a device-local
+  collection or `app.ts`. It cannot use `writeText` or `copyText`. The
+  [limits on copying text](BUILTINS.md#copy-text) apply to both calls.
 
 #### Test clipboard calls
 
@@ -1601,25 +1614,28 @@ rate](#record-video-on-android).
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
 width: number?, height: number?, frameRate: number?, size: number? }`. A video
 recorded on Android fills the last four. They are `none` on iOS and for sound.
-On iOS and the web, and for a video on Android, match `result.path` and pass the
-string in `some(path)` to a `local/` provider. Each finished clip has its own `app:/tmp/` file.
-Cancelling before the microphone opens yields no file.
+Each finished video has its own `app:/tmp/` file. So does each voice note
+on iOS, macOS and the web. Match `result.path` and pass the string in
+`some(path)` to a `local/` provider. Cancelling before the microphone opens
+yields no file.
 
 Declare `requires fs.read` in the provider's `module.contract` and add
-`"fs.read app:/tmp"` to the app's `grants`. To discard a clip, declare `requires fs.write` and
-grant `"fs.write app:/tmp"`. Each read returns a fresh copy. The session
-deletes any remaining clips when it ends.
+`"fs.read app:/tmp"` to the app's `grants`. Each read returns a fresh copy.
+You can retry with the same path. The session deletes its clips when it
+ends. On iOS, Android and the web, you can discard a clip sooner with
+`requires fs.write` and the `"fs.write app:/tmp"` grant.
 
-- On iOS, add `apple.permissions.NSMicrophoneUsageDescription` to
-  `app.json` and start recording from a foreground user action. Capture
-  stops after ten minutes or when iOS interrupts it. Call
+- On iOS and macOS, add `apple.permissions.NSMicrophoneUsageDescription`
+  to `app.json` and start recording from a foreground user action.
+  In the Swift provider, read the bytes with
+  `try await self.context.readFile(path, for: call)`. Pass the operation's
+  `CallContext` as `call`. On iOS, you can discard the clip with
+  `try await self.context.removeFile(path, for: call)`.
+- On iOS and macOS, capture stops after ten minutes. Call
   `stopAudioRecording()` to finish early or collect the finished clip
-  before starting another. Its duration comes from the audio frames.
-  An interruption can leave a shorter clip. If the encoder fails or
-  the file has no frames, the call fails.
-  In the Swift provider, use `try await self.context.readFile(path, for: call)`
-  for the bytes and `try await self.context.removeFile(path, for: call)`
-  to discard them. Pass the operation's `CallContext` as `call`.
+  before starting another. Its duration comes from the audio frames. If
+  the encoder fails or the file has no frames, the call fails. iOS can
+  also interrupt a recording and leave a shorter clip.
 - On Android, explain the microphone use in
   `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
   person refuses the microphone, `startAudioRecording` fails with
@@ -2042,8 +2058,8 @@ also shows while the app is in front.
 `exact check` refuses `at` and `daily` for Linux and the web, where a reminder
 shows when the call runs. Windows has no `scheduleLocal`. An app that also ships
 for one of them makes the call under
-`if page.platform == "ios" || page.platform == "android":`, as
-[Call a package on some platforms only](#call-a-package-on-some-platforms-only)
+`if page.platform == "ios" || page.platform == "macos" || page.platform == "android":`,
+as [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
 shows.
 
 For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
@@ -2177,14 +2193,17 @@ from the same package and call `cancelLocal(id="review")`. It uses the same
 grant and removes a reminder that waits or shows. On Android it also removes a
 reminder that an earlier run of the app posted, and on iOS and macOS one [with
 a time](#remind-at-a-set-time). A reminder without a time belongs there to the
-window that posted it. On Linux it withdraws only the current session's post. An unknown or already withdrawn id has no effect. The app can
-reuse the id to post again.
+window that posted it. On Linux it withdraws only the current session's post.
+An unknown or already withdrawn id has no effect. The app can reuse the id to
+post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
 `scheduleLocal`, `setAppBadge` or `clearAppBadge`. Put the preference above the
-first test to set a default for the file. A denial fails the call with
-`PermissionDenied`. You can also supply a reply with `answer call "scheduleLocal" with null` or
+first test to set a default for the file. The `denied` preference fails
+`scheduleLocal` and `setAppBadge` with `PermissionDenied`, while
+`clearAppBadge` succeeds. You can also supply a reply with
+`answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app makes one of these calls.
 
@@ -2335,8 +2354,8 @@ on phones with Google Play services. Add the app to a Firebase project under
 its package name, which is `host.android.applicationId` or `app.id`. Save the
 `google-services.json` that Firebase gives you beside `app.json`, and explain
 `android.permission.POST_NOTIFICATIONS` under `permissions`. The build needs
-Gradle on `PATH` and downloads Firebase once. Only an app that calls
-`subscribePush` or `unsubscribePush` contains it.
+Gradle on `PATH` and downloads Firebase once. It links Firebase only if the
+app calls `subscribePush` or `unsubscribePush` or reads `pushEvents`.
 
 `subscribePush()` asks for permission if needed and returns the registration
 token of this phone. Firebase can

@@ -267,8 +267,8 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     // The host with updates and every other optional part.
     let mut kt = walk(Path::new(HOST), "kt");
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
-    kt.retain(|path| !path.ends_with("RustSources.kt"));
-    kt.retain(|path| !path.ends_with("atoms/MarkdownLabels.kt"));
+    // Markdown without pills has its own copy of what `Atoms.kt` declares.
+    kt.retain(|path| !path.ends_with("RustSources.kt") && !path.ends_with("MarkdownLabels.kt"));
     kt.retain(|path| {
         !path.ends_with("world/ExactSurfaceHost.kt") && !path.ends_with("world/SurfaceNative.kt")
     });
