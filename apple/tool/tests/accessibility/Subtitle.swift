@@ -29,15 +29,17 @@ final class Observe: XCTestCase {
   }
 
   @MainActor func testSubtitle() throws {
-    for size in ["L", "XXXL", "AccessibilityXL"] {
+    for size in ["L", "XXXL", "AccessibilityXL", "AccessibilityXXXL"] {
       let app = XCUIApplication(bundleIdentifier: "button-subtitle")
       app.launchArguments = [
         "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)",
       ]
       app.launch()
       defer { app.terminate() }
+      let largest = size == "AccessibilityXXXL"
+      let faces = largest ? ["small"] : ["plain", "prominent", "large", "small", "own"]
       for next in ["10 minutes", "2 days"] {
-        for id in ["plain", "prominent", "large", "small", "own"] {
+        for id in faces {
           let button = app.buttons[id]
           XCTAssertTrue(
             button.wait(for: \.label, toEqual: "Good \(next)", timeout: 5),
@@ -50,12 +52,14 @@ final class Observe: XCTestCase {
           let spare: CGFloat = id == "small" ? 8 : 2
           XCTAssertLessThan(shown.height, needed.height + spare, "\(id) \(size)")
         }
-        let symbol = app.buttons["symbol"].frame.height
-        XCTAssertGreaterThan(symbol, natural("symbol", next, size).height + 10)
-        let row = app.buttons["row"]
-        XCTAssertEqual(row.label, "Good \(next)")
-        XCTAssertLessThan(row.frame.height, app.buttons["prominent"].frame.height)
-        XCTAssertGreaterThan(row.frame.width, app.buttons["prominent"].frame.width)
+        if !largest {
+          let symbol = app.buttons["symbol"].frame.height
+          XCTAssertGreaterThan(symbol, natural("symbol", next, size).height + 10)
+          let row = app.buttons["row"]
+          XCTAssertEqual(row.label, "Good \(next)")
+          XCTAssertLessThan(row.frame.height, app.buttons["prominent"].frame.height)
+          XCTAssertGreaterThan(row.frame.width, app.buttons["prominent"].frame.width)
+        }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "\(size) \(next)"
         shot.lifetime = .keepAlways

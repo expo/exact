@@ -239,6 +239,14 @@ fn product(
         engine.set_delivery(bundle_delivery());
     }
     prepare_apple(&mut engine);
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    {
+        unsafe extern "C" {
+            fn exact_uikit_scales_small_subtitles() -> bool;
+        }
+        // Only the runtime's choice of text style crosses to the layout worker.
+        engine.set_small_subtitle_scaling(unsafe { exact_uikit_scales_small_subtitles() });
+    }
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
     if let Some(points) = card_floor {
         engine.set_grouped_card_floor(points)?;
