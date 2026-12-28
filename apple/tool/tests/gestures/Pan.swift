@@ -1,7 +1,28 @@
 import PencilKit
 
-private final class SceneNativeViewContainer: UIView {
-  var instance: ExactNativeInstance?
+enum SceneNativeEvent {
+  case activate, controlchange, hoverenter, hoverleave, focus, blur, key, submit, load, message
+}
+
+final class SessionView: UIView {
+  var views: [UInt32: UIView] = [:]
+  var snapshot: SessionView? { self }
+  var header: SessionView { self }
+  let revision = 1
+  let generation: UInt32 = 1
+  func node(_: UInt32) -> SessionView? { self }
+  func postNativeSize(_: UInt32, _: String, _: (Bool) -> Void) {}
+  func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {}
+}
+
+private final class Drawing: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    ["ink": ExactNativeFactory(for: Drawing.self) { _, _, events in Ink(events: events) }]
+  }
+}
+
+@MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? {
+  (Drawing.self, tag)
 }
 
 private final class Ink: ExactNativeInstance {
@@ -220,10 +241,11 @@ private final class TestPan: LayoutPan {
   @MainActor static func checkInk() {
     let card = UIView()
     let box = SceneNativeViewContainer()
-    let ink = Ink(events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { _ in }))
-    box.instance = ink
+    let session = SessionView()
+    session.views[1] = box
     card.addSubview(box)
-    box.addSubview(ink.canvas)
+    try! box.configure(nodeId: 1, payload: "ink\0{}", sessionView: session, accepted: true)
+    let ink = box.instance as! Ink
     let hit = UIView()
     ink.canvas.addSubview(hit)
     let pan = TestPan { _ in }
@@ -232,7 +254,7 @@ private final class TestPan: LayoutPan {
     let touch = pan.touch
     func receives(_ view: UIView) -> Bool {
       touch.target = view
-      return pan.delegate!.gestureRecognizer!(pan, shouldReceive: touch)
+      return pan.delegate!.gestureRecognizer?(pan, shouldReceive: touch) ?? true
     }
     for policy in [PKCanvasViewDrawingPolicy.pencilOnly, .anyInput] {
       ink.canvas.drawingPolicy = policy
@@ -240,7 +262,10 @@ private final class TestPan: LayoutPan {
         touch.kind = kind
         precondition(receives(card))
         let allowed = kind == .direct && policy == .pencilOnly
-        precondition(receives(hit) == allowed)
+        guard receives(hit) == allowed else {
+          print("wrong ink decision")
+          exit(2)
+        }
       }
     }
     precondition(ink.starts == 4)
@@ -250,7 +275,16 @@ private final class TestPan: LayoutPan {
     touch.point = CGPoint(x: 200, y: 0)
     touch.target = hit
     precondition(pan.accepts(touch.point) && ink.starts == 4)
-    box.instance = nil
+    box.addGestureRecognizer(pan)
+    precondition(receives(hit) && receives(box))
+    ink.canvas.addGestureRecognizer(pan)
+    precondition(receives(hit))
+    card.addGestureRecognizer(pan)
+    box.removeFromSuperview()
+    precondition(receives(hit) && ink.starts == 4)
+    card.addSubview(box)
+    box.teardown()
+    precondition(receives(box))
     precondition(receives(hit))
   }
 
