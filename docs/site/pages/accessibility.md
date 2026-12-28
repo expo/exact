@@ -302,7 +302,7 @@ On macOS, buttons, links and form controls without text, such as a checkbox or a
 
 A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
 
-On Android, Tab reaches the text fields. In an app with a slider, a `canvas` or `view` that takes keys, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it), it also reaches those and the buttons, in reading order.
+On Android, Tab reaches the text fields. In an app with a slider, a `canvas` or `view` that takes keys, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it), it also reaches those, the buttons and the links, in reading order. The development app always does this, so try the keyboard in a release build.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
@@ -671,3 +671,13 @@ test "archiving a message says so":
 - No test step reads a state such as `aria-checked`. Check the state behind it with `expect state`.
 
 These checks do not run a screen reader. Before you ship, move through the app with the real one: VoiceOver and Accessibility Inspector on Apple platforms, TalkBack and Accessibility Scanner on Android, Orca on Linux, and the accessibility panel in your browser's developer tools.
+
+VoiceOver also runs in the iOS Simulator (seen with iOS 27.3). With your app open there, turn it on:
+
+```sh
+xcrun simctl spawn booted defaults write com.apple.Accessibility VoiceOverTouchEnabled -bool true
+xcrun simctl spawn booted defaults write com.apple.Accessibility VoiceOverTouchUserHasReadNoHomeButtonGestureDescription -bool true
+xcrun simctl spawn booted launchctl kickstart -p user/foreground/com.apple.VoiceOverTouch
+```
+
+The second line skips an introduction to its gestures, which would cover your app. A black frame shows where VoiceOver is. Move it with a UI test in Xcode: a fast drag to the right goes to the next element and one to the left to the previous one. `doubleTap()` on a link opens it. To turn VoiceOver off, run the first line with `false`.
