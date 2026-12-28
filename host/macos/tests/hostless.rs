@@ -1304,7 +1304,11 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     let strip_idx = command(r#"run_tool!("strip", "-S", "-x", executable"#);
     assert!(dsym_idx < strip_idx, "dsymutil must precede strip");
     for index in [dsym_idx, strip_idx] {
-        assert!(symbols_rs[index..].split_once(';').unwrap().0.ends_with(")?"));
+        assert!(symbols_rs[index..]
+            .split_once(';')
+            .unwrap()
+            .0
+            .ends_with(")?"));
     }
     assert!(package_rs.contains("$crate::package::checked("));
     assert!(package_rs.contains(r#"concat!("/usr/bin/", $name)"#));
