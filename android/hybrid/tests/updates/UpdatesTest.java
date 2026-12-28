@@ -47,7 +47,6 @@ public final class UpdatesTest {
     }
 
     private static void filesOfOneRelease() throws Exception {
-        check(ExactDeliveryKt.getPLAN_FILES().contains("app.collection"), "select the update's collection");
         check(read(release(null), "app.ibc").equals("APK app.ibc"), "the embedded release");
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());

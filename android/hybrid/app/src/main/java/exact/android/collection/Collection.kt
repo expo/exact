@@ -3,7 +3,8 @@ package exact.android
 import android.app.AlertDialog
 import android.util.Log
 
-internal const val COLLECTION = true
+internal const val COLLECTION_FILE = "app.collection"
+internal const val COLLECTION = COLLECTION_FILE != ""
 
 internal object CollectionNative {
     @JvmStatic external fun bind(app: Long, declaration: ByteArray, files: String)
@@ -12,7 +13,7 @@ internal object CollectionNative {
 /** Keep the app's records in its own folder, which Android backs up. */
 internal fun ExactActivity.bindCollection(app: Long) {
     check(app != 0L) { "A collection requires an Android app session" }
-    val declaration = releaseFiles().open("app.collection").use { it.readBytes() }
+    val declaration = releaseFiles().open(COLLECTION_FILE).use { it.readBytes() }
     CollectionNative.bind(app, declaration, filesDir.path)
 }
 

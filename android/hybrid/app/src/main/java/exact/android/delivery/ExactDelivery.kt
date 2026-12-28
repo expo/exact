@@ -9,11 +9,6 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** An update replaces all the files derived from its plan together. */
-internal val PLAN_FILES = listOf("app.plan", "app.ibc", "vectors.bin").let { files ->
-    if (COLLECTION) files + "app.collection" else files
-}
-
 internal object DeliveryNative {
     init {
         System.loadLibrary("exact_delivery")
@@ -83,8 +78,9 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
         boot = DeliveryNative.boot(session)
         // Named before its files are read, so that a kill in between has a report.
         PriorExit.name(app, apk, boot)
-        val files = DeliveryNative.files(session, PLAN_FILES.joinToString("\n")) ?: return null
-        return PLAN_FILES.zip(files).toMap()
+        val names = if (COLLECTION) PLAN_FILES + COLLECTION_FILE else PLAN_FILES
+        val files = DeliveryNative.files(session, names.joinToString("\n")) ?: return null
+        return names.zip(files).toMap()
     }
 
     /**
@@ -168,7 +164,10 @@ internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long = openRecords {
+internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long {
     followRefusals()
-    delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+    if (COLLECTION) return openRecords {
+        delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+    }
+    return delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
 }

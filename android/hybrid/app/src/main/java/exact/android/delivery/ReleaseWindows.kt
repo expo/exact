@@ -8,6 +8,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.Future
 
+/** The files a build derives from one plan. An update replaces all of them or none. */
+internal val PLAN_FILES = listOf("app.plan", "app.ibc", "vectors.bin")
+
 /** [PLAN_FILES] of the selected update, or of the APK. Opening one waits for the selection. */
 internal class ReleaseFiles(private val apk: AssetManager) {
     /** The selected update's files by name, or null when the embedded release runs. */

@@ -254,7 +254,7 @@ fn a_build_refuses_a_list_that_the_device_could_not_read() {
 #[test]
 fn the_device_reads_every_file_that_an_update_replaces() {
     let host =
-        include_str!("../../hybrid/app/src/main/java/exact/android/delivery/ExactDelivery.kt");
+        include_str!("../../hybrid/app/src/main/java/exact/android/delivery/ReleaseWindows.kt");
     let files = crate::delivery::feature_host().files.iter();
     let names: Vec<_> = files
         .filter(|file| file.asset != exact_delivery::ANDROID_COLLECTION.asset)
@@ -262,11 +262,16 @@ fn the_device_reads_every_file_that_an_update_replaces() {
         .collect();
     let list = format!("val PLAN_FILES = listOf({})", names.join(", "));
     assert!(host.contains(&list), "{list}");
-    let optional = format!(
-        "if (COLLECTION) files + {:?} else files",
+    let records =
+        include_str!("../../hybrid/app/src/main/java/exact/android/collection/Collection.kt");
+    let file = format!(
+        "const val COLLECTION_FILE = {:?}",
         exact_delivery::ANDROID_COLLECTION.asset
     );
-    assert!(host.contains(&optional), "{optional}");
+    assert!(records.contains(&file), "{file}");
+    let client =
+        include_str!("../../hybrid/app/src/main/java/exact/android/delivery/ExactDelivery.kt");
+    assert!(client.contains("if (COLLECTION) PLAN_FILES + COLLECTION_FILE else PLAN_FILES"));
 }
 
 #[test]

@@ -205,7 +205,7 @@ fn tells_windows(delivery: &str) -> bool {
     [
         "UpdateDownload(app, session).run() }\n                    publishRefusal(session)",
         "publishRefusal(session) { handle }\n            appHandle = handle",
-        "followRefusals()\n    delivery.windows.open",
+        "followRefusals()\n    if (COLLECTION) return openRecords",
     ]
     .iter()
     .all(|call| delivery.contains(call))
@@ -369,6 +369,9 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.push(hybrid.join("tests/jvm/SoundSession.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
     assert!(!host.join("exact/android/RustSources.class").exists());
+    let client = std::fs::read(host.join("exact/android/ExactDelivery.class")).unwrap();
+    let declaration = b"app.collection";
+    assert!(client.windows(declaration.len()).any(|w| w == declaration));
 
     javac(
         &[&android],
@@ -404,9 +407,10 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         )
     };
     assert!(passes(&[&host]).0);
-    // The same client in an app that does not read why an update was refused.
+    // The same client without records or refusal reports.
     let mut plain = walk(&Path::new(HOST).join("delivery"), "kt");
     plain.retain(|path| !path.ends_with("refusals/Refusals.kt"));
+    plain.push(Path::new(HOST).join("CollectionStub.kt"));
     let classes = folder("plain");
     kotlin(&[&host, &android, &shell, &stdlib], &classes, &plain);
     // Without R8, the APK holds every class that the build does not remove.
@@ -415,26 +419,29 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     let stub = b"\0\x1cexact/android/RefusalsStubKt";
     let left = walk(&classes, "class").into_iter().filter(|class| {
         let name = class.strip_prefix(&classes).unwrap().to_str().unwrap();
-        !removed.lines().any(|line| line == name)
-            && (name.starts_with("RefusalsStub")
-                || std::fs::read(class)
-                    .unwrap()
-                    .windows(stub.len())
-                    .any(|w| w == stub))
+        if removed.lines().any(|line| line == name) {
+            return false;
+        }
+        let bytes = std::fs::read(class).unwrap();
+        name.starts_with("RefusalsStub")
+            || name.starts_with("CollectionStub")
+            || [stub.as_slice(), b"CollectionStub.kt", declaration]
+                .iter()
+                .any(|part| bytes.windows(part.len()).any(|w| w == *part))
     });
     assert_eq!(left.collect::<Vec<_>>(), [PathBuf::new(); 0]);
     const WINDOWS: &str = "delivery/ReleaseWindows.kt";
     for (file, protection, without, reason) in [
         (
             "collection/Collection.kt",
-            r#"releaseFiles().open("app.collection")"#,
-            r#"assets.open("app.collection")"#,
+            "releaseFiles().open(COLLECTION_FILE)",
+            "assets.open(COLLECTION_FILE)",
             "wrong release declaration",
         ),
         (
             "delivery/ExactDelivery.kt",
-            "= openRecords {",
-            "= run {",
+            "return openRecords {",
+            "return run {",
             "store is busy",
         ),
         (
