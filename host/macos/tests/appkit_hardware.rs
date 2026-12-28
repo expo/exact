@@ -747,6 +747,17 @@ private let macSendSplitWidth = ";
     if selected.vector_dashes {
         compile.arg(ws.join("apple/vectors/swift/VectorDashes.swift"));
     }
+    if selected.canonical {
+        compile.args([host.join("Canonical.swift"), host.join("DrawnTexts.swift")]);
+        compile.args([
+            ws.join("apple/canonical/Pages.swift"),
+            work.join("canonical.o"),
+        ]);
+        compile.arg("-I").arg(ws.join("canonical/apple/include"));
+        for framework in ["Metal", "MetalPerformanceShaders", "Accelerate"] {
+            compile.args(["-framework", framework]);
+        }
+    }
     let core = if selected.tier2 {
         "rust-core-tier2"
     } else {

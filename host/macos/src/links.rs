@@ -1173,6 +1173,16 @@ fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "stillMacCanonical(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
             ["{ canonicalStill(host, view) }"], "[]";
     }
+    if !selected.canonical {
+        swift.push_str(
+            r#"@MainActor @inline(__always) func macDrawsTextAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
+@MainActor @inline(__always) func mountedMacView(_ host: SessionView, _ id: UInt32) -> NSView? { host.views[id] }
+@inline(__always) func mountedMacText(_ host: SessionView, _ id: UInt32, in clip: NSView, _ port: CGRect) -> NSView? { nil }
+@inline(__always) func mountMacTexts(_ host: SessionView, under event: NSEvent) {}
+@inline(__always) func hearMacReader(_ host: SessionView?) {}
+"#,
+        );
+    }
     hooks! { swift, selected.canonical;
         @MainActor "giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage)" =>
             "CanonicalPages.of(host)?.give(source, image)";

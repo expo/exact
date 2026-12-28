@@ -213,6 +213,7 @@ pub(super) fn admit(
             refusals,
             &check,
         )?;
+        widgets::check_shortcuts(manifest, &compiled.0, &own.packages).map_err(Failure::check)?;
         own.packages
             .check_widget_product(manifest)
             .map_err(Failure::check)?;
