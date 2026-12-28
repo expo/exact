@@ -941,6 +941,20 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     precondition(host.events == ["controlinput 2024-01-01", "controlchange 2024-01-01"])
     host.events.removeAll()
     await wait { self.owner.presentedViewController == nil }
+    scene.limits = .init(flags: 24, min: 19753, max: 19756, step: 3)
+    update("2024-01-31")
+    let stepped = await open()
+    for day in [1, 2, 4, 3] {
+      let date = DateComponents(year: 2024, month: 2, day: day)
+      let enabled = stepped.delegate?.dateSelection?(stepped, canSelectDate: date) ?? true
+      if enabled != (day == 3) { report("Wrong step on February \(day)") }
+      if enabled {
+        stepped.delegate?.dateSelection(stepped, didSelectDate: date)
+      }
+    }
+    precondition(host.events == ["controlinput 2024-02-03", "controlchange 2024-02-03"])
+    host.events.removeAll()
+    await wait { self.owner.presentedViewController == nil }
     scene.limits = .init(flags: 24, min: -141437, max: -141428)
     update("1582-10-10")
     picker.sendActions(for: .primaryActionTriggered)
