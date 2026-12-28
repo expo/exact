@@ -1378,6 +1378,8 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(background, "accent/SystemBackground");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
+    let moves = enabled(exact_core_link::accent_follows_dial);
+    sources.swift(moves, "accent/WindowAccent");
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
     hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
     hooks.transform = !canvas && (reloadable || hooks.uses_transform);

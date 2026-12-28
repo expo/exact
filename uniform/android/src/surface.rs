@@ -3,7 +3,9 @@ use crate::view::log;
 use exact_gpu_device::*;
 use exact_gpu_vulkan::{LayerMemory, VulkanDevice};
 use exact_painted::Read;
-use exact_uniform::{Layer, Place, Plan, RasterKey, Renderer, Scheme, Shape, Shows, Tiles};
+use exact_uniform::{
+    Layer, Place, Plan, RasterKey, Renderer, Scheme, Shape, Shows, Tiles, uncover,
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ffi::c_int,
@@ -281,6 +283,7 @@ impl Surface {
             plan = self.draw_once(gpu, size, ground, &scrolled);
         }
         (self.layers, self.parts) = (plan.layers, plan.parts);
+        uncover(&mut self.layers);
         let more = !self.flying.is_empty() || plan.busy || plan.late;
         (plan.wanted, more)
     }
@@ -336,16 +339,27 @@ impl Surface {
         (self.layers, self.parts) = (vec![], vec![]);
     }
 
-    /// What it shows, the lowest first. The left and top of its node in it, as the bits of floats. How
-    /// many boxes in it have surfaces of their own, and for each its node, how far what it is in is
-    /// moved, and its [cut](cut).
+    /// What it shows, the lowest first, where `corner` gives the left and top of a node's box before
+    /// anything is scrolled. The left and top of its own node, as the bits of floats. How many
+    /// scrollers are in it, and for each its node, the scroller whose layers show it or 0, its left
+    /// and top, and its [cut](cut). How many boxes in it have surfaces of their own, and for each its
+    /// node, how far what it is in is moved, and its [cut](cut).
     ///
     /// Then for each layer:
     /// - how many of those boxes it is over;
-    /// - how far its tiles are moved, and its [cut](cut);
-    /// - how many tiles it has, and for each its edges, and its colour as 0xAARRGGBB or its texture.
-    pub fn shown(&self, corner: [f32; 2]) -> Vec<i32> {
-        let mut out = corner.map(|at| at.to_bits() as i32).to_vec();
+    /// - the scroller that moves it, or 0, how far its tiles are moved, and its [cut](cut);
+    /// - how many tiles it has, and for each its edges, its colour as 0xAARRGGBB or its texture, and 1
+    ///   if nothing behind it shows through.
+    pub fn shown(&self, node: u32, corner: impl Fn(u32) -> [f32; 2]) -> Vec<i32> {
+        let mut out = corner(node).map(|at| at.to_bits() as i32).to_vec();
+        let ports = self.tiles.ports();
+        out.push(ports.len() as i32);
+        for port in ports {
+            out.extend([port.node as i32, port.mover as i32]);
+            let corner = corner(port.node);
+            out.extend([0, 1].map(|i| (corner[i] + port.offset[i] as f32).to_bits() as i32));
+            cut(&mut out, port.clip, port.round);
+        }
         out.push(self.parts.len() as i32);
         for part in &self.parts {
             out.push(part.node as i32);
@@ -353,7 +367,7 @@ impl Surface {
             cut(&mut out, part.clip, part.round);
         }
         for layer in &self.layers {
-            out.push(layer.over as i32);
+            out.extend([layer.over as i32, layer.key.node as i32]);
             out.extend(layer.offset);
             cut(&mut out, layer.clip, layer.round);
             out.push(layer.tiles.len() as i32);
@@ -365,6 +379,7 @@ impl Surface {
                     }
                     Shows::Drawn(view) => view.index as i32,
                 });
+                out.push(tile.opaque.into());
             }
         }
         out

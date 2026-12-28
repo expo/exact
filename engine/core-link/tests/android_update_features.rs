@@ -49,6 +49,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("box width=40 height=40 border-width=2 border-style=\"dashed\" border-color=\"#000000\"", "--has-border-patterns"),
         ("button \"b\" press=go -exact-hit-slop=\"10px\"", "--has-hit-slop"),
         ("box width=40 height=40 filter=\"blur(4px)\"", "--has-image-blur"),
+        ("image \"https://example.com/a.png\" alt=\"\" width=40 height=40 fadeDuration=250", "--has-image-fade"),
         ("button \"b\" press=go -exact-press-opacity=0.5", "--has-press-feedback"),
         ("box width=40 height=40:\n        :hover:\n          opacity=0.5", "--has-hover-look"),
         ("dialog id=\"b\" aria-label=\"b\":\n        ::backdrop:\n          background-color=\"#00000066\"", "--has-dialog-backdrop"),
@@ -62,6 +63,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("text \"b\" user-select=\"text\"", "--has-text-selection"),
         ("button \"b\" press=go contextmenu=go", "--has-context-menus"),
         ("text \"**b**\" markup=\"markdown\"", "--has-markdown"),
+        ("textarea value=\"**b**\" aria-label=\"b\" markup=\"markdown\"", "--has-markdown-field"),
         ("select aria-label=\"b\":\n        optgroup label=\"c\":\n          option \"d\" value=\"d\"", "--has-option-groups"),
         ("select aria-label=\"b\":\n        option value=\"c\":\n          text \"c\"\n          text \"d\"", "--has-option-lines"),
     ] {

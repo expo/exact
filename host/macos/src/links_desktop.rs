@@ -555,9 +555,23 @@ struct NativeGradient {
     swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
         include_str!("../swift/MountedPicture.swift")
     ]);
+    hooks! { swift, selected.archive_plan.share_results;
+        @MainActor "retireMacShares(_ host: SessionView)" => "host.sharing.results.pending.removeAll()";
+    }
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),
+        optional(selected.archive_plan.share_results, include_str!("../../../apple/share-outcome/ShareAnswer.swift")),
+        if selected.archive_plan.share_results {
+            include_str!("../swift/ShareResult.swift")
+        } else {
+            r#"
+struct MacShareResults {
+  @inline(__always) func observe(_: SessionView, _: UInt64?, _: NSSharingServicePicker) -> NSSharingServicePickerDelegate? { nil }
+  @inline(__always) func refuse(_: SessionView, _: UInt64?) {}
+}
+"#
+        },
         optional(selected.nav_chrome, include_str!("../swift/ShareToolbar.swift")),
         if selected.archive_plan.share_html {
             include_str!("../../../apple/excerpt/Excerpt.swift")
@@ -611,6 +625,12 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
 }
 @inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
+    if selected.archive_plan.motion_transaction && selected.transitions {
+        header.push_str("bool exact_revision_still(const void *);\n");
+        swift.push_str(include_str!(
+            "../../../apple/transform/MotionTransaction.swift"
+        ));
+    }
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);
     swift_sources! { swift;
@@ -650,7 +670,7 @@ struct MacHeights {
 "# }
     ] else r#"
 struct MacBackground {
-  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
+  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode, still: Bool) {}
   @inline(__always) mutating func reset() {}
   @inline(__always) func detach() {}
   var active: Bool { false }
@@ -905,7 +925,14 @@ struct MacSelectPicks {
 }
 extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool = false) {} }
 "#);
+    swift_sources!(swift; selected.slider_marks => [
+        include_str!("../../../apple/scene/SliderMarks.swift"),
+        include_str!("../swift/SliderMarks.swift")
+    ]);
     if selected.form_controls && selected.native_hints {
+        swift_sources!(swift; !selected.slider_marks => [
+            "@inline(__always) func markMacSlider(_: SceneRangeView, _: ExactSceneFormControl?) {}\n"
+        ]);
         swift_sources! { swift;
             selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")];
             selected.archive_plan.date_picker => [PICKER_VALUE];

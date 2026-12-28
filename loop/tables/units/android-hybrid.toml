@@ -22,6 +22,7 @@ paths = [
     "engine/api/tests/completions/bound-dialogs.contract",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
     "engine/core-engine/tests/scroll_placement/shown.rs",
+    "markdown/tests/commands/cases.rs",
     "vector/tests/dashes",
     "vector/tests/loops",
 ]

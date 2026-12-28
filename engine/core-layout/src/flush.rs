@@ -109,24 +109,14 @@ impl CoreLayoutDriver {
         !self.dirty_buttons.is_empty()
     }
 
-    /// `UIButton.Configuration` wraps a title unless the button asks for one line. An AppKit push
-    /// button wraps one only on request, and the other hosts draw one line.
-    fn wraps_title(&self, button: &NodeMeta) -> bool {
-        if !UIKIT && !cfg!(exact_host_appkit) {
+    /// Windows and UIKit wrap by default. AppKit wraps on request.
+    fn wraps_title(button: &ComputedStyle, caption: Option<&ComputedStyle>) -> bool {
+        let wraps = UIKIT || cfg!(windows);
+        if !wraps && !cfg!(exact_host_appkit) {
             return false;
         }
-        // The text whose style the host's face takes: the first of its own that shows words.
-        let captions = button.captions.iter().flat_map(|ids| ids.iter());
-        let caption = captions
-            .filter_map(|&id| self.nodes.find(&slot_key(id)))
-            .find(|meta| {
-                matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText)
-                    && meta.style.display != exact_core::style_ir::Display::None
-                    && !meta.text.trim().is_empty()
-            });
-        let caption = caption.map(|meta| &*meta.style);
-        match ComputedStyle::title_line_break(caption, Some(&button.style)) {
-            0 => UIKIT,
+        match ComputedStyle::title_line_break(caption, Some(button)) {
+            0 => wraps,
             line_break => line_break == 2,
         }
     }
@@ -157,13 +147,16 @@ impl CoreLayoutDriver {
             let mut caption_font = None;
             let mut symbol = None;
             let mut custom_caption = false;
-            self.collect_button_caption(
+            let first = self.collect_button_caption(
                 button,
                 &mut joined,
                 &mut caption_font,
                 &mut symbol,
                 &mut custom_caption,
             );
+            if joined.is_empty() {
+                joined.push_str(button.text.trim());
+            }
             let subtitle = if BUTTON_SUBTITLES {
                 self.split_subtitle(button, &mut joined, &mut caption_font)
             } else {
@@ -228,7 +221,7 @@ impl CoreLayoutDriver {
             #[cfg(exact_text_limit)]
             let insets = insets.min(title_insets(style.most_body()));
             let chrome = ButtonChrome {
-                wraps: self.wraps_title(button),
+                wraps: Self::wraps_title(style, first),
                 ..ButtonChrome::for_title(style, symbol_extent, insets)
             };
             #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]

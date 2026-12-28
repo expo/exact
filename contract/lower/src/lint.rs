@@ -833,9 +833,12 @@ fn lint_components(
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
                                 {
+                                    let sized = (rows == [StyleId::ControlSize])
+                                        .then(|| crate::attrs::control_size(a))
+                                        .transpose()?;
                                     values::check_style_value(
                                         cx,
-                                        a,
+                                        sized.as_ref().unwrap_or(a),
                                         rows,
                                         &Ty::Unknown,
                                         &[],

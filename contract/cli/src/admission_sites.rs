@@ -134,7 +134,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{follows_box_around, gaps_lines, node_bindings, reads_display_corner};
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
-    let lines = !matches!(target, "ios" | "macos" | "android" | "terminal");
+    let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
             if !intervals && b.is_prop(PropId::Start) {
@@ -837,6 +837,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .image_fade
+                .and_then(|span| crate::module_targets::image_fade_refusal(target, span)),
+        );
         if let Some(error) = sites
             .list_action
             .and_then(|span| crate::module_targets::list_action_refusal(target, span))
@@ -1010,12 +1015,12 @@ impl SourceMap {
                 ),
             ));
         }
-        if !matches!(target, "ios" | "macos") {
+        if !matches!(target, "ios" | "macos" | "windows") {
             for &span in &sites.button_subtitles {
                 errors.push(refusal(
                     "lower-button-style-attr",
                     span,
-                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web, iOS or macOS."),
+                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web, iOS, macOS or Windows."),
                 ));
             }
         }

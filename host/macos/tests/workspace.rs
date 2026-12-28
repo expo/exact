@@ -373,6 +373,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("func macReadingOrder(")
                 || line.contains("func followAppNamedBoxes(")
                 || line.contains("func carryMacReveal(")
+                || line.contains("func hearMacReader(")
+                || line.contains("func macDrawsTextAlone(")
+                || line.contains("func macAudioView(")
+                || line.contains("func retireMacAudio(")
+                || line.contains("func configureMacAudio(")
                 || line.contains("MacSpinbutton")
         })
         .collect::<Vec<_>>()
@@ -434,6 +439,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         &source,
         [
             include_str!("../swift/PageZoom.swift"),
+            include_str!("../swift/NoAccessSets.swift"),
             include_str!("../swift/IdentifiedView.swift"),
             include_str!("../swift/Borders.swift"),
             include_str!("../swift/Controls.swift"),
