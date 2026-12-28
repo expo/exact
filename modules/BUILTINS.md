@@ -293,8 +293,8 @@ component App:
 
 ## Count late screen updates
 
-An Android app can count its window's screen updates and how many of them were
-late, also in a build that you distribute:
+An Android app can count how many updates its window drew and how many
+finished late. This works in distribution builds.
 
 ```contract
 type Frames = { updates: number, late: number }
@@ -316,8 +316,9 @@ component App:
 ```
 
 - `updates` counts what the window drew since the app opened it, and `late`
-  those that finished after Android's deadline for them. For one part of a
-  visit, read at its start and at its end and subtract, as above.
+  counts those that finished after Android's deadline. Several changes can
+  appear in one update. To measure part of a visit, tap **Read** and then
+  **Start here** at the start. Tap **Read** again at the end.
 - The app gets new counts when an action runs `refresh frames`, when the person
   leaves the app and when they come back. Counting never updates the screen by
   itself. Showing a new count does, and that update counts too.
@@ -334,8 +335,8 @@ Each platform sets its own deadline, so do not compare these counts with the
 [report of an iOS app](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios).
 
 - Both counts stay 0 before Android 12 (API 31), which has no deadline to read.
-- An app's actions run beside the drawing. A slow action delays its result, but
-  does not make an update late.
+- App actions run on a separate thread. A slow action can delay its result
+  without making a screen update late.
 - When the phone is too busy to report every update, Android gives the number
   that it left out. They count in `updates`, never in `late`.
 - A sheet, a popover or a picker with a window of its own is not counted.
