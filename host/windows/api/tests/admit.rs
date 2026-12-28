@@ -158,6 +158,39 @@ fn a_page_with_a_source_is_an_ordinary_page() {
     assert_eq!(refused(&page), "");
 }
 
+/// Pages change at once here, so a route may say how it moves elsewhere. The rest of a dataset is
+/// refused.
+#[test]
+fn a_route_may_say_how_it_enters_and_leaves() {
+    let page = |class: &str, more: &str| {
+        plan(&format!(
+            r#"routes nav:
+  home "/":
+    more "/more"
+keyframes appear:
+  from opacity=0
+style Fades:
+  ::view-transition-new:
+    animation="appear 180ms both"
+  ::view-transition-old:
+    animation="none"
+component App:
+  view:
+    column navigationKey=`${{top(nav).id}}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` class={class}{more}:
+          text e.name
+"#
+        ))
+    };
+    let chosen = r#"(e.name == "more" ? Fades : none)"#;
+    for class in ["Fades", chosen] {
+        assert_eq!(refused(&page(class, "")), "");
+        let more = refused(&page(class, r#" data-kind="page""#));
+        assert!(more.contains("Dataset"), "{more}");
+    }
+}
+
 /// An app for a Mac too asks for its sidebar only there. Windows draws the row.
 #[test]
 fn a_sidebar_for_another_host_is_admitted() {
@@ -374,6 +407,26 @@ fn a_pinch_is_refused_with_what_windows_has() {
             why.contains(&format!("`{event}`")) && why.contains("buttons"),
             "{why}"
         );
+    }
+}
+
+#[test]
+fn local_size_classes_are_refused_with_window_breakpoints() {
+    let why = refused(&plan(
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string? }
+component App
+  resource box = exactGeometry("review") as shape Box
+  view
+    column id="review"
+      text (box.horizontalSizeClass ?? "compact")
+"#,
+    ));
+    for name in [
+        "horizontalSizeClass",
+        "verticalSizeClass",
+        "exactViewport()",
+    ] {
+        assert!(why.contains(name), "{why}");
     }
 }
 
@@ -1219,5 +1272,68 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     assert!(
         refusals.contains("Sample rows cannot answer a stream"),
         "{refusals}"
+    );
+}
+
+#[test]
+fn field_range_in_an_action() {
+    for tag in ["textarea", "input"] {
+        let source = format!(
+            r#"component App:
+  state draft = "😀猫B"
+  action choose:
+    focus("draft")
+    setSelectionRange("draft", 2, 3)
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=choose
+"#
+        );
+        assert_eq!(
+            admit(&plan(&source), &App::default()).unwrap(),
+            Runner::Standard
+        );
+        let answer = source.replace("2, 3)", "2, 3, then=selected)\n  action selected(outcome: string, start: number, end: number):\n    draft = outcome");
+        let refusal = refused(&plan(&answer));
+        assert!(
+            refusal.contains("setSelectionRange") && refusal.contains("then="),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn a_password_cannot_start_a_composition() {
+    let field = plan(
+        r#"component App:
+  state count = 0
+  action begin(value: string):
+    count = count + 1
+  view:
+    input type="password" compositionstart=begin aria-label="Secret"
+"#,
+    );
+    let message = refused(&field);
+    assert!(
+        message.contains("compositionstart") && message.contains("password"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_range_needs_a_field() {
+    let page = plan(
+        r#"component App:
+  action choose:
+    setSelectionRange("draft", 2, 3)
+  view:
+    button "Select word" press=choose
+"#,
+    );
+    let message = refused(&page);
+    assert!(
+        message.contains("setSelectionRange") && message.contains("input"),
+        "{message}"
     );
 }

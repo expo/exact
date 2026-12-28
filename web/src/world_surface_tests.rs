@@ -166,6 +166,24 @@ fn a_name_in_surfaces_and_in_worlds_is_refused_where_no_canvas_uses_it() {
 }
 
 #[test]
+fn the_canvas_of_a_game_takes_arguments_only_where_its_page_reads_them() {
+    let game = |more: &str, args: &str| {
+        let manifest = format!(
+            r#"{{"app":{{"id":"dev.exact.meter","name":"Meter"}},"worlds":{{"garden":"game"}}{more}}}"#
+        );
+        let source =
+            format!("component App:\n  view:\n    canvas surface=garden({args}) height=80\n");
+        build(&manifest, &source, compile).map(drop)
+    };
+    game("", "").unwrap();
+    assert_eq!(game("", "seed=7").unwrap_err(), "surface \"garden\" is a game, which takes no arguments. Write surface=garden(), and send each value with postMessage(text, \"garden\").");
+    // A built game starts with them. This one is missing its files.
+    let built = r#","web_worlds":{"garden":{"dir":"built"}}"#;
+    let why = game(built, "seed=7").unwrap_err();
+    assert!(why.contains("World garden: built"), "{why}");
+}
+
+#[test]
 fn a_module_for_another_page_holds_no_surface() {
     let embed = |options: &Build, recording: &Recording<'_>| {
         crate::build_recorded_embed(options, &Default::default(), Some(recording))

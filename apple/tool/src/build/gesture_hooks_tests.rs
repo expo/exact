@@ -17,8 +17,8 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
     for (action, resident, pan, bridge) in [
         (BuildAction::LinkOwn(Own::DynamicCore), None, true, true),
         (BuildAction::Compile, Some(&pack), true, true),
-        (BuildAction::Compile, Some(&core), true, false),
-        (BuildAction::Compile, Some(&calls), true, false),
+        (BuildAction::Compile, Some(&core), true, true),
+        (BuildAction::Compile, Some(&calls), true, true),
         (BuildAction::Compile, Some(&canvas), false, false),
         (BuildAction::Compile, Some(&canvas_calls), false, false),
         (

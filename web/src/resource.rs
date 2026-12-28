@@ -143,6 +143,8 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::keyed(plan)
         || plan.has_pictures()
         || sources::tracks_inputs(plan)
+        // Only a turn stores an answer and starts from the stored one.
+        || plan.resources.iter().any(|row| row.keep)
         // Two reads with fixed arguments trade an answer when a gate opens.
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
@@ -289,6 +291,7 @@ impl<'a> NodeContext<'a> {
         });
         census.sides.pair |= crate::live_replies::pairs_face_colors(plan, id);
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
+        let mut editor_rows = None;
         let mut style_parts = crate::bindings::styles::Parts::default();
         let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
         let form = crate::active::events::form(plan, &node);
@@ -544,7 +547,7 @@ impl<'a> NodeContext<'a> {
                     if prop == PropId::DecorationStyles {
                         let table = props::direct(plan, node_site, prop).unwrap_or("{}");
                         match crate::decorations::paints(plan, census, node_site, table) {
-                            Ok(paints) => editor.push_str(&format!(",paints:{paints}")),
+                            Ok(paints) => editor.push_str(&paints),
                             Err(why) => census.refuse(&site, why),
                         }
                         return Ok(());
@@ -617,8 +620,9 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
-                        if split::asks_over_loops(plan, node_site)
-                            && (!split || plan.route_splits.is_empty())
+                        if crate::routes::slide::names_page(plan, node_site)
+                            || split::asks_over_loops(plan, node_site)
+                                && (!split || plan.route_splits.is_empty())
                         {
                             // The key can be another text than the visit's id, such as its URL.
                             let entry = split::visit_entry(plan, scope, node.arm);
@@ -660,6 +664,11 @@ impl<'a> NodeContext<'a> {
                         || props::omitted(plan, node_site, prop, &value)
                             && !(prop == PropId::Checked && controlled()))
                     {
+                        if prop == PropId::Rows
+                            && crate::decorations::change_letters(plan, node_site)
+                        {
+                            editor_rows = Some(keep(census, value.clone())?);
+                        }
                         let expr = props::expression_scoped(
                             plan,
                             node_site,
@@ -704,7 +713,11 @@ impl<'a> NodeContext<'a> {
             paint_parts,
         } = style_parts;
         live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
-        let live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        let mut live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        // `live_replies::FONTS` reads the height of the field from this.
+        live_styles.extend(
+            editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
+        );
         if census.control_paint.contains_key(&id) {
             attrs.push(format!("'data-exact-control':'{id}'"));
         }

@@ -63,16 +63,26 @@ fn a_canvas_needs_a_declared_drawer_and_only_a_surface_raises_errors() {
     assert_eq!(refusals("meter(a=color(\"red\"))", &meter()), [""; 0]);
     for name in ["garden", "terminal"] {
         assert_eq!(
-            refusals(&format!("{name}(a=color(\"red\"))"), &worlds),
-            [contract::surfaces::takes_no_colour(name)]
-        );
-        assert_eq!(
             refusals(&format!("{name}() error=failed"), &worlds),
             [format!(
                 "surface {name:?} raises no error. Remove error= from its canvas."
             )]
         );
     }
+    let garden = "surface \"garden\" is a game, which takes no arguments. Write surface=garden(), and send each value with postMessage(text, \"garden\").";
+    assert_eq!(refusals("garden()", &worlds), [""; 0]);
+    assert_eq!(refusals("garden(seed=7)", &worlds), [garden]);
+    assert_eq!(refusals("garden(a=color(\"red\"))", &worlds), [garden]);
+    // The app's Rust data can draw a canvas that no row names, and that one takes arguments.
+    assert_eq!(refusals("terminal(size=7)", &worlds), [""; 0]);
+    assert_eq!(
+        refusals("terminal(a=color(\"red\"))", &worlds),
+        [contract::surfaces::takes_no_colour("terminal")]
+    );
+    let mut both = meter();
+    both.extend(worlds);
+    assert_eq!(refusals("garden(seed=7)", &both), [garden]);
+    assert_eq!(refusals("meter(level=1)", &both), [""; 0]);
 }
 
 /// The manifest and the rows of the table that the build writes.

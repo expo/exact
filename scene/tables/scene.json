@@ -3216,7 +3216,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -4597,7 +4597,7 @@
           "u32",
           [
             0,
-            107
+            123
           ]
         ],
         [
@@ -4613,7 +4613,7 @@
       ],
       "rules": {
         "type_select": "The macOS workspace table uses this string for keyboard selection independently of cell text and accessible names.",
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 5 marks a control owned by its sibling search field. Bit 6 marks a toolbar with `aria-orientation=\"vertical\"`."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 declines the click that activates the window. Bit 5 marks a control owned by its sibling search field. Bit 6 marks a toolbar with `aria-orientation=\"vertical\"`."
       }
     },
     {

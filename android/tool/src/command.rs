@@ -173,6 +173,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let limited = exact_core_plan::native_tables::uses_field_length(&plan);
             flag("field_length", limited);
             flag("keyboard", host::uses_ime(&plan));
+            flag("surface_keyboard", host::plan::surface_keyboard(&plan));
             flag("child_order", host::needs_child_order(&plan));
             flag("image_data", contract::uses_image_data(&plan));
             flag("material_backdrop", host::needs_material_backdrop(&plan));
@@ -223,21 +224,23 @@ fn command(args: Vec<OsString>) -> Result<()> {
         }
         [command, app, plan, out, no_widgets] if command == "stage-widgets" => {
             let app = Path::new(app);
+            let plan = read_plan(Path::new(plan))?;
+            let no_widgets = no_widgets.to_str().ok_or(USAGE)?;
             let staged = if no_widgets.is_empty() {
-                host::stage_widgets(app, &read_plan(Path::new(plan))?, Path::new(out))?
+                host::stage_widgets(app, &plan, Path::new(out))?
             } else {
-                if host::has_widgets(app)? {
+                if host::leaves_out_widgets(app, &plan, no_widgets)? {
                     eprintln!(
-                        "warning: This APK leaves out the `widgets` of app.json: {}.",
-                        no_widgets.display()
+                        "warning: This APK leaves out the `widgets` of app.json: {no_widgets}."
                     );
                 }
                 host::Staged::default()
             };
             println!(
-                "has_widgets={} widget_pictures={} widget_painters='{}'",
+                "has_widgets={} widget_pictures={} widget_choices={} widget_painters='{}'",
                 u8::from(staged.widgets > 0),
                 u8::from(staged.pictures),
+                u8::from(staged.choices),
                 staged.painters.join(" ")
             );
         }

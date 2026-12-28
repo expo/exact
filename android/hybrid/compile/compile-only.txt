@@ -62,6 +62,7 @@ InterestStubKt.class
 KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
+KeyboardMotionKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
 LaunchingApplicationStubKt.class
@@ -78,6 +79,7 @@ OffsetWakeStubKt.class
 OpenUrlStubKt.class
 OptionGroupsStubKt.class
 OptionLinesStubKt.class
+PageKeyframesStubKt.class
 PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
@@ -96,6 +98,7 @@ RouteSheetsStubKt.class
 RouteZoomStubKt.class
 RustSourcesStubKt.class
 SceneOverflowStubKt.class
+ScreenTurnStubKt.class
 ScrollClipStubKt.class
 ScrollDragsStubKt.class
 ScrollSnapStubKt.class
@@ -104,6 +107,7 @@ SelectMenuStubKt.class
 SelectionEventsStubKt.class
 SettingsStubKt.class
 ShapedSelectionStubKt.class
+SharePicturesStubKt.class
 ShareStubKt.class
 SharedElementsStub.class
 SharedElementsStubKt.class
@@ -115,6 +119,7 @@ SoundsStubKt.class
 SpinbuttonStubKt.class
 StateWordsStubKt.class
 StatusBarStubKt.class
+SurfaceKeyboardStubKt.class
 SwipeRowsStubKt.class
 TapPositionsStubKt.class
 TextBoxStubKt.class
@@ -139,6 +144,7 @@ WidgetValuesStubKt.class
 WindowSchemeStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class
+images/LoadSizesStubKt.class
 orientation/OrientationActivityStubKt.class
 orientation/ScreenActivityStubKt.class
 power/WakeActivityStubKt.class

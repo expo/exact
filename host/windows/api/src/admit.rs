@@ -305,6 +305,7 @@ const FIELD: &[PropId] = {
         Autocomplete,
         Autocorrect,
         Spellcheck,
+        WritingSuggestions,
         Editable,
         Maxlength,
         Rows,
@@ -380,6 +381,7 @@ const EVENTS: &[EventKind] = {
         Pointerup,
         Pointercancel,
         Input,
+        Compositionstart,
         Change,
         Submit,
         Load,
@@ -403,6 +405,8 @@ const POINTER: &[EventKind] = &[
 const COMMANDS: &[(&str, u64)] = &[
     ("focus", 0),
     ("focus", 1),
+    ("setSelectionRange", 3),
+    ("setSelectionRange", 4),
     ("preventDefault", 0),
     ("scrollIntoView", 4),
     ("showModal", 1),
@@ -603,6 +607,10 @@ impl Report<'_> {
                 self.refuse(HEAD.into(), Some(site));
             }
         }
+        let hears = |kinds: &[EventKind]| {
+            let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
+            events.any(|event| kinds.contains(&event))
+        };
         let accepted = match kind {
             NodeType::Control => CONTROLS,
             NodeType::TextInput => FIELDS,
@@ -624,6 +632,9 @@ impl Report<'_> {
                     for name in names {
                         let name = name.unwrap_or("untyped");
                         self.controls |= !["button", "submit"].contains(&name);
+                        if name == "password" && hears(&[EventKind::Compositionstart]) {
+                            self.refuse("Windows disables composition in a password field. Remove `compositionstart` and handle `input` instead.".into(), Some(site));
+                        }
                         if accepted.contains(&name) {
                             continue;
                         }
@@ -634,10 +645,6 @@ impl Report<'_> {
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
             }
         }
-        let hears = |kinds: &[EventKind]| {
-            let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
-            events.any(|event| kinds.contains(&event))
-        };
         if hears(POINTER) {
             if let Some(why) = self.unheard(kind, node) {
                 self.refuse(why.into(), Some(site));
@@ -700,6 +707,9 @@ impl Report<'_> {
                         self.refuse(why.into(), Some(site));
                     }
                 }
+                // Pages change at once here.
+                None if binding.is_prop(PropId::Dataset)
+                    && exact_core_plan::page_motion::only_blocks(self.plan, node) => {}
                 None => self.binding(kind, &binding, site),
             }
         }
@@ -787,7 +797,7 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if matches!(prop, PropId::WritingSuggestions | PropId::KeyboardAccessory | PropId::TextAxis) => {
+                        None if matches!(prop, PropId::KeyboardAccessory | PropId::TextAxis) => {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
@@ -1032,8 +1042,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if handler.event == EventKind::Keycapture {
                     "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
-                } else if handler.event == EventKind::Compositionstart {
-                    "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if handler.event == EventKind::Blur && owner.is_some_and(|n| {
                     literal(plan, &plan.node(NodesId(n as u32)), PropId::InputMode)
                         .is_some_and(|mode| mode.eq_ignore_ascii_case("decimal"))
@@ -1073,7 +1081,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let all = |values: Vec<Value>| values.iter().all(inside);
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
+    let fields = plan
+        .nodes
+        .iter()
+        .any(|n| n.node_type == NodeType::TextInput as u8);
     exact_core_plan::any_command(plan, |name, arity| {
+        if name == "setSelectionRange" && !fields {
+            report.refuse("Windows needs an `input` or `textarea` for `setSelectionRange`. Add the field or remove the command.".into(), None);
+        }
         outside |= matches!(
             (name, arity),
             (
@@ -1107,6 +1122,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 format!("Remove `motion(…, then={action})` from the Windows entry. Windows plays no transition, so each change already shows at once: do what `{action}` does in this action."),
                 None,
             );
+        } else if name.starts_with(exact_plan::SELECTION_THEN) {
+            report.refuse("Remove `then=` from `setSelectionRange` on Windows. The field cannot report the result.".into(), None);
         } else if let Some(action) = exact_plan::command_result(name) {
             report.refuse(
                 format!("Windows does not run `{action}` when a command names it in `then=` yet."),
@@ -1137,11 +1154,19 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
+        if exact_core_plan::reads_orientation(plan, &resource) {
+            let repair = exact_core_plan::lists::repair_for("resources.viewport-orientation");
+            let message = "Windows does not supply the screen's orientation yet.";
+            report.refuse(format!("{message} {}.", repair.unwrap_or_default()), None);
+        }
         if exact_plan::host_owned_source(name)
             && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::geometry_size_classes(plan, &resource) {
+                message.push_str(" Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Remove the geometry resource here or use the width and height of `exactViewport()` for window breakpoints.");
+            }
             if exact_core_plan::visible_rows(plan, &resource).is_some() {
                 message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
             }
@@ -1274,10 +1299,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))
     };
-    let fields = plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == NodeType::TextInput as u8);
     let drawn = |n: exact_plan::NodesRow| {
         [NodeType::Image as u8, NodeType::Svg as u8].contains(&n.node_type)
     };
@@ -1301,6 +1322,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         return Ok(Runner::Plain);
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+        .with_windows_fields(true)
         .with_clipboard_writer(true)
         .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
     match supported(links.admit_selected::<true>(plan)) {

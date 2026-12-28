@@ -34,6 +34,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::bar_axis,
+        site: |sites| sites.bar_axis,
+        message: "cannot choose a bar button’s axis. Remove `-exact-bar-axis` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,
         message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
@@ -133,6 +139,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::speak_as,
         site: |sites| sites.speak_as,
         message: "cannot say how a screen reader reads a text. Remove `speak-as`",
+    },
+    AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: exact_core_plan::accepts_first_click,
+        site: |sites| sites.accepts_first_click,
+        message: "cannot choose whether the click that activates a window presses a button. Remove `-exact-accepts-first-click`",
     },
     AppleOnly {
         hosts: APPLE_AND_WEB,

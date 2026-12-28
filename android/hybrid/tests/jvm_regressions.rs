@@ -48,69 +48,14 @@ mod kept_secrets;
 mod orientation;
 #[path = "jvm/pan.rs"]
 mod pan;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn collect_files(dir: &Path, ext: &str, exclude_suffix: Option<&str>, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|d| d.path())).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            collect_files(&path, ext, exclude_suffix, out);
-        } else if path.extension().and_then(|s| s.to_str()) == Some(ext) {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if exclude_suffix.is_none_or(|suf| !name.ends_with(suf)) {
-                out.push(path);
-            }
-        }
-    }
-}
+#[path = "jvm/quiet.rs"]
+mod quiet;
+#[path = "jvm/steps.rs"]
+mod steps;
+use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
 
 /// Android sends the `Host` that a client sets. A JVM does so only with this switch.
 const SEND_HOST: &str = "-Dsun.net.http.allowRestrictedHeaders=true";
-
-fn run_checked(cmd: &mut Command, label: &str) -> String {
-    let out = cmd
-        .output()
-        .unwrap_or_else(|e| panic!("failed to spawn {label}: {e}"));
-    let stdout = tools::diagnostic(&out.stdout);
-    let stderr = tools::diagnostic(&out.stderr);
-    assert!(
-        out.status.success(),
-        "{label} failed ({}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        out.status
-    );
-    stdout
-}
-
-struct TempDir(PathBuf);
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn native_event_tags<const N: usize>(names: [&str; N]) -> [u64; N] {
-    let scene: serde_json::Value =
-        serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
-    let events = scene["native_events"].as_array().unwrap();
-    names.map(|name| {
-        events
-            .iter()
-            .find(|row| row[0] == name)
-            .unwrap_or_else(|| panic!("missing native event {name}"))[1]
-            .as_u64()
-            .unwrap()
-    })
-}
 
 #[test]
 #[ignore = "compiles Android hybrid Kotlin host against android-36/android.jar and runs AndroidHybridRegressionTest on the JVM"]
@@ -200,7 +145,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.retain(|p| !p.ends_with("RustSources.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {
-        !p.ends_with("world/ExactSurfaceHost.kt") && !p.ends_with("world/SurfaceNative.kt")
+        !p.ends_with("world/SurfaceKeyboard.kt")
+            && !p.ends_with("world/ExactSurfaceHost.kt")
+            && !p.ends_with("world/SurfaceNative.kt")
     });
     // An app without inline atoms has the first of these two files.
     full_kt.retain(|p| !p.ends_with("atoms/MarkdownLabels.kt"));
@@ -219,6 +166,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/OwnerSettleWaitersTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SplashExitTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/NativePressTest.kt"));
+    full_kt.push(root.join("android/tool/src/native_views/SharedPngs.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
@@ -240,9 +188,11 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ContextPressTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PointerInputTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/TouchActionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameTabsTest.kt"));
@@ -284,6 +234,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     surfaces.extend([
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
+        host.join("world/SurfaceKeyboard.kt"),
         host.join("atoms/MarkdownLabels.kt"),
         host.join("TextDecorationStub.kt"),
         root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
@@ -328,6 +279,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             "android/os/Handler",
             "android/os/LocaleList",
             "android/os/Looper",
+            "android/view/Display",
             "android/widget/OverScroller",
             "org/json/JSONArray",
         ]
@@ -351,6 +303,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &mut gestures,
     );
     gestures.push(root.join("android/hybrid/tests/jvm/flight/LayoutNative.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/flight/PageKeyframesNative.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/SnapChangesTest.java"));
@@ -379,6 +332,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ScreenTurnTest.java"));
+    gestures.push(
+        root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ScreenTurnNative.java"),
+    );
     gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
@@ -399,6 +356,32 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &stdlib,
     ])
     .unwrap();
+    let shares = stage.0.join("share-classes");
+    let mut sources = Vec::new();
+    collect_files(
+        &root.join("android/hybrid/tests/jvm/share"),
+        "java",
+        None,
+        &mut sources,
+    );
+    run_checked(
+        jdk.command("javac")
+            .args(["--release", "17", "-cp"])
+            .arg(&gesture_run_cp)
+            .arg("-d")
+            .arg(&shares)
+            .args(sources),
+        "javac ShareTest",
+    );
+    let paths = std::iter::once(shares).chain(std::env::split_paths(&gesture_run_cp));
+    run_checked(
+        jdk.command("java")
+            .args(["-ea", "-cp"])
+            .arg(std::env::join_paths(paths).unwrap())
+            .arg("exact.android.ShareTest")
+            .arg(&stage.0),
+        "java ShareTest",
+    );
     let markdown_cp = [
         &gesture_classes,
         &stub_android_classes,
@@ -533,6 +516,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                             "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
+                                | "SurfaceKeyboardStub.kt"
                                 // It needs the page of an iframe.
                                 | "FrameTabsStub.kt"
                                 // It stands in for a part of EventStreams.kt.
@@ -799,6 +783,7 @@ object PlainStubParityTest {
         "DialogBackdropStubKt.class",
         "DisclosureStubKt.class",
         "DisplayCornerStubKt.class",
+        "ScreenTurnStubKt.class",
         "ElementActionsStubKt.class",
         "EventFactsStubKt.class",
         "EventStreamsStubKt.class",
@@ -828,6 +813,7 @@ object PlainStubParityTest {
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
+        "PageKeyframesStubKt.class",
         "PointerInputStubKt.class",
         "PressDetailStubKt.class",
         "PressFeedbackStubKt.class",
@@ -845,6 +831,7 @@ object PlainStubParityTest {
         "SelectionEventsStubKt.class",
         "SettingsStubKt.class",
         "ShapedSelectionStubKt.class",
+        "SharePicturesStubKt.class",
         "ShareStubKt.class",
         "SharedElementsStub.class",
         "SharedElementsStubKt.class",
@@ -929,6 +916,7 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
                 "CornerNative",
+                "ScreenTurnNative",
                 "getRoundedCorner",
                 "BorderPatternStubKt",
                 "ImageBlurStubKt",
@@ -974,6 +962,7 @@ object PlainStubParityTest {
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
+                "\0\u{1e}exact/android/ScreenTurnStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
                 "\0\u{1e}exact/android/EventFactsStubKt",
                 // An inlined call leaves its name inside a longer one.
@@ -1100,7 +1089,11 @@ object PlainStubParityTest {
         "java turned box without gestures",
     );
     for classes in [&stub_classes, &image_classes] {
-        for file in ["ImageEventsStubKt.class", "LayoutPanStubKt.class"] {
+        for file in [
+            "ImageEventsStubKt.class",
+            "LayoutPanStubKt.class",
+            "images/LoadSizesStubKt.class",
+        ] {
             assert!(compile_only.lines().any(|name| name == file), "{file}");
             fs::remove_file(classes.join("exact/android").join(file)).unwrap();
         }
@@ -1151,6 +1144,7 @@ object PlainStubParityTest {
             for absent in [
                 "ImageEventsStubKt",
                 "ImageResultsStubKt",
+                "LoadSizesStubKt",
                 "ImageDataStubKt",
                 "ImageDataKt",
                 "data:image/png;base64,",
@@ -1359,6 +1353,26 @@ object PlainStubParityTest {
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
     );
+    let native = stage.0.join("image-native");
+    run_checked(
+        jdk.command("javac")
+            .args(["--release", "17", "-d"])
+            .arg(&native)
+            .arg(root.join("android/hybrid/tests/jvm/images/Native.java")),
+        "javac images/Native.java",
+    );
+    let mut image_cp = native.into_os_string();
+    image_cp.push(":");
+    image_cp.push(&run_cp);
+    let events = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(image_cp)
+            .arg("exact.android.ImageLoadTest"),
+        "java ImageLoadTest",
+    );
+    let [load] = native_event_tags(["load"]);
+    assert_eq!(events, format!("event 7 3 1 2 {load} [40,30] 9\n"));
     for suite in [
         "exact.android.BackdropBlurTest",
         "exact.android.FieldDecorationsTest",
@@ -1489,7 +1503,9 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
         widget.join("../CornerRadii.kt"),
         widget.join("WidgetViews.kt"),
         widget.join("WidgetValues.kt"),
+        widget.join("WidgetChoices.kt"),
         hybrid.join("tests/jvm/DeclaredWidgets.kt"),
+        hybrid.join("tests/jvm/supabase/Json.kt"),
     ];
     collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
     provider::check("WidgetsTest", "exact.android", &sources);

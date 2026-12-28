@@ -66,6 +66,7 @@ toml = "1"
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+exact-toolchain = { path = "../../toolchain" }
 base64 = "0.23"
 sha1 = "0.10"
 exact-core = { path = "../../engine/core" }

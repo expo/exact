@@ -97,6 +97,7 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 "is_nonneg_finite_px" = "local 1, call 1"
 "is_percentage_in" = "comparison 1, constant 1, field 1"
 "is_zero_px" = "local 1, call 1"
+"may_get_height_from" = "comparison 1, constant 1, field 1"
 "pixels" = "named 1, local 1"
 "reads_basis" = "comparison 1, constant 1, field 1"
 "resolve" = "local 2, call 4, field 2"
@@ -415,8 +416,7 @@ reason = "An edited grid of automatic height keeps its other rows only if no row
 
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"
-reason = "The grow factor of a grid in a column is tested against zero, since a grid that grows has a height that its rows can read. A square tile is told by its ratio of 1 / 1 and its width of 100%."
-"holds_empty_tiles" = "comparison 1, constant 1, field 1"
+reason = "A square tile is told by its ratio of 1 / 1 and its width of 100%."
 "is_square_tile" = "call 1, constant 3"
 
 ["layout/flex/src/layout/cold.rs"]

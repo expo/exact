@@ -34,6 +34,9 @@
 }
 -keep class exact.android.PlaybackService { public <init>(); }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
+-keep class exact.android.QuietPush {
+    private static native <methods>;
+}
 -keep class exact.android.HapticNative {
     public static native <methods>;
 }
@@ -60,6 +63,9 @@
     public static native <methods>;
 }
 -keep class exact.android.CornerNative {
+    public static native <methods>;
+}
+-keep class exact.android.ScreenTurnNative {
     public static native <methods>;
 }
 -keep class exact.android.MotionNative {
@@ -157,6 +163,10 @@
 -keep class dev.exact.shell.ExactWorldGlyphs {
     *;
 }
+-keep class dev.exact.shell.ExactSurfaceText {
+    private static native <methods>;
+}
+-keep class exact.android.SurfaceKeyboard
 -keep class dev.exact.shell.ExactAppSurface {
     private static native <methods>;
     private void onNativeMessage();

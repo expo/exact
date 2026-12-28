@@ -3387,7 +3387,7 @@ plutil -p "$work/entitlements.plist"
 
 Check the expanded values against the profile. See Apple’s
 [`codesign` guidance on nested code and DER entitlements](https://developer.apple.com/documentation/xcode/using-the-latest-code-signature-format).
-Sign the listed frameworks in order, each without a profile or entitlements.
+Sign the listed frameworks and Swift runtime libraries in order, each without a profile or entitlements.
 Sign the app last with the original profile embedded. Start with a trusted
 unsigned build. Apple does not support command-line re-signing of iOS apps.
 
@@ -4702,25 +4702,14 @@ component App:
         button "Start" press=start
 ```
 
-Edit the installed `modules/camera/apple/Provider.swift`. In
-`Capture.start`, replace `AVCaptureDevice.default(for: .video)` with
-`previewCamera()`. This selects the rear camera on iPhone and keeps
-the default camera on Mac.
-
-Add these definitions at file scope. The label reports availability to the
-operator. Only the content inside `CameraCaptureAccessory` goes outside.
+The preview uses the rear camera on iPhone by default. Add these
+definitions at file scope in `modules/camera/apple/Provider.swift`.
+The label reports availability to the operator. Only the content inside
+`CameraCaptureAccessory` goes outside.
 Keep the registration in place while unavailable so iOS can report when
 it becomes available again.
 
 ```swift
-private func previewCamera() -> AVCaptureDevice? {
-  #if os(iOS)
-    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-  #else
-    return AVCaptureDevice.default(for: .video)
-  #endif
-}
-
 #if os(iOS)
 import SwiftUI
 
@@ -4782,25 +4771,30 @@ camera view's nearest controller while the preview is in a window.
   #endif
 ```
 
-In `Feed`, add this method. Each mount keeps one model and hosting
-controller. Changing the sentence leaves the availability observer in
-place. The installed `destroy()` requests that capture stop on its queue.
+Add these lines at the start of the existing `Feed.update(_:)`, before
+`guard preview.select(props.front)`. Pressing **Next** changes the
+sentence even when the lens stays the same. The preview keeps its
+hosting controller and availability observer.
 
 ```swift
-  #if os(iOS)
-  override func update(_ props: Props) {
-    surface.model.sentence = props.sentence
-  }
-  #endif
+    #if os(iOS)
+      surface.model.sentence = props.sentence
+    #endif
 ```
 
 If a router keeps the camera screen mounted, set `active` to false
 when leaving it. In a recorder, mount the accessory on the existing
 camera view so both use one session.
 
-The simulator can check the inner screen and the unavailable state.
-Verify presentation on a fully open iPhone Duo with
-the app full screen on the inner display. Start the rear camera, press
+If the camera cannot start, the preview and its availability label stay
+hidden. To check the prompt in the simulator without a camera, temporarily
+set `state active = true` and set a breakpoint on the lens guard. It stops
+once when the preview mounts. Continue, press **Next** and check at the
+second stop that `surface.model.sentence` is the new sentence and
+`props.front` is still `false`.
+
+Restore `state active = false` and run the app full screen on the inner
+display of a fully open iPhone Duo. Start the rear camera, press
 **Next** and check that only the sentence changes outside. Check that
 the prompt disappears when availability ends, on **Stop** and on leaving
 the screen.
@@ -5042,6 +5036,20 @@ cannot require these grants. On Android, declare
 [`android.permission.BLUETOOTH_CONNECT` and `android.permission.BLUETOOTH_SCAN`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
 in the module's `android/AndroidManifest.xml` and approve them in
 `android.permissions`.
+
+If the app [never derives physical location from Bluetooth scans](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions#assert-never-for-location),
+it can say so in the **app's** `android/AndroidManifest.xml`. Android may then
+filter some beacons out of scan results.
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+                     android:usesPermissionFlags="neverForLocation"/>
+</manifest>
+```
+
+Keep the permission in `android.permissions`. A module may request it with
+or without this flag. If a library sets the flag, the app must set it too.
 
 Changing a selected purpose requires a new native release. An update that only
 changes an optional text is accepted, but the installed app keeps its old one.

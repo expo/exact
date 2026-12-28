@@ -671,7 +671,7 @@ fn check_report(
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan, &coll.map),
+                    "android" => contract::check_android_collection(&coll.plan),
                     _ => Ok(()),
                 };
                 match admission {
@@ -942,7 +942,7 @@ fn check_report(
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let watch = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
         refused.extend(watch.and_then(Result::err).unwrap_or_default());
         for err in refused {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);

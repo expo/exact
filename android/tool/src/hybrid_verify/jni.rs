@@ -44,15 +44,25 @@ pub(super) fn product(
 }
 
 /// The view and the calls of an app's own surfaces are in that app alone.
-pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
-    let fix = if required { "add" } else { "remove" };
-    for class in [super::APP_SURFACE_CLASS, "exact.android.SurfaceNative"] {
-        if dex.contains(class) != required {
-            return Err(format!(
-                "{fix} DEX class {class} for the surfaces of app.json"
-            ));
+pub(crate) fn surfaces(
+    required: bool,
+    plan: &Plan,
+    dex: &HashSet<String>,
+    symbols: &str,
+) -> Result<()> {
+    let editor = required && crate::plan::surface_keyboard(plan);
+    for (class, needed) in [
+        (super::APP_SURFACE_CLASS, required),
+        ("exact.android.SurfaceNative", required),
+        ("dev.exact.shell.ExactSurfaceText", editor),
+        ("exact.android.SurfaceKeyboard", editor),
+    ] {
+        if dex.contains(class) != needed {
+            let fix = if needed { "add" } else { "remove" };
+            return Err(format!("{fix} DEX class {class} for this app's surfaces"));
         }
     }
+    let fix = if required { "add" } else { "remove" };
     for method in ["takeShown", "report"] {
         let name = format!("Java_exact_android_SurfaceNative_{method}");
         let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
@@ -130,6 +140,7 @@ pub(crate) fn bridges(
     let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
+    let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
         ("ProgressKt", progress, &[]),
@@ -213,6 +224,8 @@ pub(crate) fn bridges(
             &["set"],
         ),
         ("DisplayCornerStubKt", false, &[]),
+        ("ScreenTurnNative", screen_turn, &["set"]),
+        ("ScreenTurnStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),
         (
             "HapticNative",
@@ -223,7 +236,7 @@ pub(crate) fn bridges(
         ("SoundNative", sounds, &["take", "files"]),
         ("SoundOutput", sounds, &[]),
         ("SoundsStubKt", false, &[]),
-        ("WidgetValuesNative", widgets, &["read"]),
+        ("WidgetValuesNative", widgets, &["read", "placed"]),
         ("WidgetValuesStubKt", false, &[]),
         (
             "OpenUrlNative",
@@ -233,6 +246,7 @@ pub(crate) fn bridges(
         // The sheet reads from OpenUrlNative too, so its own class tells the two readers apart.
         ("ShareKt", share_required(plan), &[]),
         ("ShareStubKt", false, &[]),
+        ("SharePicturesStubKt", false, &[]),
     ];
     let exports: HashSet<_> = symbols
         .lines()
@@ -252,14 +266,16 @@ pub(crate) fn bridges(
             }
         }
     }
+    use crate::native_views::sharing;
     let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(plan, call);
     let html = sanitizes(exact_pkg_clipboard::WRITE_HTML);
     let png = sanitizes(exact_pkg_clipboard::WRITE_PNG);
     let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
     let fix = |needed| if needed { "add" } else { "remove" };
-    if dex.contains(class) != (html || png) {
-        let fix = fix(html || png);
-        return Err(format!("{fix} DEX class {class}"));
+    for (class, needed) in [(class, html || png), (sharing::CLASS, sharing::used(plan))] {
+        if dex.contains(class) != needed {
+            return Err(format!("{} DEX class {class}", fix(needed)));
+        }
     }
     if let Some(symbol) = exports.iter().find(|s| s.starts_with("exact_clipboard_")) {
         return Err(format!("remove unused clipboard export {symbol}"));

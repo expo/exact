@@ -511,3 +511,20 @@ pub(super) fn toolbar_order(children: &[Node], styles: &[StyleDecl], out: &mut V
         });
     }
 }
+
+pub(super) fn action(node: &Node, styles: &[StyleDecl]) -> bool {
+    matches!(part(node, styles), Part::Pressable) && !holds_heading(node, styles)
+}
+
+pub(super) fn group(node: &Node, styles: &[StyleDecl]) -> bool {
+    matches!(part(node, styles), Part::Box)
+}
+
+pub(super) fn toolbar_items(nodes: &[Node], styles: &[StyleDecl]) -> bool {
+    nodes.iter().all(|node| match part(node, styles) {
+        Part::Box => kids(node).is_empty(),
+        Part::Item => matches!(node, Node::Element { tag, .. } if tag == "link"),
+        Part::Hidden | Part::Pressable | Part::Search | Part::Doubt => true,
+        _ => false,
+    })
+}

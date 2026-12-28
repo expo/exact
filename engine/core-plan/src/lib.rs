@@ -30,6 +30,7 @@ pub use catalog::AdmissionHost;
 pub use catalog::IMAGE_NODES;
 pub mod backdrops;
 pub mod baked;
+pub mod page_motion;
 pub mod slider_parts;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
@@ -197,13 +198,13 @@ pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, enclosing_row, file_drop_filter, file_input,
     file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton,
-    key_surfaces, keyboard_dismissal, mount_parents, names_shortcut, needs_clips,
+    key_surfaces, keyboard_dismissal, load_sizes, mount_parents, names_shortcut, needs_clips,
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
-    scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
-    snap_changes, text_fields, unkept_date_step, uses_display_corner, vertical_input, BindingKey,
-    Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    reads_orientation, scroll_drags, selection_events, shrinking_titles, shrinks_one_line,
+    sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
+    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -234,10 +235,11 @@ pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
-    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
-    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
-    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_size_classes, geometry_view,
+    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
+    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
+    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
+    ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -584,6 +586,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether any bar button requests an axis.
+pub fn bar_axis(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::BarAxis)
+}
+
 /// Whether a controller needs a system gesture preference.
 pub fn gesture_edges(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)
@@ -735,6 +742,11 @@ pub fn access_details(plan: &Plan) -> bool {
 /// Whether a text says how a screen reader reads it.
 pub fn speak_as(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
+}
+
+/// Whether a button chooses how to handle the click that activates its window.
+pub fn accepts_first_click(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AcceptsFirstClick)
 }
 
 /// Whether a box moves the window by its empty space.
@@ -913,6 +925,10 @@ impl Links {
     /// The presenter reports the failure of an app's own canvas.
     pub const fn with_surface_errors(self, linked: bool) -> Self {
         self.with_provider(links::SURFACE_ERRORS, linked)
+    }
+
+    pub const fn with_windows_fields(self, linked: bool) -> Self {
+        self.with_provider(links::WINDOWS_FIELDS, linked)
     }
 
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
@@ -1114,6 +1130,16 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
+            let windows_fields =
+                host == AdmissionHost::Portable && self.property_mask & links::WINDOWS_FIELDS != 0;
+            if windows_fields
+                && matches!(
+                    key,
+                    "command.setSelectionRange" | "handlers.event.compositionstart"
+                )
+            {
+                return Some(Lower::Metadata);
+            }
             #[cfg(feature = "scroll-spacing")]
             let spacing = self.native.is_some_and(|tables| tables.scroll_spacing);
             #[cfg(not(feature = "scroll-spacing"))]
@@ -1180,7 +1206,7 @@ impl Links {
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
             }
-            support::lookup_for(key, uikit, host)
+            support::lookup_for(key, uikit, host, windows_fields)
                 .filter(|rule| {
                     (canvas_styles || host == AdmissionHost::Gtk && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
@@ -1203,6 +1229,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
+                .or_else(|| metadata(uikit && key == support::SIZE_CLASSES))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
