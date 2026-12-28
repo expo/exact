@@ -774,3 +774,73 @@ fn a_run_paints_and_reports_its_box_in_each_line_with_its_symbol() {
         assert_eq!(copied.as_deref(), Some("One two  three four five"));
     }
 }
+
+#[test]
+fn an_action_scrolls_the_page_and_a_named_scroller() {
+    let source = r##"component App
+  action page
+    scrollBy(0, 60)
+  action named
+    scrollBy("inner", 0, 90000)
+  view
+    column width="100%" height="100%"
+      button appearance="none" press=page width="100%" height=40 background-color="#0000aa"
+        text "Page"
+      button appearance="none" press=named width="100%" height=40 background-color="#0000aa"
+        text "Named"
+      scroll document width="100%" height=120
+        scroll id="inner" width="100%" height=60 flex-shrink=0
+          view width="100%" height=100 background-color="#00aa00"
+        view width="100%" height=200 background-color="#aa0000"
+"##;
+    let mut window = Window::open(source, 1);
+    let tops = |window: &Window| {
+        let ports = window
+            .host
+            .frame
+            .controls
+            .iter()
+            .filter(|c| c.port.is_some());
+        ports.map(|c| window.host.top(c.target)).collect::<Vec<_>>()
+    };
+    assert_eq!(tops(&window), [0, 0]);
+    window.click(10., 20.);
+    assert_eq!(tops(&window), [60, 0]);
+    window.click(10., 60.);
+    assert_eq!(tops(&window), [60, 40]);
+    window.click(10., 20.);
+    window.click(10., 20.);
+    assert_eq!(tops(&window), [140, 40]);
+}
+
+#[test]
+fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
+    let source = r##"component App
+  action named
+    scrollBy("lower", 0, 10)
+  view
+    column width="100%" height="100%"
+      button appearance="none" press=named width="100%" height=40 background-color="#0000aa"
+        text "Named"
+      scroll id="upper" width="100%" height=60
+        view width="100%" height=5000 background-color="#00aa00"
+      scroll id="lower" width="100%" height=60
+        view width="100%" height=5000 background-color="#aa0000"
+"##;
+    for (y, coasts) in [(60., true), (120., false)] {
+        let mut window = Window::open(source, 1);
+        for time in [0, 16, 32] {
+            window.host.drag(10., y, 20., time);
+        }
+        window.host.release(32);
+        assert!(window.host.fling.is_some());
+        // The pointer would end the fling itself, so press the button from the keyboard.
+        let controls = window.host.frame.controls.iter();
+        let mut buttons = controls.filter(|c| c.interactive() && c.port.is_none());
+        let button = buttons.next().unwrap().target;
+        window.host.activate(Hit::Control(button));
+        window.paint();
+        window.next();
+        assert_eq!(window.host.fling.is_some(), coasts);
+    }
+}

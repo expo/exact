@@ -60,6 +60,14 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(moved), ["a transform"]);
 }
 
+/// The lines of a Markdown text say how each run looks.
+#[cfg(all(exact_native, exact_markdown_labels))]
+#[test]
+fn a_drawing_holds_markdown() {
+    let shown = r#"text "**One** [two](https://example.org/)" markup="markdown""#;
+    assert_eq!(unread(shown), [""; 0]);
+}
+
 #[cfg(exact_native)]
 #[test]
 fn a_drawing_knows_the_translucent_boxes_around_it() {

@@ -106,6 +106,10 @@ impl<S: Surface> Hosted<S> {
         for step in self.link.take_steps() {
             self.runner.input(step);
         }
+        #[cfg(feature = "edits")]
+        for edit in self.link.take_edits() {
+            self.runner.input(surface::Input::Edit(&edit));
+        }
     }
     fn take_args(&mut self) {
         let args = self.link.take_args();

@@ -456,6 +456,7 @@ const STANDARD: &[&str] = &[
     "packed fonts",
     "the marks of a slider",
     "pictures downloaded by TypeScript",
+    "dialog backdrops",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -707,9 +708,10 @@ impl Report<'_> {
                         self.refuse(why.into(), Some(site));
                     }
                 }
-                // Pages change at once here.
+                // Pages change at once. The shared painter reads the dialog's tint.
                 None if binding.is_prop(PropId::Dataset)
-                    && exact_core_plan::page_motion::only_blocks(self.plan, node) => {}
+                    && (exact_core_plan::page_motion::only_blocks(self.plan, node)
+                        || exact_core_plan::backdrops::only_block(self.plan, node)) => {}
                 None => self.binding(kind, &binding, site),
             }
         }
@@ -1164,6 +1166,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::geometry_size_classes(plan, &resource) {
+                message.push_str(" Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Remove the geometry resource here or use the width and height of `exactViewport()` for window breakpoints.");
+            }
             if exact_core_plan::visible_rows(plan, &resource).is_some() {
                 message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
             }

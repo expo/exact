@@ -697,6 +697,21 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) fn row_menus(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|link| {
+        has_prop(plan, &link, PropId::ContextPopover)
+            && has_prop(plan, &link, PropId::Href)
+            && classify::ancestor_nodes(plan, link.parent, link.arm)
+                .into_iter()
+                .any(|id| {
+                    let node = plan.node(id);
+                    node.node_type == NodeType::List as u8
+                        || node_props(plan, &node)
+                            .any(|b| exact_core_plan::presentation::grouped_row(&b))
+                })
+    })
+}
+
 pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
@@ -1360,6 +1375,19 @@ pub use bars::{
     search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
+
+pub(crate) fn size_classes(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::geometry_size_classes(plan, row))
+}
+
+pub(crate) fn canvas_size_classes(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    size_classes(plan).then_some((
+        "resource.exactGeometry.sizeClasses",
+        "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
+    ))
+}
 
 pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
     file_drops(plan).then_some((

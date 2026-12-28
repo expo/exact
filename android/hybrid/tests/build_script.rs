@@ -874,6 +874,7 @@ has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
+has_quiet_push=0
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0
@@ -1292,6 +1293,8 @@ printf '%s' "$rustflags""#
         "--has-pull-refresh",
         "--has-scroll-zoom",
         "--has-reveal-results",
+        "--has-scroll-metrics",
+        "--has-page-scroll",
         "--has-own-spinbutton",
         "--has-text-selection",
         "--has-selection-events",
@@ -1315,6 +1318,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_pull_refresh ",
             "--cfg exact_scroll_zoom ",
             "--cfg exact_reveal_results ",
+            "--cfg exact_scroll_metrics ",
+            "--cfg exact_page_scroll ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_selection_events ",
