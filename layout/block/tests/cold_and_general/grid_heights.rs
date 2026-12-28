@@ -640,3 +640,35 @@ fn a_grid_in_a_flex_container_in_a_late_row_keeps_its_first_width() {
         }
     }
 }
+
+/// An item that is as wide as its content keeps the width that it had before its row had a height,
+/// whether its alignment or a keyword fits it. The boxes are Chromium's.
+#[test]
+fn an_item_that_fits_its_content_keeps_its_first_width_in_a_late_row() {
+    let full = LengthValue::Percent(1.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let mut aligned = style(Display::Block);
+    aligned.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Start);
+    let mut fitted = column.clone();
+    fitted.size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+    column.grid_item = aligned.grid_item.clone();
+    for item in [aligned, column, fitted] {
+        let mut picture = style(Display::Block);
+        picture.size[1] = full;
+        let mut inner = style(Display::Grid);
+        inner.min_size[1] = full;
+        let mut grid = style(Display::Grid);
+        grid.size[1] = px(100.);
+        let item = node(item, vec![node(inner, vec![image(picture)])]);
+        assert_boxes(
+            node(grid, vec![item]),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 40., 100.],
+                [0., 0., 40., 100.],
+                [0., 0., 200., 100.],
+            ],
+        );
+    }
+}
