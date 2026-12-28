@@ -39,7 +39,7 @@ function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   /*}else{*//*}limit*/return row;
 }
 function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limit*/}){
-  /*limit{*/if(stops.length)routeLimit(node,stops,left);/*}else{*/if(stops.length&&!node.hasAttribute('navigationdetent'))node.setAttribute('navigationdetent',stops[0]);/*}limit*/
+  /*limit{*/if(stops.length&&node.open)routeLimit(node,stops,left);/*}else{*/if(stops.length&&!node.hasAttribute('navigationdetent'))node.setAttribute('navigationdetent',stops[0]);/*}limit*/
   if(node.inert){
     if(node.open)node.close();
     return;
@@ -51,7 +51,9 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
   }else if(!attrs['aria-labelledby'])node.removeAttribute('aria-labelledby');
   if(node.open)return;
   queueMicrotask(()=>{
-    /*focus-claim{*/if(!node.isConnected||node.inert||node.open)return;
+    /*limit{*/// Contents have a height only once the page is in the document.
+    if(stops.length&&node.isConnected&&!node.inert)routeLimit(node,stops,left);
+    /*}else{*//*}limit*//*focus-claim{*/if(!node.isConnected||node.inert||node.open)return;
     const held=r._claim&&r.getRootNode().activeElement;
     node.showModal();
     if(held&&node.contains(held))held.focus({preventScroll:true});/*}else{*/if(node.isConnected&&!node.inert&&!node.open)node.showModal();/*}focus-claim*/
@@ -91,8 +93,13 @@ function routeLimit(node,stops,left){
     if(stop==='medium')return innerHeight/2;
     if(stop.endsWith('%'))return parseFloat(stop)*innerHeight/100;
     if(stop!=='fit-content')return Math.min(stop,innerHeight);
+    // A closed dialog has no box to measure.
+    const open=node.open;
     node.setAttribute(name,stop);
-    return node.getBoundingClientRect().height;
+    node.open=true;
+    const {height}=node.getBoundingClientRect();
+    node.open=open;
+    return height;
   };
   let next=at;
   if(!left.includes(at)){
@@ -106,13 +113,13 @@ function routeLimit(node,stops,left){
   const button=node.querySelector('[data-sheet-resize]');
   let selected=0,drag,dragged;
   const set=i=>node.setAttribute('navigationdetent',stops[i]);
-  /*limit{*/(node._offer=()=>{
+  /*limit{*/node._offer=()=>{
     stops=node._left;
     selected=stops.indexOf(node.getAttribute('navigationdetent'));
     button.hidden=stops.length<2;
     if(drag)node.style.removeProperty('height');
     drag=null;
-  })();
+  };
   /*}else{*//*}limit*/button.addEventListener('click',e=>{
     if(!dragged||!e.detail)set(selected=(selected+1)%stops.length);
   });

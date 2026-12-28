@@ -342,18 +342,34 @@ pub(crate) fn declared_sheets(plan: &Plan) -> bool {
     !plan.facts.route_options.sheets.is_empty()
 }
 
-/// Whether the page only limits the stops of its sheet route. The sheet's runtime then takes the
-/// list, and the element has no attribute that would turn the page of a direct visit into a card.
-pub(crate) fn limits_stops(plan: &Plan, site: usize) -> bool {
+/// Whether the runtime of declared sheets can present this page. A page that computes its
+/// presentation presents itself.
+pub(crate) fn presents_declared(plan: &Plan, site: usize) -> bool {
     declared_sheets(plan)
-        && exact_core_plan::native_tables::limits_page_stops(
-            plan,
-            &plan.node(exact_plan::NodesId(site as u32)),
-        )
+        && (!owns_modal_presentation(plan, site)
+            || props::direct(plan, site, PropId::NavigationPresentation) == Some("modal"))
 }
 
-fn owns_stops(plan: &Plan, site: usize) -> bool {
-    props::has_prop(plan, site, PropId::NavigationDetent) && !limits_stops(plan, site)
+fn limited_routes<'p>(plan: &'p Plan<'p>, site: usize) -> Vec<&'p exact_plan::RoutesRow> {
+    if !presents_declared(plan, site) || !props::has_prop(plan, site, PropId::NavigationDetent) {
+        return Vec::new();
+    }
+    let node = plan.node(exact_plan::NodesId(site as u32));
+    exact_core_plan::native_tables::limited_routes(plan, &node)
+}
+
+/// Whether the sheet's runtime takes the page's list of stops.
+pub(crate) fn limits_stops(plan: &Plan, site: usize) -> bool {
+    !limited_routes(plan, site).is_empty()
+}
+
+/// Whether the element carries the page's list. The attribute turns the page of a direct visit into
+/// a card, so a page leaves it out when its declared sheets are the only use of the list.
+pub(crate) fn owns_stops(plan: &Plan, site: usize) -> bool {
+    let sheets = &plan.facts.route_options.sheets;
+    let routes = limited_routes(plan, site);
+    props::has_prop(plan, site, PropId::NavigationDetent)
+        && (routes.is_empty() || routes.iter().any(|r| !sheets.contains(plan.str(r.name))))
 }
 
 pub(crate) fn has_sheet_preferences(plan: &Plan) -> bool {

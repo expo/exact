@@ -1222,9 +1222,9 @@ internal class ExactDialogHost(
                 card.requestLayout()
             }
             val contentDp = contentHeightDp(record)
-            val replaced = ROUTE_SHEETS && detentState?.arrange(contentDp, availH, density) == true
+            val reoffered = ROUTE_SHEETS && detentState?.arrange(contentDp, availH, density) == true
             val followed = ROUTE_SHEETS && detentState?.follow(spec.stop, spec.request) == true
-            val asked = (SHEET_STOPS && replaced || followed) && record.lastCardH > 0
+            val asked = (SHEET_STOPS && reoffered || followed) && record.lastCardH > 0
             if (asked) {
                 card.cancelDetentAnimation()
                 card.animateToSelectedDetent()

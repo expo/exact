@@ -443,13 +443,13 @@ internal fun testDialogSheetDetentsAndGrabber() {
     }
     requireHybridEquals(true to 240, offer(0b010), "opens at a stop that is left")
     requireHybridEquals(false, limited.grabberVisible, "one stop that is left has no handle")
-    requireHybridEquals(false to 240, offer(0), "the stop stays when the others come back")
+    requireHybridEquals(true to 240, offer(0), "the stop stays when the others come back, and a drag glides to it")
     requireHybridEquals(true to 400, offer(0b101), "moves to the next taller stop")
     requireHybridEquals(listOf(400, 800), limited.resolveStopsPx(0f, 800, 2f).toList(), "a drag finds only those")
     requireHybridEquals(false to 400, offer(0b101, stop = 2), "a stop that is not offered is ignored")
-    requireHybridEquals(false to 400, offer(0), "stays at the new stop")
+    requireHybridEquals(true to 400, offer(0), "stays at the new stop")
     requireHybridEquals(true to 800, offer(0, stop = 1), "a request counts in the order of the route")
-    requireHybridEquals(false to 800, offer(0b101, stop = 1), "the same request asks for nothing, whatever is left")
+    requireHybridEquals(true to 800, offer(0b101, stop = 1), "the same request asks for nothing, whatever is left")
     requireHybridEquals(true to 400, offer(0b110, stop = 1), "without a taller stop, the tallest")
 
     // 7. First-show available height subtracts system-bar insets before backdrop layout and resyncs on layout change.

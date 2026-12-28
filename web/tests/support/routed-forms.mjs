@@ -328,6 +328,52 @@ component App:
     expect(files('sheet-unlimited',sheetSource)).not.toContain('routeLimit');
   });
 
+  test('a page that computes its presentation keeps its own height', async () => {
+    const source = lookup.replace('modal detents', 'MODE detents').replace('navigationPresentation="modal"','navigationPresentation=SHOWN')
+      .replace('component App:','    plain "/plain" modal detents="medium"\ncomponent App:');
+    const cases = [
+      ['computed','modal','(e.name == "lookup" ? "modal" : "")'],
+      ['compact','modal-on-compact','"modal"'],
+    ];
+    for (const [name,mode,shown] of cases) {
+      await open(`sheet-own-height-${name}`,source.replace('MODE',mode).replace('SHOWN',shown),false,shell,async (page,url) => {
+        await page.setViewportSize({width:412,height:823});
+        await page.goto(url.href);
+        await page.getByText('Look up').click();
+        const sheet = page.getByTestId('sheet');
+        const press = name => sheet.getByText(name,{exact:true}).evaluate(node => node.click());
+        await press('Edit');
+        expect((await sheet.boundingBox()).height).toBe(411.5);
+        await press('Done');
+        expect((await sheet.boundingBox()).height).toBe(811);
+      });
+    }
+  });
+
+  test('a sheet without its first height measures its contents before it opens', async () => {
+    const cases = [
+      ['fit-content 200 large','200 large'],
+      ['120 fit-content large','fit-content large'],
+    ];
+    for (const [stops,left] of cases) {
+      const source = lookup.replace('large 120 medium',stops).replace(' undimmed="120"','')
+        .replace(/navigationDetent=\(.*\) testId/, `navigationDetent=(offer == "tall" ? "large" : "${left}") testId`)
+        .replace('height=1200','height=300');
+      await open(`sheet-fit-${left.split(' ')[0]}`,source,false,shell,async (page,url) => {
+        await page.setViewportSize({width:412,height:823});
+        await page.goto(url.href);
+        await page.getByText('Look up').click();
+        const {height} = await page.getByRole('dialog').boundingBox();
+        if (left.startsWith('fit')) {
+          expect(height).toBeGreaterThan(300);
+          expect(height).toBeLessThan(600);
+        } else {
+          expect(height).toBe(811);
+        }
+      });
+    }
+  });
+
   test('a page names only the heights of its route', () => {
     const {result} = build('sheet-unknown-stop',lookup.replace('"medium large"','"300 large"'),false,shell);
     expect(result.exitCode).not.toBe(0);

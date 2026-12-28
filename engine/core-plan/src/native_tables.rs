@@ -1191,7 +1191,7 @@ fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
 /// The routes whose stops the `navigationDetent` of a page chooses among (LLP 1212 D3). A page
 /// that can also open on a sheet route without stops keeps a literal list as its own.
 #[cfg(not(exact_core_no_std))]
-fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
+pub fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
     if crate::sites::dialog_block(plan, node)
         || !node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
     {
@@ -1210,17 +1210,13 @@ pub fn owns_page_stops(plan: &Plan, node: &NodesRow) -> bool {
     page_detents(plan, node).is_some() && limited_routes(plan, node).is_empty()
 }
 
-/// Whether this page limits the stops of its sheet routes.
-#[cfg(not(exact_core_no_std))]
-pub fn limits_page_stops(plan: &Plan, node: &NodesRow) -> bool {
-    node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationDetent))
-        && !limited_routes(plan, node).is_empty()
-}
-
 /// Whether a page of the plan limits the stops of its sheet route.
 #[cfg(not(exact_core_no_std))]
 pub fn limits_sheet_stops(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| limits_page_stops(plan, &node))
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| b.is_prop(PropId::NavigationDetent))
+            && !limited_routes(plan, &node).is_empty()
+    })
 }
 
 /// Whether every value of the page's list names stops of the routes that it limits, each once.

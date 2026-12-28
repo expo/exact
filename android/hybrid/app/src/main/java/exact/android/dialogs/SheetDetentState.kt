@@ -475,6 +475,7 @@ internal class SheetDetentState {
     private var appliedOffer = 0
     // The stop that the page took away, until the heights are known.
     private var lost: SheetDetent? = null
+    private var reoffered = false
     private var askedStop = 0
     private var askedRequest = 0
     var detents: List<SheetDetent> = listOf(SheetDetent.FitContent)
@@ -508,18 +509,20 @@ internal class SheetDetentState {
 
     /**
      * A route can list its stops in any order and mix heights with percentages, so only the window orders them.
-     * It opens at the first one listed. True when the sheet leaves a stop that is gone for the next taller one,
-     * or for the tallest that is left.
+     * It opens at the first one listed. When its stop is gone, it takes the next taller one, or the tallest that
+     * is left. True when the page changed the stops, so that the sheet glides to its stop, also from under a finger.
      */
     fun arrange(contentHeightDp: Float, availHeightPx: Int, density: Float): Boolean {
         if (!routed) return false
         fun height(stop: SheetDetent) = resolveDetentHeightPx(stop, contentHeightDp, availHeightPx, density)
         val shown = selected
+        val changed = SHEET_STOPS && reoffered
+        reoffered = false
         detents = detents.sortedBy(::height)
         val gone = if (SHEET_STOPS) lost else null
         if (gone == null) {
             selectedIndex = detents.indexOf(shown)
-            return false
+            return changed
         }
         lost = null
         val taller = detents.indexOfFirst { height(it) >= height(gone) }
@@ -555,6 +558,7 @@ internal class SheetDetentState {
             if (SHEET_STOPS && routed) {
                 lost = (if (appliedRaw == detentsRaw) lost ?: prevSelected else all[0]).takeIf { it !in parsed }
             }
+            reoffered = appliedOffer != offered
             appliedOffer = offered
             detents = parsed
             declared = all
