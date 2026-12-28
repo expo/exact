@@ -999,11 +999,24 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
 }
+// A native dialog can open and close without a change to the header in the scene.
+@MainActor func refreshDialogToolbar(_ host: SessionView) {
+  guard let source = host.toolbarHostStorage as? MacToolbarHost, let win = host.window,
+    let snapshot = host.snapshot else { return }
+  installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
+    host.routeRoots.showBack, host.routeRoots.backRoute)
+"#,
+        optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
+        r#"
+}
 @MainActor private func installMacToolbar(_ host: SessionView, _ snapshot: Snapshot, _ win: NSWindow,
   _ source: MacToolbarHost, _ th: MacToolbarHost, _ activeRoutes: Set<UInt32>,
   _ showBack: Bool, _ backRoute: UInt32?) {
     let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
-    let actions = source.actions.values
+    var actions = source.actions.values
+    if macModalDialog(host) != nil {
+      for index in actions.indices { actions[index].item.enabled = false }
+    }
     let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     func onPage(_ action: MacToolbarHost.Action) -> Bool {
