@@ -596,8 +596,11 @@ final class MotionHost: NSObject {
     let owner = UInt32(truncatingIfNeeded: control.tag)
     guard let session else { return }
     for (id, state) in pressStates
-    where state.owner == owner && state.control === control && state.isPressed != pressed {
+    where state.owner == owner && state.control === control && state.phase != phase {
+      // A forwarded tap without a press must not claim a cancelled release.
+      if phase == .tapped && !state.isPressed { continue }
       pressStates[id]?.phase = phase
+      guard state.isPressed != pressed else { continue }
       applyPressVisual(id, row: state.row, pressed: pressed, animated: true, on: session)
     }
     SharedPress.refresh(self, on: session, animated: true)

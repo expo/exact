@@ -596,7 +596,8 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(
-            (hooks.box_shadow || hooks.scroll_edge) && (reloadable || link::plan_uses_exits(plan)),
+            (reloadable || link::plan_uses_exits(plan))
+                && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
             "motion/ShadowExit",
         );
         hooks.keyframe_shadows =

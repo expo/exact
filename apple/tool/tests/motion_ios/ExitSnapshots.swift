@@ -112,7 +112,8 @@ private func checkReleasedTap(_ parent: SessionView, _ wire: String) {
     override class var layerClass: AnyClass { PresentedLayer.self }
   }
   let modes = [
-    "tap", "held", "quick", "cancel", "translucent", "offset", "covered", "moving", "rebound",
+    "tap", "held", "quick", "cancel", "tapThenCancel", "cancelThenTap",
+    "translucent", "offset", "covered", "moving", "rebound",
   ]
   for mode in modes {
     let session = SessionView(frame: parent.bounds)
@@ -155,9 +156,11 @@ private func checkReleasedTap(_ parent: SessionView, _ wire: String) {
       node: id, opacity: 1, scale: 0.95, bg_light: 0, bg_dark: 0, flags: MotionPressFlag.hasScale)
     session.syncMotionApply([root, id])
     triggerEvent(button, .touchDown)
+    if mode == "cancelThenTap" { triggerEvent(button, .touchCancel) }
     if mode != "held" {
       triggerEvent(button, mode == "cancel" ? .touchCancel : .touchUpInside)
     }
+    if mode == "tapThenCancel" { triggerEvent(button, .touchCancel) }
     if mode == "quick" {
       for layer in [button.layer, paint] {
         let curve = CABasicAnimation(keyPath: "transform")
