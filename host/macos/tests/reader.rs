@@ -319,7 +319,7 @@ fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
   view:
     column:
       text note
-      iframe src=body sandbox="allow-scripts" message=receive close=closed
+      iframe src=body sandbox="allow-scripts" message=receive close=closed scroll-padding-top=40
       iframe "data:text/html,Passive" sandbox=""
 "#;
     let plan = contract::compile(source).unwrap();
@@ -330,6 +330,7 @@ fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
     assert!(selected.native_hints);
     assert!(swift.contains("SceneNativeEvent.message"));
     assert!(swift.contains("SceneNativeEvent.close"));
+    assert!(swift.contains("class EdgeReader"));
     assert!(!swift.contains("SceneNativeEvent.load"));
     let (_, passive) = emit_links(&select_for_plan(
         &frame(r#""data:text/html,Passive" sandbox="""#),
@@ -552,7 +553,7 @@ fn seeded_a_document_tells_once_that_its_process_ended() {
 #[ignore = "compiles a reader and covers the edges of its document"]
 fn seeded_the_end_of_a_document_clears_a_bar_over_it() {
     let program = "tests/reader/Covers.swift";
-    let others = ["swift/ReaderEdges.swift"];
+    let others = ["swift/ReaderEdges.swift", "swift/ReaderFind.swift"];
     assert!(run_reader(program, &others, ("", "")));
     // The path of an earlier system, on this one.
     assert!(run_reader(program, &others, ("macOS 26.0", "macOS 99.0")));

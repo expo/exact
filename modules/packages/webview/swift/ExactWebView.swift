@@ -843,9 +843,12 @@ extension WKWebView {
         if window != nil { needsLayout = true }
       }
 
+      /// Find occupies a frame inside the safe area. Only WebKit needs the edges under controls.
+      var viewportInsets: NSEdgeInsets { safeAreaInsets }
+
       private func updateViewport(_ web: WKWebView) {
         guard window != nil, !bounds.isEmpty else { return }
-        var current = safeAreaInsets
+        var current = viewportInsets
         if header > 0 { current.top = 0 }
         if #available(macOS 26.0, *) {
           let old = web.obscuredContentInsets
@@ -1039,14 +1042,16 @@ extension WKWebView {
               }
             }
             self.safeAreaObservation = self.observe(\.safeAreaInsets) { [weak view] reader, _ in
-              guard let view, reader.window != nil else { return }
-              // A surrounding clip can scroll past unchanged edges.
-              if #available(macOS 26.0, *),
-                NSEdgeInsetsEqual(view.obscuredContentInsets, reader.safeAreaInsets)
-              {
-                return
+              MainActor.assumeIsolated {
+                guard let view, reader.window != nil else { return }
+                // A surrounding clip can scroll past unchanged edges.
+                if #available(macOS 26.0, *),
+                  NSEdgeInsetsEqual(view.obscuredContentInsets, reader.viewportInsets)
+                {
+                  return
+                }
+                reader.needsLayout = true
               }
-              reader.needsLayout = true
             }
             self.updateViewport(view)
           #endif

@@ -67,7 +67,8 @@ extension ExactMacAppDelegate {
     host.additionalSafeAreaInsets.bottom = 44
     window.layoutIfNeeded()
     let bar = host.testIds.first { $0.value == "bar" }!.key
-    for height: CGFloat in [80, 34, 80] {
+    for height: CGFloat in [80, 34, 0, 80] {
+      if height == 0 { host.additionalSafeAreaInsets.bottom = 0 }
       precondition(host.performAccessiblePress(bar))
       waitFor("a bar of \(height)") {
         window.layoutIfNeeded()
