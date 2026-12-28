@@ -458,7 +458,7 @@ fn pages_and_dismisses(clauses: &[exact_motion::gesture::GestureClause]) -> bool
             Program(TransformPair(pair)) if pair.scroll == BlockScroll => 2,
             Recognizer {
                 spec: Pinch { .. },
-                scroll: BlockScroll,
+                scroll: BlockScroll | DirectionalLock,
             } => 3,
             Recognizer {
                 spec: Tap {

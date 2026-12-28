@@ -156,7 +156,9 @@ fn markdown_block_moves_need_a_web_or_apple_entry() {
             assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
             continue;
         }
-        assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
+        // Android has no Markdown field at all, so it names the attribute too.
+        let named = if host == "android" { 2 } else { 1 };
+        assert_eq!(out.findings.len(), named, "{host} {:?}", out.findings);
         assert_eq!(
             finding_sites(&out, key),
             [("app.contract", 4), ("app.contract", 6)],

@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 pub use exact_module_schema::local::media::{
-    AUDIO, LEVEL, MUTE_VIDEO, PACKAGE_ID, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, STOP,
-    STOP_VIDEO, VIDEO,
+    AUDIO, CAMERA, LEVEL, MUTE_VIDEO, PACKAGE_ID, PHOTO, PLAYBACK, PLAYBACK_LEVEL, START,
+    START_VIDEO, STOP, STOP_VIDEO, VIDEO, VIEW,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,7 +169,7 @@ pub fn schema() -> ModuleSchema {
     );
     let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS or Android app.");
     let no_capture = format!(
-        "No camera or microphone capture on this host. Record on iOS or take photos on the web. {playback_hint}"
+        "No camera or microphone capture on this host. Take photos on iOS, Android or the web. {playback_hint}"
     );
     let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
@@ -274,7 +274,7 @@ pub fn schema() -> ModuleSchema {
                 doc: "Audio recording (zero camera grants).".into(),
             },
             SliceDecl {
-                name: "camera".into(),
+                name: CAMERA.into(),
                 link_unit: "exact_pkg_media_camera".into(),
                 shared_rust_core: Some("exact-pkg-media".into()),
                 host_services: vec![],
@@ -432,8 +432,8 @@ pub fn schema() -> ModuleSchema {
                 doc: "Finish the recording and return its metadata and available app file.".into(),
             },
             OperationDecl {
-                name: "takePhoto".into(),
-                slice: "camera".into(),
+                name: PHOTO.into(),
+                slice: CAMERA.into(),
                 affinity: ExecutionAffinity::Pool,
                 sync_from_owner: false,
                 args: vec![],
@@ -493,25 +493,19 @@ pub fn schema() -> ModuleSchema {
             },
         ],
         views: vec![ViewDecl {
-            name: "Viewfinder".into(),
-            slice: "camera".into(),
-            props: vec![],
-            commands: vec![ViewCommandDecl {
-                name: "setZoom".into(),
-                args: vec![FieldDecl {
-                    name: "factor".into(),
-                    ty: TypeRef::Float {
-                        min: Some(1.0),
-                        max: Some(20.0),
-                    },
-                    optional: false,
-                    doc: "Camera zoom factor.".into(),
-                }],
-                result: TypeRef::Unit,
-                replay: ViewReplayPolicy::CoalesceLatest,
-                doc: "Adjust live viewfinder zoom.".into(),
+            name: VIEW.into(),
+            slice: CAMERA.into(),
+            props: vec![
+                option("active", TypeRef::Bool, "Run the camera while visible."),
+                option("facing", TypeRef::Named { name: "VideoFacingMode".into() }, "Use the back camera by default."),
+                option("src", TypeRef::String { max_bytes: Some(1024) }, "Show the last takePhoto result. Clear it to discard the still."),
+            ],
+            commands: vec![],
+            events: vec![ViewEventDecl {
+                name: "unavailable".into(),
+                payload: TypeRef::String { max_bytes: Some(32) },
+                doc: "Camera access was denied, the camera is missing or it failed.".into(),
             }],
-            events: vec![],
             grants: vec![GrantSpec::Capability {
                 name: "media.camera".into(),
             }],
@@ -523,7 +517,7 @@ pub fn schema() -> ModuleSchema {
     video.name = VIDEO.into();
     video.link_unit = "exact_pkg_media_video".into();
     video.doc = "Camera and microphone recorded together on one capture clock.".into();
-    let camera = schema.slice("camera").unwrap();
+    let camera = schema.slice(CAMERA).unwrap();
     video.grants.extend(camera.grants.clone());
     video.contributions.extend(camera.contributions.clone());
     for (name, base, doc) in [
@@ -575,12 +569,12 @@ pub fn schema() -> ModuleSchema {
         if matches!(target.target, Target::Ios | Target::Android) {
             continue;
         }
-        let mut served = vec![AUDIO.into(), "camera".into()];
+        let mut served = vec![AUDIO.into()];
         let mut hint = video_hint.clone();
         if target.target == Target::Web {
-            served.push(PLAYBACK.into());
+            served.extend([CAMERA.into(), PLAYBACK.into()]);
         } else {
-            hint = format!("{hint} {playback_hint}");
+            hint = format!("{hint} {playback_hint} Use Viewfinder with takePhoto on iOS or Android, or takePhoto alone on the web.");
         }
         target.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),
