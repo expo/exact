@@ -420,6 +420,8 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     // `showModal()` moves the focus to the first control. A command can have focused another one.
     let claims = crate::commands::selected(plan).claims_focus;
     let source = super::select_template(source, "focus-claim", claims);
+    let fades = plan.facts.route_options.page_fade;
+    let source = super::select_template(&source, "page-fade", fades);
     super::select_template(&source, "resize", resize)
 }
 

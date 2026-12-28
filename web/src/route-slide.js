@@ -31,7 +31,7 @@ slideMotion.addEventListener('change',()=>{
   }
 });
 r.addEventListener('click',event=>{
-  if(!slideUpdate)return;
+  if(!slideUpdate)return/*page-fade{*/ slideAnimation?.skipTransition()/*}else{*//*}page-fade*/;
   const source=event.target instanceof Element?event.target:event.target.parentElement;
   slideFlush();
   if(!source?.isConnected||source.closest('[inert],:disabled:not(fieldset)')){
@@ -39,9 +39,14 @@ r.addEventListener('click',event=>{
     event.stopImmediatePropagation();
   }
 },true);
-function routeSlide(change,arrival=false){
+/*page-fade{*/function slideFade(trip){
+  trip.types.add('exact-fade');
+  document.documentElement.style.viewTransitionName='none';
+}
+/*}else{*//*}page-fade*/function routeSlide(change,arrival=false){
   slideCancel();
-  if(!document.startViewTransition||slideMotion.matches||document.hidden||
+  /*page-fade{*/document.documentElement.style.viewTransitionName='';
+  /*}else{*//*}page-fade*/  if(!document.startViewTransition||slideMotion.matches||document.hidden||
     !CSS.supports('selector(:active-view-transition-type(exact-push,exact-pop))'))return change();
   let trip;
   /*shared{*/const pairs=sharedPairs(),page=sharedPage(nav.stack.at(-1)),box=page?.getBoundingClientRect();
@@ -49,19 +54,24 @@ function routeSlide(change,arrival=false){
   /*}else{*//*}shared*/  const update=slideUpdate=()=>{
     if(slideUpdate!==update)return;
     slideUpdate=null;
-    const before=nav.stack/*page-motion{*/,leaves=pagePlays('old')/*}else{*//*}page-motion*/;
+    const /*page-fade{*/visit=routeTop()[0],/*}else{*//*}page-fade*/before=nav.stack/*page-motion{*/,leaves=pagePlays('old')/*}else{*//*}page-motion*/;
     change();
     change=null;
     if(!trip||slideAnimation!==trip)return;
     const after=nav.stack,push=after.length>before.length;
     const base=push?before:after,extended=push?after:before;
     if(extended.length===base.length+1&&base.every((e,i)=>e[0]===extended[i][0]))/*shared{*/{/*}else{*//*}shared*/
-      /*page-motion{*/pageMoves(trip,push,leaves)/*}else{*/trip.types.add(push?'exact-push':'exact-pop')/*}page-motion*/;
-    /*shared{*/  if(!trip.types.size)return;
+      /*page-motion{*/pageMoves(trip,push,leaves)/*}else{*//*page-fade{*/slideFade(trip)/*}else{*/trip.types.add(push?'exact-push':'exact-pop')/*}page-fade*//*}page-motion*/;
+    /*page-fade{*/else if(visit!==routeTop()[0])slideFade(trip);
+    /*}else{*//*}page-fade*//*shared{*/  if(!trip.types.size)return;
       if(push)sharedPush(page,box,trip.types);
       else sharedName(pairs.map(pair=>pair[1]));
     }/*}else{*//*}shared*/else trip.skipTransition();
-  };
+    /*native-pop{*//*page-fade{*/if(pending)return new Promise(done=>{
+      navigation.addEventListener('currententrychange',done,{once:true});
+      setTimeout(done,100);
+    });
+    /*}else{*//*}page-fade*//*}else{*//*}native-pop*/  };
   update.arrival=arrival;
   try{trip=slideAnimation=document.startViewTransition(update);}
   catch{/*shared{*/sharedName([]);/*}else{*//*}shared*/slideUpdate=null;return change();}
@@ -69,7 +79,8 @@ function routeSlide(change,arrival=false){
   const finish=()=>{
     if(slideAnimation!==trip)return;
     slideAnimation=null;
-    /*shared{*/sharedName([]);
+    /*page-fade{*/document.documentElement.style.viewTransitionName='';
+    /*}else{*//*}page-fade*//*shared{*/sharedName([]);
     /*}else{*//*}shared*/update();
   };
   trip.finished.then(finish,finish);

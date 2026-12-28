@@ -708,11 +708,34 @@ component App:
 
 Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
 
-A route can say how it enters and leaves with [`::view-transition-new` and `::view-transition-old`](../docs/site/pages/motion.md#choose-how-a-screen-opens-and-closes), with or without `transition`. Its blocks win over the slide. They need the same stack and the same direct press as the slide, and without `transition` they also play on pages with `navigationPresentation="fullscreen"`. Elsewhere the page changes at once, and `exact check web` accepts it.
+A route can say how it enters and leaves with [`::view-transition-new` and `::view-transition-old`](../docs/site/pages/motion.md#choose-how-a-screen-opens-and-closes), with or without `transition`. Its blocks win over the slide. They need the same stack and the same direct press as the slide, and without `"transition": "slide"` they also play on pages with `navigationPresentation="fullscreen"`. Elsewhere the page changes at once, and `exact check web` accepts it.
 
 Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Other hosts ignore `transition`. Without it or route blocks, the publication has no slide script or CSS.
 
 An element with the same `sharedElement` name on both pages [moves from one place to the other](../docs/site/pages/motion.md#move-an-element-on-the-web) during the slide.
+
+### Fade between pages in one document
+
+To fade each page out while the next one fades in, set `transition` to `"fade"` in the web app’s `app.json`.
+
+```json
+{
+  "app": {"id": "dev.exact.pages", "name": "Pages"},
+  "web_routes": {"client_shell": true, "transition": "fade"}
+}
+```
+
+The fade needs no change to the views. It takes 200 ms and plays for:
+
+- `push`, `replace`, `back`, `go` and `select` from a press, also if the action changes other state
+- links, and the browser’s Back and Forward buttons
+- pages in tabs and splits, and `modal` and `fullscreen` pages
+
+Scroll and focus are in place when the new page starts to show, and the new page takes clicks at once. A click or another visit ends the fade. If a page’s view has still to load, the fade starts once it is there. A change of the query alone keeps the page, so nothing fades.
+
+The page changes at once with reduced motion on and in a browser without [typed view transitions](https://developer.mozilla.org/en-US/docs/Web/CSS/:active-view-transition-type). It also does if the action runs a command, sends a mutation or calls an action that a component received as a prop, and if no press started the visit, as with a timer.
+
+In an app with one stack, a route’s own [`::view-transition-new` and `::view-transition-old`](../docs/site/pages/motion.md#choose-how-a-screen-opens-and-closes) win over the fade. Other hosts ignore `transition`. An app that does not set it to `"fade"` publishes no code for the fade. A `sharedElement` needs the [slide](#slide-between-pages-in-one-document).
 
 ## Elements and input
 

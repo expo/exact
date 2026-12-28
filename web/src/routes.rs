@@ -259,6 +259,7 @@ fn navigation_helpers(
     let prepares = deferred && crate::regions::redirects(plan);
     let returns = authored && options.client_shell && plan.route_guards.is_empty();
     let choices = [
+        ("page-fade", options.page_fade),
         ("hover", crate::active::events::hover(plan)),
         ("authored", authored),
         ("startup", startup),
