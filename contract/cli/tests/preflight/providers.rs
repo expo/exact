@@ -969,10 +969,7 @@ component App:
         let remedy = &errors[0].remedy;
         assert!(remedy.contains("exitReasons works on Android"), "{remedy}");
         assert!(remedy.contains(why), "{remedy}");
-        assert!(
-            remedy.contains(r#"page.platform == "android""#),
-            "{remedy}"
-        );
+        assert!(remedy.contains(r#"page.platform == "android""#), "{remedy}");
     }
 }
 
