@@ -86,6 +86,67 @@ impl SwiftHooks {
         self.menu_interactions |= dynamic_core;
     }
 
+    pub(crate) fn resizable_split(&self) -> bool {
+        self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
+    }
+
+    pub(crate) fn hides_panes(&self) -> bool {
+        self.window_host && self.route_split && self.pane_choice
+    }
+
+    pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
+        let root = crate::root();
+        if self.window_host {
+            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
+            sources.swift(self.back_history, "swift/HistoryPop");
+            sources.swift(!self.account_view, "swift/WindowHost");
+            if self.restoration_lookup {
+                sources.group(
+                    "restoration",
+                    &["RestorationInterval", "RestoringWindowHost"],
+                );
+            }
+            sources.swift(self.route_split, "panes/SplitHost");
+        }
+        sources.swift(
+            self.window_split_acceptance,
+            "tests/swift/WindowSplitChecks",
+        );
+        if self.resident
+            || self.navigation_acceptance
+            || self.tabs_acceptance
+            || self.notes_acceptance
+        {
+            sources.push(root.join("apple/development/Visibility.swift"));
+        }
+        if self.resident {
+            sources.group("development", &["Input", "Listener", "FrameSpan"]);
+        }
+        sources.swift(self.tabs_acceptance, "development/Input");
+        if self.notes_acceptance {
+            let patterns = root.join(window_hooks::BORDER_PATTERNS);
+            if !sources.contains(&patterns) {
+                sources.push(patterns);
+            }
+            sources.push(root.join("apple/development/Input.swift"));
+            sources.group(
+                "tests/swift",
+                &[
+                    "Notes",
+                    "Comparison",
+                    "Fixtures",
+                    "Drawing",
+                    "SceneChecks",
+                    "Buttons",
+                    "Fields",
+                    "Timing",
+                    "Back",
+                    "WireNotes",
+                ],
+            );
+        }
+    }
+
     pub(in super::super) fn paint_layer(&self) -> &'static str {
         swift(self.group_opacity, "independentPaint(id)", "layers[id]")
     }
