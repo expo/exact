@@ -24,7 +24,7 @@
     lazy var windows = WindowVisibility(
       update: { [weak self] view, visible, _ in
         let id = ObjectIdentifier(view)
-        if visible { self?.read(view, id) }
+        self?.read(view, id)
         self?.combiner.setForeground(id, visible)
       },
       detach: { [weak self] id in self?.combiner.detach(id) },

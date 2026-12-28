@@ -2,7 +2,30 @@ import Foundation
 
 /// Observe each session independently. A notification samples all windows before
 /// the consumer applies a shared result such as the display assertion.
-@MainActor final class WindowVisibility: NSObject {
+@MainActor final class WindowVisibility {
+  private final class Notifications {
+    var tokens: [NSObjectProtocol] = []
+
+    deinit {
+      for token in tokens { NotificationCenter.default.removeObserver(token) }
+    }
+  }
+
+  // A view can disappear without an explicit close. Its address may already
+  // belong to another view by the time the main queue handles the release.
+  private final class Lifetime {
+    let release: @MainActor @Sendable () -> Void
+
+    init(_ release: @escaping @MainActor @Sendable () -> Void) {
+      self.release = release
+    }
+
+    deinit { DispatchQueue.main.async(execute: release) }
+  }
+
+  private var notifications: Notifications?
+  private var key: UnsafeRawPointer { UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque()) }
+
   private struct Sample {
     weak var view: SessionView?
     var visible: Bool
@@ -24,24 +47,40 @@ import Foundation
   }
 
   func sync(_ view: SessionView) {
-    if samples.isEmpty {
-      for name in Self.notifications() {
-        NotificationCenter.default.addObserver(
-          self, selector: #selector(resample), name: name, object: nil)
+    let id = ObjectIdentifier(view)
+    if samples[id]?.view == nil {
+      remove(id)
+      let lifetime = Lifetime { [weak self] in
+        guard let self, let sample = self.samples[id], sample.view == nil else { return }
+        self.remove(id)
+        self.commit()
       }
+      objc_setAssociatedObject(view, key, lifetime, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+    if notifications == nil {
+      let observers = Notifications()
+      observers.tokens = Self.notifications().map { name in
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+          [weak self] _ in
+          MainActor.assumeIsolated { self?.resample() }
+        }
+      }
+      notifications = observers
     }
     sample(view)
     commit()
   }
 
   func close(_ view: SessionView) {
+    guard samples[ObjectIdentifier(view)]?.view === view else { return }
+    objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     remove(ObjectIdentifier(view))
     commit()
   }
 
   private func remove(_ id: ObjectIdentifier) {
-    samples[id] = nil
-    if samples.isEmpty { NotificationCenter.default.removeObserver(self) }
+    guard samples.removeValue(forKey: id) != nil else { return }
+    if samples.isEmpty { notifications = nil }
     detach(id)
   }
 
@@ -55,7 +94,7 @@ import Foundation
     update(view, visible, changed)
   }
 
-  @objc private func resample(_ note: Notification) {
+  private func resample() {
     for (id, previous) in samples {
       if let view = previous.view {
         sample(view)
