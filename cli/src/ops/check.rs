@@ -1071,7 +1071,8 @@ fn check_report(
                 &ctx,
                 &missing,
                 &sites,
-                |k, count, remaining| match (preview, host, k) {
+                |k, count, remaining| {
+                    match (preview, host, k) {
                     (true, _, "command.openURL.reply") => Some(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
@@ -1084,6 +1085,9 @@ fn check_report(
                     }
                     (_, "android", "value.style.rotate" | "value.style.rotate_axis") => {
                         Some(CANVAS_ROTATION.into())
+                    }
+                    (_, "android", "value.style.text_shadow" | "value.style.shadow_clip" | "value.style.shadow_pair") => {
+                        Some("Apply `text-shadow` to a single text label with visible overflow and no filter.".into())
                     }
                     (_, "android", "value.style.filter") => {
                         Some(exact_core_link::ANDROID_FILTER_REPAIR.into())
@@ -1102,6 +1106,7 @@ fn check_report(
                         exact_macos::refusal_guidance(&plan, k, remaining.into_iter().flatten())
                     }
                     _ => ios::format_refusal_guidance(k).1,
+                }
                 },
                 &mut findings,
             );

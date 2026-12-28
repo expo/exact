@@ -251,6 +251,10 @@ pub fn schema() -> ModuleSchema {
             name: "VideoFacingMode".into(),
             members: vec!["user".into(), "environment".into()],
             doc: "The direction that a camera faces.".into(),
+        }, EnumDecl {
+            name: "ViewfinderFit".into(),
+            members: vec!["cover".into(), "contain".into()],
+            doc: "Fill the view and crop the picture, or show all of it.".into(),
         }],
         slices: vec![
             SliceDecl {
@@ -497,14 +501,16 @@ pub fn schema() -> ModuleSchema {
             slice: CAMERA.into(),
             props: vec![
                 option("active", TypeRef::Bool, "Run the camera while visible."),
-                option("facing", TypeRef::Named { name: "VideoFacingMode".into() }, "Use the back camera by default."),
+                option("facingMode", TypeRef::Named { name: "VideoFacingMode".into() }, "Use the back camera by default."),
                 option("src", TypeRef::String { max_bytes: Some(1024) }, "Show the last takePhoto result. Clear it to discard the still."),
+                option("object-fit", TypeRef::Named { name: "ViewfinderFit".into() }, "On the web, fill the view (cover) or show the whole picture (contain)."),
+                option("zoom", TypeRef::Float { min: Some(1.0), max: Some(20.0) }, "On the web, magnify the preview and the photo. The default is 1."),
             ],
             commands: vec![],
             events: vec![ViewEventDecl {
                 name: "unavailable".into(),
                 payload: TypeRef::String { max_bytes: Some(32) },
-                doc: "Camera access was denied, the camera is missing or it failed.".into(),
+                doc: "Why the view could not show a picture. The codes are denied, missing, busy, failed and expired.".into(),
             }],
             grants: vec![GrantSpec::Capability {
                 name: "media.camera".into(),
@@ -574,7 +580,9 @@ pub fn schema() -> ModuleSchema {
         if target.target == Target::Web {
             served.extend([CAMERA.into(), PLAYBACK.into()]);
         } else {
-            hint = format!("{hint} {playback_hint} Use Viewfinder with takePhoto on iOS or Android, or takePhoto alone on the web.");
+            hint = format!(
+                "{hint} {playback_hint} Use Viewfinder with takePhoto on iOS, Android or the web."
+            );
         }
         target.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),
