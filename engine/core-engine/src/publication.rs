@@ -274,6 +274,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_keyboard_context))]
+        if kind == Kind::Field {
+            if let Some(role) =
+                carried_ref.and_then(|set| carried::column_text(set, PropId::KeyboardContext))
+            {
+                insert(
+                    sides,
+                    exact_scene::KeyboardContext::new(node),
+                    role.try_string().map_err(fault)?,
+                );
+            }
+        }
         #[cfg(all(exact_native, exact_suggestions))]
         {
             let text = |key| {
@@ -1117,6 +1129,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
         let placed = false;
         if authored.is_some() || state.0 != 0 || placed {
+            #[cfg(exact_native)]
+            if (cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+                && role == exact_scene::Role::Group as u32
+            {
+                use exact_core::style_ir::{Display, FlexDirection};
+                if computed_style.as_ref().is_some_and(|style| {
+                    style.display == Display::Flex && style.flex_direction == FlexDirection::Row
+                }) {
+                    state.0 |= exact_scene::state::HORIZONTALGROUP;
+                }
+            }
             if helpers::custom_segments::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }

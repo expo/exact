@@ -753,10 +753,23 @@ fn paste_refusals(
     })
 }
 
+pub(crate) fn keyboard_context_refusal(plan: &Plan) -> Option<IosAdmissionRefusal> {
+    let mut nodes = selection::unsupported_keyboard_contexts(plan);
+    nodes.retain(|&id| !inactive_site(plan, id));
+    (!nodes.is_empty()).then(|| IosAdmissionRefusal {
+        key: Some("host.ios.keyboard-context".into()),
+        message: "Use `-exact-keyboard-context` on a text input or textarea outside alert prompts and system search bars.".into(),
+        guidance: Some("Remove `-exact-keyboard-context` here or move the editor into the page.".into()),
+        nodes,
+        ..Default::default()
+    })
+}
+
 const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `macos` / `web`";
 
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
+    refusals.extend(keyboard_context_refusal(plan));
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {

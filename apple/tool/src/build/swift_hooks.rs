@@ -487,6 +487,7 @@ pub(super) struct SwiftHooks {
     pub slider_thumbless: bool,
     pub select_wheel: bool,
     pub slider_limits: bool,
+    pub keyboard_context: bool,
     pub slider_marks: bool,
     pub suggestions: bool,
     pub date_suggestions: bool,

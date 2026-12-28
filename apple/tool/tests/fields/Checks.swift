@@ -3,6 +3,8 @@ import UIKit
 final class FieldChecks {
   weak var host: SessionView?
   var stage = 0, comparisons = 0, failures: [String] = []
+  private weak var firstWord: UIView?
+  private weak var firstDefinition: UIView?
   init(_ host: SessionView) {
     self.host = host
     DispatchQueue.main.async { self.next() }
@@ -44,6 +46,17 @@ final class FieldChecks {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
       return
     }
+    let word = host.views.values.first { $0.accessibilityLabel == "Word" }
+    let definition = host.views.values.first { $0.accessibilityLabel == "Definition" }
+    let draft = host.views.values.first { $0.accessibilityLabel == "Draft" }
+    if stage == 0 {
+      firstWord = word
+      firstDefinition = definition
+    } else if stage == 1 {
+      comparisons += 2
+      if firstWord === word { failures.append("second card kept the word field") }
+      if firstDefinition === definition { failures.append("second card kept the definition field") }
+    }
     let rtl = CommandLine.arguments.contains("--rtl")
     let direction: UISemanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
     field.semanticContentAttribute = direction
@@ -83,6 +96,9 @@ final class FieldChecks {
       return zip(x!, y!).allSatisfy { abs($0 - $1) < 0.000001 }
     }
     let rows: [(String, Bool)] = [
+      ("word context", word?.textInputContextIdentifier == "word"),
+      ("definition context", definition?.textInputContextIdentifier == "definition"),
+      ("draft context", draft != nil && draft?.textInputContextIdentifier == nil),
       (
         "direction",
         field.effectiveUserInterfaceLayoutDirection == (rtl ? .rightToLeft : .leftToRight)

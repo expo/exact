@@ -802,13 +802,7 @@ fn build_at(
         if hooks.slider {
             emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
         }
-        if hooks.suggestions {
-            let prefix = if companion { "exact_images_" } else { "exact_" };
-            header += &format!(
-                "const uint8_t *{prefix}snapshot_suggestion(const void *, uint32_t, size_t *);\n"
-            );
-            registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
-        }
+        hooks.emit_field_strings(companion, &mut header, &mut registry);
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }

@@ -1170,3 +1170,20 @@ fn share_answers_select_the_matching_archive_and_observer() {
         assert_eq!(bindings.required_cfgs.contains(&"exact_share_html"), html);
     }
 }
+
+#[test]
+fn embedded_keyboard_context_links_the_reader_and_override() {
+    let plan = plan(r#"input aria-label="Word" -exact-keyboard-context="word""#);
+    let bindings = Host::default()
+        .field()
+        .native_hints()
+        .command_drain()
+        .emit(&plan)
+        .unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_keyboard_context"));
+    assert!(bindings.header.contains("exact_snapshot_keyboard_context"));
+    assert!(bindings.swift.contains("func keyboardContext("));
+    assert!(bindings
+        .swift
+        .contains("override var textInputContextIdentifier"));
+}
