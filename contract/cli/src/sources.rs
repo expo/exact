@@ -394,6 +394,10 @@ impl Loader<'_, '_> {
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
+                if let Some(name) = &self.cx.preview {
+                    file = crate::previews::select(&file, name, self.app_root, &self.root_given)
+                        .map_err(|errors| resolve(&self.sources, errors))?;
+                }
                 // A session without a host or a target answers `exactPage().platform` as the web.
                 let hostless = self.cx.hostless.then_some("web");
                 let manifest = self.sources.manifest.as_ref();

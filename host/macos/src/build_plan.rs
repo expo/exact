@@ -39,7 +39,7 @@ pub fn record_signing_plan(
     if helper && !permits_helper(options) {
         blockers.push(HELPER_SIGNING.into());
     }
-    let (plan, map, envelope, account) = compile_mapped_app(app_dir, None)?;
+    let (plan, map, envelope, account) = compile_mapped_app(None, app_dir, None)?;
     let (whole, sites) = match map.unpruned() {
         Some((plan, map)) => (plan, map),
         None => (&plan, &map),

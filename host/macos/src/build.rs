@@ -59,12 +59,14 @@ pub const HOST_SOURCES: &[&str] = &[
 /// Compile `app_dir/app.contract`, returning either an ordinary plan or a local-first Origin
 /// collection envelope (`apps/notes/fixtures/local`, `LLP 1172.026.006`).
 pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Vec<u8>>), String> {
-    let (plan, _, envelope, _) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
+    let (plan, _, envelope, _) =
+        compile_mapped_app(None, app_dir, None).map_err(|e| e.to_string())?;
     let bytes = plan.encode();
     Ok((plan, bytes, envelope))
 }
 
 fn compile_mapped_app(
+    preview: Option<&str>,
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<Account>), BuildError> {
@@ -74,8 +76,9 @@ fn compile_mapped_app(
         entry.display()
     )));
     let mut session = contract::CompileSession::new();
-    let compile = |session: &mut contract::CompileSession| {
-        session.compile_path_ported_for_target(&entry, "macos")
+    let compile = |session: &mut contract::CompileSession| match preview {
+        Some(name) => session.compile_dev_preview(&entry, "macos", name),
+        None => session.compile_path_ported_for_target(&entry, "macos"),
     };
     let result = if let Some(inputs) = inputs {
         let (result, paths) = session.observe_source_paths(compile);
@@ -549,8 +552,17 @@ fn compile_presented_app(
     inputs: Option<&mut Vec<PathBuf>>,
     allow_helper: bool,
 ) -> Result<PresentedApp, BuildError> {
+    compile_presentation(app_dir, inputs, allow_helper, None)
+}
+
+fn compile_presentation(
+    app_dir: &Path,
+    inputs: Option<&mut Vec<PathBuf>>,
+    allow_helper: bool,
+    preview: Option<&str>,
+) -> Result<PresentedApp, BuildError> {
     let resources = crate::resources::plan(app_dir, allow_helper).map_err(BuildError::Admission)?;
-    let (plan, map, envelope, account) = compile_mapped_app(app_dir, inputs)?;
+    let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
             .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
@@ -1225,13 +1237,24 @@ pub fn build_dev_generation_observing(
     generation: Option<u64>,
     inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<MacosProduct, BuildError> {
+    build_dev_selection(app_dir, cache_dir, generation, inputs, None)
+}
+
+/// Stage the selected sample or the full app for a development launch.
+pub fn build_dev_selection(
+    app_dir: &Path,
+    cache_dir: &Path,
+    generation: Option<u64>,
+    inputs: Option<&mut Vec<PathBuf>>,
+    preview: Option<&str>,
+) -> Result<MacosProduct, BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
     let mut config = MacosAppConfig::load(&app_dir)?;
     config.check_containers(&app_dir)?;
-    let compiled = compile_presented_app(&app_dir, inputs, false)?;
+    let compiled = compile_presentation(&app_dir, inputs, false, preview)?;
     reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
     let manifest = contract::Manifest::read(&app_dir)?;
     plan::check_groups(

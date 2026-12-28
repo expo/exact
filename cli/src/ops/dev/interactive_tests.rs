@@ -723,3 +723,105 @@ fn ios_refuses_audio_controls_as_the_check_does() {
     );
     assert_eq!(refused, findings("check ios"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_preview_requires_a_mac_and_an_exact_name() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"App\"\n\npreview \"Long title\":\n  text \"Sample\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.row","name":"Row"}}"#,
+    )
+    .unwrap();
+    for (host, reason) in [("ios", "dev macos"), ("macos", "Long title")] {
+        let args = ["dev", host, "--once", "--preview", "Long"].map(String::from);
+        let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
+        let result = run(&request);
+        assert!(
+            result.findings.iter().any(|d| d.message.contains(reason)),
+            "{:?}",
+            result.findings
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens the selected Contract preview in AppKit"]
+fn mac_preview_survives_a_missing_name_and_reloads_the_same_sample() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.samples","name":"Samples"}}"#,
+    );
+    write(
+        "app.contract",
+        "use Row from \"./rows.contract\"\n\ncomponent App:\n  view:\n    text \"Ordinary root\"\n",
+    );
+    let edit = |name: &str, value: &str| {
+        write(
+            "rows.contract",
+            &format!(
+                r#"component Row(title: string, tap: action()):
+  view:
+    button title press=tap
+
+preview "Another":
+  Row(title="Other sample")
+
+preview "{name}":
+  Row(title="{value}")
+"#
+            ),
+        )
+    };
+    edit("Long", "First value");
+    let mut inputs = InputWatch::new(app.path());
+    let mut runner = MacosRunner::new(app.path().to_owned());
+    runner.preview = Some("Long".into());
+    runner.launch(&mut inputs).unwrap();
+    let plan = |runner: &MacosRunner| {
+        let path = runner
+            .current_bundle
+            .as_ref()
+            .unwrap()
+            .join("Contents/Resources/plan.bin");
+        String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned()
+    };
+    let first = plan(&runner);
+    assert!(first.contains("First value"));
+    assert!(!first.contains("Other sample") && !first.contains("Ordinary root"));
+    edit("Renamed", "Wrong value");
+    assert!(runner.reload(&mut inputs).is_err());
+    assert!(runner.child.as_mut().unwrap().try_wait().unwrap().is_none());
+    assert_eq!(plan(&runner), first);
+    edit("Long", "Corrected value");
+    runner.reload(&mut inputs).unwrap();
+    assert!(plan(&runner).contains("Corrected value"));
+}
+
+#[test]
+fn dev_preview_selects_an_imported_shop_card_without_replacing_the_app() {
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/shop/app.contract");
+    let mut session = contract::CompileSession::new();
+    let sample = session
+        .compile_dev_preview(&entry, "macos", "ProductCard · Regular")
+        .unwrap();
+    let app = session
+        .compile_path_ported_for_target(&entry, "macos")
+        .unwrap();
+    let has_sample = |product| {
+        let contract::PortCompiled::Ordinary(plan, _) = product else {
+            panic!("expected an ordinary plan")
+        };
+        String::from_utf8_lossy(&plan.encode()).contains("preview-card-regular")
+    };
+    assert!(has_sample(sample));
+    assert!(!has_sample(app));
+}

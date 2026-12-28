@@ -220,14 +220,17 @@ fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) ->
         .unwrap_or_default()
 }
 
-fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Value>) {
+fn parse_preview_options<T>(
+    p: &PreviewDecl,
+    diagnostic: impl Fn(&str, &str, Span) -> T,
+) -> (PreviewOptions, Vec<T>) {
     let mut opts = PreviewOptions::default();
     let mut diags = Vec::new();
     for attr in &p.options {
         match attr.name.as_str() {
             "width" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() && *n > 0.0 => opts.width = *n as f32,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `width` must be a finite positive number",
                     attr.span,
@@ -235,7 +238,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "height" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() && *n > 0.0 => opts.height = *n as f32,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `height` must be a finite positive number",
                     attr.span,
@@ -245,7 +248,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
                 Expr::Str(s, _) if matches!(s.as_str(), "light" | "dark") => {
                     opts.scheme = s.clone()
                 }
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `scheme` must be `\"light\"` or `\"dark\"`",
                     attr.span,
@@ -253,7 +256,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "text-scale" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() && *n > 0.0 => opts.text_scale = *n,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `text-scale` must be a finite positive number",
                     attr.span,
@@ -261,7 +264,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "reduced-motion" => match &attr.value {
                 Expr::Bool(b, _) => opts.reduced_motion = *b,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `reduced-motion` must be a boolean (`true` or `false`)",
                     attr.span,
@@ -269,13 +272,13 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "now" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() => opts.now = *n,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `now` must be a finite epoch millisecond number",
                     attr.span,
                 )),
             },
-            other => diags.push(preview_diag(
+            other => diags.push(diagnostic(
                 "preview-unknown-option",
                 &format!(
                     "unknown preview option `{other}`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, or `now`"
@@ -305,7 +308,7 @@ fn verify_one_preview(
     p: &PreviewDecl,
 ) -> serde_json::Value {
     let file_str = file_for_span(srcs, app_root, p.span);
-    let (opts, mut diags) = parse_preview_options(p);
+    let (opts, mut diags) = parse_preview_options(p, preview_diag);
     if !diags.is_empty() {
         return serde_json::json!({
             "name": p.name,
@@ -440,6 +443,57 @@ fn verify_one_preview(
 /// supplying noop action stubs for any omitted `action(...)` props/injects and neutralizing
 /// route-only `chrome` refusals. `base_file` answers for the types, and `written` has the
 /// components with their calls' styles.
+/// Select before platform pruning and sizing so only the sample sizes its children.
+pub(crate) fn select(
+    file: &File,
+    name: &str,
+    root: &Path,
+    path: &Path,
+) -> Result<File, Vec<CompileError>> {
+    use crate::sources::name_error;
+    let mut matches = file.previews().iter().filter(|p| p.name == name);
+    let Some(p) = matches.next() else {
+        let names = file
+            .previews()
+            .iter()
+            .map(|p| format!("{:?}", p.name))
+            .collect::<Vec<_>>();
+        let remedy = if names.is_empty() {
+            "Declare a preview in the app or an imported file.".to_owned()
+        } else {
+            format!("Choose one of {}.", names.join(", "))
+        };
+        return Err(vec![name_error(
+            "preview-name",
+            format!("No preview named {name:?}. {remedy}"),
+            Span::default(),
+        )]);
+    };
+    if let Some(other) = matches.next() {
+        return Err(vec![name_error(
+            "preview-name",
+            format!("More than one preview is named {name:?}. Give each a unique name."),
+            other.span,
+        )]);
+    }
+    let (_, diagnostics) = parse_preview_options(p, |id, message, span| {
+        name_error(id, message.to_owned(), span)
+    });
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+    let mut base = file.clone();
+    let strings = crate::strings::load(root, path)?;
+    let checked = contract_syntax::normalize_merged(&mut base)
+        .ok()
+        .and_then(|()| contract_types::check_all(&base, false, style, strings).ok());
+    Ok(build_preview_file(
+        (file, file),
+        checked.as_ref().map(|c| &c.types),
+        p,
+    ))
+}
+
 fn build_preview_file(
     (base_file, written): (&File, &File),
     base_types: Option<&Types>,
