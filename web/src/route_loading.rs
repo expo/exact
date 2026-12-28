@@ -36,7 +36,8 @@ pub(crate) enum Kept {
 
 /// The rules that keep an unsplit app whole, from whichever splitter has fewer.
 pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) -> Vec<&'static str> {
-    if split {
+    // The region continuation takes an app that needs the data split only when that split refuses it.
+    if split && !regions::guards_need_data_split(plan) {
         return Vec::new();
     }
     let mut shared = holding(app.iter().copied());

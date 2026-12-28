@@ -140,6 +140,55 @@ fn a_page_that_reads_its_fragment_leaves_a_required_route_out() {
     assert!(home.contains("location.hash.slice(1)"));
 }
 
+/// A guard or an action can open any route during a turn, so a small app with a guard takes the
+/// data split to keep a listed route out of the other pages.
+#[test]
+fn a_required_route_leaves_the_pages_of_an_app_with_guards() {
+    // A guarded route cannot render at build.
+    let source = |render: &str, guarded: &str| {
+        format!(
+            "routes nav:\n  home \"/\" render={render}\n  admin \"/admin\" render={render}\n\
+             \x20 private \"/private\"{guarded}\n    when signed else redirect home\n\
+             component App:\n  state signed = false\n  action sign:\n    signed = !signed\n\
+             \x20 action open:\n    nav = push(nav, path(\"admin\"))\n\
+             \x20 action follow(url: string):\n    nav = go(nav, url)\n\
+             \x20 view:\n    column navigationKey=\"main\" navigate=follow:\n\
+             \x20     link \"Private\" href=\"/private\"\n      button \"Sign\" press=sign\n\
+             \x20     button \"Open\" press=open\n\
+             \x20     if top(nav).name == \"home\":\n        text \"HOME-VIEW\"\n\
+             \x20     if top(nav).name == \"admin\":\n        text \"ADMIN-VIEW\"\n\
+             \x20     if top(nav).name == \"private\":\n        text \"PRIVATE-VIEW\"\n"
+        )
+    };
+    for (render, guarded) in [("request", " render=request"), ("build", "")] {
+        let source = source(render, guarded);
+        let (listed, temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        assert_eq!(listed.exit_code, 0, "{render}: {:?}", listed.findings);
+        assert_eq!(
+            listed.result["route_loading"]["separate"],
+            json!(["admin"]),
+            "{render}"
+        );
+        for page in ["index.html", "private/index.html"] {
+            assert!(!first_load(&temp, page).contains("ADMIN-VIEW"), "{page}");
+        }
+        assert!(first_load(&temp, "admin/index.html").contains("ADMIN-VIEW"));
+
+        let (plain, temp) = publish(&source, None, Default::default());
+        assert_ne!(plain.result["regions"]["data"], json!(true), "{render}");
+        assert!(first_load(&temp, "private/index.html").contains("ADMIN-VIEW"));
+    }
+    // The continuation keeps a listed page out of the others when only links move between them.
+    let moves = source("request", " render=request");
+    let links = moves.replace("nav = push(nav, path(\"admin\"))", "signed = false");
+    for (source, data) in [(moves, json!(true)), (links, Value::Null)] {
+        let (result, temp) = publish(&source, Some(json!(["private"])), Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.result["regions"]["data"], data);
+        assert!(!first_load(&temp, "index.html").contains("PRIVATE-VIEW"));
+    }
+}
+
 /// Waiving the weight must not also move a large page's own script behind a fetch.
 #[test]
 fn a_waived_weight_keeps_a_large_page_inline() {
