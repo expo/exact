@@ -426,7 +426,7 @@ fn check_target_with(
                             .map(|(_, name, _, _)| name.declared)
                     };
                     let usage = package_usage(pkg, names());
-                    let why = refusal_for_calls(pkg, names(), why);
+                    let why = refusal_for_calls(pkg, names(), why, target);
                     format!("{usage} is not supported on `{target}`: {why}")
                 } else {
                     format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}")

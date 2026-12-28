@@ -78,15 +78,15 @@ fn register_plan_stacks(shaper: &mut CoreTextShaper, plan: &exact_plan::Plan) {
     }
 }
 
-/// The index in the platform's catalogue of a face that lines of glyphs name. The canonical
+/// The index in the platform's catalogue of a face that lines of glyphs name. The uniform
 /// renderer's own font is none of the platform's, whose first stands for it.
-#[cfg(feature = "canonical-text")]
+#[cfg(feature = "uniform-text")]
 fn catalogued(face: u32) -> u32 {
-    let face = exact_canonical_text::Face::of(face);
+    let face = exact_uniform_text::Face::of(face);
     face.platform().unwrap_or(0)
 }
 
-#[cfg(not(feature = "canonical-text"))]
+#[cfg(not(feature = "uniform-text"))]
 fn catalogued(face: u32) -> u32 {
     face
 }
@@ -98,12 +98,12 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     let mut raw_shaper = CoreTextShaper::default();
     register_plan_stacks(&mut raw_shaper, plan);
     let shaper: SharedCoreTextShaper = Rc::new(RefCell::new(raw_shaper));
-    #[cfg(not(feature = "canonical-text"))]
+    #[cfg(not(feature = "uniform-text"))]
     let for_driver: Rc<RefCell<dyn Shaper>> = shaper.clone();
-    #[cfg(feature = "canonical-text")]
+    #[cfg(feature = "uniform-text")]
     let for_driver: Rc<RefCell<dyn Shaper>> = {
-        let inter = exact_canonical_text::InterShaper::with_platform(shaper.clone());
-        Rc::new(RefCell::new(inter))
+        let bundled = exact_uniform_text::BundledShaper::with_platform(shaper.clone());
+        Rc::new(RefCell::new(bundled))
     };
     let label_breaks = cfg!(target_os = "ios").then_some(exact_schema::Hyphens::Auto as u16);
     let state = Tier2HostState {

@@ -3,10 +3,10 @@ package exact.android
 import android.app.Activity
 import android.app.Application
 import android.hardware.display.DisplayManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 
 internal const val SCREEN_TURN = true
 
@@ -33,7 +33,7 @@ internal fun WindowSample.preferences(dark: Boolean): WindowPreferences = (turn 
 internal fun WindowSample.sendTurn(handle: Long) = ScreenTurnNative.set(handle, turn)
 
 @Suppress("DEPRECATION")
-private fun Activity.screen() = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+private fun Activity.screen(): Display? = windowManager.defaultDisplay
 
 private fun isLandscape(turn: Int) = (turn % 2 == 1) != (turn >= WIDE)
 

@@ -383,12 +383,15 @@ impl Parser<'_> {
                 // resource's `else` under it).
                 TokenKind::Indent
                     if matches!(self.peek2(), TokenKind::Ident(w)
-                        if matches!(w.as_str(), "else" | "then" | "refreshes" | "as")) =>
+                        if matches!(w.as_str(), "else" | "then" | "refreshes" | "as" | "on")) =>
                 {
                     let TokenKind::Ident(w) = self.peek2() else {
                         unreachable!()
                     };
                     let w = w.clone();
+                    if w == "on" {
+                        return self.err("syntax-expected-section", names::ON_FAILED_ELSEWHERE);
+                    }
                     let example = if w == "else" {
                         " (like `resource tasks = loadTasks() as shape Task[] else empty()`)"
                     } else {

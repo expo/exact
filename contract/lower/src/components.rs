@@ -508,9 +508,11 @@ impl<'a> Lowerer<'a> {
         let flags = (self.menu_parent, self.button_context);
         // Each call can put the body in a different element.
         let flex = self.parent_horizontal_flex.take();
+        let labels = std::mem::take(&mut self.labels);
         let lowered = self.lower_bodies(&root.slots, &root.resources);
         (self.menu_parent, self.button_context) = flags;
         self.parent_horizontal_flex = flex;
+        self.labels = labels;
         self.components.active_def = None;
         self.swap_mappings(&mut root);
         lowered
