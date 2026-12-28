@@ -360,3 +360,38 @@ fn a_growing_item_that_gets_lower_breaks_a_wrapping_column() {
         );
     }
 }
+
+/// A column asks its items for the width of their content, and a grid's own limits still hold
+/// there. With 8px of height the grid has a line of its own beside that of the 200px box.
+#[test]
+fn a_grid_keeps_its_width_limits_where_a_column_fits_it() {
+    let limits = |minimum: Option<f32>, maximum: Option<f32>| {
+        let mut grid = style(Display::Grid);
+        grid.min_size[0] = minimum.map_or(LengthValue::Auto, px);
+        grid.max_size[0] = maximum.map_or(LengthValue::Auto, px);
+        grid
+    };
+    for (grid, content, width) in [
+        (limits(Some(60.), None), None, 60.),
+        (limits(Some(60.), None), Some(10.), 60.),
+        (limits(None, Some(30.)), Some(50.), 30.),
+    ] {
+        for display in [Display::Grid, Display::GridLanes] {
+            let mut grid = grid.clone();
+            grid.display = display;
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.flex_wrap = FlexWrap::Wrap;
+            let mut row = style(Display::Flex);
+            row.size[1] = px(8.);
+            let content = content.map(|width| box_of(width, 4.));
+            let items = vec![node(grid, content.into_iter().collect()), box_of(200., 16.)];
+            let root = node(row, vec![node(column, items)]);
+            for solve in LAYOUTS {
+                let boxes = boxes(&solve(&root));
+                assert_eq!(boxes[1], [0., 0., width + 200., 8.]);
+                assert_eq!(boxes[2][2], width);
+            }
+        }
+    }
+}
