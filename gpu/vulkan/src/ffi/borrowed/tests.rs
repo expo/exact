@@ -88,6 +88,8 @@ fn check_pixels_and_retirement(mut device: VulkanDevice) {
                 .array_layers(1)
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC),
+            false,
+            None,
         )
         .unwrap();
     let mut invalid = source();

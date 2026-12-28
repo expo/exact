@@ -166,6 +166,130 @@ fn a_submit_that_fails_otherwise_releases_its_unsubmitted_work() {
 }
 
 #[test]
+fn recovery_refuses_a_device_without_granted_storage_formats() {
+    let mut d = open();
+    if !d.supports_extended_storage_formats() {
+        eprintln!("NOT RUN: extended storage formats unavailable");
+        return;
+    }
+    d.lose("adapter removed".into());
+    model::select(Some(model::Model::Minimum11));
+    let refused = d.recover_device();
+    model::select(None);
+    let reason = refused.unwrap_err();
+    assert!(reason.contains("R8Unorm and Rg16Float"), "{reason}");
+    assert_eq!(d.generation(), 1);
+    d.recover_device().unwrap();
+    assert!(d.supports_extended_storage_formats());
+    let (_, messages) = teardown(d);
+    assert!(messages.is_empty(), "{}", messages.join("\n"));
+}
+
+#[test]
+fn storage_textures_and_layouts_need_the_extended_formats() {
+    let check = |d: &VulkanDevice, format, kind| {
+        let texture = Command::CreateTexture(
+            Handle::new(0, 1),
+            TextureDesc {
+                size: Size {
+                    width: 4,
+                    height: 4,
+                },
+                format,
+                layers: 0,
+                samples: SampleCount::One,
+                usage: TextureUsage::STORAGE_BINDING,
+            },
+        );
+        let entry = BindingLayout {
+            binding: 0,
+            visibility: Stages::Compute,
+            kind,
+        };
+        let layout = Command::CreateBindGroupLayout(Handle::new(0, 1), vec![entry]);
+        [texture, layout].map(|c| d.check(&frame(vec![c], vec![])).map(drop))
+    };
+    let full = VulkanDevice::new(Capabilities::default()).unwrap();
+    model::select(Some(model::Model::Minimum11));
+    let narrow = VulkanDevice::new(Capabilities::default());
+    model::select(None);
+    let narrow = narrow.unwrap();
+    for (format, kind) in [
+        (Format::R8Unorm, BindingKind::StorageTextureWriteR8Unorm),
+        (Format::Rg16Float, BindingKind::StorageTextureWriteRg16Float),
+    ] {
+        if full.supports_extended_storage_formats() {
+            assert!(check(&full, format, kind).iter().all(Result::is_ok));
+        }
+        for refused in check(&narrow, format, kind) {
+            let reason = refused.unwrap_err().reason;
+            assert!(reason.contains("StorageImageExtendedFormats"), "{reason}");
+        }
+    }
+    let kind = BindingKind::StorageTextureWriteRgba8Unorm;
+    let [_, layout] = check(&narrow, Format::Rgba8Unorm, kind);
+    layout.unwrap();
+}
+
+#[test]
+fn an_atlas_whose_wait_fails_is_created_again_after_recovery() {
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    for pending in [false, true] {
+        let mut d = open();
+        if pending {
+            d.cx.trace.borrow_mut().held = Some((d.serial, u32::MAX));
+        } else {
+            d.cx.trace.borrow_mut().faults = lost(Point::Wait);
+        }
+        let released = counts(&d).1;
+        d.create_depth_atlas(Handle::new(1, 1), size, 1)
+            .unwrap_err();
+        assert!(d.loss.is_some());
+        assert_eq!(counts(&d).1, released, "the queue may still use the atlas");
+        d.cx.trace.borrow_mut().held = None;
+        d.cx.trace.borrow_mut().faults.clear();
+        d.recover_device().unwrap();
+        d.create_depth_atlas(Handle::new(1, 2), size, 1).unwrap();
+        let (_, messages) = teardown(d);
+        assert!(messages.is_empty(), "{}", messages.join("\n"));
+    }
+}
+
+#[test]
+fn a_pending_sparse_bind_alone_requires_queue_completion() {
+    let mut d = open();
+    if !d.flight.is_empty() {
+        d.cx.wait(d.serial).unwrap();
+        d.settle();
+    }
+    assert!(d.flight.is_empty() && d.retired.is_empty());
+
+    // Model the state after a sparse fence times out, even on adapters
+    // without sparse images. No frame serial covers the bind.
+    d.cx.sparse_bind_pending.set(true);
+    d.lose("sparse bind timed out".into());
+    d.cx.trace.borrow_mut().faults = vec![(Point::Idle, vk::Result::TIMEOUT, 1)];
+    let before = counts(&d).1;
+    assert_eq!(
+        d.close_generation(Instant::now() + present::BOUND, generation::Close::Recover),
+        Err(vk::Result::TIMEOUT)
+    );
+    assert!(d.cx.sparse_bind_pending.get());
+    assert_eq!(counts(&d).1, before);
+
+    d.cx.trace.borrow_mut().faults.clear();
+    d.close_generation(Instant::now() + present::BOUND, generation::Close::Recover)
+        .unwrap();
+    assert!(!d.cx.sparse_bind_pending.get());
+    let (released, messages) = teardown(d);
+    assert!(released > before);
+    assert!(messages.is_empty(), "{}", messages.join("\n"));
+}
+
+#[test]
 fn a_failed_wait_at_teardown_keeps_everything_the_queue_may_use() {
     for fail in [
         None,

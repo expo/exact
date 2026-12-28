@@ -19,6 +19,12 @@ extension ExactMacAppDelegate {
       let pinItem = status.items[pin], let direct = pinItem.button,
       let tools = status.items[tray], let symbol = tools.button
     else { fatalError("no native buttons") }
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) {
+        precondition(
+          pinItem.expandedInterfaceDelegate == nil && tools.expandedInterfaceDelegate == nil)
+      }
+    #endif
     func press(_ name: String) {
       guard host.performAccessiblePress(find(name)) else { fatalError("press \(name)") }
     }

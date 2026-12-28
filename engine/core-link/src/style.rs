@@ -607,7 +607,13 @@ fn set(
         let mut patch = StyleProps::default();
         set_binding_style(&mut patch, binding, value, plan).ok()?;
         if id == K::BackgroundImage {
-            return paint_values::gradient(&patch.background_image).map(Declaration::Gradient);
+            return paint_values::gradient(&patch.background_image, || {
+                value
+                    .as_str()
+                    .and_then(|text| plan.strings.iter().position(|s| s == text))
+                    .map_or(0, |i| i as u32 + 1)
+            })
+            .map(Declaration::Gradient);
         }
         if !patch.mask.has(id) {
             return None;

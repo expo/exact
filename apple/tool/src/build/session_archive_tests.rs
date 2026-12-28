@@ -198,6 +198,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             live_options: false,
             search_tokens: false,
             keyboard_context: false,
+            shared_labels: false,
             suggestions: false,
             inset_clip: false,
             text_size_limit: false,
@@ -398,6 +399,24 @@ fn ibex_features_reach_the_session_through_each_package() {
 }
 
 #[test]
+fn the_session_and_image_archives_match_the_label_reader() {
+    for (name, selected) in [("", false), (r#"sharedElement="label""#, true)] {
+        let plan = contract::compile(&format!(
+            "component Search:\n  view:\n    text \"Find\" {name} -exact-layout-transition=\"300ms ease\"\n"
+        )).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for (catalogue, piece) in [("rust", "session"), ("rust-images", "images_shown")] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, piece);
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_shared_labels")),
+                selected,
+                "{piece}"
+            );
+        }
+    }
+}
+
+#[test]
 fn resident_rust_flags_match_the_uikit_host() {
     use crate::build::prebuilt::{Recipe, ResidentKind};
     for kind in [
@@ -409,6 +428,7 @@ fn resident_rust_flags_match_the_uikit_host() {
         let recipe = Recipe::new(kind);
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
+            assert_eq!(flags.contains("exact_shared_labels"), !kind.draws());
             assert!(flags.contains("exact_layout_pan"));
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));

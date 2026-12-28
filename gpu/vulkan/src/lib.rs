@@ -52,9 +52,16 @@ pub use present::SurfacePlatform;
 use presentation_mode::Mode;
 mod profile;
 mod ranges;
+mod rate;
+mod visibility;
+pub use visibility::{AtomicCapabilities, VisibilityReduction};
+mod storage;
+pub use storage::StorageLimits;
+mod atlas;
 mod render;
 mod resources;
 mod slots;
+mod sparse;
 mod thread_join;
 mod timestamps;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
@@ -353,6 +360,17 @@ impl<M: Mode> GraphicsQueue<M> {
         self.install(artifacts, None)
     }
 
+    fn specialize(
+        &mut self,
+        mut artifact: BakedVulkanShader,
+        constants: &exact_gpu_manifest::PipelineConstants,
+    ) -> Result<(), String> {
+        artifact.verify()?;
+        artifact.reflection.key = constants.key(artifact.reflection.key);
+        artifact.manifest_sha256 = artifact.digest();
+        self.install(vec![artifact], resources::Specialization::new(constants))
+    }
+
     fn install(
         &mut self,
         artifacts: Vec<BakedVulkanShader>,
@@ -363,6 +381,22 @@ impl<M: Mode> GraphicsQueue<M> {
         let mut checked: BTreeMap<_, BakedVulkanShader> = BTreeMap::new();
         for artifact in artifacts {
             artifact.verify()?;
+            if !self.cx.visibility.supports_image_atomic64()
+                && artifact
+                    .modules
+                    .iter()
+                    .any(|words| exact_gpu_manifest::vulkan::spirv_uses_image_atomic64(words))
+            {
+                return Err("Vulkan compute shader requires R64Uint image atomics. Select a buffer reduction.".into());
+            }
+            if !self.cx.visibility.supports_buffer_atomic64()
+                && artifact
+                    .modules
+                    .iter()
+                    .any(|words| exact_gpu_manifest::vulkan::spirv_uses_int64(words))
+            {
+                return Err("Vulkan compute shader requires 64-bit buffer atomics. Select the 32-bit reduction.".into());
+            }
             preflight::check_shader_capabilities(&artifact, self.capabilities())?;
             preflight::check_shader_features(&artifact, &self.cx)?;
             let key = artifact.reflection.key;
@@ -428,12 +462,13 @@ impl<M: Mode> GraphicsQueue<M> {
                 key,
                 Rc::new(Shader {
                     constants: constants.clone(),
-                    mesh_modules: if let Some(program) = self.cx.mesh_program()
+                    mesh_modules: if let Some(program) =
+                        self.cx.mesh_selection().and_then(|s| s.draw(key))
                         && artifact
                             .reflection
                             .entries
                             .iter()
-                            .any(|e| e.name == program.vertex)
+                            .any(|e| e.stage == Stages::Vertex && e.name == program.vertex)
                     {
                         Some((program.vertex, self.cx.mesh_modules()?))
                     } else {
@@ -482,6 +517,39 @@ impl<M: Mode> GraphicsQueue<M> {
         }
     }
 
+    /// Whether a native four-view texture heap can use nonuniform indexing.
+    pub fn supports_texture_heap(&self) -> bool {
+        self.cx.sampled_indexing
+    }
+
+    /// Whether compute shaders may write R8Unorm and Rg16Float images.
+    /// Image creation still checks the actual format and usage combination.
+    pub fn supports_extended_storage_formats(&self) -> bool {
+        self.cx.extended_storage
+    }
+
+    /// Plan storage bindings before recording a frame. Recheck after recovery.
+    pub fn storage_limits(&self) -> crate::StorageLimits {
+        crate::StorageLimits::new(&self.cx.properties.limits, self.cx.max_buffer_size)
+    }
+
+    /// Select compatible compute kernels before shader registration.
+    pub fn atomic_capabilities(&self) -> crate::AtomicCapabilities {
+        self.cx.visibility.into()
+    }
+
+    /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
+    /// The extent, page budget, opaque mip tail or metadata can still require
+    /// dense storage. The result of create_depth_atlas is authoritative.
+    pub fn depth_atlas_tile_size(&self) -> Option<exact_gpu_device::Size> {
+        self.cx.sparse_depth
+    }
+
+    /// Recheck after device recovery before choosing the visibility shader.
+    pub fn visibility_reduction(&self) -> VisibilityReduction {
+        self.cx.visibility
+    }
+
     pub fn profile(&self) -> Profile {
         let profile = self.cx.profile;
         #[cfg(all(test, feature = "surface-tests"))]
@@ -518,6 +586,9 @@ impl<M: Mode> GraphicsQueue<M> {
             .cx
             .reopen::<M>(self.timeline, self.capabilities())
             .map_err(failed)?;
+        if self.cx.extended_storage && !cx.extended_storage {
+            return Err("recovered Vulkan device lacks R8Unorm and Rg16Float storage writes; fix: retry recover_device or open a new device".into());
+        }
         let mut next = Self::from_context(cx, self.capabilities(), self.validation, self.timeline)
             .map_err(failed)?;
         next.belt.readback = self.belt.readback;
@@ -537,6 +608,22 @@ impl<M: Mode> GraphicsQueue<M> {
         Ok(next)
     }
 
+    /// Validate once. Recording, hazard tracking and completion remain per submission.
+    pub fn prepare(&mut self, frame: Frame) -> Result<CommandTemplate<'_, Self>, Refusal> {
+        self.heed();
+        self.check(&frame)?;
+        CommandTemplate::checked(self, frame, move |device, id, frame| {
+            if let Err(refusal) = device.run(
+                id,
+                frame,
+                Some(device.table.unchanged()),
+                #[cfg(feature = "borrowed-presentation")]
+                None,
+            ) {
+                device.reply(id, ReplyBody::Refused(refusal));
+            }
+        })
+    }
     fn check(&self, frame: &Frame) -> Result<ResourceChanges, Refusal> {
         self.surface_live().map_err(|reason| Refusal {
             command_index: 0,
@@ -835,10 +922,19 @@ impl<M: Mode> GraphicsQueue<M> {
         &mut self,
         id: SubmissionId,
         frame: &Frame,
+        prepared: Option<ResourceChanges>,
         #[cfg(feature = "borrowed-presentation")] target: Option<ffi::borrowed::Target>,
     ) -> Result<(), Refusal> {
         self.heed();
-        let changes = self.check(frame)?;
+        let changes = if let Some(changes) = prepared {
+            self.surface_live().map_err(|reason| Refusal {
+                command_index: 0,
+                reason,
+            })?;
+            changes
+        } else {
+            self.check(frame)?
+        };
         lap!(self.cx, Check);
         #[cfg(debug_assertions)]
         {
@@ -991,6 +1087,7 @@ impl<M: Mode> Device for GraphicsQueue<M> {
         if let Err(refusal) = self.run(
             submission,
             frame,
+            None,
             #[cfg(feature = "borrowed-presentation")]
             None,
         ) {
