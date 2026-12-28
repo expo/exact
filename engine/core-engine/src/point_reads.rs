@@ -22,26 +22,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn points(&self) -> Option<Points> {
         let session = self.session.as_ref()?;
-        if self.view.last.is_some() {
-            return Some(self.points_in(session, &self.view.scene.snapshot()));
+        if let Some(last) = &self.view.last {
+            let scene = self.view.scene.snapshot();
+            return Some(self.points_in(session, &scene, &last.tables.sides));
         }
         // A test can run actions without ever taking a revision.
         #[cfg(exact_engine_development)]
         if self.inspect.dev.is_some() {
             let tables = Self::walked(session, &self.view, self.inspect.dev.as_deref()).ok()?;
             let orders = self.selected_tab_orders();
+            let sides = tables.sides.clone();
             let scene = exact_scene::Snapshot::for_reading(tables, orders).ok()?;
-            return Some(self.points_in(session, &scene));
+            return Some(self.points_in(session, &scene, &sides));
         }
         None
     }
 
-    fn points_in(&self, session: &Session<DATA, SELECT>, scene: &exact_scene::Snapshot) -> Points {
+    fn points_in(
+        &self,
+        session: &Session<DATA, SELECT>,
+        scene: &exact_scene::Snapshot,
+        sides: &exact_scene::Sides,
+    ) -> Points {
         let core = session.core();
         let reader = session.reader();
         let open = session.open_modals().unwrap_or_default();
         let shown = crate::screen::Shown::new(open);
-        scene.points(|node| {
+        scene.points(sides, |node| {
             let slot = self.view.numbers.resolve(&reader, node.node)?;
             let row = reader.get(slot)?;
             let id = row.properties.owned(StringProperty::Id).ok().flatten();
@@ -86,6 +93,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Some(None);
         }
         let opened = id.and_then(|id| open.iter().position(|name| name == id));
+        // A test opens a popover without a host.
+        #[cfg(exact_engine_development)]
+        let opened = opened.or_else(|| Some(open.len() + self.opened_in_test(row)?));
         // The host opens a popover for its button itself, and tells the engine.
         #[cfg(exact_native)]
         let opened = opened.or_else(|| {

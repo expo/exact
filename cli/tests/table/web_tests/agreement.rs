@@ -226,6 +226,8 @@ fn an_action_finds_the_elements_under_a_point() {
     all = elementsFromPoint(at.x + x, at.y + y).join(" ")
   action ask:
     showModal("ask")
+  action turned(e: ToggleEvent):
+    one = e.newState
   view:
     column:
       column id="page" width=390 height=340 flex-shrink=0:
@@ -239,6 +241,7 @@ fn an_action_finds_the_elements_under_a_point() {
             for name in ["a", "b", "c"] key=name:
               row id=`row-${name}` height=40:
                 text name
+            view position="fixed" z-index=1 right=0 bottom=0 width=20 height=20
         view position="relative" height=40 id="stack":
           text "Under" id="under" position="absolute" top=0 left=0 width=100 height=40
           view position="absolute" top=0 left=0 width=50 height=40
@@ -252,6 +255,9 @@ fn an_action_finds_the_elements_under_a_point() {
         view height=60 inert=true id="asleep"
         view id="cut" overflow="hidden" width=50 height=20:
           view id="wide" width=200 height=20 flex-shrink=0
+        view id="mark" position="absolute" right=0 bottom=0 width=20 height=20
+        view id="tip" popover="manual" toggle=turned width=100 height=50 position="absolute" top=0 left=0:
+          text "Tip"
         dialog id="ask" aria-label="Ask" width=100 height=100:
           button "Corner" testId="corner" press=look("page", 380, 330)
       row flex-wrap="wrap" width=390:
@@ -268,6 +274,9 @@ fn an_action_finds_the_elements_under_a_point() {
         button "Look" testId="cut" press=look("cut", 5, 5)
         button "Look" testId="past" press=look("cut", 70, 5)
         button "Look" testId="nowhere" press=look("page", -5000, 5)
+        button "Look" testId="mark" press=look("mark", 5, 5)
+        button "Look" testId="tip" press=look("tip", 5, 5)
+        button "Turn" testId="turn" popovertarget="tip"
         button "Ask" testId="open" press=ask
 "#;
     let suite = r#"test "one point":
@@ -316,6 +325,13 @@ test "scrolled":
   tap "box" drag 0 -40
   tap "row"
   expect state all == "row-b long box page"
+  tap "mark"
+  expect state all == "long mark"
+test "popover":
+  tap "turn"
+  expect state one == "open"
+  tap "tip"
+  expect state one == "tip"
 test "dialog":
   tap "open"
   tap "corner"

@@ -148,7 +148,7 @@ pub const SURFACES: bool = cfg!(any(
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask which elements are under a point.
-const POINT_READS: bool = cfg!(any(not(exact_core_product), exact_point_reads));
+pub const POINT_READS: bool = cfg!(any(not(exact_core_product), exact_point_reads));
 /// Whether an action can ask where a scroller is.
 pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_metrics));
 /// Whether an action can ask the host where a field draws a range of its text.
@@ -1341,7 +1341,7 @@ pub use tags::contains_fixed;
 pub mod lists;
 mod rows;
 mod support;
-pub use support::{DELIVERY_CHECK, DELIVERY_CHECK_KEY, PAGE_ZOOM_COMMAND};
+pub use support::{DELIVERY_CHECK, DELIVERY_CHECK_KEY, PAGE_ZOOM_COMMAND, POINT_KEYS};
 mod tags;
 mod terminal;
 mod translate;

@@ -26,6 +26,7 @@ import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHO
 import android.view.animation.Interpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.test.platform.app.InstrumentationRegistry
 import exact.android.images.ImageStore
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
@@ -209,6 +210,21 @@ class DialogAutofocusTest {
     @Test fun aPopoverDoesToo() = opens(1, open = 2)
 
     @Test fun anAlertDoesToo() = opens(0)
+
+    /** Without touch, Android gives the focus to the first field of a new window. */
+    @Test fun aBoxThatTakesKeysStartsWithThemBesideAPlainField() {
+        scene.nodes.getValue(12).scrollFlags = 0
+        scene.editableIds.remove(13)
+        node(13, 10, KIND_BOX, autofocus = true)
+        scene.nodes.getValue(13).flags = FLAG_FOCUSABLE or (1 shl 14)
+        for (touch in listOf(true, false)) {
+            InstrumentationRegistry.getInstrumentation().setInTouchMode(touch)
+            show(1, open = 1)
+            assertEquals("touch: $touch", 13, dialogs.presented.getValue(10).sheetCanvas!!.keysNode(left = false))
+            assertNull(focused())
+            show(1, open = 0)
+        }
+    }
 
     private fun opens(kind: Int, open: Int = 1) {
         repeat(2) {

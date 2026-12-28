@@ -869,6 +869,48 @@ fn an_action_finds_what_shows_at_a_point_of_an_overlap_and_a_clip() {
     );
 }
 
+/// A fixed box stands in the window and an open popover over the page.
+#[test]
+fn an_action_finds_a_fixed_box_and_an_open_popover_at_a_point() {
+    let source = r#"component App:
+  state all = ""
+  state shown = false
+  action look(id: string):
+    let at = frame(id)
+    all = elementsFromPoint(at.x + 5, at.y + 5).join(" ")
+  action turned(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column id="page" width="100%" height="100%" position="relative":
+      view id="mark" position="absolute" right=0 bottom=0 width=80 height=40
+      column id="box" testId="box" overflow="auto" width=100 height=100:
+        column id="long" height=500 flex-shrink=0 inert=true:
+          view position="fixed" z-index=-1 right=0 bottom=0 width=80 height=40 pointer-events="auto"
+        column id="around" height=100 flex-shrink=0:
+          view position="fixed" right=0 bottom=0 width=80 height=40
+      button "Mark" testId="mark" press=look("mark")
+      button "Tip" testId="tip" press=look("tip")
+      button "Turn" testId="turn" popovertarget="tip"
+      view id="tip" popover="auto" toggle=turned width=100 height=50 position="absolute" top=0 left=0:
+        text "Tip"
+"#;
+    passes(
+        source,
+        r#"test "fixed":
+  tap "mark"
+  expect state all == "around mark page"
+  tap "box" drag 0 -90
+  tap "mark"
+  expect state all == "around mark page"
+test "popover":
+  tap "turn"
+  expect state shown == true
+  tap "tip"
+  expect state all == "tip box page"
+"#,
+    );
+}
+
 const TILE: &str = "  column width=200 height=300 flex-shrink=0";
 
 fn dragged(view: &str, by: &str) -> serde_json::Value {

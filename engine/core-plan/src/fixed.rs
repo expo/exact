@@ -10,9 +10,9 @@ impl Links {
             && uses_fixed(p)
     }
 
-    /// Whether the host draws the fixed boxes of `p` itself.
+    /// Whether the host draws the fixed boxes of `p` itself, or a test without a host places them.
     pub fn draws_fixed(self, p: &Plan) -> bool {
-        self.admission_host().pins_fixed() && uses_fixed(p)
+        (self.admission_host().pins_fixed() || self.authored()) && uses_fixed(p)
     }
 }
 

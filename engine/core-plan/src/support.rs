@@ -367,7 +367,7 @@ pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 
 /// What an action asks of a point, which a host that shows the engine's own layout answers.
-pub(crate) const POINT_KEYS: [&str; 2] = ["stdlib.elementFromPoint", "stdlib.elementsFromPoint"];
+pub const POINT_KEYS: [&str; 2] = ["stdlib.elementFromPoint", "stdlib.elementsFromPoint"];
 /// The rows that show in a list, which a host answers from its own scroll reports.
 pub(crate) const VISIBLE_KEYS: &str = "resource.exactGeometry.visibleKeys";
 

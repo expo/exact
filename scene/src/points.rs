@@ -1,5 +1,5 @@
 //! The boxes under a point, from the front, for `elementFromPoint`.
-use crate::{Node, Paint, Placement, Slop, Snapshot};
+use crate::{fixed::Fixed, Node, Paint, PaintOrder, Placement, Side, Sides, Slop, Snapshot};
 use std::rc::Rc;
 
 /// What the engine knows of a node beside its scene rows.
@@ -22,15 +22,29 @@ pub struct Layer {
     pub modal: bool,
 }
 
+/// A box to read, with what the boxes around it give it.
+struct Visit {
+    node: u32,
+    /// The box that it is written in.
+    parent: Option<u32>,
+    /// The box whose clip it is under.
+    port: Option<usize>,
+    around: Placement,
+    inert: bool,
+}
+
 struct Area {
-    parent: Option<usize>,
+    node: u32,
+    parent: Option<u32>,
+    port: Option<usize>,
     id: Option<Rc<str>>,
     placement: Placement,
     /// The left, top, right and bottom that take a press, or none.
     hears: Option<[f64; 4]>,
     /// The part that shows the children.
     clip: Option<[f64; 4]>,
-    layer: Option<Layer>,
+    /// Every point that no later box takes is on it.
+    backdrop: bool,
 }
 
 /// The boxes on screen, in paint order.
@@ -41,23 +55,27 @@ fn holds([left, top, right, bottom]: [f64; 4], [x, y]: [f64; 2]) -> bool {
 }
 
 impl Snapshot {
-    /// `read` answers for one node, or none for one that shows nothing.
-    pub fn points(&self, mut read: impl FnMut(&Node) -> Option<Reading>) -> Points {
+    /// `sides` has the rows of the layout, which a portable snapshot leaves out. `read` answers
+    /// for one node, or none for one that shows nothing.
+    pub fn points(&self, sides: &Sides, mut read: impl FnMut(&Node) -> Option<Reading>) -> Points {
         let mut boxes = Vec::new();
         let mut layers = Vec::new();
-        for &root in &self.roots {
-            self.point_boxes((root, None, false), &mut read, &mut boxes, &mut layers);
+        let fixed = self.fixed_in(sides);
+        for &node in &self.roots {
+            let around = Placement::at(0., 0.);
+            let root = Visit { node, parent: None, port: None, around, inert: false };
+            self.point_boxes(root, None, (sides, &fixed), &mut read, &mut boxes, &mut layers);
         }
-        let mut next = 0;
-        while next < layers.len() {
-            layers[next..].sort_by_key(|(layer, ..): &(Layer, _, _, _)| *layer);
-            let (layer, node, parent, inert) = layers[next];
-            next += 1;
+        while !layers.is_empty() {
+            layers.sort_by_key(|(layer, _): &(Layer, Visit)| *layer);
+            let (layer, root) = layers.remove(0);
             if layer.modal {
                 boxes.iter_mut().for_each(|under: &mut Area| under.hears = None);
             }
             self.point_boxes(
-                (node, Some((parent, layer)), inert),
+                root,
+                Some(layer),
+                (sides, &fixed),
                 &mut read,
                 &mut boxes,
                 &mut layers,
@@ -75,54 +93,98 @@ impl Snapshot {
         self.covered.contains(&id)
     }
 
-    #[allow(clippy::type_complexity)]
     fn point_boxes(
         &self,
-        (root, over, inert): (u32, Option<(Option<usize>, Layer)>, bool),
+        root: Visit,
+        mut layer: Option<Layer>,
+        (sides, fixed): (&Sides, &[Fixed]),
         read: &mut impl FnMut(&Node) -> Option<Reading>,
         boxes: &mut Vec<Area>,
-        layers: &mut Vec<(Layer, u32, Option<usize>, bool)>,
+        layers: &mut Vec<(Layer, Visit)>,
     ) {
-        let mut stack = vec![(root, over.and_then(|(parent, _)| parent), [0.; 2], inert)];
-        while let Some((id, parent, travel, inert)) = stack.pop() {
+        let mut stack = vec![root];
+        while let Some(visit) = stack.pop() {
+            let id = visit.node;
             let Some(item) = self.item(id).filter(|_| !self.covers_points(id)) else { continue };
             let node = &item.node;
             let Some(reading) = read(node) else { continue };
-            let layer = if id == root { over.map(|(_, layer)| layer) } else { None };
+            let layer = layer.take();
             if let Some(found) = reading.layer.filter(|_| layer.is_none()) {
-                layers.push((found, id, parent, inert));
+                layers.push((found, Visit { port: None, ..visit }));
                 continue;
             }
             let modal = layer.is_some_and(|layer| layer.modal);
             let own = node.flags & crate::flag::AUTHOREDINERT != 0;
-            let inert = own || inert && !modal;
-            let mut around = parent.map_or(Placement::at(0., 0.), |at: usize| boxes[at].placement);
-            around.shift(-travel[0], -travel[1]);
-            let Some(placement) = self.sides.placement(Some(around), node, [0.; 2]) else {
+            let inert = own || visit.inert && !modal;
+            let Some(placement) = sides.placement(Some(visit.around), node, [0.; 2]) else {
                 continue;
             };
             let [width, height] = [node.width, node.height].map(f64::from);
-            let slop = self.row::<Slop>(id).map_or(Slop::default(), |(slop, _)| *slop);
+            let slop = Slop::of(sides).get(&id.into()).map_or(Slop::default(), |(slop, _)| *slop);
             let [left, top, right, bottom] =
                 [slop.left, slop.top, slop.right, slop.bottom].map(f64::from);
             let hears =
                 (reading.hears && !inert).then_some([-left, -top, width + right, height + bottom]);
             let clip = reading.clips.then(|| {
-                let edges = self.row::<Paint>(id).map_or([0.; 4], |(paint, _)| {
+                let edges = Paint::of(sides).get(&id.into()).map_or([0.; 4], |(paint, _)| {
                     [paint.left, paint.top, paint.right, paint.bottom].map(f64::from)
                 });
                 [edges[0], edges[1], width - edges[2], height - edges[3]]
             });
             let at = boxes.len();
-            boxes.push(Area { parent, id: reading.id, placement, hears, clip, layer });
-            let mut inline = [(0i64, 0u32); 16];
-            let mut spill = Vec::new();
-            let mut push = |child| stack.push((child, Some(at), reading.travel, inert));
-            match self.rank_children(&item.children, &mut inline, &mut spill) {
-                None => item.children.iter().rev().copied().for_each(&mut push),
-                Some(ranked) => ranked.iter().rev().for_each(|&(_, child)| push(child)),
+            let Visit { parent, port, .. } = visit;
+            let backdrop = modal;
+            boxes.push(Area {
+                node: id,
+                parent,
+                port,
+                id: reading.id,
+                placement,
+                hears,
+                clip,
+                backdrop,
+            });
+            let mut inside = placement;
+            inside.shift(-reading.travel[0], -reading.travel[1]);
+            let mut push = |node| {
+                let (parent, port) = (Some(id), Some(at));
+                let child = Visit { node, parent, port, around: inside, inert };
+                let place = |f: &&Fixed| f.node == node && f.holder() == Some(id);
+                stack.extend(match fixed.iter().find(place) {
+                    Some(f) if f.pinned => {
+                        let child = Visit { port: None, around: placement, ..child };
+                        self.held(f, child, read)
+                    }
+                    Some(f) => self.held(f, child, read),
+                    None => Some(child),
+                });
+            };
+            let mut children = crate::fixed::drawn(fixed, id, &item.children);
+            let order = PaintOrder::of(sides);
+            let rank = |child: &u32| order.get(&u64::from(*child)).map_or(0, |(row, _)| row.rank);
+            if !children.is_sorted_by_key(rank) {
+                children.to_mut().sort_by_key(rank);
             }
+            children.iter().rev().copied().for_each(&mut push);
         }
+    }
+
+    /// Move `child` of the box that holds it to the box that it is written in, unless one of the
+    /// boxes between them shows nothing.
+    fn held(
+        &self,
+        fixed: &Fixed,
+        mut child: Visit,
+        read: &mut impl FnMut(&Node) -> Option<Reading>,
+    ) -> Option<Visit> {
+        for &id in fixed.path.iter().rev().skip(1) {
+            let node = &self.item(id).filter(|_| !self.covers_points(id))?.node;
+            read(node)?;
+            child.around.shift(node.x.into(), node.y.into());
+            child.inert |= node.flags & crate::flag::AUTHOREDINERT != 0;
+        }
+        child.parent = fixed.path.first().copied();
+        Some(child)
     }
 }
 
@@ -149,7 +211,11 @@ impl Points {
     }
 
     fn owner(&self, hit: usize) -> Option<(usize, &str)> {
-        std::iter::successors(Some(hit), |&at| self.0[at].parent)
+        let around = |&at: &usize| {
+            let parent = self.0[at].parent?;
+            self.0.iter().position(|area| area.node == parent)
+        };
+        std::iter::successors(Some(hit), around)
             .find_map(|at| Some((at, self.0[at].id.as_deref()?)))
     }
 
@@ -163,10 +229,9 @@ impl Points {
         let mut under = Vec::new();
         for (at, node) in self.0.iter().enumerate() {
             let local = node.placement.within(point);
-            let shown = node.layer.is_some() || node.parent.is_none_or(|parent| open[parent]);
+            let shown = node.port.is_none_or(|port| open[port]);
             open.push(shown && node.clip.is_none_or(|clip| holds(clip, local)));
-            let backdrop = node.layer.is_some_and(|layer| layer.modal);
-            if node.hears.is_some_and(|area| backdrop || shown && holds(area, local)) {
+            if node.hears.is_some_and(|area| node.backdrop || shown && holds(area, local)) {
                 under.push(at);
             }
         }

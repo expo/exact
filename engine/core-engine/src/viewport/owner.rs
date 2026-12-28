@@ -135,6 +135,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_core_plan::SCROLL_METRICS && self.admitted.used().contains_key("stdlib.scrollMetrics")
     }
 
+    /// Whether an action can ask at any time what a scroller shows, so that the host reports
+    /// each movement.
+    pub(crate) fn reads_offsets(&self) -> bool {
+        let points = || {
+            let used = self.admitted.used();
+            exact_core_plan::POINT_KEYS
+                .iter()
+                .any(|key| used.contains_key(*key))
+        };
+        self.reads_scroll_metrics() || exact_core_plan::POINT_READS && points()
+    }
+
     /// `scrollMetrics` can name any scroller when an action runs, so the host reports the
     /// insets of each, with the fields that a resource reads of the same one.
     #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]

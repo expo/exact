@@ -31,7 +31,7 @@ This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows
 
 | Function | Returns | Hosts |
 | --- | --- | --- |
-| `frame(id)` | The element's box as the person sees it, with scrolling and transforms applied | All six |
+| `frame(id)` | The element's box as the person sees it, with scrolling and transforms applied (on Linux, without transforms) | All six |
 | `measure("id")` | The element's height. See [Natural height](#natural-height). The `id` must be a literal. | All six |
 | `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web, iOS, macOS and Linux |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
@@ -108,6 +108,7 @@ component App:
 - `elementsFromPoint` returns the `id`s of all elements at the point, front to back, with the elements around them. It leaves out elements without an `id`.
 - `x` and `y` are `clientX` and `clientY` of a pointer event: measured from the top left of the window, as `frame` is.
 - Both see what a pointer would hit. They pass over an element with `pointer-events="none"` and the parts that a scroller cuts off. While a modal dialog is open, they see only the dialog.
+- On Linux, both pass over an open menu. They and `frame` use the place that an element has in the layout, before `translate`, `rotate` or `scale` moves it.
 - In an app that is embedded in another page, `elementFromPoint` returns `none` where an element of that page is in front.
 
 ## Place a panel beside a button
