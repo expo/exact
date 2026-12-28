@@ -570,16 +570,19 @@ impl MeasuredBlockFrame {
         }
         if orthogonal {
             // CSS Writing Modes 4 §7.3.1. A definite height is the room for the lines, else the
-            // smaller of a maximum and the page's height. A maximum holds also while the block is
-            // measured without its bounds. Browsers take no percentage as a bound here.
+            // smallest of the block's own height, its maximum and the page's height. The first two
+            // hold also while its content is measured without them. Browsers take no percentage here.
             if basis[1].is_none() {
                 let mut space = self.space;
                 space.percent_basis = [None; 2];
                 let edges = self.metrics.edges[1];
+                let own = space.border_size(parent, 1, parent.size[1], edges, calc);
+                let own = own.ok().flatten();
                 let mut room = (writing.mode.is_vertical())
                     .then(|| ctx.tree.page_height(ctx.node))
                     .flatten();
                 if let Ok([min, max]) = space.border_limits(parent, 1, edges, calc) {
+                    let max = own.map_or(max, |own| own.min(max));
                     if max != U::MAX {
                         let limit = (max.max(min) - edges).max(Z);
                         room = Some(room.map_or(limit, |room| room.min(limit)));

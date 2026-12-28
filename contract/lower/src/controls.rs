@@ -524,7 +524,7 @@ pub(crate) fn control(
     if control == Some("file") {
         file_input(attrs)?;
     } else if let Some(a) = attrs.iter().find(|a| {
-        matches!(a.name.as_str(), "accept" | "capture")
+        matches!(a.name.as_str(), "accept" | "capture" | "webkitdirectory")
             || (a.name == "multiple" && control != Some("date") && !email_input(attrs))
     }) {
         return err(
@@ -559,6 +559,8 @@ pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.z
 
 const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On macOS and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
 
+use exact_kernel_style::control::file_filter;
+
 pub(crate) fn drop_token(token: &str) -> bool {
     let token = token.to_ascii_lowercase();
     match token.strip_prefix("x-exact/") {
@@ -566,7 +568,7 @@ pub(crate) fn drop_token(token: &str) -> bool {
             !name.is_empty()
                 && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
         }
-        None => token == "files" || valid_filter(&token),
+        None => token == "files" || file_filter(&token),
     }
 }
 
@@ -578,26 +580,29 @@ fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
             a.span,
         );
     }
-    let Some(a) = attrs.iter().find(|a| a.name == "accept") else {
-        return Ok(());
-    };
-    let Expr::Str(list, span) = &a.value else {
-        return err(
-            "lower-picker-accept",
-            format!("Write `accept` as a literal. {PICKER_ADMISSION}"),
-            a.span,
-        );
+    Ok(())
+}
+
+type Functions<'a> = std::collections::BTreeMap<&'a str, (&'a contract_syntax::FnDecl, &'a Expr)>;
+
+/// Checks the list of a file input when the source gives all of it, and returns the list that the
+/// source only composes. A host reads any other list when the picker opens (LLP 1069.002 D1).
+pub(crate) fn accept(value: &Expr, fns: &Functions) -> Result<Option<Expr>, LowerError> {
+    let folded = crate::keyframes::computed_string(value, &|name| fns.get(name).copied())
+        .map(|list| Expr::Str(list, value.span()));
+    let Expr::Str(list, span) = folded.as_ref().unwrap_or(value) else {
+        return Ok(None);
     };
     let mut start = span.col + 1;
     for part in list.split(',') {
         let token = part.trim();
-        if !token.is_empty() && !valid_filter(token) {
+        if !token.is_empty() && !file_filter(token) {
             let col = start + (part.len() - part.trim_start().len()) as u32;
             return err(
                 "lower-picker-accept",
                 format!("Invalid file filter `{token}`. {PICKER_ADMISSION}"),
                 // Escapes change the byte offsets in the decoded string.
-                if span.end_col == span.col + list.len() as u32 + 2 {
+                if folded.is_none() && span.end_col == span.col + list.len() as u32 + 2 {
                     Span::at(span.line, col, col + token.len() as u32, span.source_id)
                 } else {
                     *span
@@ -606,31 +611,7 @@ fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
         }
         start += part.len() as u32 + 1;
     }
-    Ok(())
-}
-
-fn valid_filter(token: &str) -> bool {
-    if let Some(ext) = token.strip_prefix('.') {
-        return !ext.is_empty()
-            && !ext.contains(['/', '\\', '*'])
-            && !ext.contains(char::is_whitespace);
-    }
-    // MIME type without parameters. Only the media wildcards and */* are filters.
-    let word = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-.^_`|~".contains(&b))
-    };
-    token.split_once('/').is_some_and(|(kind, sub)| {
-        if sub == "*" {
-            matches!(
-                kind.to_ascii_lowercase().as_str(),
-                "*" | "image" | "audio" | "video"
-            )
-        } else {
-            word(kind) && word(sub)
-        }
-    })
+    Ok(folded)
 }
 
 /// A range and a determinate `progress` are full width (LLP 1115.000 D10.2).

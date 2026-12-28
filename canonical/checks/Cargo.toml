@@ -34,6 +34,9 @@ path = "scroll/canonical.rs"
 name = "page"
 path = "page/main.rs"
 
+[target.'cfg(target_os = "android")'.dev-dependencies]
+exact-canonical-android = { path = "../android" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
 exact-gpu-vulkan = { path = "../../gpu/vulkan" }

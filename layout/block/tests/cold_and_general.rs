@@ -17,6 +17,8 @@ mod captions;
 mod column_items;
 #[path = "cold_and_general/content_columns.rs"]
 mod content_columns;
+#[path = "cold_and_general/empty_containers.rs"]
+mod empty_containers;
 #[path = "cold_and_general/fitted_boxes.rs"]
 mod fitted_boxes;
 #[path = "cold_and_general/flex_bases.rs"]

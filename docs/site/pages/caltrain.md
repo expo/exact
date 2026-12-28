@@ -148,18 +148,8 @@ also draws the track and the trains of the line map. Android shows
 The sky and the panel with the next stop are drawn by shaders, so on these
 platforms you see their text without the effects.
 
-The Apple Watch app reads the schedule directly from the data crate. On an
-Apple silicon Mac with Xcode, boot a paired watchOS simulator. From the checkout
-root, build and install the companion separately, replacing `WATCH_UDID` with
-the identifier from `xcrun simctl list pairs`.
-
-```sh
-rustup target add aarch64-apple-watchos-sim
-cargo test -p exact-apple-tool --lib caltrain_watch_product -- --ignored
-xcrun simctl install WATCH_UDID target/caltrain-query-watch/Watch.app
-xcrun simctl launch WATCH_UDID com.exact.caltrain.watchkitapp
-```
-
+The Apple Watch app reads the schedule directly from the data crate. To run it on
+a paired simulator, [build it from a checkout](https://github.com/expo/exact/blob/main/apps/caltrain/README.md#run-the-watch-app).
 Tap **Change station** to choose a stop. The watch remembers it when you
 reopen the app. The times come from the example schedule.
 

@@ -11,7 +11,7 @@ check = """
 set -e
 export CARGO_INCREMENTAL=0
 export EXACT_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/exact"
-EXACT_LIST_MAXIMUM_CLI="$EXACT_BIN" bun test web/tests/list-maximum-browser.test.mjs -t 'route slide'
+EXACT_LIST_MAXIMUM_CLI="$EXACT_BIN" bun test web/tests/list-maximum-browser.test.mjs -t 'route (slide|fade|blocks)'
 bun test web/tests/routes/browser.test.mjs
 """
 

@@ -464,6 +464,7 @@ pub(super) fn select_opt_in_hosts(
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
+        destructive_button: reloadable || link::plan_uses_destructive_button(plan),
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
@@ -557,6 +558,8 @@ pub(super) fn select_opt_in_hosts(
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
+        hooks.shared_press = reloadable || plan.looks.iter().any(|look| look.follows_controls());
+        sources.swift(hooks.shared_press, "motion/SharedPress");
         let (named, view) = if reloadable {
             (true, true)
         } else if animations {
@@ -903,6 +906,10 @@ pub(super) fn compile_and_link(
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
+    if ctx.own.tools.is_some() {
+        reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
+        bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, const uint8_t *, size_t, double *);\n";
+    }
     bridge += "#include \"Clock.h\"\n";
     if ctx.resident.is_some() {
         bridge += &format!(
@@ -982,6 +989,7 @@ pub(super) fn compile_and_link(
         && !separate
         && !ctx.compile_only
         && ctx.manifest.json.get("controls").is_none()
+        && ctx.own.tools.is_none()
         && ctx.own.placed_widgets.is_none();
     let incremental = if combined && ctx.combined_simulator {
         let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;

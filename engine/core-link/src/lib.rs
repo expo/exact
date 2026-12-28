@@ -47,16 +47,17 @@ use links::{
 };
 mod native;
 pub use native::{
-    admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_with_sites,
-    android_presenter_refusals, android_target, app_clipboard_writer, check_android_commands,
-    check_android_source_plan, clipboard_writer, each_uikit_style, emit, emit_android, emit_appkit,
-    emit_appkit_development, emit_apple_with_sites, emit_images, emit_images_tier2,
-    emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
-    emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
-    refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
-    IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED,
-    FILTER_VALUE, MOTION_REPAIR, MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_product,
+    admit_ios_with_sites, android_presenter_refusals, android_target, app_clipboard_writer,
+    check_android_commands, check_android_source_plan, clipboard_writer, each_uikit_style, emit,
+    emit_android, emit_appkit, emit_appkit_development, emit_apple_product, emit_apple_with_sites,
+    emit_images, emit_images_tier2, emit_module_development, emit_native, emit_native_with_colours,
+    emit_tier2, emit_uikit, emit_uikit_development, enable_plan_updates, length_refusals,
+    linked_styles, paint_refusal, refused_filter, uikit_filter_repair, uikit_paint_repair,
+    unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
+    PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_FILTER_REPAIR,
+    ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE, MOTION_REPAIR,
+    MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -143,6 +144,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
         text_size_limit: exact_core_plan::text_size_limit(plan),
+        decoration_ink: exact_core_plan::decoration_ink(plan),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
         dials: plan.has_dials(),
@@ -283,6 +285,7 @@ fn link_product<const EMIT: bool>(
     native_target: Option<NativeTarget>,
     literal_colours: bool,
     reach: Reach,
+    intents: bool,
     sites: &mut ProductGaps,
 ) -> Result<(String, bool, u32), String> {
     let _batch = style::theme_batch::enter(p);
@@ -307,6 +310,7 @@ fn link_product<const EMIT: bool>(
         base_links,
         with_images,
         EMIT && host != AdmissionHost::AndroidCanvas,
+        intents,
         sites,
     )?;
     let used = &admission.used;
@@ -351,6 +355,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || host == AdmissionHost::UIKit && has("style.max_text_size") {
         out.push_str(exact_plan::code_links::TEXT_SIZE_LIMIT);
+    }
+    if any || has("style.text_decoration_color") {
+        out.push_str(exact_plan::code_links::DECORATION_INK);
     }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
