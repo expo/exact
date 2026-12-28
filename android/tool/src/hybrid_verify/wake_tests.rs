@@ -177,6 +177,7 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "StateWordsKt",
         "DescriptionKt",
         "TimePickerKt",
+        "SurfaceKeyboard",
     ] {
         let rule = format!("-keep class exact.android.{class}");
         assert!(rules.lines().any(|line| line == rule), "{class}");

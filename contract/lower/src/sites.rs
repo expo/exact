@@ -234,6 +234,8 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
     pub apple_atoms: Option<Span>,
+    /// First field whose decorations change its font, with the name of one and its property.
+    pub decoration_font: Option<(Span, String, &'static str)>,
     /// The `::backdrop` of each dialog that has one, for host admission.
     pub backdrops: std::collections::BTreeSet<Backdrop>,
     /// First route that says how it enters or leaves, for host admission.
