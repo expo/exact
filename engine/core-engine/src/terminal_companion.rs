@@ -1069,6 +1069,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// Whether an action called `removeAllRanges()` since this was last asked.
+    pub fn take_selection_clear(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|s| {
+            let clears = s.drain_matching_commands(|name| name == "removeAllRanges");
+            !clears.is_empty()
+        })
+    }
+
     /// Consume desktop modal effects after the presentation catches up.
     /// A close and reopen can leave the stack and scene looking unchanged.
     pub fn take_terminal_dialog_change(&mut self) -> bool {
@@ -1263,6 +1272,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointerup => meta.pointer.up = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointercancel => meta.pointer.cancel = true,
+                            #[cfg(feature = "contact-input")]
+                            EventKind::Selectionchange => meta.hears_selection = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,

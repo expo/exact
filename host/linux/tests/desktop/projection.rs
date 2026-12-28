@@ -47,6 +47,9 @@ mod schemes;
 mod semantics;
 #[path = "sets.rs"]
 mod sets;
+#[path = "text_selection.rs"]
+mod text_selection;
+
 #[path = "sizes.rs"]
 mod sizes;
 

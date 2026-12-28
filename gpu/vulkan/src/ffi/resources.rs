@@ -178,7 +178,7 @@ pub(crate) enum Descriptor {
     Buffer(vk::DescriptorBufferInfo),
     Buffers(Vec<vk::DescriptorBufferInfo>),
     Image(vk::DescriptorImageInfo),
-    Heap([vk::DescriptorImageInfo; 4]),
+    Heap(Box<[vk::DescriptorImageInfo]>),
 }
 
 impl Context {

@@ -211,6 +211,8 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
+    Select(Target, Box<exact_engine_api::TextSelection>),
+    #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
     /// What became of the `setSelectionRange` with this ticket.
     #[cfg(feature = "commands")]

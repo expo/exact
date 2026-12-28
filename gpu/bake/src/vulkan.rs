@@ -144,11 +144,13 @@ pub(crate) fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String
                     BindingInfo {
                         descriptor_set: b.group,
                         binding: b.binding,
-                        binding_array_size: matches!(
-                            shader.module.types[v.ty].inner,
-                            naga::TypeInner::BindingArray { .. }
-                        )
-                        .then_some(4),
+                        binding_array_size: match shader.module.types[v.ty].inner {
+                            naga::TypeInner::BindingArray {
+                                size: naga::ArraySize::Constant(n),
+                                ..
+                            } => Some(n.get()),
+                            _ => None,
+                        },
                         external_texture: false,
                     },
                 ))

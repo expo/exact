@@ -53,10 +53,11 @@ pub(super) fn stages(value: Stages) -> vk::ShaderStageFlags {
 }
 convert!(binding, BindingKind, DescriptorType,
     Uniform => UNIFORM_BUFFER, StorageRead => STORAGE_BUFFER, StorageReadWrite => STORAGE_BUFFER,
-    Texture => SAMPLED_IMAGE, DepthTexture => SAMPLED_IMAGE, TextureArray => SAMPLED_IMAGE, TextureHeap => SAMPLED_IMAGE,
+    Texture => SAMPLED_IMAGE, DepthTexture => SAMPLED_IMAGE, TextureArray => SAMPLED_IMAGE, TextureHeap => SAMPLED_IMAGE, TextureHeap8 => SAMPLED_IMAGE,
     TextureUnfilterable => SAMPLED_IMAGE,
     Texture3d => SAMPLED_IMAGE,
     Texture3dUnfilterable => SAMPLED_IMAGE,
+    TextureArrayUnfilterable => SAMPLED_IMAGE,
     StorageTexture3dWriteRgba16Float => STORAGE_IMAGE,
     StorageTexture3dWriteR32Float => STORAGE_IMAGE,
     StorageTexture3dWriteRgba8Unorm => STORAGE_IMAGE,
