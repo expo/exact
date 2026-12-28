@@ -372,6 +372,8 @@ selection_flags! {
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
             || has_style(plan, StyleId::FontFamily)),
+        popover_movement: true derived(base.archive_plan.popover_side
+            || selection::native_property(plan, &[PropId::Popover])),
         native_hints: true,
         native_events: true,
         scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")

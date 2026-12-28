@@ -2776,6 +2776,13 @@ and `minHeight` to the main window and every named window with
 [`NSWindow.contentMinSize`](https://developer.apple.com/documentation/appkit/nswindow/contentminsize)
 so the title bar leaves the layout its full minimum height. Clamp inherited
 and restored frames to the resulting frame minimum before starting the session.
+When a sidebar extends under the title bar, AppKit counts that area as
+content. For a page below the bar, add the difference between the frame
+height and the content layout height to the declared minimum. Recompute
+from the declaration whenever the toolbar changes. Keep the top edge
+fixed when the window must grow to fit the page. A window at the resize
+limit follows the new limit when the toolbar goes away. A page with
+`viewport-fit="cover"` uses the whole frame and needs no allowance.
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,
 menu commands, keys, pane titles, reopening and distinct names at one URL.
