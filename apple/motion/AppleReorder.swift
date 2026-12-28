@@ -182,7 +182,7 @@ extension GestureSessionHost {
   }
 }
 
-@MainActor
+@MainActor @inline(__always)
 private func measureTile(_: some AnyObject, _: UInt32, _: UnsafeMutablePointer<Double>) -> Bool? {
   nil
 }
@@ -209,17 +209,20 @@ private func selectedRows(_: GestureSessionHost, on _: some CALayer, in _: Sessi
     let key = "exact.reorder"
     var next: Set<CALayer> = []
     func apply(_ id: UInt32, offset: CGPoint?) {
-      let path = offset == nil ? "opacity" : "position"
+      let vertical = offset?.x == 0
+      let path = offset == nil ? "opacity" : (vertical ? "position.y" : "position")
       for case let layer? in [host.views[id]?.layer, host.reorderPaintLayer(id)] {
         next.insert(layer)
         if let old = layer.animation(forKey: key) as? CABasicAnimation, old.keyPath == path,
-          offset == nil || (old.toValue as? CGPoint) == offset
+          offset == nil
+            || (vertical
+              ? (old.toValue as? CGFloat) == offset?.y : (old.toValue as? CGPoint) == offset)
         {
           continue
         }
         let effect = CABasicAnimation(keyPath: path)
         effect.isAdditive = offset != nil
-        effect.fromValue = offset.map { $0 as Any } ?? 0
+        effect.fromValue = offset.map { vertical ? $0.y as Any : $0 as Any } ?? 0
         effect.toValue = effect.fromValue
         effect.duration = 1
         effect.speed = 0

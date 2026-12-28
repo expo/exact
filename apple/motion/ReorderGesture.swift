@@ -99,14 +99,23 @@ private func finishedReorderScroll(_ current: inout UInt32?, next: UInt32?) -> U
   return current == next ? nil : current
 }
 
-@MainActor
+@MainActor @inline(__always)
 private func tileScroller(_: some UIView, _: UInt32) -> UIScrollView? { nil }
 
 extension SessionView {
   func measureReorder(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
-    guard let list = tileScroller(self, id) ?? views[id] else { return false }
-    return reorderViewport(
-      list, in: reorderView(list.layer), out, credit: reorderCredit(self, id))
+    guard let list = views[id] else { return false }
+    let root = reorderView(list.layer)
+    guard let page = tileScroller(self, id), page !== list else {
+      return reorderViewport(list, in: root, out, credit: reorderCredit(self, id))
+    }
+    let credit = reorderCredit(self, UInt32(clamping: page.tag))
+    guard reorderViewport(page, in: root, out, credit: credit) else { return false }
+    // Keep slots relative to the grid even when a resize changes which page scrolls.
+    let origin = list.convert(CGPoint.zero, to: root)
+    out[7] = origin.x
+    out[8] = out[1] - origin.y - out[4]
+    return true
   }
 
   func reorderRoot(forList list: UInt32) -> CALayer? { reorderView(views[list]?.layer).layer }
@@ -119,7 +128,7 @@ extension SessionView {
   }
 }
 
-@MainActor
+@MainActor @inline(__always)
 private func tileAction(_: some UIView, _: UInt32?, _: UInt32) -> (String, String)? { nil }
 
 @MainActor

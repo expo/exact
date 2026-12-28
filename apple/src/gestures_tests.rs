@@ -938,7 +938,7 @@ fn a_grid_measures_scrolled_boxes_and_moves_a_sibling_across_the_break() {
     }
     extern "C" fn measure(_: *mut c_void, id: u32, out: *mut f64) -> bool {
         let rect = if id == 10 {
-            [20., 40., 340., 300., 150., 400., 700., 20., 10.]
+            [20., 40., 340., 300., 150., 400., 700., 20., -170.]
         } else {
             let i = id - 100;
             [

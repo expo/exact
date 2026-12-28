@@ -190,7 +190,6 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
-        (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (
             plan.root_settings || plan.uikit.watch_state,
@@ -849,6 +848,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
         (plan.search_tokens, "exact_search_tokens"),

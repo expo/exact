@@ -599,6 +599,7 @@ pub unsafe extern "C" fn exact_gesture_take_commits(
 
 /// Query each mounted tile for its root-space box in the first four entries.
 /// Query each reorderable list to fill `[vp_x, vp_y, vp_w, vp_h, scroll_y, max_scroll_y, content_extent, document_x, top_clip]`.
+/// A grid below the top of its scrolling page has a negative top_clip.
 pub type ExactReorderListQuery =
     extern "C" fn(ctx: *mut c_void, list_node: u32, out9: *mut f64) -> bool;
 
@@ -614,7 +615,6 @@ fn reorder_viewport(
         || g[3] <= 0.
         || g[5] < 0.
         || g[6] < 0.
-        || g[8] < 0.
     {
         return None;
     }

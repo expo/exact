@@ -402,6 +402,10 @@ impl Host {
                 ]))
                 .collect(),
             required_cfgs: [
+                (
+                    exact_core_plan::lists::uses_tile_reorder(plan),
+                    "exact_tile_reorder",
+                ),
                 (commands.share_results, "exact_share_results"),
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
