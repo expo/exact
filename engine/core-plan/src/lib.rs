@@ -175,7 +175,7 @@ pub use queries::{
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
-    paste_html_required, relative_paths, root_font_command_required, route_sheets, routes_keys,
+    paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
     shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
     uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
@@ -202,8 +202,8 @@ pub use sites::{
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
-    reads_orientation, scroll_drags, selection_events, shrinking_titles, shrinks_one_line,
-    sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
+    reads_orientation, relative_paths, scroll_drags, selection_events, shrinking_titles,
+    shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
     uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
@@ -340,8 +340,9 @@ pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
-    linked_colour as theme_linked_colour, paint_value as theme_paint_value,
-    takes_number as theme_takes_number, FULL_THEME,
+    linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
+    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
+    FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -854,6 +855,11 @@ pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
 }
 
+/// Whether a page asks its sheet to reach the top of the screen.
+pub fn full_size_content(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NavigationFullSizeContent)
+}
+
 /// Whether a `scroll` lets a person zoom its child.
 pub fn max_zoom(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::MaxZoom)
@@ -1215,6 +1221,10 @@ impl Links {
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
+            }
+            #[cfg(exact_surface_colors)]
+            if key == "table.surface_colors" {
+                return metadata(authored || host == AdmissionHost::AndroidCanvas);
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {

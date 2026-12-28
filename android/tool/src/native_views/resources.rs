@@ -302,6 +302,9 @@ impl Receipt {
                     || name == super::car::FILE
                     || name == crate::activity::LOCALES
                     || name.contains("/exact_app_icon.")
+                    || ["res/drawable-", "res/mipmap-"]
+                        .iter()
+                        .any(|kind| name.starts_with(kind) && name.contains("/exact_app_icon_"))
                     || name.contains("/exact_widget")
                     || name == crate::hybrid_verify::TV_BANNER
                     || name.starts_with(&sounds)

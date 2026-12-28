@@ -159,6 +159,19 @@ pub fn names(text: &str) -> bool {
     })
 }
 
+/// The colours that the bound theme names, without the expressions that a build folded: what a
+/// diagnostic suggests.
+pub fn colours() -> Vec<String> {
+    ENTRIES.with(|e| {
+        let e = e.borrow();
+        let entries = e.iter().flat_map(|t| t.iter());
+        entries
+            .filter(|e| e.kind == Kind::Color && !e.name.contains('('))
+            .map(|e| e.name.to_string())
+            .collect()
+    })
+}
+
 /// Whether a theme with any entry is bound.
 pub fn bound() -> bool {
     ENTRIES.with(|e| e.borrow().as_ref().is_some_and(|t| !t.is_empty()))

@@ -86,6 +86,7 @@ mod map;
 mod scrolling;
 mod search_controls;
 pub use scrolling::target_links;
+mod app_icons;
 mod midi;
 mod module_events;
 mod module_rust;
@@ -122,6 +123,7 @@ mod shader;
 mod sources;
 mod strings;
 mod surface;
+mod surface_colors;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod placed;
 pub use placed::{placed_widgets, PLACED_ON_IOS};
@@ -163,9 +165,10 @@ pub use exact_data_seam::DataSource;
 pub use image_sources::{needs_network_source, uses_image_data};
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, CarAppService, Configuration, EntityKind, EventStream,
-    LiveUpdate, Manifest, Parameter, ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry,
-    WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    AlternateIcon, AuthManifest, CapturedManifest, CarAppService, Configuration, EntityKind,
+    EventStream, LauncherIcons, LiveUpdate, Manifest, Parameter, ResolvedStream, TooltipPlacement,
+    TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, WEB_FIX, WEB_OUTPUT_DIRECTORIES,
+    WEB_PATHS,
 };
 pub use map::{
     binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,

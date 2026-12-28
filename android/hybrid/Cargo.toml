@@ -25,10 +25,13 @@ app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
 material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
+# The canonical renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
+canonical = ["tier2-text", "dep:exact-canonical-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api"]
 
 [dependencies]
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
+exact-canonical-text = { path = "../../canonical/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
 exact-layout = { path = "../../layout/api", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
@@ -175,6 +178,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_context_events)',
   'cfg(exact_shared_elements)',
   'cfg(exact_route_sheets)',
+  'cfg(exact_full_size_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
   'cfg(exact_option_groups)',

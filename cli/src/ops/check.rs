@@ -105,6 +105,21 @@ fn check_standalone(
             }
         }
     }
+    if matches!(host, "ios" | "macos") {
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| m.lists_package(exact_module_schema::local::SIGN_IN))
+        {
+            let id = match (arg("bundle-id"), host) {
+                (Some(id), _) => id.to_owned(),
+                (_, "ios") => exact_apple_stamp::plist::declared_bundle_id(manifest)
+                    .unwrap_or(&manifest.id)
+                    .to_owned(),
+                _ => exact_macos::MacosAppConfig::load(root)?.bundle_id,
+            };
+            exact_module_schema::local::check_apple_client(plan, &manifest.json, &id)?;
+        }
+    }
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
@@ -998,9 +1013,31 @@ fn check_report(
             } else {
                 contract::target_links(host, &plan)
             };
-            let admission = links.admit_on(admission_host, &plan, |id, key| {
+            let mut admission = links.admit_on(admission_host, &plan, |id, key| {
                 sites.entry(key.to_owned()).or_default().insert(id);
             });
+            if host == "ios" {
+                if let (Ok(adm), Some((manifest, _))) = (&mut admission, map.admitted_manifest()) {
+                    match exact_apple_tool::build::lower_app_intents(manifest, &plan, true, app_dir)
+                    {
+                        Ok(None) => {}
+                        result => {
+                            adm.missing.remove("table.tools");
+                            if let Err((index, why)) = result {
+                                let mut finding = Diagnostic::new(ids::CHECK_FINDING, why);
+                                finding.range = admit::refusal_ranges(
+                                    &ctx,
+                                    Some("table.tools"),
+                                    &Default::default(),
+                                )
+                                .into_iter()
+                                .nth(index);
+                                findings.push(finding);
+                            }
+                        }
+                    }
+                }
+            }
             match admission {
                 Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, sites)),
                 Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string())),

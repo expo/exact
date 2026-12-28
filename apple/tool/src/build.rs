@@ -136,6 +136,7 @@ pub use secrets::{app_secrets, check_secret_owner, keeps_secrets};
 mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
+pub use widgets::tools::lower as lower_app_intents;
 pub(crate) mod share_target;
 pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
@@ -404,6 +405,8 @@ fn build_at(
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
         publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        exact_module_schema::local::check_apple_client(&plan, &manifest.json, &identifier)
+            .map_err(Failure::check)?;
         reader::stage(&plan, app_dir, &bundle)?;
         if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));

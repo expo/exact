@@ -766,6 +766,7 @@ pub(super) fn check_executable_markers(
 pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     reject_if!(bundle.is_symlink() => "product bundle cannot be a symlink");
     if bundle.join("ExactModules.json").is_file()
+        || bundle.join("Metadata.appintents").is_dir()
         || bundle.join("PlugIns").is_dir()
         || bundle.join("Frameworks").is_dir()
         || bundle.join("Watch").is_dir()

@@ -20,9 +20,11 @@ mod android_streams;
 mod assets;
 mod car;
 mod channels;
+mod icons;
 mod television;
 pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
+pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
@@ -673,7 +675,7 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
-        let icon = self.largest_png(app_dir, purpose)?;
+        let icon = Self::largest_png(&self.json, app_dir, purpose)?;
         Ok(icon.map(|(_, bytes)| bytes))
     }
 
@@ -686,9 +688,12 @@ impl Manifest {
                 self.notification_channels(app_dir)?;
                 self.television_banner(app_dir)?;
                 self.notification_icon(app_dir)?;
-                Vec::from_iter(self.largest_png(app_dir, "maskable")?)
+                let alternates = self.launcher_icons(app_dir)?.current;
+                let own = Self::largest_png(&self.json, app_dir, "maskable")?;
+                let alternates = alternates.into_iter().map(|icon| (icon.src, icon.png));
+                own.into_iter().chain(alternates).collect()
             }
-            "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
+            "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any")?),
             // A stamped app and a site take every listed PNG that is there.
             "ios" | "web" => {
                 let alternates = self.json["alternate_icons"]
@@ -724,13 +729,14 @@ impl Manifest {
         std::fs::read(file).map_err(unread)
     }
 
+    /// The PNG in the `icons` of `set` that serves `purpose` best, and its `src`.
     fn largest_png(
-        &self,
+        set: &serde_json::Value,
         app_dir: &Path,
         purpose: &str,
     ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
-        for icon in self.json["icons"].as_array().into_iter().flatten() {
+        for icon in set["icons"].as_array().into_iter().flatten() {
             let src = icon["src"].as_str().unwrap_or_default();
             let path = src.strip_prefix('/').unwrap_or(src);
             let purposes = icon["purpose"].as_str().unwrap_or("any");
