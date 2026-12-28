@@ -380,7 +380,7 @@ import UIKit
             clearContainerElements(synthesized)
             element = synthesized
           }
-          if passive && !forAutomation { return [element] }
+          if passive { return [element] }
           if forAutomation && role.hidesChildren {
             setAutomationElements(
               element, role.control ? children() : [], modal: modal as? NSObject)

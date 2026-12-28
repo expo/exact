@@ -127,7 +127,13 @@ enum SceneNativeEvent { case key }
 @MainActor
 func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? { host.covered }
 
+@MainActor
+func spokenByParagraph(_ host: SessionView, _ id: UInt32, _ automation: Bool) -> Bool {
+  !automation && host.paragraphChild == id
+}
+
 final class SessionView: UIView {
+  var paragraphChild: UInt32?
   var covered: Set<UInt32>?
   var keys: [String] = []
   func postNativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) -> Bool {
@@ -446,7 +452,7 @@ struct AccessObsMain {
   static func checkGroup() {
     let host = SessionView()
     let scene = host.snapshot!
-    scene.roles = [1: .group, 2: .tablist, 3: .button]
+    scene.roles = [1: .group, 2: .tablist, 3: .button, 4: .separator, 5: .text]
     scene.texts = [1: "Library", 3: "Read"]
     scene.childrenMap = [1: [2]]
     for id in scene.roles.keys {
@@ -456,16 +462,24 @@ struct AccessObsMain {
       host.presentAccess(host.views[id]!, id)
     }
     let group = host.views[1]!
-    func singleStop() -> Bool {
-      let items = host.accessibleTree(1) as! [NSObject]
-      return items == [group] && group.isAccessibilityElement
-        && group.accessibilityLabel == "Library" && group.accessibilityElements == nil
+    func singleStop(_ reason: String) {
+      for automation in [false, true] {
+        let items = host.accessibleTree(1, forAutomation: automation) as! [NSObject]
+        check(
+          items == [group] && group.isAccessibilityElement
+            && group.accessibilityLabel == "Library" && group.accessibilityElements == nil,
+          "group with \(reason), automation \(automation), items \(items.count)")
+      }
     }
-    let empty = singleStop()
+    singleStop("empty tabs")
+    scene.childrenMap[1] = [4]
+    singleStop("silent divider")
+    scene.childrenMap[1] = [5]
+    host.paragraphChild = 5
+    singleStop("paragraph text")
     scene.childrenMap[1] = [3]
     host.covered = [3]
-    let covered = singleStop()
-    check(empty && covered, "group with empty tabs: \(empty), covered button: \(covered)")
+    singleStop("covered button")
     host.covered = nil
     let items = host.accessibleTree(1) as! [NSObject]
     check(

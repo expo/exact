@@ -77,6 +77,22 @@ pub(crate) struct Uses {
     pub picker: Option<Span>,
 }
 
+/// A conditional role hides the subtree permanently only when every arm does.
+fn hides_children(attrs: &[Attr]) -> bool {
+    let Some(role) = attrs.iter().rev().find(|a| a.name == "role") else {
+        return false;
+    };
+    crate::roles::literals(&role.value, &mut |value, _| {
+        let role = value.and_then(crate::roles::applied).ok_or(())?;
+        if crate::vocab::LEAF_ROLES.contains(&role) {
+            Ok(())
+        } else {
+            Err(())
+        }
+    })
+    .is_ok()
+}
+
 /// Check every `aria-actions`, `aria-details` and `list` in the expanded view. An id that several
 /// component instances use is qualified by its instance.
 pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError> {
@@ -131,17 +147,17 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                 // `a11y-merge` has given a group its label, and its texts are hidden.
                 let merged = attrs.iter().any(|a| a.name == "aria-label" && !a.written)
                     && literal(attrs, "role") == Some("group");
-                if spoken {
-                    return err(
-                        "lower-attr-tag",
-                        format!("A screen reader cannot stop on this `{tag}`. Move `{}` to the enclosing control or merged group, or to a separate visible element outside the hidden subtree.", names.attr),
-                        attr.span,
-                    );
-                }
                 if !(text || control || merged) {
                     return err(
                         "lower-attr-tag",
                         format!("Put `{}` on a `text` that stands on its own, a `button`, a `link`, a box with `role=\"group\" a11y-merge=true` or an element with a widget role such as `role=\"spinbutton\"`. A screen reader does not stop on this element by itself.", names.attr),
+                        attr.span,
+                    );
+                }
+                if spoken {
+                    return err(
+                        "lower-attr-tag",
+                        format!("A screen reader cannot stop on this `{tag}`. Move `{}` to the enclosing control or merged group, or to a separate visible element outside the hidden subtree.", names.attr),
                         attr.span,
                     );
                 }
@@ -172,12 +188,7 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                     attr,
                 });
             }
-            spoken |= text
-                || matches!(tag.as_str(), "button" | "link")
-                || matches!(
-                    literal(attrs, "role").and_then(crate::roles::applied),
-                    Some("button" | "link")
-                );
+            spoken |= text || matches!(tag.as_str(), "button" | "link") || hides_children(attrs);
         }
         let branch = match node {
             Node::Each { span, .. } => Some((*span, true)),

@@ -182,6 +182,46 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     fs::write(&ungrouped_path, ungrouped).unwrap();
     compile(&obs_path, &ungrouped_path, &ungrouped_bin);
 
+    let group_seeds = [
+        (
+            "if passive { return [element] }",
+            "if passive && !forAutomation { return [element] }",
+            "empty tabs, automation true",
+        ),
+        (
+            "covered?.contains(child) != true, accessExposed(child",
+            "accessExposed(child",
+            "covered button",
+        ),
+        (
+            "silentDivider || spokenByParagraph",
+            "false && silentDivider || spokenByParagraph",
+            "silent divider",
+        ),
+        (
+            "spokenByParagraph(self, child, false)",
+            "false",
+            "paragraph text",
+        ),
+        (
+            "role.access?.element == false && !named(child, role)",
+            "false",
+            "empty tabs, automation false",
+        ),
+    ];
+    let seeded_groups = group_seeds
+        .iter()
+        .enumerate()
+        .map(|(i, (old, new, failure))| {
+            let changed = acc_src.replacen(old, new, 1);
+            assert_ne!(changed, acc_src, "missing group seed {old}");
+            let output = tmp.path().join(format!("group_{i}"));
+            fs::write(&seeded_acc_path, changed).unwrap();
+            compile(&obs_path, &seeded_acc_path, &output);
+            (output, failure)
+        })
+        .collect::<Vec<_>>();
+
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -193,6 +233,15 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
         res.status.success() && stdout.contains("OBSERVATION_AND_LIVE_REGION_PASSED"),
         "Observation + Accessibility test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
+
+    for (binary, failure) in seeded_groups {
+        let result = run_on_sim(&sim, &binary);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(*failure),
+            "expected {failure}, got {error}"
+        );
+    }
 
     let silent = run_on_sim(&sim, &dropped_bin);
     assert!(
