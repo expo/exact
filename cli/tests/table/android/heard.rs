@@ -208,7 +208,7 @@ component App:
 }
 
 #[test]
-fn only_android_wraps_an_input() {
+fn apple_and_android_wrap_an_input() {
     let app = br#"component App:
   state address = ""
   state applied = ""
@@ -232,7 +232,7 @@ fn only_android_wraps_an_input() {
         );
         assert_eq!(
             report.exit_code,
-            i32::from(host != "android"),
+            i32::from(!matches!(host, "android" | "ios" | "macos")),
             "{host} {report:?}"
         );
         let named = report.findings.iter().any(|d| {
@@ -240,7 +240,11 @@ fn only_android_wraps_an_input() {
             (message.contains("exact-text-axis") || message.contains("textaxis"))
                 && message.contains("overflow-wrap=\"break-word\"")
         });
-        assert_eq!(named, host != "android", "{host} {report:?}");
+        assert_eq!(
+            named,
+            !matches!(host, "android" | "ios" | "macos"),
+            "{host} {report:?}"
+        );
     }
 }
 

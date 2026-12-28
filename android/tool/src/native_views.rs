@@ -508,6 +508,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         car::check(&car, &mut libraries);
     }
     if language_model::provider(plan).is_some() {
+        language_model::shared_lock(&root, plan)?;
         libraries.check_package_removals(language_model::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
@@ -1028,7 +1029,7 @@ pub(crate) fn stage_or_check(
     // Link after the app's modules so none can use a standard package's approvals.
     let model = language_model::provider(plan).is_some();
     if model {
-        language_model::link(&mut libraries, plan, dir, min_sdk)?;
+        language_model::link(&mut libraries, &root, plan, dir, min_sdk)?;
     } else {
         if pushes {
             push::link(&mut libraries, plan, dir, min_sdk)?;

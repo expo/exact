@@ -507,3 +507,38 @@ fn a_row_keeps_the_widths_by_its_ratio_in_a_stretching_row() {
         }
     }
 }
+
+/// A wrapping column of a definite height measures its width before its rows
+/// have one. Each row is 12 px high by the ratio in it, not the 30 px of its
+/// content, so both stay on one line of 24 px.
+#[test]
+fn a_percentage_height_counts_in_a_ratio_while_a_wrapping_column_is_measured() {
+    let mut column = flex(FlexDirection::Column);
+    column.size[1] = px(90.);
+    let mut wrapping = flex(FlexDirection::Column);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(1., 3.));
+    let mut content = style(Display::Block);
+    content.size = [px(4.), px(30.)];
+    let mut limited = style(Display::Block);
+    limited.max_size[1] = LengthValue::Percent(0.5);
+    let mut sized = style(Display::Block);
+    sized.size[1] = LengthValue::Percent(0.5);
+    for half in [limited, sized] {
+        let row = || {
+            let content = node(content.clone(), vec![]);
+            let half = node(half.clone(), vec![content]);
+            let ratio = node(ratio.clone(), vec![half]);
+            node(flex(FlexDirection::Row), vec![ratio])
+        };
+        let wrapping = node(wrapping.clone(), vec![row(), row()]);
+        let around = node(flex(FlexDirection::Row), vec![wrapping]);
+        let root = node(column.clone(), vec![around]);
+        for solve in LAYOUTS {
+            let boxes = boxes(&solve(&root));
+            assert_eq!(boxes[2], [0., 0., 4., 24.]);
+            assert_eq!(boxes[3], [0., 0., 4., 12.]);
+        }
+    }
+}

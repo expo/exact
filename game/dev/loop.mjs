@@ -10,13 +10,29 @@ import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
 import { parseDevArgs, Refusal } from './line.mjs';
 import { presentationPath, presentationSource, presentationWorker } from './presentation.mjs';
-import { assetName, pageHeaders } from './place.mjs';
+import { assetName, pageFile, pageHeaders } from './place.mjs';
 import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
 function watchGame(game, snapshotDir, edit, pageFiles = []) {
+  // An edit arrives under the file's name on the disk. The page may name it through a linked directory, or in
+  // another case on a volume that ignores case. A replaced directory or link gives only its own name: it is on
+  // the way to the file, or the file is now found elsewhere.
+  const places = new Map();
+  const served = name => {
+    let changed = false;
+    for (const declared of pageFiles) {
+      let place = null;
+      try { place = pageFile(game.dir, declared); } catch {}
+      if (place !== places.get(declared)) changed = true;
+      places.set(declared, place);
+      if ([declared, place].some(file => file === name || file?.startsWith(`${name}/`))) changed = true;
+    }
+    return changed;
+  };
+  served();
   return fsWatch(game.dir, { recursive: true }, (_, filename) => {
     const name = filename && String(filename).replace(/\\/g, '/');
-    if (!name || pageFiles.includes(name) || !ignoredPreview(name, game.dir, snapshotDir)) edit();
+    if (!name || served(name) || !ignoredPreview(name, game.dir, snapshotDir)) edit();
   });
 }
 export { parseDevArgs };
@@ -1078,7 +1094,7 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
   let watcher;
   try {
     if (opts.once || signal.aborted) return await buildLoop.trigger();
-    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger, [page.htmlFile, ...page.files ?? []]);
+    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger, [page.htmlFile ?? 'web/index.html', ...page.files ?? []]);
     output.log(`game dev: serving ${webServer.url}`);
     const first = buildLoop.trigger();
     if (opts.stdin) {
