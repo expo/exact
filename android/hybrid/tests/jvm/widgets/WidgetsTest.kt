@@ -180,19 +180,32 @@ private fun RemoteViews.parts(link: String) = children.map { if (it.layout == "e
 /** A tap in the cut-away corner of a link is no tap on the link, and a screen reader finds one link. */
 private fun corners() {
     val home = Home(WIDE)
-    home.items = listOf(box(), box("/round", radius = "20"), box("/square"))
+    home.items = listOf(
+        box(), box("/round", radius = "20"), box("/square"),
+        box("/left").with(12 to "20 20 0 0 0 0 20 20"),
+        box("/diagonal").with(12 to "160 80 0 0 80 40 0 0"),
+    )
     home.write("0 []\n")
     val wide = home.show().getValue(WIDE)
-    val round = wide.parts("/round")
-    fun hit(x: Float, y: Float) = round.any { (at, _) -> x >= at[0] && y >= at[1] && x < at[0] + at[2] && y < at[1] + at[3] }
+    fun target(link: String): (Float, Float) -> Boolean {
+        val parts = wide.parts(link)
+        check(parts.count { (_, silent) -> !silent } == 1)
+        return { x, y -> parts.any { (at, _) -> x >= at[0] && y >= at[1] && x < at[0] + at[2] && y < at[1] + at[3] } }
+    }
+    val hit = target("/round")
     for (x in 0 until 100) for (y in 0 until 50) {
         val (left, top) = maxOf(20f - x, x + 1 - 80f, 0f) to maxOf(20f - y, y + 1 - 30f, 0f)
         // The pixel of the target can reach half a pixel past the curve.
         if (left > 0 && top > 0 && left * left + top * top > 21.5f * 21.5f) check(!hit(x + 0.5f, y + 0.5f)) { "$x $y" }
     }
     check(hit(50f, 1f) && hit(1f, 25f) && hit(99f, 25f) && hit(50f, 49f) && hit(8f, 8f))
-    check(round.count { (_, silent) -> !silent } == 1)
     check(wide.parts("/square").size == 1)
+    val left = target("/left")
+    check(left(99f, 1f) && left(99f, 49f) && !left(1f, 1f) && !left(1f, 49f))
+    // The top left spans the whole height after fitting. The opposite corner is half as large.
+    val diagonal = target("/diagonal")
+    check(!diagonal(30f, 2f) && !diagonal(88f, 48f))
+    check(diagonal(99f, 1f) && diagonal(1f, 49f) && diagonal(52f, 25f))
 }
 
 /** What a faded box holds fades once with it, and a time in it still ticks. */

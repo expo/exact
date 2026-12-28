@@ -145,7 +145,7 @@ internal class WidgetItem(private val fields: List<String>) {
         2 to "$width", 3 to "$height", 10 to "", 12 to List(8) { "0" }.joinToString(" "),
         25 to "0 0 0 0", 30 to "", 33 to "",
     )
-    fun withoutGround() = with(4 to "0", 5 to "0", 28 to "", 29 to "")
+    fun withoutGround() = with(4 to "0", 5 to "0", 28 to "", 29 to "", 31 to "1")
 
     companion object {
         const val FIELDS = 34
@@ -252,15 +252,13 @@ internal class WidgetViews(
         // The launcher applies an update to the views that it has, where `addView` appends.
         views.removeAllViews(content)
         views.setImageViewResource(ground, 0)
-        frame.ground?.let {
-            show(views, ground, it)
-            views.setFloat(ground, "setAlpha", it.item.opacity)
-        }
+        frame.ground?.let { show(views, ground, it) }
+        // The outer view owns both the edge-to-edge background and the inset content.
+        views.setFloat(android.R.id.background, "setAlpha", outer?.opacity ?: 1f)
         if (outer == null || !outer.filled || frame.ground != null) {
             views.setColorAttr(android.R.id.background, "setBackgroundColor", android.R.attr.colorBackground)
         } else {
-            val (light, dark) = listOf(outer.light, outer.dark).map { faded(it, outer.opacity) }
-            views.setColorInt(android.R.id.background, "setBackgroundColor", light, dark)
+            views.setColorInt(android.R.id.background, "setBackgroundColor", outer.light, outer.dark)
         }
         val links = items.orEmpty().filter { it.link.isNotEmpty() }
         val small = size.width < SMALL
@@ -275,9 +273,6 @@ internal class WidgetViews(
         if (!small) for (item in links) target(views, item)
         return views
     }
-
-    private fun faded(colour: Int, opacity: Float) =
-        Math.round((colour ushr 24) * opacity) shl 24 or (colour and 0xffffff)
 
     /**
      * Adds [items] to the view [into] of [views]. A box with an opacity gets a view around it and all that it
@@ -353,25 +348,44 @@ internal class WidgetViews(
         return views
     }
 
-    /** A view takes taps in all of its box, so the target of a box with round corners is three that stay inside them. */
+    /** Each strip must fit between the two curves at both its top and its bottom. */
     private fun target(views: RemoteViews, item: WidgetItem) {
-        val rx = item.radii.filterIndexed { at, _ -> at % 2 == 0 }.max().coerceIn(0f, item.width / 2)
-        val ry = item.radii.filterIndexed { at, _ -> at % 2 == 1 }.max().coerceIn(0f, item.height / 2)
-        fun part(dx: Float, dy: Float, name: String?) {
-            val (width, height) = item.width - 2 * dx to item.height - 2 * dy
-            if (width <= 0 || height <= 0) return
+        if (item.width <= 0 || item.height <= 0) return
+        val density = metrics.density
+        val w = across(item.x, item.width, density)
+        val h = across(item.y, item.height, density)
+        val radii = FloatArray(8) { item.radii[it] * density }
+        insetRadii(radii, w.toFloat(), h.toFloat(), 0f, 0f, 0f, 0f)
+        // The horizontal inset at a given depth into a quarter ellipse, in pixels.
+        fun cut(rx: Float, ry: Float, depth: Float): Int {
+            if (depth >= ry) return 0
+            val y = 1 - depth / ry
+            return Math.round(rx * (1 - sqrt(1 - y * y)))
+        }
+        // Split at the diagonal and where the curve first includes the outermost pixel.
+        val edges = sortedSetOf(0, h)
+        for (corner in radii.indices step 2) {
+            val rx = radii[corner]
+            val ry = radii[corner + 1]
+            if (rx == 0f || ry == 0f) continue
+            fun edge(depth: Int) = edges.add(if (corner < 4) depth else h - depth)
+            edge(Math.round(ry * (1 - sqrt(0.5f))))
+            edge(cut(ry, rx, 0.5f))
+        }
+        fun inset(corner: Int, depth: Int) = cut(radii[corner], radii[corner + 1], depth + 0.5f)
+        for ((top, bottom) in edges.zipWithNext()) {
+            val left = maxOf(inset(0, top), inset(6, h - bottom))
+            val right = maxOf(inset(2, top), inset(4, h - bottom))
+            if (left + right >= w) continue
+            val named = h / 2 in top until bottom
             val target = views("_box")
-            if (name != null) target.setContentDescription(view, name)
+            if (named) target.setContentDescription(view, item.name)
             target.setOnClickPendingIntent(view, open(item.link))
-            add(views, content, target, item, item.x + dx, item.y + dy, width, height, item.hidden || name == null)
+            add(
+                views, content, target, item, item.x + left / density, item.y + top / density,
+                (w - left - right) / density, (bottom - top) / density, item.hidden || !named,
+            )
         }
-        if (rx > 0 && ry > 0) {
-            part(rx, 0f, null)
-            part(0f, ry, null)
-        }
-        // The largest box between four quarter ellipses.
-        val inside = if (rx > 0 && ry > 0) 1 - sqrt(0.5f) else 0f
-        part(rx * inside, ry * inside, item.name)
     }
 
     private fun text(views: RemoteViews, into: Int, item: WidgetItem) {

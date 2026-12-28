@@ -31,7 +31,9 @@ const VIEW: &str = r#"
         image "symbol:sf/train" width=20 height=20 color="light-dark(red, aqua)"
         image "assets/fog.png" width=32 height=16 object-fit="contain" border-radius=5 -exact-tint-color="light-dark(blue, lime)"
         image "assets/fog.png" width=16 height=16 object-fit="cover"
-        progress value=1 max=4 width="30%" height=20
+        image "assets/fog.png" width=16 height=10 object-fit="fill"
+        image "assets/fog.png" width=16 height=10 object-fit="scale-down"
+        progress value=1 max=4 width="20%" height=20
 "#;
 
 fn input() -> String {

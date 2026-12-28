@@ -81,7 +81,7 @@ internal class WidgetPainter(private val context: Context) {
         val size = size(painting) ?: return 0
         val (width, height) = kept(size, painting, scale) ?: return 4L * size.outWidth * size.outHeight
         if (size.outMimeType == "image/webp") return 4L * width * height
-        val sample = shrinkSample(size.outMimeType, size.outWidth, size.outHeight, width, height, pixels)
+        val sample = shrinkSample(size.outMimeType.orEmpty(), size.outWidth, size.outHeight, width, height, pixels)
         return 4L * (size.outWidth / sample) * (size.outHeight / sample)
     }
 

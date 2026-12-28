@@ -186,6 +186,30 @@ class WidgetPaintTest {
         assertTrue("the time has ink", ink > 5)
     }
 
+    @Test fun theOuterBoxFadesWithItsBackground() {
+        val gradient = frames().first().fields.chunked(WidgetItem.FIELDS).first { it[28].isNotEmpty() }[28]
+        for (fill in listOf("", gradient)) {
+            val outer = item(0, 0, 100, 40, 4 to Color.RED, 5 to Color.RED, 28 to fill, 29 to fill, 31 to 0.5, 32 to 2)
+            val child = item(0, 0, 40, 40, 4 to Color.BLUE, 5 to Color.BLUE)
+            val shown = pixels(widget(100, 40, outer + child))
+            val over = shown.getPixel(INSET + 10, INSET + 10)
+            assertEquals(128f, Color.alpha(over).toFloat(), 1f)
+            assertEquals(0, Color.red(over))
+            assertEquals(255, Color.blue(over))
+            assertEquals(128f, Color.alpha(shown.getPixel(2, 20)).toFloat(), 1f)
+        }
+    }
+
+    @Test fun aLargePictureIsSampledThenAveraged() {
+        val painter = WidgetPainter(activity)
+        val picture = Painting(WidgetItem(item(0, 0, 32, 32, 10 to "assets/stripes.png")), 32, 32)
+        // At mdpi the 512 by 512 picture fits the decode budget at half size.
+        assertEquals(4L * (256 * 256 + 32 * 32), painter.bytes(listOf(picture), 1f))
+        painter.paint(listOf(picture))
+        // One white column in eight becomes one in four after sampling, then grey after averaging.
+        assertEquals(64f, Color.red(picture.light.getPixel(16, 16)).toFloat(), 1f)
+    }
+
     @Test fun thePicturesOfAnUpdateShareOneBudget() {
         // The screen of mdpi has 320 by 470 pixels, and an update may hold one and a half of it.
         val metrics = activity.resources.displayMetrics
