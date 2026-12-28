@@ -64,8 +64,9 @@ fn prepare(r: &mut Adding<'_>, rgba: Vec<u8>) -> Result<(), &'static str> {
 impl Masked {
     fn from_rgba(rgba: Vec<u8>) -> Self {
         let mut hits = 0;
-        for (i, pixel) in rgba.chunks_exact(4).enumerate() {
-            hits |= u16::from(pixel[3] != 0) << i;
+        let (pixels, _) = rgba.as_chunks::<4>();
+        for (i, &[_, _, _, alpha]) in pixels.iter().enumerate() {
+            hits |= u16::from(alpha != 0) << i;
         }
         Self {
             sprites: Sprites::new(Atlas::new([3, 3], [1, 1], rgba)),
