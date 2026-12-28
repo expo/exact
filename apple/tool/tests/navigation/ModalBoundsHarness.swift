@@ -1094,6 +1094,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
       if let nav = host.modals.navigation[2], let vc = host.controllers[2] {
         if #available(iOS 26, *) {
+          let plain = UIViewController()
+          nav.pushViewController(plain, animated: false)
+          nav.view.layoutIfNeeded()
+          check(
+            (plain.view.backgroundColor?.cgColor.alpha ?? 0) == 0, "UIKit supplied a solid page")
+          nav.popViewController(animated: false)
+          let child = ExactSceneEntry(visit: 4, node: 40, outlet: 100, order: 2, modal_group: 2)
+          host.entryByNode[40] = child
+          let pushed = host.modalEntryController(child)
+          nav.pushViewController(pushed, animated: false)
+          check(pushed.view.backgroundColor == .clear, "pushed page covered the material")
+          nav.popViewController(animated: false)
+          host.controllers[4] = nil
+          host.entryByNode[40] = nil
+          paintInspectorSheet(host, sheet.node)
           check(vc.view.backgroundColor == .clear, "unpainted sheet covered its material")
           if let presentation = nav.sheetPresentationController {
             let partial = vc.view.bounds.height

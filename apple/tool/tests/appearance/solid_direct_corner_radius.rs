@@ -38,7 +38,7 @@ pub(super) fn compile_scene(files: &[&Path], out: &Path, catalyst: bool, native:
     compile_scene_with_defines(files, out, catalyst, native, &[]);
 }
 
-fn compile_scene_with_defines(
+pub(super) fn compile_scene_with_defines(
     files: &[&Path],
     out: &Path,
     catalyst: bool,
@@ -63,6 +63,8 @@ fn compile_scene_with_defines(
     let scene = out.with_extension("swift");
     let (c, swift) = if defines.contains(&"COLOUR_SCOPES") {
         exact_scene::scene_headers(true, false, true, false, false)
+    } else if defines.contains(&"TIER2") {
+        exact_scene::scene_headers(false, false, true, false, true)
     } else if native {
         (exact_scene::NATIVE_C_HEADER, exact_scene::NATIVE_SWIFT)
     } else {
@@ -125,6 +127,7 @@ final class Snapshot {
   var clips: [UInt32: ExactSceneClipRect] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
   #if APPEARANCE
+    var inks: [UInt32: ExactSceneTextColour] = [:]
     var gradient: ExactSceneLinearGradient?
     var materials: [UInt32: ExactSceneMaterial] = [:]
     var effects: [UInt32: ExactSceneEffect] = [:]
@@ -139,6 +142,7 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     #if APPEARANCE
+      case .textcolour: return inks[id] as? T
       case .lineargradient: return gradient as? T
       case .material: return materials[id] as? T
       case .effect: return effects[id] as? T
@@ -161,6 +165,7 @@ final class Snapshot {
   func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
 }
 final class SessionView: UIView {
+  var projectedBarItems: [UInt32: UIBarButtonItem] = [:]
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]

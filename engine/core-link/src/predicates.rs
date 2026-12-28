@@ -498,13 +498,16 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
         #[cfg(exact_theme_modes)]
         if let crate::Declaration::Set(crate::StyleValue::ModeColor(row, true)) = declaration {
             let row = &p.theme[usize::from(*row) - 1];
-            let names = exact_core_plan::modes::slices(p, row);
-            colours.extend(
-                names
-                    .filter_map(roles::role)
-                    .map(|role| role + 1)
-                    .filter(system),
-            );
+            use exact_core_plan::modes::{slices, INK};
+            for name in slices(p, row) {
+                if let Some(role) = read(p, &INK, &Value::str(name))
+                    .as_ref()
+                    .and_then(crate::style_entries::colour_role)
+                    .filter(system)
+                {
+                    colours.insert(role);
+                }
+            }
         }
         if let Some(role) = crate::style_entries::colour_role(declaration).filter(system) {
             colours.insert(role);

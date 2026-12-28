@@ -287,7 +287,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modalController.view = content
     controllers[entry.visit] = modalController
     content.backgroundColor =
-      sheet && sheetMaterial(self, entry.node)
+      sheetMaterial(self, entry.node)
       ? .clear
       : routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
         ?? .systemBackground

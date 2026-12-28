@@ -829,6 +829,7 @@ extension SessionView {
   func refreshStyles() {
     for id in Set(views.keys).union(layers.keys) { style(id) }
     refreshLinkedStyles(self)
+    refreshChromeBadges(self, nil, nil)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -1087,6 +1088,7 @@ private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
 private func clipMaterialCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
+private func refreshChromeBadges(_: some UIView, _: Set<UInt32>?, _: Set<UInt32>?) {}
 private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxEdgeFace(_ view: some UIView) -> UIView { view }
