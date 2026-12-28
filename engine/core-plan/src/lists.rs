@@ -965,6 +965,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
         #[cfg(not(exact_core_product))]
+        ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),
         ("command.scrollBy.page", "Give the page's scroller an `id` and write `scrollBy(id, x, y)`, which works on the web, iOS, macOS, Android and Linux. Only the web, Android and Linux scroll the page without an `id`."),
         #[cfg(not(exact_core_product))]
         ("command.scrollBy", "The web, iOS, macOS, Android and Linux run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),

@@ -1266,6 +1266,7 @@ impl Links {
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.setRangeText" => apple,
+                    "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

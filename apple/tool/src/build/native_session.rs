@@ -271,6 +271,7 @@ impl Host {
             || commands.documents
             || commands.share
             || commands.open_url
+            || commands.flash
             || commands.player
             || commands.key_surface
             || owner.element_scroll

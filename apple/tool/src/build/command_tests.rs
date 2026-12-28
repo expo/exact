@@ -742,3 +742,34 @@ fn only_uikit_links_the_picker_command_and_only_on_demand() {
         );
     }
 }
+
+#[test]
+fn indicator_flash_takes_one_id_on_apple_hosts() {
+    let source = r#"component App:
+  action show:
+    flashScrollIndicators("answer")
+  view:
+    scroll id="answer" height=100:
+      button "Show" press=show
+"#;
+    let plan = contract::compile(source).unwrap();
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.flash && !commands.reveal_results);
+    assert!(exact_core_link::plan_uses_host_commands(&plan));
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+    ] {
+        let report = exact_core_link::DYNAMIC
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            report.missing.contains_key("command.flashScrollIndicators"),
+            host == AdmissionHost::AndroidCanvas
+        );
+    }
+    for args in ["", "1", r#""answer", true"#] {
+        assert!(contract::compile(&source.replace(r#"("answer")"#, &format!("({args})"))).is_err());
+    }
+}

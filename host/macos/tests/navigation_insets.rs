@@ -66,6 +66,7 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         assert_eq!(selected.worker_engine, worker);
         assert!(selected.native_hints);
         let (_, links) = emit_links(&selected);
+        assert!(links.contains("scroll.flashScrollers()"));
         assert!(links.contains("revision.scroll_positions"));
         assert!(links.contains("NSMapTable<SceneScrollView, Write>"));
     }
@@ -75,6 +76,7 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("zero"), true);
+        assert!(!emit_links(&selected).1.contains("scroll.flashScrollers()"));
         assert!(selected.native_hints && selected.scroll_positions, "{axis}");
     }
     let chart = r#"component App

@@ -638,6 +638,9 @@ struct MacSectionHeaders {
         &reading_order(selected, "ExactWindow", "sessionView")
     ]
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
+    swift_sources!(swift; selected.scroll && selected.indicator_flash => [
+        include_str!("../swift/IndicatorFlash.swift")
+    ] else "@inline(__always) func flashIndicators(_: SessionView, _: UInt32) {}\n");
     swift_sources!(swift; selected.scroll && selected.reveal => [
         include_str!("../../../apple/reveal/RevealOffset.swift"),
         include_str!("../swift/Reveal.swift")
