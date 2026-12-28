@@ -1292,12 +1292,12 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     let (width, height) = (item.width, item.height);
     // A host can still be drawing the last child after it leaves the scene.
     // A plan without keyframes never has such a copy.
-    let contents = !host.children.is_empty() || keyframes;
     if item.flags & SCROLL_OWNERS == 0 {
         // An overflow clip can have no scrollport. Its padding edge is
         // the inner edge of each painted border, even without travel.
         // Text paints its own ink. Module children live in the platform view tree.
-        if contents
+        if !host.children.is_empty()
+            || keyframes
             || item.kind == Kind::Text as u32
             || (cfg!(exact_native) && item.kind == Kind::NativeView as u32)
         {
@@ -1369,7 +1369,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
             side(sides, row);
         }
     };
-    if !clips || !contents {
+    if !clips || host.children.is_empty() {
         publish(sides, 0., 0.);
         return Ok(());
     }

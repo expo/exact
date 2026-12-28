@@ -706,6 +706,7 @@ component App:
   view:
     column:
       button "Drop" testId="drop" press=drop
+      scroll testId="empty" height=40 width=80
       box testId="alone" width=80 height=40 overflow="hidden" border-radius=12:
         if shown:
           box width=60 height=30 background-color="#ff0000" -exact-exit-animation="leave 1s linear both"
@@ -720,6 +721,8 @@ component App:
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
+    let empty = find(&mut engine, "empty").unwrap();
+    assert!(scene.row::<ClipRect>(empty).is_none());
     let parents = ["pair", "alone"].map(|name| find(&mut engine, name).unwrap());
     let drop = find(&mut engine, "drop").unwrap();
     for remaining in [1, 0] {

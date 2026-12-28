@@ -304,6 +304,7 @@
         continue
       }
       let now = layer.convertTime(time, from: nil)
+      let heightKey = "exact.layout.bounds.size.height"
       func update(
         _ key: String, _ from: CGFloat, _ to: CGFloat, _ timing: ExactSceneTransitionTiming,
         relativeTo base: CGFloat? = nil, layout: Bool = false, correction: CGFloat? = nil,
@@ -320,7 +321,7 @@
         let running = layer.animation(forKey: name)
         if clocked {
           start += (running as? CABasicAnimation).map { MacPose.left($0, at: now) } ?? 0
-        } else if running != nil,
+        } else if running != nil || layout && restart && layer.animation(forKey: heightKey) != nil,
           let live = layer.presentation()?.value(forKeyPath: key) as? NSNumber
         {
           let displayed = CGFloat(live.doubleValue)
@@ -363,6 +364,25 @@
         if !movingBox {
           Self.clearLayout(layer)
           if !whole { around.mirror(view, host) }
+        } else if !whole, !poses, old.size.height == size.height, old.row.factors != row.factors,
+          let height = layer.animation(forKey: heightKey)?.copy() as? CABasicAnimation,
+          let from = height.fromValue as? CGFloat, let to = height.toValue as? CGFloat
+        {
+          // Keep the resize clock and any layout movement. Replace only the scale's share.
+          let key = "exact.layout.position.y"
+          let move = layer.animation(forKey: key) as? CABasicAnimation
+          func adjusted(_ h: CGFloat, _ value: Any?) -> CGFloat {
+            let sample = CGSize(width: size.width, height: h)
+            let before = old.row.offset(sample).y - old.row.offset(size).y
+            let after = row.offset(sample).y - row.offset(size).y
+            return (value as? CGFloat ?? 0) + after - before
+          }
+          height.keyPath = "position.y"
+          height.isAdditive = true
+          height.fromValue = adjusted(from, move?.fromValue)
+          height.toValue = adjusted(to, move?.toValue)
+          layer.add(height, forKey: key)
+          around.mirror(view, host)
         } else if whole || old.size.height != size.height {
           // Layout is the box before the authored transform. Moving an
           // ancestor changes neither these local coordinates nor their clock.

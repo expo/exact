@@ -112,7 +112,9 @@ extension ExactMacAppDelegate {
       }
       let bottom = shown("bottom")
       let edge = bottom.centre.y + bottom.height * bottom.scale / 2
-      if abs(edge - restBottom.centre.y - 10 - 40 * e) > 0.6 || bottom.scale != instant.scale {
+      if abs(edge - restBottom.centre.y + 5 - bottom.height) > 0.6
+        || bottom.scale != 2.5 - instant.scale
+      {
         wrong.append("\(when) bottom origin at \(edge) for \(bottom)")
       }
       for name in names {
@@ -242,6 +244,20 @@ extension ExactMacAppDelegate {
     at(103)
     check("at rest", spring: 0, ease: 0, scale: 0, turn: 0)
 
+    // Scale one needs no position track. Reverse halfway through the height track.
+    press(180)
+    at(root.timeOffset + 0.11)
+    let halfway = shown("bottom")
+    press(100)
+    let reversed = shown("bottom")
+    if halfway.scale != 1 || reversed.scale != 1.5 || abs(halfway.height - reversed.height) > 0.6
+      || abs(halfway.centre.y + halfway.height / 2 - reversed.centre.y - reversed.height * 0.75)
+        > 0.6
+    {
+      wrong.append("reversing at \(halfway) jumped to \(reversed)")
+    }
+    at(root.timeOffset + 3)
+
     // A drawer that grows alone carries what stands below its parent.
     let closed = ["panel", "below"].map(shown)
     _ = view("open").accessibilityPerformPress()
@@ -276,8 +292,18 @@ extension ExactMacAppDelegate {
     // A box that is put to rest on the way leaves no clock on what paints it.
     press(180)
     precondition(clocks("corner").count > 3 && clocks("panel").count > 3)
+    at(root.timeOffset + 0.11)
     _ = view("still").accessibilityPerformPress()
     until("the corner at rest") { clocks("corner").isEmpty }
+    for step in [0.0, 0.05] {
+      at(root.timeOffset + step)
+      let bottom = shown("bottom")
+      if bottom.scale != 2 || bottom.height >= 60
+        || abs(bottom.centre.y - restBottom.centre.y + 5) > 0.6
+      {
+        wrong.append("scale changed during growth at \(bottom)")
+      }
+    }
     MacTransitions.reset(view("drawer"))
     if !clocks("drawer").isEmpty { wrong.append("the drawer keeps \(clocks("drawer"))") }
     // At half time the departing red box spans x = 40...100. Its parent ends at 80.

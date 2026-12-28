@@ -104,10 +104,14 @@ final class TransformHost {
   }
   private var tracksHeight = false
   private var placements: [ObjectIdentifier: Placement] = [:]
-  private static let followKey = "exact.follow.position.y"
+  fileprivate static let followKey = "exact.follow.position.y"
 
   fileprivate func remember(_ id: UInt32, _ layer: CALayer?, under parent: CALayer) {
-    guard tracksHeight, let layer, layer.superlayer === parent else { return }
+    guard tracksHeight, let layer else { return }
+    guard layer.superlayer === parent else {
+      layer.removeAnimation(forKey: Self.followKey)
+      return
+    }
     let key = ObjectIdentifier(layer)
     if placements[key] == nil {
       placements[key] = Placement(
@@ -123,28 +127,36 @@ final class TransformHost {
     }
     guard !placements.isEmpty else { return }
     defer { placements.removeAll() }
+    // A new placement supersedes any unfinished movement with the previous box.
+    for item in placements.values
+    where item.layer.position.y != item.y || item.layer.bounds.height != item.height
+      || item.layer.superlayer !== item.parent
+    {
+      guard item.layer.animation(forKey: Self.followKey) != nil else { continue }
+      for target in [item.layer] + outerShadowLayers(session, item.id) {
+        target.removeAnimation(forKey: Self.followKey)
+      }
+    }
     // A row that moved by the change in height keeps its gap, including on reversal.
     // Copy the height track so that a shortened reverse and a delayed step stay in sync.
     for place in placements.values where place.height != place.layer.bounds.height {
       let box = place.layer
       guard box.superlayer === place.parent, (policies[place.id]?.row.transitions ?? 0) & 24 == 8
       else { continue }
-      let height = box.animation(forKey: "exact.bounds.size.height") as? CABasicAnimation
+      guard let height = box.animation(forKey: "exact.bounds.size.height") as? CABasicAnimation
+      else { continue }
       let change = box.bounds.height - place.height
-      for item in placements.values where item.parent === place.parent && item.layer !== box {
+      for item in placements.values where item.parent === place.parent && item.id != place.id {
         let layer = item.layer
         guard layer.superlayer === item.parent, layer.position.y != item.y,
-          item.y >= place.y, abs(layer.position.y - item.y - change) < 0.5
+          layer.bounds.height == item.height, item.y >= place.y,
+          abs(layer.position.y - item.y - change) < 0.5
         else { continue }
-        let follows = layer.animation(forKey: "exact.position.y") == nil
+        guard layer.animation(forKey: "exact.position.y") == nil else { continue }
         for target in [layer] + outerShadowLayers(session, item.id) {
-          if follows, let height {
-            copyHeight(
-              height, to: target, key: Self.followKey, path: "position.y",
-              end: target.position.y, height: box.bounds.height, share: 1)
-          } else {
-            target.removeAnimation(forKey: Self.followKey)
-          }
+          copyHeight(
+            height, to: target, key: Self.followKey, path: "position.y",
+            end: target.position.y, height: box.bounds.height, share: 1)
         }
       }
     }
@@ -288,6 +300,10 @@ final class TransformHost {
       withoutActions { view.layer.transform = CATransform3DIdentity }
     }
   }
+}
+
+@MainActor func resetRowPlacement(_ host: SessionView, _ layer: CALayer) {
+  layer.removeAnimation(forKey: TransformHost.followKey)
 }
 
 @MainActor func rememberPlacement(_ host: SessionView, _ id: UInt32, _ parent: CALayer) {
