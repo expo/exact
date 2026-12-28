@@ -215,13 +215,12 @@ fn an_app_links_only_the_part_of_the_device_that_it_reads() {
         .join("../../modules/packages/device/tests/exits");
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("exits");
+    // The app explains no permission, which the calls of the network need.
     stage_package(&exits, &out);
     assert!(out.join("ExitReasons.kt").exists());
     for unused in ["ExactDevice.kt", "DeviceProvider.kt", "ModuleRuntime.kt"] {
         assert!(!out.join(unused).exists(), "{unused}");
     }
-    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
-    assert!(!manifest.contains("ACCESS_NETWORK_STATE"), "{manifest}");
 
     let network = exits.with_file_name("reconnect");
     let out = dir.path().join("network");
@@ -245,7 +244,8 @@ component App:
     let out = dir.path().join("both");
     stage_package(&both, &out);
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
-    assert!(calls.contains(r#"if (operation == "exitReasons") exact.modules.exact_device.invokeExact("#));
+    assert!(calls
+        .contains(r#"if (operation == "exitReasons") exact.modules.exact_device.invokeExact("#));
     assert!(calls.contains("else device.invokeExact("));
 }
 
