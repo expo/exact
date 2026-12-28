@@ -76,10 +76,14 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
     guard let wanted else { return camera.stop() }
     Task { [weak self, start] in
       #if os(macOS)
-        guard ScannerCamera.hasCamera() else {
+        let available = ScannerCamera.discover()
+        guard !available.devices.isEmpty else {
           guard let self, start == self.start else { return }
           return refuse(.missing, "This Mac has no camera. Connect a camera to scan a code.")
         }
+        let cameraID = available.id
+      #else
+        let cameraID = ScannerCamera.id
       #endif
       let allowed = await ScannerCamera.allowed()
       guard let self, start == self.start else { return }
@@ -107,7 +111,7 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
       guard coordinator == nil else { return }
       // A device that lacks this camera uses the other one.
       let cameras = ([wanted] + FacingMode.allCases).lazy.compactMap { direction in
-        ScannerCamera.id(direction).map { (direction, $0) }
+        cameraID(direction).map { (direction, $0) }
       }
       guard let (direction, id) = cameras.first else {
         return refuse(.missing, "This device has no camera.")

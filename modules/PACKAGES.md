@@ -551,10 +551,11 @@ picture: the first corner of a code that is upside down is at the bottom right.
 Coordinates are CSS pixels from the top left corner of the view. The picture of
 the front camera is mirrored, because people expect a mirror. The box and the
 corners follow the mirrored picture, so a frame that you draw with them lies
-over the code. On a Mac, a webcam with no reported direction counts as a
-front camera. Hiding, closing or minimizing the window stops the camera. On
-the web, only `facing="user"` mirrors the picture. A webcam that stands in
-for the back camera shows it as it is.
+over the code. On a Mac, the scanner looks for the requested direction among
+built-in, external and Continuity cameras. A webcam with no reported direction
+can stand in for a front camera. Hiding, closing or minimizing the window
+stops the camera. On the web, only `facing="user"` mirrors the picture. A
+webcam that stands in for the back camera shows it as it is.
 
 An `ean_13` code that starts with `0` is also a UPC-A code. It arrives as
 `upc_a` with 12 digits when `formats` includes `upc_a`, and otherwise as

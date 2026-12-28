@@ -180,7 +180,40 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// The Simulator has no camera, so a double of `ScannerCamera` reads pictures from a file.
+const MAC_SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "Camera.swift",
+        "devices.first(where:",
+        "devices.prefix(1).first(where:",
+        "the scanner missed a non-default back camera",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "guard !available.devices.isEmpty else",
+        "guard true else",
+        "a missing camera had the wrong reason",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "mirrored = direction == .user",
+        "mirrored = direction == .environment",
+        "a late report of the earlier camera counted",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "&& !isHiddenOrHasHiddenAncestor",
+        "",
+        "a hidden view kept scanning",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "visibility = watch(\\.isVisible)",
+        "visibility = nil",
+        "a hidden window kept scanning",
+    ),
+];
+
+/// The Simulator has no camera, so `FileCamera` reads pictures from a file.
 #[test]
 #[ignore = "runs the scanner view on an owned iOS simulator"]
 fn scanner_reports_the_codes_of_a_picture_once() -> Result<()> {
@@ -238,12 +271,16 @@ fn scan_picture(mac: bool) -> Result<()> {
             package.join("tests/Scanning.swift"),
         ];
         for file in [
+            "Camera.swift",
             "BarcodeScanner.swift",
             "Sightings.swift",
             "Formats.swift",
             "SupportedFormats.swift",
         ] {
             let mut text = fs::read_to_string(package.join("swift").join(file))?;
+            if file == "BarcodeScanner.swift" {
+                text = text.replace("ScannerCamera", "FileCamera");
+            }
             if let Some((_, from, to)) = seed.filter(|s| s.0 == file) {
                 assert_eq!(text.matches(from).count(), 1, "{from}");
                 text = text.replace(from, to);
@@ -263,30 +300,41 @@ fn scan_picture(mac: bool) -> Result<()> {
         run_swift(&args, out)?;
         Ok(probe)
     };
-    if mac {
-        let probe = compile("pass", None)?;
-        assert_eq!(run(probe.to_str().unwrap(), &[])?, "passed");
-        return Ok(());
-    }
-    let mut device = Simulator::named(&format!("barcode-scanner-{}", std::process::id()))?;
+    let mut simulator = if mac {
+        None
+    } else {
+        Some(Simulator::named(&format!(
+            "barcode-scanner-{}",
+            std::process::id()
+        ))?)
+    };
     let result = (|| -> Result<()> {
-        let answer = |probe: &Path| -> Result<String> {
-            let output = device.run_probe(probe)?;
-            Ok([output.stdout, output.stderr]
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .concat())
+        let answer = |probe: &Path| -> Result<std::process::Output> {
+            match &simulator {
+                Some(device) => device.run_probe(probe),
+                None => Ok(std::process::Command::new(probe).output()?),
+            }
         };
         let report = answer(&compile("pass", None)?)?;
-        assert!(report.starts_with("passed"), "{report}");
-        for (index, &(file, from, to, message)) in SEEDS.iter().enumerate() {
+        assert!(
+            report.status.success() && report.stdout.starts_with(b"passed"),
+            "{report:?}"
+        );
+        let extra = if mac { MAC_SEEDS } else { &[] };
+        for (index, &(file, from, to, message)) in SEEDS.iter().chain(extra).enumerate() {
             let report = answer(&compile(&index.to_string(), Some((file, from, to)))?)?;
             assert!(
-                report.starts_with(&format!("FAIL {message}")),
-                "{message}: {report}"
+                !report.status.success()
+                    && report
+                        .stdout
+                        .starts_with(format!("FAIL {message}").as_bytes()),
+                "{message}: {report:?}"
             );
         }
         Ok(())
     })();
-    device.delete()?;
+    if let Some(device) = &mut simulator {
+        device.delete()?;
+    }
     result
 }

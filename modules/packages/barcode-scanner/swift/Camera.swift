@@ -6,6 +6,20 @@ import ExactAppModules
   import UIKit
 #endif
 
+#if os(macOS)
+  struct MacCameras {
+    let devices: [(id: String, position: AVCaptureDevice.Position)]
+
+    func id(_ facing: FacingMode) -> String? {
+      let wanted: AVCaptureDevice.Position = facing == .user ? .front : .back
+      if let match = devices.first(where: { $0.position == wanted }) { return match.id }
+      // A webcam without a reported direction usually faces the viewer.
+      guard facing == .user else { return nil }
+      return devices.first { $0.position == .unspecified }?.id
+    }
+  }
+#endif
+
 /// The cameras of the device, by their unique IDs. Only `queue` starts, stops or configures the
 /// session.
 final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
@@ -31,7 +45,23 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
   }
 
   #if os(macOS)
-    static func hasCamera() -> Bool { AVCaptureDevice.default(for: .video) != nil }
+    static func discover() -> MacCameras {
+      var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
+      if #available(macOS 14, *) {
+        types += [.external, .continuityCamera]
+      } else {
+        types.append(.externalUnknown)
+      }
+      let cameras = AVCaptureDevice.DiscoverySession(
+        deviceTypes: types, mediaType: .video, position: .unspecified)
+      return MacCameras(devices: cameras.devices.map { ($0.uniqueID, $0.position) })
+    }
+  #else
+    static func id(_ facing: FacingMode) -> String? {
+      let position: AVCaptureDevice.Position = facing == .user ? .front : .back
+      return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)?
+        .uniqueID
+    }
   #endif
 
   /// Asks the first time, then answers at once.
@@ -74,19 +104,6 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
     guard let connection = preview.connection, connection.isVideoMirroringSupported else { return }
     connection.automaticallyAdjustsVideoMirroring = false
     connection.isVideoMirrored = enabled
-  }
-
-  static func id(_ facing: FacingMode) -> String? {
-    let position: AVCaptureDevice.Position = facing == .user ? .front : .back
-    let builtIn = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
-    #if os(macOS)
-      // External webcams can report no position. Treat those as facing the viewer.
-      let camera = AVCaptureDevice.default(for: .video)
-      if let camera, (camera.position == .back) == (facing == .environment) {
-        return camera.uniqueID
-      }
-    #endif
-    return builtIn?.uniqueID
   }
 
   /// Takes the place of the camera that runs.
