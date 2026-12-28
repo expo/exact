@@ -215,6 +215,7 @@ private func keyboardNames(_ hid: Int) -> (String?, String) {
         "Insert", "Home", "PageUp", "Delete", "End", "PageDown",
         "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp",
       ][hid - 0x49]
+  case 0x53: return ("Clear", "NumLock")
   case 0x54...0x57:
     return (nil, ["NumpadDivide", "NumpadMultiply", "NumpadSubtract", "NumpadAdd"][hid - 0x54])
   case 0x58: return ("Enter", "NumpadEnter")

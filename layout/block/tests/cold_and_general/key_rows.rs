@@ -470,3 +470,75 @@ fn a_keyword_height_of_a_row_becomes_definite_in_a_column() {
         }
     }
 }
+
+/// A row with a ratio, 12px high by its content, shares its width by the height of its ratio, and
+/// keeps that where the row around it stretches it to those 12px. The numbers are Chromium's;
+/// Firefox shares by the 12px.
+#[test]
+fn a_row_keeps_the_widths_by_its_ratio_in_a_stretching_row() {
+    let ratio = |s: &mut BoxStyle, width, height| {
+        s.aspect_ratio = Some(AspectRatio::new(width, height));
+    };
+    let mut first = style(Display::Block);
+    first.size = [px(10.), px(12.)];
+    let mut second = style(Display::Block);
+    ratio(&mut second, 1., 1.);
+    second.min_size[0] = px(0.);
+    let mut inner = flex(FlexDirection::Row);
+    ratio(&mut inner, 4., 1.);
+    let mut low = flex(FlexDirection::Column);
+    low.min_size[1] = px(90.);
+    for (nested, shares) in [(false, [8., 0., 2.]), (true, [7.5, 0., 2.5])] {
+        for around in [
+            style(Display::Block),
+            flex(FlexDirection::Column),
+            low.clone(),
+        ] {
+            let mut second = node(second.clone(), vec![]);
+            if nested {
+                second = node(flex(FlexDirection::Row), vec![second]);
+            }
+            let inner = node(inner.clone(), vec![node(first.clone(), vec![]), second]);
+            let row = node(flex(FlexDirection::Row), vec![inner]);
+            let root = node(around, vec![row]);
+            for solve in LAYOUTS {
+                assert_eq!(boxes(&solve(&root))[4][..3], shares);
+            }
+        }
+    }
+}
+
+/// A wrapping column of a definite height measures its width before its rows
+/// have one. Each row is 12 px high by the ratio in it, not the 30 px of its
+/// content, so both stay on one line of 24 px.
+#[test]
+fn a_percentage_height_counts_in_a_ratio_while_a_wrapping_column_is_measured() {
+    let mut column = flex(FlexDirection::Column);
+    column.size[1] = px(90.);
+    let mut wrapping = flex(FlexDirection::Column);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(1., 3.));
+    let mut content = style(Display::Block);
+    content.size = [px(4.), px(30.)];
+    let mut limited = style(Display::Block);
+    limited.max_size[1] = LengthValue::Percent(0.5);
+    let mut sized = style(Display::Block);
+    sized.size[1] = LengthValue::Percent(0.5);
+    for half in [limited, sized] {
+        let row = || {
+            let content = node(content.clone(), vec![]);
+            let half = node(half.clone(), vec![content]);
+            let ratio = node(ratio.clone(), vec![half]);
+            node(flex(FlexDirection::Row), vec![ratio])
+        };
+        let wrapping = node(wrapping.clone(), vec![row(), row()]);
+        let around = node(flex(FlexDirection::Row), vec![wrapping]);
+        let root = node(column.clone(), vec![around]);
+        for solve in LAYOUTS {
+            let boxes = boxes(&solve(&root));
+            assert_eq!(boxes[2], [0., 0., 4., 24.]);
+            assert_eq!(boxes[3], [0., 0., 4., 12.]);
+        }
+    }
+}

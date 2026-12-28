@@ -343,6 +343,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
+        (true, "exact_motion_transaction"),
+        (true, "exact_apple_motion"),
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
@@ -371,10 +373,12 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_slider_thumbless"),
         (true, "exact_select_wheel"),
         (true, "exact_slider_limits"),
+        (true, "exact_keyboard_context"),
         (true, "exact_suggestions"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
+        (true, "exact_vertical_input"),
         (true, "exact_keyboard_accessory"),
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
@@ -445,6 +449,7 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
+    pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
@@ -594,6 +599,7 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub worker_haptics: bool,
     pub inline_atoms: bool,
+    pub vertical_input: bool,
     pub field_decorations: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
@@ -636,6 +642,7 @@ pub struct CoreArchivePlan {
     pub share_preview: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
+    pub motion_transaction: bool,
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
@@ -763,6 +770,7 @@ impl CoreArchivePlan {
     /// Swift link selection and the archive's Rust flags must agree on this ABI.
     pub fn uses_no_std(&self) -> bool {
         !self.development
+            && !self.motion_transaction
             && !self.host_requires_std
             && !self.paint_order
             && !self.bundle_version
@@ -817,6 +825,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
         (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
@@ -863,6 +872,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
         (plan.slider_limits, "exact_slider_limits"),
+        (plan.uikit.keyboard_context, "exact_keyboard_context"),
         (plan.suggestions, "exact_suggestions"),
     ])
 }
@@ -887,6 +897,8 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.share_preview, "exact_share_preview"),
         (plan.uikit.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.motion_transaction, "exact_motion_transaction"),
+        (plan.motion_transaction, "exact_apple_motion"),
         (plan.text_ranges, "exact_text_ranges"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),

@@ -104,6 +104,36 @@ fn macos_field_submit_links_on_every_archive_piece() {
 }
 
 #[test]
+fn a_slider_and_a_field_link_their_own_suggestions() {
+    let config = MacosAppConfig::defaults_for("Level");
+    for (marks, fields) in [(false, false), (true, false), (false, true), (true, true)] {
+        let list = |used| if used { r#" list="levels""# } else { "" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      input type="range" aria-label="Level"{}
+      input aria-label="Name"{}
+      datalist id="levels":
+        option value="0"
+        option value="100"
+"#,
+            list(marks),
+            list(fields)
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, links) = emit_links(&selected);
+        assert_eq!(
+            header.contains("exact_snapshot_suggestion"),
+            marks || fields
+        );
+        assert_eq!(links.contains("func sliderMarkCount("), marks);
+        assert_eq!(links.contains("class MacSuggestions:"), fields);
+    }
+}
+
+#[test]
 fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();

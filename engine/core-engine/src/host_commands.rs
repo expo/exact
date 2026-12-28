@@ -563,6 +563,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_media_seek,
         exact_canvas_capture,
         exact_motion_transaction,
+        exact_show_picker,
         exact_video_picture
     ))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
@@ -577,6 +578,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     FloatVideo(..) => true,
                     #[cfg(exact_canvas_capture)]
                     CaptureCanvas(..) => true,
+                    #[cfg(exact_show_picker)]
+                    ShowPicker { .. } => true,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
@@ -1434,7 +1437,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
                 Fullscreen(on) => Some(Fullscreen(on)),
                 #[cfg(exact_motion_transaction)]
-                StillTransitions => Some(StillTransitions),
+                StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
                 #[cfg(exact_motion_results)]
                 AwaitMotion(ticket, id) => {
                     let node = target(&id).filter(|t| t.unique).map_or(0, |t| t.node);
