@@ -1963,6 +1963,10 @@ To reorder rows in a vertical virtualized list, use a stable string key for each
 
 The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
+On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
+
+If you mix move-only and copy-enabled grips, check the source key in your action. Once the source row is recycled, the list accepts a copy if any mounted grip allows it.
+
 On iOS and macOS, a grip can move all the selected rows of a virtualized list. Bind the selection with `bind`, and take the keys as `string[]` in the action:
 
 ```text

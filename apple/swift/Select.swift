@@ -207,6 +207,10 @@ extension SessionView {
       options[$0].name ?? (speaks ? nil : options[$0].label)
     }
     select.titleLabel?.textAlignment = position
+    // The closed control has one line. At the accessibility sizes a long choice shrinks to fit it.
+    select.titleLabel?.adjustsFontSizeToFitWidth =
+      select.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    select.titleLabel?.minimumScaleFactor = 0.5
     if let handler {
       select.configurationUpdateHandler = handler
       select.setNeedsUpdateConfiguration()

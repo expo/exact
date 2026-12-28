@@ -143,6 +143,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
+    /// Give the next edit the selection that it left in its editor.
+    #[cfg(any(exact_selection_events, not(exact_core_product)))]
+    pub fn select_edit(&mut self, offsets: [usize; 2]) {
+        if let Some(state) = self.state.as_mut() {
+            state.edit_selection = offsets;
+        }
+    }
+
     /// Enable account mode (`exactAccount` caching and sealed header handles) on this session.
     pub fn enable_accounts(&mut self) -> Option<String> {
         if !DATA {

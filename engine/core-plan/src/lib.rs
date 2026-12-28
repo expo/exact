@@ -179,9 +179,10 @@ pub use queries::{
     lossless_changes, lossless_stream, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, opens_find, paste_html_required, reads_points, root_font_command_required,
     route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
-    share_required, share_results_required, shares_stream, shares_streams, shows_time,
-    sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
-    uses_motion_transaction, uses_range_frame, uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
+    share_required, share_results_required, shares_stream, shares_streams, show_file_required,
+    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
+    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
+    uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -1198,6 +1199,7 @@ impl Links {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion.then" => support::MOTION_RESULTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,

@@ -883,16 +883,16 @@ component App:
       text `Level ${level}`
 "#,
     );
-    for host in ["web", "ios", "android"] {
+    for host in ["web", "ios", "macos", "android"] {
         contract::preflight(&app.0, Some(host)).unwrap();
     }
-    for host in ["macos", "linux", "windows", "tvos"] {
+    for host in ["linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
         assert_eq!(errors.len(), 1, "{host}: {errors:?}");
         let remedy = &errors[0].remedy;
         assert!(remedy.contains(host), "{remedy}");
         assert!(
-            remedy.contains("Use playbackLevel only in a web, iOS or Android app."),
+            remedy.contains("Use playbackLevel only in a web, iOS, macOS or Android app."),
             "{remedy}"
         );
     }

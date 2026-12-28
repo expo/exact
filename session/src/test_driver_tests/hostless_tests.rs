@@ -58,10 +58,11 @@ const SHOWN: [[&str; 3]; 15] = [
 ];
 
 /// Commands that ask a host for something.
-const ASKED: [&str; 4] = [
+const ASKED: [&str; 5] = [
     "showPicker(\"file\")",
     "saveFile(\"n\", text=\"t\", suggestedName=\"a.md\")",
     "startTrace_EXPERIMENTAL()\n    stopTrace_EXPERIMENTAL()",
+    "showFile(\"app:/data/plan.pdf\", title=\"Plan\")",
     "let at = rangeFrame(\"field\", 0, 1)",
 ];
 

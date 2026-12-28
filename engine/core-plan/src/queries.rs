@@ -170,6 +170,11 @@ pub fn share_required(plan: &Plan) -> bool {
             && any_command(plan, |name, _| name == "share")
 }
 
+/// Whether an action shows a file in another app (LLP 1069.012).
+pub fn show_file_required(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "showFile")
+}
+
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.
 /// Shared between `engine/core-engine` (dialog row projection) and `engine/core-link`
 /// (`--has-dialogs` product selection) (`P11`).
