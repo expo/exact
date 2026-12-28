@@ -39,6 +39,8 @@ mod app_http;
 mod app_surface;
 #[path = "jvm/event_streams.rs"]
 mod event_streams;
+#[path = "jvm/frame_counts.rs"]
+mod frame_counts;
 #[path = "jvm/kept_secrets.rs"]
 mod kept_secrets;
 #[cfg(exact_orientationlock)]
@@ -813,6 +815,7 @@ object PlainStubParityTest {
         "FieldSchemeStubKt.class",
         "FocusPairsStubKt.class",
         "FocusStopsStubKt.class",
+        "FrameCountsStubKt.class",
         "FullSizeSheetsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",

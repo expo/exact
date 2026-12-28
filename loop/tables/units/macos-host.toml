@@ -147,6 +147,7 @@ paths = [
     "apple/image-pipeline/EdgeBands.swift",
     "apple/image-pipeline/ImageEdges.swift",
     "apple/image-pipeline/ImagePixels.swift",
+    "apple/image-pipeline/SourcePictures.swift",
     "apple/image-pipeline/SymbolVariant.swift",
     "apple/image-pipeline/SymbolVariantStub.swift",
     "apple/image-pipeline/SymbolPaint.swift",

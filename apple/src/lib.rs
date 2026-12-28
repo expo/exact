@@ -102,11 +102,44 @@ mod watch_state;
 mod widget;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
+pub use exact_core_engine::Picture;
 pub use exact_core_plan::NativeBand;
 pub use revision::*;
 pub use snapshot::*;
 #[cfg(not(exact_core_no_std))]
 pub use {drive::*, window::*};
+
+/// The ordinary, worker and account carriers each lend Swift this prefix while a
+/// request is in flight. Only the resource owns its picture.
+#[repr(C)]
+pub struct CarrierRequest<T>(pub Option<Picture>, pub T);
+
+impl<T> core::ops::Deref for CarrierRequest<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.1
+    }
+}
+
+/// # Safety
+/// `raw` borrows a live CarrierRequest. For a picture, a non-null context transfers
+/// to the resource and `release` must accept it once on any thread, even immediately.
+#[no_mangle]
+pub unsafe extern "C" fn exact_request_picture(
+    raw: *const c_void,
+    context: *mut c_void,
+    release: extern "C" fn(*mut c_void),
+) -> bool {
+    let Some(picture) = &*raw.cast::<Option<Picture>>() else {
+        return false;
+    };
+    if !context.is_null() {
+        let address = context as usize;
+        picture.on_release(move || release(address as *mut c_void));
+    }
+    true
+}
+
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
 

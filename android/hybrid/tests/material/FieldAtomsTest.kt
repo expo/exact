@@ -113,6 +113,20 @@ class FieldAtomsTest {
         assertEquals("hi @ada and @cy ", edit.text.toString())
     }
 
+    @Test fun aMentionReturnsWhenTheAppTakesBackAnEdit() {
+        field.flags = field.flags or FLAG_FIELD_COMPUTED
+        open("hi @ada ")
+        edit.setSelection(edit.length())
+        val keyboard = edit.onCreateInputConnection(EditorInfo())!!
+        // The pills are not read again while the keyboard marks a word.
+        keyboard.setComposingText("x", 1)
+        assertEquals("hi @ada x", sent.last())
+        field.text = "hi @ada "
+        fields.sync(darkMode = false)
+        keyboard.finishComposingText()
+        assertEquals("hi <@ada> |", shown())
+    }
+
     @Test fun textGoesOnEitherSideOfAMention() {
         open("hi @ada ok")
         val keyboard = edit.onCreateInputConnection(EditorInfo())!!

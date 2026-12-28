@@ -56,6 +56,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-focus-pairs", link::plan_uses_focus_pairs),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
+    ("--has-frame-counts", features::host_facts::reads_frames),
     ("--has-frame-tabs", link::reader::tabs),
     ("--has-frames", link::reader::selected),
     ("--has-full-size-sheets", |plan| {
