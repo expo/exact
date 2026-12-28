@@ -381,11 +381,9 @@ fn the_coordinator_follows_attachment_and_a_presented_modal() {
         "WakeCoordinator.attached(create: view.window != nil)?.windows.sync(view)",
         "_ = view",
     );
-    assert!(
-        !check(COORDINATOR, &modal, WINDOWS, "modal")
-            .status
-            .success()
-    );
+    assert!(!check(COORDINATOR, &modal, WINDOWS, "modal")
+        .status
+        .success());
     assert!(!check(&attach, SCENE, WINDOWS, "attach").status.success());
     let duplicate = WINDOWS.replace(
         "update(view, visible, changed)",
