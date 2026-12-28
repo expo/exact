@@ -90,6 +90,7 @@ final class Snapshot {
   func hrefValue(_ id: UInt32) -> String { path }
 }
 final class SessionView: UIView {
+  var tabs: TabBarHost?
   var selection: URL?
   var pendingScroll: (() -> Void)?
   func flushReports() {
@@ -134,7 +135,6 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   let isRestrictedToDraggingApplication = true
   var items = [UIDragItem(itemProvider: NSItemProvider())]
   var point = CGPoint(x: 70, y: 140)
-  var hitTab = false
   var locations = 0
   func location(in view: UIView) -> CGPoint {
     locations += 1
@@ -149,14 +149,22 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   }
 }
 
-@MainActor func tabDropPath(
-  _ host: SessionView, _ item: LocalLinkTransfer, _ session: UIDropSession, _ scene: Snapshot,
-  drops: Bool
-) -> DropPath? {
-  guard (session as? HeldDrop)?.hitTab == true else { return nil }
-  var path = DropPath()
-  path.include(9, scene, item, client: .zero) { .zero }
-  return path
+@MainActor final class TabBarHost: NSObject {
+  struct ItemSpec { let node: UInt32 }
+  let currentItems = [ItemSpec(node: 9)]
+  weak var sessionView: SessionView?
+  let tabController: UITabBarController? = UITabBarController()
+
+  static func attached(to host: SessionView) -> TabBarHost? { host.tabs }
+  func tab(at point: CGPoint) -> (ItemSpec, CGRect)? { (currentItems[0], .zero) }
+
+  init(_ host: SessionView) {
+    sessionView = host
+    super.init()
+    let view = tabController!.view!
+    view.isHidden = true
+    host.addSubview(view)
+  }
 }
 
 final class RepeatingProvider: NSItemProvider, @unchecked Sendable {
@@ -251,10 +259,12 @@ final class RepeatingProvider: NSItemProvider, @unchecked Sendable {
   text.itemProvider.preferredPresentationStyle = .inline
   precondition(!host.dropInteraction(destination, canHandle: external([text])), "inline text")
   let tab = external([drop.items[1]])
-  tab.hitTab = true
+  host.tabs = TabBarHost(host)
   tab.point = CGPoint(x: -1, y: -1)
   scene.observeDrops = true
   let proposal = host.dropInteraction(destination, sessionDidUpdate: tab)
+  host.tabs?.tabController?.view.removeFromSuperview()
+  host.tabs = nil
   precondition(proposal.operation == .forbidden && host.actions.isEmpty, "native tab")
   scene.observeDrops = false
 
@@ -685,17 +695,22 @@ enum Probe {
       moves: 1, drag_end: 2, plain_end: 0, html_end: 0,
       type_end: 12, data_end: 14, assets_end: 14)
     host.addInteraction(destination)
-    for allowed in [true, false] {
+    func beginDrag() -> HeldDrop {
       let drag = HeldDrop()
       drag.items = host.dragInteraction(lift, itemsForBeginning: drag)
+      drag.allowsMoveOperation = host.dragInteraction(lift, sessionAllowsMoveOperation: drag)
+      return drag
+    }
+    for allowed in [true, false] {
+      let drag = beginDrag()
       precondition(drag.items.count == 1, "private lift")
       precondition(drag.items[0].itemProvider.registeredTypeIdentifiers.isEmpty)
       precondition(host.dragInteraction(lift, sessionIsRestrictedToDraggingApplication: drag))
-      precondition(host.dragInteraction(lift, sessionAllowsMoveOperation: drag))
+      precondition(drag.allowsMoveOperation)
       let other = SessionView()
       other.snapshot = scene
-      drag.allowsMoveOperation = true
       precondition(!other.dropInteraction(destination, canHandle: drag))
+      other.dropInteraction(destination, performDrop: drag)
       scene.header.generation += 1
       precondition(!host.dropInteraction(destination, canHandle: drag))
       scene.header.generation -= 1
@@ -719,26 +734,80 @@ enum Probe {
       precondition(host.lastValue == result + "\nx-exact/test")
       host.actions.removeAll()
     }
-    let staleDeck = HeldDrop()
-    staleDeck.allowsMoveOperation = true
-    staleDeck.items = host.dragInteraction(lift, itemsForBeginning: staleDeck)
+    scene.observeDrops = true
+    if #available(iOS 18, *) {
+      let tabs = TabBarHost(host)
+      let controller = tabs.tabController!
+      defer { controller.view.removeFromSuperview() }
+      let tab = UITab(title: "Deck", image: nil, identifier: "deck") { _ in UIViewController() }
+      controller.tabs = [tab]
+      let drag = beginDrag()
+      func operation() -> UIDropOperation {
+        tabs.tabBarController(controller, tab: tab, operationForAcceptingItemsFrom: drag)
+      }
+      precondition(operation() == .move, "a tab must propose the private move")
+      drag.allowsMoveOperation = false
+      precondition(operation() == .cancel)
+      precondition(host.actions == [.localover, .localleave])
+      host.actions.removeAll()
+    }
+    enum Refusal { case update, exit, end, release }
+    for event in [Refusal.update, .exit, .end, .release] {
+      let drag = beginDrag()
+      let transfer = drag.items[0].localObject as! LocalLinkTransfer
+      precondition(host.dropInteraction(destination, sessionDidUpdate: drag).operation == .move)
+      drag.allowsMoveOperation = false
+      switch event {
+      case .update:
+        precondition(
+          host.dropInteraction(destination, sessionDidUpdate: drag).operation == .forbidden)
+      case .exit:
+        host.dropInteraction(destination, sessionDidExit: drag)
+      case .end:
+        host.dropInteraction(destination, sessionDidEnd: drag)
+      case .release:
+        host.dropInteraction(destination, performDrop: drag)
+        precondition(transfer.ended, "a refused release must be final")
+      }
+      precondition(transfer.preview == nil, "a refused move left a preview")
+      host.dragInteraction(lift, session: drag, didEndWith: .cancel)
+      precondition(
+        host.actions == [.localover, .localleave], "a refused move must close its preview")
+      host.actions.removeAll()
+    }
+    let staleSession = beginDrag()
+    let staleItem = staleSession.items[0].localObject as! LocalLinkTransfer
+    precondition(
+      host.dropInteraction(destination, sessionDidUpdate: staleSession).operation == .move)
+    scene.header.generation += 1
+    host.dropInteraction(destination, sessionDidExit: staleSession)
+    precondition(staleItem.preview == nil && host.actions == [.localover])
+    scene.header.generation -= 1
+    host.actions.removeAll()
+    scene.observeDrops = false
+    let staleDeck = beginDrag()
     precondition(host.dropInteraction(destination, sessionDidUpdate: staleDeck).operation == .move)
     host.pendingScroll = { scene.published.generation += 1 }
     host.dropInteraction(destination, performDrop: staleDeck)
     precondition(host.actions.isEmpty, "a replacement deck inherited the move")
     scene.published.generation -= 1
     scene.offer?.moves = 0
-    let cancelled = HeldDrop()
-    cancelled.items = host.dragInteraction(lift, itemsForBeginning: cancelled)
+    let cancelled = beginDrag()
     host.dragInteraction(lift, sessionDidMove: cancelled)
-    precondition(!host.dragInteraction(lift, sessionAllowsMoveOperation: cancelled))
+    precondition(!cancelled.allowsMoveOperation)
     precondition(host.dropInteraction(destination, sessionDidUpdate: cancelled).operation == .copy)
     host.dragInteraction(lift, session: cancelled, didEndWith: .cancel)
     precondition(host.lastValue == "none\nx-exact/test")
     host.actions.removeAll()
     host.removeInteraction(destination)
-    scene.offer = ExactSceneDragOffer()
+    scene.offer = ExactSceneDragOffer(drag_end: 2)
     scene.bytes = saved
+    let exported = beginDrag()
+    host.dragInteraction(lift, sessionDidMove: exported)
+    host.dragInteraction(lift, session: exported, didEndWith: .copy)
+    precondition(host.actions == [.dragend] && host.lastValue == "copy\ntype")
+    host.actions.removeAll()
+    scene.offer?.drag_end = 0
     let held = item()!
     let original = control.frame
     scene.offer?.lift_shape = 1

@@ -99,12 +99,21 @@ extension ExactMacAppDelegate {
     else { fatalError("missing card offer at the opening safe edge") }
     do {
       let card = host.views[find("private")!]!
-      let deck = host.views[find("deck")!]!
+      let deck = host.views[find("first-deck")!]!
       let origin = card.convert(NSPoint(x: 24, y: 16), to: nil)
       let drag = card.gestureRecognizers.compactMap { $0 as? LinkDrag }.first!
       let held = HeldDrag(window, at: deck.convert(NSPoint(x: 24, y: 16), to: nil))
       defer { held.draggingPasteboard.releaseGlobally() }
       precondition(host.registeredDraggedTypes.contains(.exactLocalItem))
+      held.draggingSource = drag.source(at: origin)!
+      held.draggingSourceOperationMask = .move
+      precondition(host.draggingUpdated(held) == .move)
+      until("replacement deck") { find("deck") != nil && find("first-deck") == nil }
+      precondition(!host.performDragOperation(held), "a replacement deck inherited the move")
+      held.draggingSource = drag.source(at: origin)!
+      precondition(host.draggingUpdated(held) == .move)
+      held.draggingSourceOperationMask = []
+      precondition(!host.performDragOperation(held), "released without move")
       for release in [false, true] {
         let card = drag.source(at: origin)!
         held.draggingSource = card
@@ -321,10 +330,10 @@ extension ExactMacAppDelegate {
     else { fatalError("source did not survive navigation") }
     deliver(drag, text)
     until("drop") { result() == "1/1/Landmark" }
-    actions.finish()
-    actions.finish()
+    actions.finish(copied: true)
+    actions.finish(copied: true)
     until("one drag end after navigation") {
-      find("finished").flatMap { host.snapshot?.text($0) } == "0S0E"
+      find("finished").flatMap { host.snapshot?.text($0) } == "0S0Ecopy"
     }
     guard field.activeEditor?.string == "Landmark", drops.dropCount == 1 else {
       fatalError("expected one insertion in the new editor")
