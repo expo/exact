@@ -271,13 +271,13 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
             }
             packages.apple_sign_in = false;
             assert_eq!(
-                crate::plist::module_entitlements(&packages, "test.probe", true),
+                crate::plist::module_entitlements(&packages, "test.probe", true, &[]),
                 format!(
                     r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{keys}</dict></plist>"#
                 )
             );
             packages.apple_sign_in = true;
-            let xml = crate::plist::module_entitlements(&packages, "test.probe", true);
+            let xml = crate::plist::module_entitlements(&packages, "test.probe", true, &[]);
             assert!(xml.contains(&keys));
             assert_eq!(xml.matches("com.apple.developer.applesignin").count(), 1);
         }

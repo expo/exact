@@ -54,7 +54,7 @@ pub fn record_signing_plan(
         options.release,
     )
     .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
-    admit_manifest(
+    let (manifest, _) = admit_manifest(
         app_dir,
         &plan,
         !use_pack && !origin,
@@ -76,15 +76,68 @@ pub fn record_signing_plan(
     let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
     let unused = (&mut String::new(), &mut Vec::new());
     admit_updates(app_dir, unused, &packages, origin, use_pack).map_err(BuildError::Admission)?;
-    if packages.needs_profile() {
-        result["entitlements"] =
-            crate::plist::module_entitlements(&packages, &config.bundle_id, !options.release)
-                .into();
+    let groups = app_groups(&manifest);
+    if let Err(reason) = check_groups(&groups, options, packages.needs_profile()) {
+        blockers.push(reason);
+    }
+    if packages.needs_profile() || !groups.is_empty() {
+        result["entitlements"] = crate::plist::module_entitlements(
+            &packages,
+            &config.bundle_id,
+            !options.release,
+            &groups,
+        )
+        .into();
+    }
+    if packages.needs_profile() || provisioned(&groups) {
         if options.unsigned {
             result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
             return Ok(Some(EXTERNAL_PROFILE));
         }
-        blockers.push(BuildError::ExternalSigning.to_string());
+        if groups.is_empty() {
+            blockers.push(BuildError::ExternalSigning.to_string());
+        }
     }
     Ok(None)
+}
+
+pub(super) fn app_groups(manifest: &contract::Manifest) -> Vec<&str> {
+    manifest.json["host"]["macos"]["appGroups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str())
+        .collect()
+}
+
+pub(super) fn provisioned(groups: &[&str]) -> bool {
+    groups.iter().any(|id| id.starts_with("group."))
+}
+
+pub(super) fn check_groups(
+    groups: &[&str],
+    options: &MacosBuildOptions,
+    needs_profile: bool,
+) -> Result<(), String> {
+    let Some(first) = groups.first() else {
+        return Ok(());
+    };
+    let mut teams = groups
+        .iter()
+        .filter(|id| !id.starts_with("group."))
+        .filter_map(|id| id.split_once('.').map(|(team, _)| team));
+    if let Some(team) = teams.next() {
+        if teams.any(|other| other != team) {
+            return Err("Use one signing team for all entries in host.macos.appGroups.".into());
+        }
+    }
+    let identity = package::identity(options.signing_identity.as_deref());
+    if provisioned(groups) || needs_profile {
+        if !options.unsigned || identity.is_some() {
+            return Err(format!("App Group {first} requires external signing for this app. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist."));
+        }
+    } else if options.unsigned || matches!(identity, None | Some("-")) {
+        return Err(format!("App Group {first} requires its team's signature. Run exact build macos --release --sign-identity <identity> with that team's identity."));
+    }
+    Ok(())
 }

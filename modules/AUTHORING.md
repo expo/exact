@@ -168,7 +168,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
-| [`group-storage`](#share-files-between-ios-apps) | iOS | `group:<id>/` | App Group |
+| [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 
@@ -1017,8 +1017,7 @@ across logins. Keep credentials in the account host.
 ### Share files between iOS apps
 
 In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
-and grant its root in `app.json`. The identifier includes the `group.`
-prefix.
+and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 ```json
 {
@@ -1027,9 +1026,15 @@ prefix.
 }
 ```
 
+On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
+authorizing the group for each App ID, including for Developer ID distribution.
+For Mac apps without a profile, use your Team ID in place of `group` in
+both strings, such as `ABC1234567.org.example.shared` and
+`group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
+See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps).
+
 Run `exact module install group-storage` in each app. The installer binds
-the module to one root. The app can sign for other groups too. Register
-the group for both App IDs and renew both profiles before signing.
+the module to one root. The app can sign for other groups too.
 
 From `app.ts`, read the last complete value when the app opens.
 

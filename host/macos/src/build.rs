@@ -676,6 +676,9 @@ fn build_compiled(
         !use_pack && compiled.account.is_some(),
         options.release,
     )?;
+    let groups = plan::app_groups(&manifest);
+    plan::check_groups(&groups, options, packages.needs_profile())
+        .map_err(BuildError::Admission)?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
         app_dir,
@@ -735,7 +738,7 @@ fn build_compiled(
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
     let published = |file: &Path| out_dir.join(file.file_name().unwrap());
     // `exact dev macos` signs for this Mac, without the entitlements that need a profile.
-    let external = options.unsigned && packages.needs_profile();
+    let external = options.unsigned && (packages.needs_profile() || plan::provisioned(&groups));
     let entitlements = if external {
         // Refuse before compiling native code. Publication checks again in case of a later edit.
         let file = publish::signing_input(&stage_bundle);
@@ -1035,11 +1038,16 @@ fn build_compiled(
     let signed = !options.unsigned;
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
-    let capture = hardened_runtime && !packages.entitlements.is_empty();
+    let capture = hardened_runtime && (!packages.entitlements.is_empty() || !groups.is_empty());
     if capture || external {
         fs::write(
             &entitlements,
-            crate::plist::module_entitlements(packages, &config.bundle_id, !options.release),
+            crate::plist::module_entitlements(
+                packages,
+                &config.bundle_id,
+                !options.release,
+                &groups,
+            ),
         )
         .map_err(|e| e.to_string())?;
     }
@@ -1053,6 +1061,13 @@ fn build_compiled(
             identity,
             capture.then_some(&entitlements),
         )?;
+        if let Some(group) = groups.first() {
+            let info = run_tool!("codesign", "--display", "--verbose=4", &stage_bundle => "read signing team")?;
+            let team = group.split_once('.').unwrap().0;
+            let expected = format!("TeamIdentifier={team}");
+            reject_if!(!String::from_utf8_lossy(&info.stderr).lines().any(|line| line == expected) =>
+                "App Group {group} requires a signing identity from team {team}. Choose that team's --sign-identity.");
+        }
     }
     if let Some(profile) = release.notary_profile {
         package::notarize(&stage_bundle, profile)?;
@@ -1206,6 +1221,13 @@ pub fn build_dev_generation_observing(
     let mut config = MacosAppConfig::load(&app_dir)?;
     config.check_containers(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false)?;
+    let manifest = contract::Manifest::read(&app_dir)?;
+    plan::check_groups(
+        &plan::app_groups(&manifest),
+        &MacosBuildOptions::default(),
+        false,
+    )
+    .map_err(BuildError::Admission)?;
     reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
     crate::admit::warn_unsaved(&compiled.plan, generation);
     let (compatible, mut report) =

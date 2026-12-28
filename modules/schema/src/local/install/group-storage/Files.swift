@@ -1,10 +1,44 @@
 import Darwin
 import Foundation
 
+#if os(macOS)
+  import Security
+
+  private func authorized(_ id: String) -> Bool {
+    var code: SecCode?
+    var info: CFDictionary?
+    let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSDynamicInformation)
+    // The API accepts both references. Only the dynamic SecCode returns the running status.
+    guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+      SecCodeCopySigningInformation(unsafeBitCast(code, to: SecStaticCode.self), flags, &info)
+        == errSecSuccess,
+      let fields = info as? [String: Any],
+      let team = fields[kSecCodeInfoTeamIdentifier as String] as? String,
+      let entitlements = fields[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+      let groups = entitlements["com.apple.security.application-groups"] as? [String],
+      groups.contains(id)
+    else { return false }
+    if id.hasPrefix(team + ".") { return true }
+    // XNU CS_ENTITLEMENTS_VALIDATED means the signature permits restricted entitlements.
+    let status = fields[kSecCodeInfoStatus as String] as? UInt32 ?? 0
+    return id.hasPrefix("group.") && status & 0x4000 != 0
+  }
+#endif
+
 final class GroupFiles: Sendable {
   private let directory: Int32
 
   static func shared() throws -> GroupFiles {
+    #if os(macOS)
+      guard authorized("GROUP_ID") else {
+        throw CocoaError(
+          .fileReadNoPermission,
+          userInfo: [
+            NSLocalizedDescriptionKey:
+              "Sign the Mac app with its team's identity and authorize App Group GROUP_ID in the signature and any required provisioning profile."
+          ])
+      }
+    #endif
     guard
       let root = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: "GROUP_ID")
