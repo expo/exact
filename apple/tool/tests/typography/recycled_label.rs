@@ -528,6 +528,8 @@ struct RecycledLabelMain {
       let btn = SceneButton(type: .system)
       btn.frame = CGRect(x: 0, y: 0, width: 160, height: 40)
       host.views[50] = btn
+      btn.tintColor = .systemPurple
+      snap.faces[50] = ButtonFaceOverride(flags: 128)
       snap.subtrees[50] = [50, 6]
       host.buttonFace(50)
       btn.layoutIfNeeded()
@@ -535,12 +537,16 @@ struct RecycledLabelMain {
         btn.configuration != nil && btn.titleLabel?.attributedText?.attribute(.underlineStyle, at: 0, effectiveRange: nil) != nil,
         "button setup must configure title with authored decoration"
       )
+      check(btn.role == .destructive, "missing destructive role")
       host.resetRecycledButton(btn)
+      check(btn.role == .normal, "recycled button kept destructive role")
+      snap.faces[50] = nil
       check(btn.configuration == nil && btn.faceSignature == nil, "recycling kept configured face or signature")
       snap.subtrees[50] = [50, 51]
       snap.texts[51] = "Plain Button"
       host.buttonFace(50)
       btn.layoutIfNeeded()
+      check(btn.role == .normal, "recycled button kept destructive role")
       if let tl = btn.titleLabel {
         check(tl.text == "Plain Button", "reused SceneButton must display new plain title, got \(tl.text ?? "nil")")
         checkNoStaleAttributes(tl, context: "recycled SceneButton.titleLabel")
@@ -683,7 +689,8 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     let typo_src = fs::read_to_string(swift_dir.join("Typography.swift")).unwrap();
     let text_style_src = fs::read_to_string(swift_dir.join("TextStyle.swift")).unwrap();
     let button_src = format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
+        include_str!("../../../glass/ButtonRole.swift"),
         fs::read_to_string(repo_root().join("apple/glass/ButtonConfiguration.swift")).unwrap(),
         fs::read_to_string(swift_dir.join("ButtonCaption.swift")).unwrap(),
         fs::read_to_string(swift_dir.join("Button.swift")).unwrap()
@@ -907,14 +914,19 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     );
 
     // W1 seed 7: removing the RowRecycle.swift bar-owned readout guard MUST fail readout_recycle.
-    let readout_guard_old =
-        "!(views[old].map { chromeOwnsReadoutView(self, old, $0) || hasActiveHatch(self, $0) }\n          ?? false),";
+    let readout_guard_old = "!chromeOwnsReadoutView(self, id, view)";
     assert_eq!(recycle_src.matches(readout_guard_old).count(), 1);
-    let readout_seed_src = recycle_src.replacen(readout_guard_old, "true,", 1);
+    let readout_seed_src = recycle_src.replacen(readout_guard_old, "true", 1);
     let readout_seed_path = tmp.path().join("RowRecycleReadoutSeed.swift");
     let readout_seed_bin = tmp.path().join("recycled_label_readout_seed");
     fs::write(&readout_seed_path, &readout_seed_src).unwrap();
     compile_recycle(&readout_seed_path, &readout_seed_bin);
+
+    let role_bin = tmp.path().join("button_role_seed");
+    let stale = button_src.replace(".destructive : .normal", ".destructive : button.role");
+    assert_ne!(stale, button_src);
+    fs::write(&button_path, stale).unwrap();
+    compile_recycle(&recycle_path, &role_bin);
 
     let sim = Simulator::fresh_named("recycled-label").expect("owned simulator");
     let run = |path: &Path, extra_args: &[&str]| -> exact_apple_tool::Result<String> {
@@ -927,6 +939,14 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     assert!(
         stdout.contains("RECYCLED_LABEL_PASSED"),
         "missing pass sentinel in stdout:\n{stdout}"
+    );
+
+    let role_err = run(&role_bin, &["--only=button_and_link"])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        role_err.contains("recycled button kept destructive role"),
+        "{role_err}"
     );
 
     let colour_err = run(&colour_bin, &["--only=ink"])

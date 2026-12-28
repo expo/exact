@@ -79,15 +79,15 @@ export async function withBrowserApp(name, check) {
   }
 }
 
-/** Publishes a fresh app with one Web module for the duration of the check. */
-export function withWebModule(name, implementation, contract, check) {
+/** Publishes a fresh app with one Web module for the duration of the check. `options` go to `publishedPage`. */
+export function withWebModule(name, implementation, contract, check, options) {
   return withBrowserApp(name.toLowerCase(), async (app, browser) => {
     const manifest = {app: {id: 'dev.example.' + name.toLowerCase(), name}, modules: ['app-sources']};
     mkdirSync(join(app, 'modules/web'), {recursive: true});
     writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
     writeFileSync(join(app, 'modules/web/index.mjs'), implementation);
     writeFileSync(join(app, 'app.contract'), contract);
-    await check(await publishedPage(app, join(app, 'site'), browser), app);
+    await check(await publishedPage(app, join(app, 'site'), browser, options), app);
   });
 }
 

@@ -29,7 +29,7 @@ pub(super) fn requirements(
         (!config.url_schemes.is_empty(), "url_schemes"),
         (delivery, "delivery"),
         (
-            contract::Manifest::read(dir).is_ok_and(|m| !m.data_actor().is_empty()),
+            super::mapped_manifest(dir, Some(&app.map)).is_ok_and(|m| !m.data_actor().is_empty()),
             "data_actor",
         ),
         (crate::reader::selected(plan), "reader"),

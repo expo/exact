@@ -638,6 +638,14 @@ struct MacPointerInput {
 @inline(__always) func macMovesWindow(_ hit: NSView?, unless taker: NSView? = nil) -> Bool? { nil }
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
+    swift_sources!(swift; selected.pointer && selected.archive_plan.mac_first_click => [r#"    if event.type == .leftMouseDown, !isKeyWindow, event.belongs(to: self),
+      let host = sessionView, host.activePointerRoot(in: self) != nil,
+      let hit = host.contentHit(at: event.locationInWindow), macDeclinesFirstClick(hit)
+    {
+      super.sendEvent(event)
+      return
+    }
+"#]);
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     // A Control-click opens a context menu before a control takes it as a press.
     let menus = (selected.context_menus || selected.external_links) && selected.native_hints;

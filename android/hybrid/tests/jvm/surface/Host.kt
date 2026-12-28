@@ -18,6 +18,8 @@ class ExactCanvasView : SurfaceCanvas(android.content.Context()) {
     val scene = Scene()
     val ax = Access()
     val density = 2f
+    var revealed = 0
+    fun revealField(focus: FieldFocus) { revealed = focus.id }
     val touchSlop = 8
     var draggingScroll = false
     var topId = 4
@@ -60,7 +62,9 @@ class Access {
 }
 
 class Scene : CanvasOwner() {
-    val nodes = mapOf(4 to SceneNode(4, 1))
+    val keyboardMotion get() = this
+    var isMoving = false
+    val nodes = mapOf(4 to SceneNode(4, 1), 5 to SceneNode(5, 1))
     var parent = 2
     var covered = false
     fun markAncestors(id: Int, into: MutableSet<Int>) {
@@ -71,7 +75,12 @@ class Scene : CanvasOwner() {
     fun markEnclosingRowDirty(id: Int) { dirty = id }
 }
 
-class SceneNode(val id: Int, val generation: Int)
+class SceneNode(val id: Int, val generation: Int) {
+    var flags = 0
+    var width = 40f
+    var height = 20f
+}
+class FieldFocus(val id: Int, val generation: Int)
 
 /** Both threads of the host are lists that the test empties. */
 class ExactActivity : Activity() {
@@ -144,3 +153,8 @@ object Native {
         return posts.removeFirstOrNull()
     }
 }
+
+const val KEYBOARD_MOTION = true
+const val KEY_SURFACES = false
+fun ExactCanvasView.commandKeys(id: Int, blur: Boolean) {}
+fun ExactCanvasView.keysNode(left: Boolean) = 0

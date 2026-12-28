@@ -127,6 +127,7 @@ private fun taps() {
     val shown = home.show()
     val small = shown.getValue(SMALL)
     check(small.opens!!.intent.route == "https://localhost/trains/7")
+    check(small.opens!!.intent.activity == "exact.android.ExactActivity") { "a tap needs a launcher entry" }
     check(small.children.none { it.opens != null })
     val wide = shown.getValue(WIDE)
     check(wide.opens!!.intent.route == null)

@@ -578,7 +578,9 @@ impl ObservedNode {
                 (epoch, run)
             });
         let same_epoch = epoch == caller.epoch;
-        let same_run = run == caller.run && (same_epoch || caller.joined);
+        // Under a serial shared since before the box changed, an old question may no longer count.
+        // The record starts again, and as an earlier run's questions are gone, it is incomplete.
+        let same_run = run == caller.run && same_epoch;
         // A record with standing questions has no pending run.
         let questions = match pending {
             _ if !same_run && !same_epoch => 0,
@@ -591,7 +593,7 @@ impl ObservedNode {
             same_run,
             replaced: caller.joined
                 && !same_run
-                && (caller.earlier || run == 0 || run > caller.run),
+                && (caller.earlier || run == 0 || run >= caller.run),
         }
     }
     fn miss(&mut self, stands: bool) {

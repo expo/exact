@@ -56,33 +56,37 @@ pub(crate) fn attribute<'a>(tree: &'a str, element: &str, name: &str) -> Option<
 fn badging(output: &str, product: Product) -> Result<()> {
     let package = product.package();
     let activity = format!("{package}.MainActivity");
-    launchable(output, package, MIN_SDK, TARGET_SDK, &activity)
+    launchable(output, package, MIN_SDK, TARGET_SDK, Some(&activity))
 }
 
 /// Checks the badging names `package`, its least API, the API it targets and the one
-/// launchable `activity`, and is not debuggable.
+/// launchable `activity`, and is not debuggable. The badging names no launcher alias, so an APK
+/// that has only aliases has no such `activity`.
 pub(crate) fn launchable(
     output: &str,
     package: &str,
     min: u32,
     target: u32,
-    activity: &str,
+    activity: Option<&str>,
 ) -> Result<()> {
     for (prefix, value, name) in [
-        ("package: name=", package.to_owned(), "package"),
-        ("minSdkVersion:", min.to_string(), "minSdk"),
-        ("targetSdkVersion:", target.to_string(), "targetSdk"),
+        ("package: name=", Some(package.to_owned()), "package"),
+        ("minSdkVersion:", Some(min.to_string()), "minSdk"),
+        ("targetSdkVersion:", Some(target.to_string()), "targetSdk"),
         (
             "launchable-activity: name=",
-            activity.into(),
+            activity.map(Into::into),
             "launchable Activity",
         ),
     ] {
         let mut actual = output.lines().filter_map(|line| line.strip_prefix(prefix));
-        let first = actual
-            .next()
-            .and_then(|line| line.strip_prefix('\'')?.split_once('\''));
-        if first.map(|(v, _)| v) != Some(value.as_str()) || actual.next().is_some() {
+        let line = actual.next();
+        let first = line.and_then(|line| line.strip_prefix('\'')?.split_once('\''));
+        if first.map(|(v, _)| v) != value.as_deref()
+            || line.is_some() != value.is_some()
+            || actual.next().is_some()
+        {
+            let value = value.as_deref().unwrap_or("absent");
             bail!("{name} must be {value}; rebuild the manifest");
         }
     }

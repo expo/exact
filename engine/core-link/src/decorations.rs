@@ -39,6 +39,14 @@ fn paint(plan: &Plan, name: &str, style: &StyleProps) -> Result<[u32; 5], String
     if style.text_shadow.shadow().is_some() {
         return Err(format!("A native field cannot draw the `text-shadow` of its `decorations`. Remove it from `decoration {name}`."));
     }
+    for (id, font) in [
+        (StyleId::FontStyle, "font-style"),
+        (StyleId::FontWeight, "font-weight"),
+    ] {
+        if style.mask.has(id) {
+            return Err(format!("A native field cannot draw the `{font}` of its `decorations`. Remove it from `decoration {name}` to keep the colours."));
+        }
+    }
     let mut paint = [0u32; 5];
     let foreground = style.mask.has(StyleId::TextColor);
     if foreground {
@@ -172,5 +180,27 @@ component App:
             assert!(link.contains(&row), "{row}\n{link}");
         }
         assert_eq!(opened(&plan, table, "gone"), None);
+    }
+
+    #[test]
+    fn a_native_field_names_the_font_that_it_cannot_draw() {
+        for font in [r#"font-style="italic""#, "font-weight=700"] {
+            let source = format!(
+                r##"decoration comment color="#15803d" {font}
+component App:
+  state note = "hi"
+  action typed(value: string):
+    note = value
+  view:
+    textarea value=note input=typed aria-label="Note" decorations=TextDecorations(value=note, spans=[])
+"##
+            );
+            let plan = contract::compile(&source).unwrap();
+            let name = font.split('=').next().unwrap();
+            for host in [AdmissionHost::AndroidCanvas, AdmissionHost::UIKit] {
+                let error = check_decorations(&plan, host).unwrap_err();
+                assert!(error.contains(&format!("`{name}`")), "{error}");
+            }
+        }
     }
 }

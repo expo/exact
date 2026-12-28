@@ -154,6 +154,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
+| `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
@@ -172,6 +173,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
+| [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.
@@ -217,6 +219,47 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+For dictation on a Mac, run `exact module install desktop-accessibility` and
+add `device.global-shortcuts` and `device.desktop-accessibility` to
+`grants` in `app.json`. The built-in device grant table omits
+`device.desktop-accessibility` because this grant belongs to the
+installed module. Allow the built app in System Settings under
+Privacy & Security → Accessibility. Enable the shortcut, focus a text field
+in another app and press Control-Shift-F8. Choose a different function key
+from 1 through 12 if another app uses that shortcut.
+
+```contract
+use FocusedTextContext, focusedTextContext from "local/desktop-accessibility"
+
+component App:
+  state listening = false
+  resource caret = focusedTextContext(functionKey=8) when listening as shape FocusedTextContext else empty()
+  action toggle:
+    listening = !listening
+  view:
+    column:
+      button (listening ? "Stop" : "Enable Control-Shift-F8") press=toggle
+      if listening:
+        text caret.reason
+        if caret.editable:
+          text caret.app
+          text (caret.selectionLength > 0 ? "Replace selection" : "Insert at caret")
+          text (caret.prefix.endsWith(" ") ? "Space already present" : "Check spacing")
+```
+
+Opening the stream registers the shortcut. Each press reads the focused
+field once, wherever the pointer is. Stopping the stream releases the key.
+The latest result counts `presses`. A nonempty `reason` tells the user
+what to do next and carries no text from the field.
+
+On success, `app` is the bundle ID and `role` is the accessibility role.
+Compare `control` only across consecutive reads in this subscription.
+It grants no access. `editable` reports whether the field allows replacing
+the selection. Both `selectionLength` and the limit of 32 on `prefix` count
+UTF-16 code units. The prefix ends where the selection starts and drops
+a split surrogate at either edge. Secure or unverifiable fields give no
+context. Avoid logging or saving the prefix.
 
 ### Schedule short sounds
 
@@ -1956,6 +1999,36 @@ that is not called on the main thread and whose type is not marked
 given to `installTap`. Create the closure in a `nonisolated` function outside
 the class, and pass it what it needs as arguments.
 
+For completion and Go to Definition in SourceKit-LSP, make a development
+build for the target you edit. For example, in Stocktake’s app directory,
+run these commands once with no existing compilation database at the root.
+
+```sh
+exact build macos --unsigned
+ln -s .exact/build/macos/work/ExactEditor/compile_commands.json compile_commands.json
+```
+
+Open the app directory as the workspace. In `modules/stock/apple/Stock.swift`,
+Go to Definition on `LocalStock_TallyArgs` opens the generated Swift file.
+After changing `module.contract` or an import, rebuild and reopen the workspace.
+Exact writes the bindings and commands for all selected local providers before
+compiling the first one. Even if Swift rejects an old argument name, the editor
+can show the new one. Removing the last provider leaves an empty database.
+
+For the iOS Simulator, run `exact build ios --sdk simulator` with an installed
+toolchain. From a checkout, first build the simulator host with
+`cargo run --locked -p exact-apple-tool -- pack-dev-sim ../ios-host-simulator`
+and pass `--host-pack ../ios-host-simulator` to the build in the same app
+directory. Link the iOS database at the workspace root instead of the Mac one.
+
+```sh
+ln -s .exact/build/ios/work/ExactEditor/compile_commands.json compile_commands.json
+```
+
+The last development build for each platform sets its target, including the
+choice of simulator or device. The database stays in the app directory even
+with a custom output. Keep the link local and select one platform at a time.
+
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
 
@@ -2153,7 +2226,7 @@ and [its native code](#approve-native-code-in-an-android-library) under
 resource names for conflicts across packages. Libraries can declare a
 `declare-styleable` of the same name, and the app gets one with the attributes
 of all.
-Files in `res/raw` can also have no extension or end in `.binarypb`.
+Files in `res/raw` and its qualified variants can also have no extension or end in `.binarypb` or `.glsl`.
 
 The builder collects the nonempty files `third_party_licenses.txt`,
 `LICENSE`, `LICENSE.txt`, `NOTICE` and `NOTICE.txt` at the root of an AAR
@@ -5129,6 +5202,40 @@ modal GTK dialog, `WriteText` for `clipboard.write` or `RequestCamera` for
 granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
+
+### Present an AppKit or SwiftUI sheet from a provider
+
+On macOS 26 or later, import `prepareTranslation` from `"@exact/translation"`
+and call `send setup = prepareTranslation(source="ja", target="fr")` from a
+press. Declare `mutation setup as shape string`. The [reader example](packages/translation/tests/reader/app.contract)
+checks the language pair first.
+
+For a provider of your own, use the window that `context.present` passes
+to the closure. The [translation provider](packages/translation/swift/Prepare.swift)
+hosts its SwiftUI view in a panel. For an AppKit view controller, pass that
+controller directly to `NSPanel(contentViewController:)`.
+
+```swift
+let _: Void = try await context.present(call) { window, reply in
+  let owner = Preparation(reply)
+  let view = Setup(pair: pair, owner: owner)
+  let sheet = NSPanel(contentViewController: NSHostingController(rootView: view))
+  sheet.styleMask = [.titled]
+  owner.dismiss = { [weak sheet, weak window] done in
+    if let sheet { window?.endSheet(sheet) }
+    done()
+  }
+  window.beginSheet(sheet) { _ in owner.finish(.failure(CancellationError())) }
+  return { owner.finish(.failure(CancellationError())) }
+}
+```
+
+The panel keeps the view and its `translationTask` alive. The task calls
+`try await session.prepareTranslation()` and passes success or failure
+to `owner.finish`. The Cancel button and the cleanup closure returned to
+`present` use the same owner. It takes the reply once, clears it before
+ending the sheet and ignores late completions. Switching windows leaves
+the sheet in place. Closing the requesting window revokes the call.
 
 ### Cover the page with a transparent Android view
 

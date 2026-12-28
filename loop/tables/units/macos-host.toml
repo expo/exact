@@ -151,6 +151,7 @@ paths = [
     "apple/image-pipeline/SymbolVariant.swift",
     "apple/image-pipeline/SymbolVariantStub.swift",
     "apple/image-pipeline/SymbolPaint.swift",
+    "apple/image-pipeline/SymbolValue.swift",
     "apple/swift/ImageLoad.swift",
     "apple/swift/LinkOffer.swift",
     "apple/motion/SavedLinkFile.swift",

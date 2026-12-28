@@ -6992,6 +6992,7 @@ component A:
 
 ```text
 A field draws either `atoms` or `decorations`. Remove one
+An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
 `decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
 ```
 
@@ -6999,7 +7000,9 @@ A field draws either `atoms` or `decorations`. Remove one
 
 ```text
 `decoration …`'s `…` takes a literal value
-`…` cannot style a decoration: a decoration paints and never moves text, so it takes what CSS's `::highlight()` admits: `color`, `background-color`, `text-decoration`, `text-decoration-line` or `text-shadow`
+`decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
+`…` cannot draw the `…` of `decoration …` in a field. Remove …, or target web.
+`…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
 ### `lower-default-surface`
@@ -10085,6 +10088,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 
 ```text
 Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
+List the icon `…` in `alternate_icons` of app.json, or pass the name of a listed icon.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
@@ -10171,7 +10175,7 @@ Place a Viewfinder from @exact/media to call takePhoto on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
-Remove alternate_icons for … or build for iOS.
+Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
@@ -10834,7 +10838,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
+Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
 ```
 
 ### `grant-missing`
@@ -11124,6 +11128,10 @@ On `…` a native … does not say what pressed it. Omit `…` here or use an or
 ```text
 This target does not read event_streams. Remove the declaration and read a separate source that answers once.
 ```
+
+### `focus-visible`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `focus-within-target`
 
@@ -12332,6 +12340,7 @@ keep at most one link when declaring a small or accessory family, or declare onl
 ### `snapshot-manifest`
 
 ```text
+live activity …: …
 widget …: on Android a `kind` has at most 100 letters
 ```
 
@@ -12455,6 +12464,8 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ```text
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
+a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path("order", id)` with string fields of the state
+a tap on the Android notification opens the first `link` of `lockScreen`: write its `href` there as a path such as `/orders`, or as `path("order", id)` with string fields of the state
 ```
 
 ### `snapshot-viewport`
@@ -12742,6 +12753,13 @@ preview option `width` must be a finite positive number
 ### `preview-lint`
 
 Read the full message for this ID in the compiler output for your program.
+
+### `preview-name`
+
+```text
+More than one preview is named …. Give each a unique name.
+No preview named …. …
+```
 
 ### `preview-text-scale`
 

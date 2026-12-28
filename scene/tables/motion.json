@@ -14,7 +14,8 @@
     "opacity_absolute": 2,
     "has_scale": 4,
     "has_bg": 8,
-    "up_shift": 4
+    "up_shift": 4,
+    "follows_controls": 32768
   },
   "hover_flags": {
     "has_opacity": 1,

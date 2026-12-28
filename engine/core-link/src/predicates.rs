@@ -193,6 +193,13 @@ fn plan_uses_button_style(p: &Plan, matches: fn(&str) -> bool) -> bool {
         .any(|b| b.is_prop(PropId::ButtonStyle) && word_binding_active(p, &b, matches))
 }
 
+pub fn plan_uses_destructive_button(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        exact_core_plan::button(p, &n)
+            && node_bindings(p, &n).any(|b| b.is_prop(PropId::Destructive))
+    })
+}
+
 /// Whether `p` declares any native `<button>` carrying non-default `Table::ButtonFace`
 /// overrides (`LLP 1069.011.001`). Plain default buttons emit zero rows and stay off `exact_native`.
 pub fn plan_uses_button_face(p: &Plan) -> bool {
@@ -272,7 +279,7 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, n| {
-        matches!((name, n), ("scrollIntoView", 4 | 7) | ("scrollBy", 3))
+        matches!((name, n), ("scrollIntoView", 4 | 7) | ("scrollBy", 2 | 3))
     })
 }
 

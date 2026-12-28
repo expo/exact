@@ -62,6 +62,7 @@ pub(super) struct Selected {
     pub(super) watch: Option<contract::WatchEntry>,
     /// The app's id and the states that it sends to its watch app.
     pub(super) watch_state: Option<(String, Vec<String>)>,
+    pub(super) tools: Option<widgets::tools::Tools>,
     /// The Swift with which the app reads the choices of its placed widgets.
     pub(super) placed_widgets: Option<String>,
     pub(super) links: Option<String>,
@@ -258,6 +259,7 @@ impl Selected {
             }
         }
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
+        self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
@@ -316,7 +318,7 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.uikit.orientationlock;
-        if self.config.queries.is_none()
+        if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
@@ -451,6 +453,14 @@ impl Selected {
     /// Whether to link the interactive benchmark & Stress Lab overlay (`apps/tier2-text`).
     pub(super) fn has_tier2_stress_lab(&self) -> bool {
         self.is_tier2() && self.stress_lab
+    }
+
+    pub(super) fn set_tools(&mut self, tools: Option<widgets::tools::Tools>) {
+        if tools.is_some() {
+            self.own.get_or_insert(Own::Core);
+            self.config.uikit.app_intents = true;
+        }
+        self.tools = tools;
     }
 
     /// Selects `exact_apple_world` on a core product when the app declares `worlds`.
@@ -694,17 +704,21 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
 
     pub(super) fn emit_wall_clock(
         &self,
-        archive: Option<SessionArchive>,
+        (archive, canvas): (Option<SessionArchive>, Option<canvas::Configuration>),
         worker: bool,
         header: &mut String,
         registry: &mut String,
     ) {
-        if self.config.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock)
+        if self.config.wall_clock
+            || self.is_dynamic_core()
+            || archive.is_some_and(|a| a.wall_clock)
+            || canvas.is_some_and(|c| c.wall_clock)
         {
             link_wall_clock(header, registry, worker, false);
             let localized = self.config.localized
                 || self.is_dynamic_core()
-                || archive.is_some_and(|a| a.localized);
+                || archive.is_some_and(|a| a.localized)
+                || canvas.is_some_and(|c| c.localized);
             *registry += "@MainActor private var wallClockNotifications: [Notification.Name] { [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
             if localized {
                 *registry += ", NSLocale.currentLocaleDidChangeNotification";

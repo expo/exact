@@ -1118,6 +1118,7 @@ fn seeded_held_row_keeps_wheel_travel_when_focus_leaves() {
         hide_bars: true,
         leftward: false,
         joins_press: true,
+        across: false,
         quiet: None,
         program: None,
         rows: Some((0, 1200)),

@@ -1285,7 +1285,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if name != Some("Image")
                 && matches!(
                     b.style_id(),
-                    Some(StyleId::SymbolRendering | StyleId::SymbolPalette | StyleId::SymbolEffect)
+                    Some(
+                        StyleId::SymbolRendering
+                            | StyleId::SymbolPalette
+                            | StyleId::SymbolEffect
+                            | StyleId::SymbolValue
+                    )
                 )
             {
                 mark(location, &format!("value.{bname}"), true);
@@ -1504,7 +1509,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     unlinked::evaluator::<SELECT>(p, links, &code_counts, code_at, &mut a);
     let mut admission = state::delivered::admitted::<SELECT>(p, &links, a);
     if regions::LIVE_OPTIONS {
-        regions::check_options(&opt_outs.mounts, target, &mut admission, &mut site);
+        regions::check_options(&opt_outs.mounts, &mut admission, &mut site);
     }
     Ok(admission)
 }

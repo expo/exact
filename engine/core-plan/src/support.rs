@@ -239,7 +239,7 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" if !apple => None,
+        "style.symbol_effect" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"
@@ -250,6 +250,7 @@ pub(crate) fn lookup_for(
         // The text of a Mac app does not follow a size of the reader, so no limit is reached there.
         "style.max_text_size" if appkit => Some(Metadata),
         "style.max_text_size" if !uikit => None,
+        "style.text_decoration_color" if apple => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips))]
@@ -327,6 +328,8 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
         .split_once('\0')
         .map(|(name, _)| name)
 }
+
+pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 
 /// The rows that show in a list, which a host answers from its own scroll reports.
 pub(crate) const VISIBLE_KEYS: &str = "resource.exactGeometry.visibleKeys";

@@ -279,20 +279,24 @@ impl Lowerer<'_> {
         let separated = separated.filter(|_| !native_button);
         let sheet_len = sheet.len();
         let class_len = expanded.as_ref().map_or(0, Vec::len) + sheet_len;
-        let expanded = match &mut expanded {
+        match &mut expanded {
             Some(rows) => {
                 rows.splice(0..0, sheet);
                 rows.extend(attrs.iter().filter(|a| a.name != "class").cloned());
-                rows.as_slice()
             }
             None if !sheet.is_empty() => {
                 sheet.reserve(attrs.len());
                 sheet.extend(attrs.iter().cloned());
                 expanded = Some(sheet);
-                expanded.as_deref().expect("just set")
             }
-            None => attrs.as_slice(),
-        };
+            None => {}
+        }
+        if tag == "section" && sheet_len > 0 {
+            let rows = expanded.as_mut().expect("section sheet");
+            let (sheet, authored) = rows.split_at_mut(sheet_len);
+            grouped::section_margin(sheet, authored);
+        }
+        let expanded = expanded.as_deref().unwrap_or(attrs.as_slice());
         let face = self.button_context == Some("a native button");
         let inked = crate::symbols::symbol_ink(
             tag,
@@ -786,8 +790,9 @@ impl Lowerer<'_> {
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
         if run && (has_state_part || !named.rows.is_empty()) {
             let host = |a: &&Attr| {
-                contract_syntax::state::state_of(&a.name)
-                    .is_some_and(|(s, _)| matches!(s, "active" | "hover" | "focus-visible"))
+                contract_syntax::state::state_of(&a.name).is_some_and(|(s, _)| {
+                    matches!(s, "active" | "hover" | "focus-visible" | "has(:active)")
+                })
             };
             if let Some(a) = expanded.iter().chain(&named.rows).find(host) {
                 return err(
@@ -830,6 +835,7 @@ impl Lowerer<'_> {
                     .map(|e| ("color", e)),
             );
             self.fold_states(
+                tag,
                 expanded,
                 target,
                 &implied,
@@ -1138,19 +1144,23 @@ impl Lowerer<'_> {
                 } else {
                     Origin::Own(written)
                 };
-                // A folded `:disabled` or `:checked` row (LLP 1122): its base's attribute
+                // A folded state row (LLP 1122): its base's attribute
                 // where an author wrote it, and each part folded over it, each the class's
                 // by its span.
                 let fold = (states.as_ref())
                     .filter(|s| index >= s.base_len && index < s.pressed)
                     .map(|s| &s.folds[index - s.base_len]);
-                let choice = fold
-                    .and_then(|f| f.selection.clone())
-                    .or_else(|| class_choices.get(&a.name).cloned());
+                let choice = match fold {
+                    Some(f) => f
+                        .selection
+                        .as_ref()
+                        .filter(|c| !c.inputs.is_empty() || c.candidates.len() > 1),
+                    None => class_choices.get(&a.name),
+                };
                 for b in &bindings[first_binding..] {
                     if b.kind == BindingKind::Style {
                         row_choices.remove(&b.id);
-                        if let Some(c) = &choice {
+                        if let Some(c) = choice {
                             row_choices.insert(b.id, c.clone());
                         }
                     }

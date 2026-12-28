@@ -407,7 +407,10 @@ fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
             "an animation",
         ),
         (layered(s, node), "a radial gradient or one over another"),
-        (s.row::<MarkdownRuns>(node).is_some(), "Markdown"),
+        (
+            s.row::<ParagraphLinks>(node).is_some(),
+            "a link in Markdown",
+        ),
         (s.row::<Material>(node).is_some(), "a material"),
         (!own && s.row::<Transform>(node).is_some(), "a transform"),
     ]

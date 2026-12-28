@@ -177,6 +177,7 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "StateWordsKt",
         "DescriptionKt",
         "TimePickerKt",
+        "SurfaceKeyboard",
     ] {
         let rule = format!("-keep class exact.android.{class}");
         assert!(rules.lines().any(|line| line == rule), "{class}");
@@ -575,6 +576,31 @@ fn an_app_keeps_only_the_sanitizers_that_it_calls() {
                 "{symbols}"
             );
         }
+    }
+}
+
+#[test]
+fn only_a_plan_with_an_activity_ships_its_bridge() {
+    let dex = ["exact.android.LiveUpdateNative".to_owned()].into();
+    let exports = ["take", "answer", "running"]
+        .map(|method| format!("00000100 T Java_exact_android_LiveUpdateNative_{method}\n"))
+        .concat();
+    for (read, ships) in [
+        ("", false),
+        (
+            "  resource running = exactActivities() as shape Running\n",
+            true,
+        ),
+    ] {
+        let source = format!("type Running = {{ linked: bool }}\ncomponent App:\n{read}  view:\n    text \"Hello\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            verify(&plan, false, &dex, &exports).is_ok(),
+            ships,
+            "{read}"
+        );
+        // An app that declares no activity can still use one, and links nothing for it.
+        verify(&plan, false, &Default::default(), "").unwrap();
     }
 }
 

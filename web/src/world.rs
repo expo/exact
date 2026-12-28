@@ -85,7 +85,23 @@ impl Worlds {
         plan.facts.worlds = Self::read(manifest.get("worlds"), plan).map_err(input_error(
             "Declare app.json \"worlds\" as an object mapping surface names to world crate names",
         ))?;
-        if let Some(rows) = manifest.get("web_worlds").and_then(Value::as_object) {
+        let delivered = manifest.get("web_worlds").and_then(Value::as_object);
+        // A game of `web_worlds` starts with its canvas's arguments.
+        let passed = plan.nodes.iter().enumerate().find_map(|(site, node)| {
+            let name = plan.facts.worlds.surface_name(plan, &node)?;
+            let own = delivered.is_none_or(|rows| !rows.contains_key(name));
+            (own && plan.surface(node.surface?).args.len != 0).then_some((site, name))
+        });
+        if let Some((site, name)) = passed {
+            let mut error = crate::diagnostic::refusal(
+                crate::diagnostic::INPUT,
+                contract::surfaces::game_arguments(name),
+                "Remove the arguments from the canvas",
+            );
+            error.range = crate::provenance::range(map, site, app).ok();
+            return Err(error.into());
+        }
+        if let Some(rows) = delivered {
             for (name, row) in rows {
                 let selection = bundle::select(plan, name, row, app, inputs, assets, static_only)
                     .map_err(|why| {

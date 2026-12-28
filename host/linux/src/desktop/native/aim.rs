@@ -31,6 +31,7 @@ pub(in crate::desktop) fn bind(
 
 pub(in crate::desktop) enum Request {
     Scroll(Widget, bool),
+    ScrollBy(ScrolledWindow, [f32; 2]),
     #[cfg(feature = "commands")]
     Edit(Box<Write>),
 }
@@ -56,6 +57,10 @@ pub(in crate::desktop) fn mount(
             }
             let native = native?;
             Some(match action {
+                Aimed::ScrollBy(delta) => {
+                    let port = native.scroll.as_ref()?.window.clone();
+                    Request::ScrollBy(port, delta.map(f32::from_bits))
+                }
                 Aimed::Focus | Aimed::Reveal => {
                     Request::Scroll(native.widget.clone(), matches!(action, Aimed::Focus))
                 }
@@ -94,6 +99,7 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
     for request in batch {
         match request {
             Request::Scroll(widget, focus) => scroll::reveal(&widget, focus),
+            Request::ScrollBy(port, delta) => scroll::scroll_by(&port, delta),
             #[cfg(feature = "commands")]
             Request::Edit(mut write) => {
                 if let Some(edit) = write.waits() {

@@ -2113,7 +2113,9 @@
     {"id": 387, "name": "listOnly", "kind": "bool", "_comment": "LLP 1172.001 E9. UICalendarSelectionSingleDateDelegate.dateSelection(_:canSelectDate:) limits dates to the enabled options of the input's list."},
     {"id": 388, "name": "selectWheel", "kind": "bool", "_comment": "LLP 1172.001 E9. A select with appearance -exact-wheel."},
     {"id": 389, "name": "deferredGestureEdges", "kind": "int", "_comment": "LLP 1105. Physical screen edges in UIRectEdge order."},
-    {"id": 390, "name": "barAxis", "kind": "str"}
+    {"id": 390, "name": "barAxis", "kind": "str"},
+    {"id": 391, "name": "acceptsFirstClick", "kind": "bool"},
+    {"id": 392, "name": "webkitdirectory", "kind": "bool", "_comment": "LLP 1069.002 D5. A file input that takes a whole folder."}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
@@ -5419,6 +5421,14 @@
       "text": true,
       "layout": true,
       "_comment": "@ref LLP 1172.015: not CSS. UIKit's `maximumContentSizeCategory`: the reader's text size stops growing here. A box inside can only lower the limit."
+    },
+    {
+      "bit": 265,
+      "field": "text_decoration_color",
+      "codec": "current-color",
+      "default": "currentcolor",
+      "cold": true,
+      "_comment": "CSS Text Decoration 3 §2.3. The colour of the lines that this box draws, also across the runs inside it. Not inherited."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter` and 31 is CSS `transform`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

@@ -23,9 +23,9 @@ private func drawExitShadows<T: UIView>(
 /// without press feedback or animations (`P9`).
 @MainActor
 final class MotionHost: NSObject {
-  private struct PressState {
+  struct PressState {
     var row: ExactScenePressFeedback
-    // The control whose press the row shows: the node itself, or one around it.
+    // A named child points to its control. A shared background owns its row and has no control.
     let owner: UInt32
     weak var control: UIControl?
     var isPressed: Bool = false
@@ -68,7 +68,7 @@ final class MotionHost: NSObject {
   }
 
   private weak var session: SessionView?
-  private var pressStates: [UInt32: PressState] = [:]
+  var pressStates: [UInt32: PressState] = [:]
   let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
   private struct ExitLayer {
@@ -153,6 +153,7 @@ final class MotionHost: NSObject {
     where state.owner != id && touched.contains(state.owner) && !touched.contains(id) {
       syncPress(id, on: session)
     }
+    SharedPress.refresh(self, on: session, animated: false)
     timelines.sync(self, session)
   }
 
@@ -448,7 +449,7 @@ final class MotionHost: NSObject {
   func resetRecycled(_ id: UInt32, _ view: UIView, on session: SessionView) {
     self.session = session
     timelines.remove(id)
-    unhook(pressStates.removeValue(forKey: id)?.control)
+    retirePress(id, departing: false, on: session)
     (view as? UIControl)?.removeTarget(self, action: nil, for: .allEvents)
     let paintLayer = paintLayerFor(id, on: session)
     let siblings = keyframePaint(paintLayer, session, id)
@@ -511,16 +512,19 @@ final class MotionHost: NSObject {
 
   private func syncPress(_ id: UInt32, on session: SessionView) {
     guard let snapshot = session.snapshot,
-      let row: ExactScenePressFeedback = snapshot.row(id, .pressfeedback),
-      row.flags != 0
+      let row: ExactScenePressFeedback = snapshot.row(id, .pressfeedback)
+        ?? SharedPress.trackingRow(id, snapshot)
     else {
       retirePress(id, departing: false, on: session)
       return
     }
     let above = { (node: UInt32) in UInt32(exactly: snapshot.parent(node)) }
     var owner = id
-    for _ in 0..<(row.flags >> MotionPressFlag.upShift) { owner = above(owner) ?? owner }
-    let control = session.views[owner] as? UIControl
+    let shared = SharedPress.follows(row)
+    if !shared {
+      for _ in 0..<(row.flags >> MotionPressFlag.upShift) { owner = above(owner) ?? owner }
+    }
+    let control = shared ? nil : session.views[owner] as? UIControl
     let previous = pressStates[id]
     let same = previous?.control === control
     if !same {
@@ -530,7 +534,8 @@ final class MotionHost: NSObject {
         self, action: #selector(handlePressUp),
         for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
     }
-    let enabled = control?.isEnabled == true && control?.isUserInteractionEnabled == true
+    let enabled =
+      shared || (control?.isEnabled == true && control?.isUserInteractionEnabled == true)
     let held = same && previous?.isPressed == true
     pressStates[id] = PressState(
       row: row, owner: owner, control: control, isPressed: held && enabled)
@@ -583,6 +588,7 @@ final class MotionHost: NSObject {
       pressStates[id]?.isPressed = pressed
       applyPressVisual(id, row: state.row, pressed: pressed, animated: true, on: session)
     }
+    SharedPress.refresh(self, on: session, animated: true)
   }
 
   private func flushElapsedEnterSpecs(
@@ -604,14 +610,14 @@ final class MotionHost: NSObject {
     }
   }
 
-  private func applyPressVisual(
+  func applyPressVisual(
     _ id: UInt32,
     row: ExactScenePressFeedback,
     pressed: Bool,
     animated: Bool,
     on session: SessionView
   ) {
-    guard let view = session.views[id] else { return }
+    guard row.flags != 0, let view = session.views[id] else { return }
     flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
     let paintLayer = paintLayerFor(id, on: session)
     let independent = independentLayer(paintLayer, beside: view)
@@ -700,6 +706,7 @@ final class MotionHost: NSObject {
   private func retirePress(_ id: UInt32, departing: Bool, on session: SessionView) {
     guard let old = pressStates.removeValue(forKey: id) else { return }
     unhook(old.control)
+    if old.isPressed { SharedPress.refresh(self, on: session, animated: false) }
     if departing { return }
     clearPress(id, session.views[id]?.layer, paintLayerFor(id, on: session), on: session)
     if old.isPressed {
