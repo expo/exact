@@ -207,7 +207,7 @@ pub(super) fn render(
                 #[cfg(target_os = "macos")]
                 if let Some(mesh) = p.mesh {
                     let Command::DrawIndirect(queue, offset) = c else {
-                        return Err("mesh pipeline requires DrawIndirect".into());
+                        unreachable!("validated mesh draw");
                     };
                     mesh.encode(&enc, &groups, r.buffer(queue.index), *offset)?;
                     count.draws(1);

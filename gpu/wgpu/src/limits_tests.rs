@@ -131,9 +131,31 @@ fn a_storage_format_outside_core_webgpu_is_refused_by_name() {
         };
         device.check_limits(&frame, &device.raw.limits())
     };
+    let layout = |kind| {
+        let entry = BindingLayout {
+            binding: 0,
+            kind,
+            visibility: Stages::Compute,
+        };
+        let frame = Frame {
+            commands: vec![Command::CreateBindGroupLayout(
+                Handle::new(0, 1),
+                vec![entry],
+            )],
+            bytes: vec![],
+        };
+        device.check_limits(&frame, &device.raw.limits())
+    };
+    use BindingKind::*;
     assert_eq!(check(Format::Rgba16Float), Ok(()));
-    for format in [Format::R8Unorm, Format::Rg16Float] {
-        let reason = check(format).unwrap_err().reason;
+    assert_eq!(layout(StorageTextureWriteRgba16Float), Ok(()));
+    for refused in [
+        check(Format::R8Unorm),
+        check(Format::Rg16Float),
+        layout(StorageTextureWriteR8Unorm),
+        layout(StorageTextureWriteRg16Float),
+    ] {
+        let reason = refused.unwrap_err().reason;
         assert!(reason.contains("outside core WebGPU"), "{reason}");
     }
 }

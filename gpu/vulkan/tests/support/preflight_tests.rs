@@ -46,6 +46,7 @@ fn whole_check(
             }
         }
     }
+    p.mesh_draw(c)?;
     let strict = p.cx.profile.vertex_binding != Path::Legacy && p.cx.profile.robustness2;
     let check_vertex_slices = |indirect: bool| {
         pipeline.vertices.iter().enumerate().try_for_each(|(slot, vertex)| {

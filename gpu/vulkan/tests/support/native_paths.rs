@@ -297,7 +297,17 @@ fn a_volume_reads_each_slice_and_is_held_to_the_device_limits() {
 
 /// Draws two triangles, a red one and then a green one: six vertices on the portable path,
 /// or a mesh workgroup for each up to `grid`.
-fn triangles(mut d: VulkanDevice, grid: u32) -> Vec<u8> {
+fn triangles(d: VulkanDevice, grid: u32) -> Vec<u8> {
+    draw_triangles(d, grid, Command::DrawIndirect(h(0), 0))
+        .into_iter()
+        .find_map(|r| match r.body {
+            ReplyBody::Readback { bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .expect("the picture")
+}
+
+fn draw_triangles(mut d: VulkanDevice, grid: u32, draw: Command) -> Vec<Reply> {
     let (wgsl, shader) = baked_triangles();
     let mut bytes = vec![];
     let source = push(&mut bytes, wgsl.as_bytes());
@@ -373,7 +383,7 @@ fn triangles(mut d: VulkanDevice, grid: u32) -> Vec<u8> {
                 pass: 0,
             }),
             Command::SetPipeline(h(0)),
-            Command::DrawIndirect(h(0), 0),
+            draw.clone(),
             Command::EndRenderPass,
             Command::ReadTexture {
                 texture: h(0),
@@ -383,15 +393,16 @@ fn triangles(mut d: VulkanDevice, grid: u32) -> Vec<u8> {
         bytes,
     };
     d.register(vec![shader.clone()]).unwrap();
-    let replies = replay(&mut d, SubmissionId(1), &rewrite(&frame, &[(wgsl, shader)]));
+    let id = SubmissionId(1);
+    let frame = rewrite(&frame, &[(wgsl, shader)]);
+    let replies = if matches!(draw, Command::DrawIndirect(_, 0)) {
+        replay(&mut d, id, &frame)
+    } else {
+        d.submit(id, &frame);
+        d.poll()
+    };
     assert_clean(d, "mesh triangles");
     replies
-        .into_iter()
-        .find_map(|r| match r.body {
-            ReplyBody::Readback { bytes, .. } => Some(bytes),
-            _ => None,
-        })
-        .expect("the picture")
 }
 
 #[test]
@@ -443,6 +454,22 @@ fn a_mesh_draw_matches_the_portable_draw() {
     let one = triangles(mesh(), 1);
     assert_eq!(count(&one, red), count(&portable, red));
     assert_eq!(count(&one, green), 0, "the grid gives the work");
+    let vertices = Command::Draw(Span { start: 0, end: 6 }, Span { start: 0, end: 1 });
+    for (draw, reason) in [
+        (vertices, "mesh pipeline requires DrawIndirect"),
+        // The arguments fit here, and the grid after them does not.
+        (
+            Command::DrawIndirect(h(0), 4),
+            "mesh grid outside indirect buffer",
+        ),
+    ] {
+        let replies = draw_triangles(mesh(), 2, draw);
+        assert!(
+            matches!(&replies[..], [Reply { body: ReplyBody::Refused(r), .. }]
+                if r.command_index == 9 && r.reason == reason),
+            "{replies:?}"
+        );
+    }
 }
 
 /// A shader whose SPIR-V needs a feature the device lacks is refused before the driver sees it.

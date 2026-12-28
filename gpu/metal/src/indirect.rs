@@ -256,10 +256,6 @@ pub(super) fn prepare_counted(
             MultiDrawIndirectCount(args, o, count, co, max)
             | MultiDrawIndexedIndirectCount(args, o, count, co, max) => {
                 let p = pipeline.expect("validated pipeline");
-                #[cfg(target_os = "macos")]
-                if p.mesh.is_some() {
-                    return Err("mesh pipeline requires DrawIndirect".into());
-                }
                 if let Some(desc) = &p.counted
                     && p.counted_state.get().is_none()
                 {

@@ -124,6 +124,7 @@ function readBuffer(src,raw,c,id,live,reply,track,work){
 const visitCommand=readCommand;
 const canvasCopyRefusal = 'cannot copy texture to canvas; fix: present a canvas-sized RGBA8 texture with COPY_SRC';
 const fail = (why,fix='validate a complete frame in the current generation') => { throw Error(`${why}; fix: ${fix}`); };
+const noHeap=()=>fail('texture heap','bind each texture array on its own');
 function within(n,most,what,fix) {
   if(n>most)fail(`${n} ${what} exceed the device limit of ${most}`,fix??`use at most ${most} ${what}`);
 }
@@ -464,14 +465,16 @@ export class RingDevice {
     switch(c.name) {
       case 'CreateBindGroupLayout':
         for(const e of c.entries) {
+          if(e.kind.tag===13)noHeap();
           if(!(e.visibility.tag<3||(computeCommands&&e.visibility.tag===3)))fail('binding visibility');
-          if(!(e.kind.tag<7||e.kind.tag===17||(computeCommands&&e.kind.tag!==13&&e.kind.tag<=24)))fail('binding kind');
+          if(!(e.kind.tag<7||e.kind.tag===17||(computeCommands&&e.kind.tag<=24)))fail('binding kind');
         }break;
       case 'CreateTextureView':get('Texture',c.texture);break;
       case 'CreateBindGroup':
         const layout=get('BindGroupLayout',c.layout).desc;
         for(const e of c.entries) {
-          const r=e.resource,entry=get(r.name==='Texture'?'TextureView':r.name,r.view??r.handle);
+          const r=e.resource;if(r.views)noHeap();
+          const entry=get(r.name==='Texture'?'TextureView':r.name,r.view??r.handle);
           const binding=layout.find(x=>x.binding===e.binding)?.kind.tag;
           if(r.name==='Buffer'&&(!r.size||r.offset+r.size>entry.desc.size||(binding<2&&!(entry.desc.usage&(16<<binding)))))fail('buffer binding; fix: supply usage and a positive range');
           if(computeCommands&&r.name==='Buffer'&&binding===7&&!(entry.desc.usage&32))fail('buffer binding; fix: supply usage and a positive range');
@@ -523,6 +526,9 @@ export class RingDevice {
   #preflight(frame) {
     for(const c of frame.commands)if(c)this.#preflightCommand(c,frame,frame.overlay);
   }
+  #storage(name) {
+    if(computeCommands&&['R8Unorm','Rg16Float'].includes(name)&&!this.#raw.features?.has?.('texture-formats-tier1'))fail(`${name} storage needs texture-formats-tier1`,'use Rgba16Float, Rgba8Unorm, R32Float or R32Uint');
+  }
   #preflightCommand(c,frame,overlay) {
       const limits=this.#raw.limits;
       // The scan checked each handle at its use. A later Destroy in the
@@ -542,9 +548,10 @@ export class RingDevice {
           usage&8?'vertex buffer bytes':usage&4?'index buffer bytes':
           usage&32?'storage buffer bytes':'buffer bytes');
       }
+      if(computeCommands&&c.name==='CreateBindGroupLayout')for(const e of c.entries)this.#storage(e.kind.name.split('Write')[1]);
       if(c.name==='CreateTexture'||mipCommands&&c.name==='CreateMipTexture') {
         const d=c.desc,volume=!!(d.usage&64),side=Math.max(d.size.width,d.size.height,volume?d.layers:1);
-        if(computeCommands&&d.usage&32&&['R8Unorm','Rg16Float'].includes(d.format.name)&&!this.#raw.features?.has?.('texture-formats-tier1'))fail(`${d.format.name} storage needs texture-formats-tier1; fix: use Rgba16Float, Rgba8Unorm, R32Float or R32Uint`);
+        if(computeCommands&&d.usage&32)this.#storage(d.format.name);
         if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||blockSize(d.format.name)>1||d.format.name==='Depth32Float'))fail('invalid volume texture');
         if(mipCommands) {
           d.mips=c.levels??1;

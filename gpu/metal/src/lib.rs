@@ -708,7 +708,7 @@ impl MetalDevice {
         frame: &'a Frame,
     ) -> validate::Checks<'a, impl Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>>
     {
-        validate::Checks::new(frame, &self.resources, move |key, layouts| {
+        let checks = validate::Checks::new(frame, &self.resources, move |key, layouts| {
             match layouts {
                 Some(layouts) => self.shaders.get(&(key, *layouts)),
                 None => self
@@ -719,7 +719,10 @@ impl MetalDevice {
             }
             .map(|(variant, _)| variant)
         })
-        .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads)
+        .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads);
+        #[cfg(target_os = "macos")]
+        let checks = checks.with_mesh_programs(self.mesh_programs);
+        checks
     }
     fn preflight(&self, frame: &Frame) -> Result<FrameScan, Refusal> {
         let refuse = |i: usize, reason: &str| Refusal {
