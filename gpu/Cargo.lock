@@ -298,6 +298,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-gpu-shader"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-surface",
+]
+
+[[package]]
 name = "exact-gpu-surface"
 version = "0.1.0"
 dependencies = [

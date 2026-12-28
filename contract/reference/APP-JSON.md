@@ -533,6 +533,12 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
 Contract even with the iPhone out of reach. `app.ts` and network requests stay on the phone.
+
+By default, users can install the watch app on its own. If it needs the iPhone app to work,
+add `"independent": false` inside `watch`. This sets
+[`WKRunsIndependentlyOfCompanionApp`](https://developer.apple.com/documentation/bundleresources/information-property-list/wkrunsindependentlyofcompanionapp)
+to false. Your watch app still needs to handle the phone going out of reach.
+
 For an app with a live Rust data source declared in `rust.module.package`, use the same
 `resource` calls on the watch. The first such call in the plan selects the data crate for
 the watch build. The watch opens its own instance, so use `watch.sync` for shared state.
@@ -540,7 +546,8 @@ A watch that uses only built-in sources such as `exactTime()` links no app crate
 
 To answer a call on the watch, put the Swift implementation of `local/pulse` in
 `modules/pulse/watchos/`. The phone uses `modules/pulse/ios/`. Both implementations
-share all operations, streams and grants in `module.contract`. Put native views
+share all operations, streams and grants in `module.contract`. A module that only the watch
+calls needs no implementation for any other platform. Put native views
 and phone-only grants in a separate module. In shared components, test
 `page.platform == "watchos"` on a resource from `exactPage()`.
 

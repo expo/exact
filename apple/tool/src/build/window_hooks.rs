@@ -528,10 +528,12 @@ pub(crate) struct OwnerPolicy {
     pub scroll_content_inset: bool,
     pub view_margins: bool,
     pub controller_margins: bool,
+    pub scroll_phase: bool,
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
     pub scroll_drag_start: bool,
     pub scroll_drag_end: bool,
+    pub status_bar_ports: bool,
     pub sibling_scrolls: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
@@ -549,6 +551,7 @@ impl OwnerPolicy {
         self.document_regions |= reloadable;
         // The starter plan has no readers. A later plan can measure a view or scroll port.
         self.scroll_geometry |= reloadable && !canvas;
+        self.scroll_phase |= reloadable && !canvas;
         self.view_geometry |= reloadable && !canvas;
         self.reloadable = reloadable && !canvas;
         self.enabled || resident || self.view_geometry || selection::fold_env(plan)
@@ -649,10 +652,12 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         inspector,
         search_controls: selection::search_controls(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
+        scroll_phase: exact_core_plan::geometry_scroll_phase(plan),
         scroll_geometry: selection::geometry_scroll(plan),
         scroll_indicators: selection::scroll_indicators(plan),
         scroll_drag_start: exact_core_plan::scroll_drags(plan),
         scroll_drag_end: selection::scroll_drag_end(plan),
+        status_bar_ports: arrangement || super::multiple_ports(plan),
         sibling_scrolls: super::sibling_scrolls(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)

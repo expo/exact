@@ -1,12 +1,19 @@
 use exact_plan::EventKind;
 
-/// FrameNavigation for a blocked link in a document loaded with no base URL (LLP 1253.002).
-#[cfg(exact_reader_links)]
-pub(super) fn reader_link(request: u64, destination: &str) -> exact_plan::Value {
+/// What a document without scripts reports (LLP 1253.002 D2). It has no base URL. Its blocked
+/// links count from one, and request zero says that its process ended.
+#[cfg(any(exact_reader_links, exact_reader_lost))]
+pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_plan::Value) {
     use exact_plan::Value;
-    Value::record(vec![
+    #[cfg(exact_reader_lost)]
+    if request == 0 {
+        let texts = ["about:blank", "", "", value, "the document's process ended"];
+        let record = crate::input::frames::navigation([false; 3], texts);
+        return (EventKind::Navigateerror, record);
+    }
+    let record = Value::record(vec![
         Value::str("about:blank"),
-        Value::str(destination),
+        Value::str(value),
         Value::Number(request as f64),
         Value::str("push"),
         Value::str(""),
@@ -19,7 +26,8 @@ pub(super) fn reader_link(request: u64, destination: &str) -> exact_plan::Value 
         Value::str(""),
         Value::str(""),
         Value::Bool(false),
-    ])
+    ]);
+    (EventKind::Navigate, record)
 }
 
 /// Intrinsic measurements update layout without invoking a handler.

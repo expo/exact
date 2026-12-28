@@ -873,6 +873,7 @@ final class SessionView: UIView {
     finishHatchDispose(self) { $0.disposeTail() }
   }
   private func disposeTail() {
+    disposeStatusBarPorts(self)
     closeLinkedHosts(self)
     #if FIELD
       endLeavingField()
@@ -1147,4 +1148,5 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 @MainActor private func closeActivities(_: some UIView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
 
+@inline(__always) private func disposeStatusBarPorts(_: some UIView) {}
 @inline(__always) private func disposeSuggestions<T>(_: T) {}

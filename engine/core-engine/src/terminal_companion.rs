@@ -374,8 +374,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(any(not(exact_core_product), exact_text_ranges))]
                     CommitRange(_) => continue,
                     // The terminal collects its own scroll commands.
-                    Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
-                    | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
+                    Share(_)
+                    | SetPageZoom(_)
+                    | RevealInsets(..)
+                    | TextRange(..)
+                    | RemoveAllRanges
+                    | FlashScrollIndicators(_)
+                    | ScrollBy(..)
+                    | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
                     CloseWindow => ("close", Vec::new()),

@@ -405,6 +405,7 @@ def stage_mac_sources(core):
         "modules/packages/device/swift/*.swift",
         "modules/packages/dictionary/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/language-model/swift/*.swift",
         "modules/packages/local-auth/swift/*.swift",
         "modules/packages/local-network/swift/LocalNetwork.swift",
         "modules/packages/location/swift/Location.swift",

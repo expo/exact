@@ -426,6 +426,7 @@ pub fn value_in(
             // Named state and derives keep their authored strings.
             "medium" | "regular" => 3,
             "large" => 4,
+            "extra-large" => 5,
             _ => return None,
         })),
         (P::CONTROL_CORNER_STYLE, Literal::Str(s)) => {

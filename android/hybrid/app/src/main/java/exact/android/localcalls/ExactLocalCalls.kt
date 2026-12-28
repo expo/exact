@@ -69,7 +69,10 @@ internal class LocalCalls(context: Activity) {
     private var permissionReply: Continuation<Map<String, Boolean>>? = null
     private var activityReply: Continuation<ExactActivityResult>? = null
     /** Owns what the module's calls, streams and views share. */
-    val moduleContext = ExactModuleContext(androidContext = context).also { it.stopped = true }
+    val moduleContext = ExactModuleContext(androidContext = context).also {
+        it.stopped = true
+        it.onPause()
+    }
     private val leases = ConcurrentHashMap<Long, ExactModuleContext>()
     private val worker = Executors.newSingleThreadExecutor()
     private val provider = lazy {
@@ -199,9 +202,11 @@ internal class LocalCalls(context: Activity) {
 
     fun pauseCalls() {
         presentation.pause()
+        moduleContext.onPause()
         for (lease in leases.values) lease.onPause()
     }
     fun resumeCalls() {
+        moduleContext.onResume()
         for (lease in leases.values) lease.onResume()
         presentation.resume()
     }
