@@ -27,6 +27,7 @@ mod extent;
 mod face;
 #[cfg(feature = "native-fields")]
 mod fields;
+mod fixed;
 mod inline;
 mod native;
 mod palette;
@@ -39,6 +40,7 @@ mod pages;
 mod posed;
 #[cfg(feature = "slider")]
 mod slider;
+mod solid;
 #[cfg(feature = "toggles")]
 mod toggles;
 #[cfg(feature = "desktop-video")]
@@ -63,6 +65,7 @@ pub use posed::Pose;
 pub(crate) use slider::slider_track;
 #[cfg(feature = "slider")]
 pub use slider::Suggestions;
+use solid::{corners, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
@@ -1266,7 +1269,7 @@ fn node<'scene, const HARDWARE: bool>(
         }
         let order = snapshot.rows::<PaintOrder>();
         let rank = |&c: &u32| order.get(&u64::from(c)).map_or(0, |(row, _)| row.rank);
-        let mut children = std::borrow::Cow::from(item.children.as_slice());
+        let mut children = fixed::children(navigation, id, &item.children);
         if children.len() > 1 && !order.is_empty() && !children.iter().map(rank).is_sorted() {
             children.to_mut().sort_by_key(rank);
         }
@@ -1324,8 +1327,11 @@ fn node<'scene, const HARDWARE: bool>(
         let port =
             (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
         for &child in &children[range] {
+            let Some(from) = fixed::inherit(view, navigation, child, below) else {
+                continue;
+            };
             node::<HARDWARE>(
-                view, out, child, below, false, navigation, native, batch, sample, None,
+                view, out, child, from, false, navigation, native, batch, sample, None,
             );
         }
         #[cfg(feature = "pointing")]
@@ -1376,42 +1382,6 @@ fn shows(paint: &Paint) -> bool {
     paint.background_light & 255 != 0
         || paint.background_dark & 255 != 0
         || [paint.top, paint.right, paint.bottom, paint.left] != [0.; 4]
-}
-
-fn corners(paint: &Paint) -> Radii {
-    [
-        (paint.top_left_x, paint.top_left_y),
-        (paint.top_right_x, paint.top_right_y),
-        (paint.bottom_right_x, paint.bottom_right_y),
-        (paint.bottom_left_x, paint.bottom_left_y),
-    ]
-    .map(|(rx, ry)| (pixel(rx), pixel(ry)))
-}
-
-fn solid(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rgba: u32) -> bool {
-    let seen = rect.intersect(clip.rect);
-    if seen.is_empty() {
-        return true;
-    }
-    let square = radii == SQUARE;
-    // Keep doubled distances and their squared sum within signed 32 bits.
-    if rgba & 255 != 255
-        || clip.round.is_some()
-        || radii != [(radii[0].0, radii[0].0); 4]
-        || (!square && rect.w.max(rect.h) > MAX_EDGE)
-        || quads.len() >= MAX_QUADS
-    {
-        return false;
-    }
-    quads.push(Quad {
-        rect: if square { seen } else { rect },
-        clip: seen,
-        rgba,
-        glyph: None,
-        // All eight radii are equal. The shorter side bounds their diameter.
-        radius: radii[0].0.clamp(0, rect.w.min(rect.h) / 2) as u16,
-    });
-    true
 }
 
 fn caption<const HARDWARE: bool>(

@@ -18,7 +18,12 @@ impl Lowerer<'_> {
         for (i, r) in root.resources.iter().enumerate() {
             self.read_visible_keys(r, &self.types.components[0].resources[i])?;
             if r.keep {
-                let declared = self.b.plan().fetch_named(&r.source).is_some();
+                let plan = self.b.plan();
+                let fetch = plan.fetch_named(&r.source);
+                if fetch.is_some_and(|f| plan.answers_picture(f)) {
+                    return Err(LowerError { id: "lower-resource-keep", message: format!("Remove `keep` from `{}`. Exact does not write the pictures of `{}` to disk.", r.name, r.source), span: r.span });
+                }
+                let declared = fetch.is_some();
                 if !(r.source == "exactSurface" || declared) || r.transient {
                     return Err(LowerError { id: "lower-resource-keep", message: "`keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`".into(), span: r.span });
                 }

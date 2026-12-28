@@ -18,6 +18,7 @@ mod manifest;
 pub(crate) mod native;
 pub(crate) mod sounds;
 mod version;
+pub(crate) mod widgets;
 pub use identity::{check_secret_owner, SECRET_OWNER};
 pub(crate) use identity::{hybrid_package, normalize_package};
 
@@ -897,6 +898,11 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            name if name.starts_with(widgets::PLANS) => {
+                item.stored_asset("aapt2 -0 .plan")?;
+                sizes.plan += len;
+                continue;
+            }
             STREAMS_ASSET => {
                 stream_rows = Some(item);
                 sizes.plan += len;
@@ -956,7 +962,9 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            name if [delivery::LIB, sounds::LIB].contains(&name) || library::is_library(name) => {
+            name if [delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+                || library::is_library(name) =>
+            {
                 item.require_stored("zip -0")?;
                 elf(item.data)?;
                 sizes.android_library += len;
@@ -1149,7 +1157,12 @@ pub(crate) fn verify_hybrid_with(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let needs_ibc = exact_core_plan::has_app_sources(plan);
+        let needs_ibc = crate::queries::needs_bytecode(
+            plan,
+            &dex_classes,
+            &android_exports,
+            ibc_bytes.is_some(),
+        )?;
         let has_ibex_native_class = dex_classes.contains(IBEX_NATIVE_CLASS);
         if needs_ibc {
             let Some(ibc) = ibc_bytes else {
@@ -1452,6 +1465,13 @@ pub(crate) fn verify_hybrid_with(
     } else {
         tree
     };
+    let tree = widgets::check(
+        &tree,
+        &entries,
+        &dex_classes,
+        expected.manifest.as_ref(),
+        tools,
+    )?;
     let (components, host) = component_tree(&tree);
     native_views::check_release_class(
         &dex_classes,

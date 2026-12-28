@@ -1284,7 +1284,7 @@ impl Lowerer<'_> {
                             if !matches!(v, Expr::Str(..) | Expr::None(_)) {
                                 computed_keys = command_key;
                             }
-                            crate::menus::shortcut(v, command_key, shortcut_host)
+                            crate::menus::shortcut(v, command_key, shortcut_host, siblings)
                         })?;
                         Some(value)
                     }

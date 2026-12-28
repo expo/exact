@@ -149,6 +149,12 @@ fn the_watch_app_starts_once_and_again_after_an_edit_of_its_own() {
     write("app.json", &manifest(r#","sync":{"state":["sets"]}"#));
     assert_eq!(save().1, install);
 
+    write("app.json", &manifest(""));
+    assert_eq!(save().1, install);
+    write("app.json", &manifest(r#","sync":{"watchState":["sets"]}"#));
+    assert_eq!(save().1, install);
+    assert_eq!(save(), (None, String::new()));
+
     // The watch app stops, as after a crash.
     pid.set(2);
     write("watch.contract", &screen("Set 3"));

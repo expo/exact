@@ -13,6 +13,10 @@ use std::path::Path;
 use super::check_admit::{self as admit, rel_display};
 #[path = "check_overlays.rs"]
 pub(super) mod overlays;
+#[path = "check_stdin.rs"]
+mod stdin;
+pub(super) use stdin::MAX_CHECK_STDIN_BYTES;
+use stdin::{check_stdin, read_bounded_stdin};
 
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
@@ -291,16 +295,22 @@ pub fn run(request: &Request) -> Outcome {
         .or(request.target.as_deref())
         .unwrap_or("app.contract");
     if request.host.is_none() {
-        if let Some(out) = configured(request, target, request.flag("stdin")) {
+        if let Some(out) = configured(request, target, request.flag("stdin"), None) {
             return out;
         }
     }
     check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
 }
 
-/// Each target can select different imports and providers. Read the editor
+/// Check `target` for no host and for each host that `app.json` names, or for `only` if it is
+/// one of those hosts. Each target can select different imports and providers. Read the editor
 /// buffer once and give every target its own compilation of the same text.
-pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option<Outcome> {
+pub(super) fn configured(
+    request: &Request,
+    target: &str,
+    stdin: bool,
+    only: Option<&str>,
+) -> Option<Outcome> {
     let path = request.cwd.join(target);
     if path.file_name()? != "app.contract" {
         return None;
@@ -319,6 +329,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
     {
         hosts.push("ios");
     }
+    hosts.retain(|&host| only.is_none_or(|only| only == host));
     if hosts.is_empty() {
         return None;
     }
@@ -337,7 +348,10 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         });
         check_source(&check, target, false, overlay.as_mut()).0
     };
-    Some(for_hosts(&hosts, run))
+    Some(match only {
+        Some(_) => run(Some(hosts[0])),
+        None => for_hosts(&hosts, run),
+    })
 }
 
 pub(super) fn for_hosts(
@@ -349,7 +363,11 @@ pub(super) fn for_hosts(
     let mut found: Vec<(Diagnostic, Vec<&str>)> = Vec::new();
     for &host in hosts {
         for d in run(Some(host)).findings {
-            if out.findings.contains(&d) {
+            // The web publisher reports an undescribed element in words of its own.
+            let said = |o: &Diagnostic| {
+                undescribed(o) && o.range == d.range && o.message.contains(&d.message)
+            };
+            if out.findings.iter().any(|o| *o == d || said(o)) {
                 continue;
             }
             match found.iter_mut().find(|(other, _)| *other == d) {
@@ -365,13 +383,6 @@ pub(super) fn for_hosts(
             d
         });
         let own: Vec<_> = own.collect();
-        // The refusal of one host stands for the warning that the others give about the same element.
-        let refused = |d: &Diagnostic| {
-            let error = exact_diag::Severity::Error;
-            own.iter()
-                .any(|o| o.severity == error && o.range == d.range)
-        };
-        (out.findings).retain(|d| !(undescribed(d) && refused(d)));
         out.findings.extend(own);
         if common == 0 {
             out.text.clear();
@@ -440,28 +451,24 @@ pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
     Some(compiler_diagnostic(ids::CHECK_WARNING, &warning.error).range(range))
 }
 
-/// Warnings for packagers that skip the target check. A development build for
-/// iOS needs the iOS source selection to see its arrangements.
+/// The warnings of a development build for iOS, which skips the target check. They need the iOS
+/// source selection to see its arrangements.
 pub(super) fn build_source_warnings(request: &Request) -> Vec<Diagnostic> {
-    let checks = request.host == Some("android")
-        || (request.host == Some("ios") && request.flag("release"))
+    let checks = request.host != Some("ios")
+        || request.flag("release")
         || request.string("store-input").is_some()
         || request.string("expect").is_some();
-    if checks || matches!(request.host, None | Some("web")) {
+    if checks {
         return Vec::new();
     }
     let mut check = request.clone();
-    check.host = request.host.filter(|&host| host == "ios");
     check.flags.insert("strict", false);
     let (mut out, _) = check_source(&check, "app.contract", false, None);
-    out.findings.retain(|d| {
-        undescribed(d)
-            || check.host.is_some() && d.actual.as_deref() == Some("[analyze-arranged-panes]")
-    });
+    (out.findings).retain(|d| d.actual.as_deref() == Some("[analyze-arranged-panes]"));
     out.findings
 }
 
-/// Whether the compiler warns here about an image or a dialog that nothing describes.
+/// Whether the compiler refuses an image or a dialog here that nothing describes.
 fn undescribed(d: &Diagnostic) -> bool {
     let id = d.actual.as_deref().unwrap_or_default();
     contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
@@ -533,8 +540,8 @@ pub(super) fn check_source(
 fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
     manifest["widgets"]
         .get(0)
-        .filter(|_| !matches!(host, "ios" | "preview"))?;
-    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
+        .filter(|_| !matches!(host, "ios" | "android" | "preview"))?;
+    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app and an Android app have them: run `exact build ios` or `exact build android`.");
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
 }
 
@@ -575,6 +582,54 @@ fn widgets(
         .collect())
 }
 
+/// Why the APK leaves out the app's widgets, for the same reasons as `android/hybrid/widgets.sh`.
+fn no_android_widgets(app_dir: &Path, installed: bool) -> Option<&'static str> {
+    if installed {
+        return Some(
+            "the installed toolchain has no widget library. Build it from a source checkout",
+        );
+    }
+    // An app has one of these files, which can be for its iOS build.
+    let updates = std::fs::read_to_string(app_dir.join("delivery.json")).ok()?;
+    let updates: serde_json::Value = serde_json::from_str(&updates).unwrap_or_default();
+    let target = updates["target"].as_str().unwrap_or("android-arm64");
+    (target == "android-arm64").then_some(
+        "a signed update cannot replace their plans yet. Without `delivery.json` the app has them",
+    )
+}
+
+/// The refusals of the widgets that an Android app has, or a warning for each that shows nothing
+/// of the app.
+fn android_widgets(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
+    let warning = |message: String| Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets");
+    // The compile below reports an entry that cannot be read.
+    let declared = manifest.widgets().unwrap_or_default();
+    let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+    let left_out = no_android_widgets(app_dir, installed);
+    let offered = |widget: &contract::Widget| widget.on_home_screen();
+    if let Some(reason) = left_out.filter(|_| declared.iter().any(offered)) {
+        return Ok(vec![warning(format!(
+            "`exact build android` leaves out the `widgets` of app.json: {reason}."
+        ))]);
+    }
+    let entries = contract::snapshot::compile_android(app_dir, manifest)?;
+    let timelines = contract::snapshot::timelines(&entries, plan)?;
+    Ok(declared
+        .iter()
+        .filter_map(|widget| {
+            let kind = &widget.kind;
+            if !widget.on_home_screen() {
+                return Some(warning(format!("widget {kind}: Android does not offer it, because all its families are for a lock screen. Add `systemSmall`, `systemMedium` or `systemLarge`.")));
+            }
+            (!timelines.iter().any(|t| t.kind == *kind)).then(|| warning(format!("widget {kind}: on the home screen it shows only the app's name. An Android app calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.")))
+        })
+        .collect())
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -583,6 +638,13 @@ fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
+    // Every host refuses these. The compiler only warns when it has no host.
+    for d in &mut report.diagnostics {
+        if contract_lower::undescribed(&d.error.id).is_some() {
+            d.error.pass = "lower";
+        }
+    }
+    report.ok = report.error_count() == 0;
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
@@ -934,7 +996,9 @@ fn check_report(
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
         let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
-        let mut refused = match widgets.unwrap_or_else(|| Ok(Vec::new())) {
+        let android = map.admitted_manifest().filter(|_| host == "android");
+        let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
+        let mut refused = match widgets.or(android).unwrap_or_else(|| Ok(Vec::new())) {
             Ok(warnings) => {
                 findings.extend(warnings);
                 Vec::new()
@@ -1207,6 +1271,7 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let queries = admit::android_queries(&ctx, request, pack, is_origin);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
             if let Err(refusal) = streams {
@@ -1223,7 +1288,7 @@ fn check_report(
                         Default::default(),
                     );
                 };
-                if exact_core_plan::has_app_sources(&plan) {
+                if queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
                     unsupported("app sources");
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
@@ -1237,6 +1302,14 @@ fn check_report(
                         unsupported(&format!("{name} from {package}"));
                     }
                 }
+            }
+            if let Err(message) = queries {
+                refuse(
+                    message,
+                    Some("rust.module.package".into()),
+                    None,
+                    Default::default(),
+                );
             }
             if plan.account_call().is_some() {
                 if let Err(reason) = exact_android_tool::account_provider(app_dir) {
@@ -1419,9 +1492,6 @@ fn check_report(
     (out, tools)
 }
 
-/// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
-pub(super) const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
-
 // An app can include hostless tests. Only check the selected test file
 // or a case that explicitly asks for this host.
 fn test_steps(
@@ -1459,33 +1529,6 @@ fn test_steps(
             .collect(),
     };
     (tests_only, errors)
-}
-
-fn check_stdin() -> Result<String, Outcome> {
-    // Input that is not UTF-8 or is over the bound is the caller's, as for
-    // `--overlays-stdin`: a usage refusal, never `cli.internal`.
-    read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
-        Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_ARGUMENT_MALFORMED,
-            format!("cannot read stdin: {e}"),
-        )
-        .expected("UTF-8 text of at most 16 MiB")])
-    })
-}
-
-fn read_bounded_stdin<R: std::io::Read>(reader: R, limit: usize) -> std::io::Result<String> {
-    use std::io::Read as _;
-    let mut raw = Vec::new();
-    reader
-        .take((limit as u64).saturating_add(1))
-        .read_to_end(&mut raw)?;
-    if raw.len() > limit {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("stdin exceeds {limit} byte limit"),
-        ));
-    }
-    String::from_utf8(raw).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 #[cfg(test)]

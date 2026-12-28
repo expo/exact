@@ -129,6 +129,7 @@ mod scroll_zoom;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
+mod startup_modules;
 mod static_pages;
 mod swipes;
 mod tab_keys;
@@ -314,11 +315,13 @@ fn prepare_inner(
     let mut compiled = compiled.clone();
     lower_plan(&mut compiled, admitted, !options.development)?;
     let mut expansions = std::borrow::Cow::Borrowed(map.expansions());
+    let mut moved = known_values::Moved::new();
     if !options.development && !census.check_only {
         let settled = known_values::settle(compiled, &expansions)
             .map_err(input_error("Repair the plan expression"))?;
-        compiled = settled.0;
-        expansions = std::borrow::Cow::Owned(settled.1);
+        compiled = settled.plan;
+        expansions = std::borrow::Cow::Owned(settled.notes);
+        moved = settled.moved;
     }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
@@ -476,6 +479,7 @@ fn prepare_inner(
     let mut plan = plan::Plan::new(&compiled);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
+    plan.moved = Some(&moved);
     plan.places = Some((map, app));
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
@@ -518,7 +522,7 @@ fn prepare_inner(
         });
     }
     routes::slide::admit(&plan, standalone)?;
-    let collected = assets::collect(
+    let mut collected = assets::collect(
         &plan,
         app,
         standalone.then_some(manifest),
@@ -542,6 +546,9 @@ fn prepare_inner(
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     plan.facts.templates = std::sync::Arc::new(collected.templates);
+    if plan.has_pictures() {
+        collected.head_sources.pictures();
+    }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
     let fonts = projection::styles::font_faces(&plan)
         .map_err(input_error("Use a local font file in the assets directory"))?;
@@ -1072,6 +1079,9 @@ fn prepare_inner(
         &mut import_map,
     )?;
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
+    if publishes {
+        startup_modules::request(&plan, &routes, &mut files);
+    }
     // A cold shell can mount its first mask from a sibling template.
     if split.file_mask {
         mask_retries.extend(split.scripted.iter().cloned());

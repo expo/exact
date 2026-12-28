@@ -575,11 +575,21 @@ impl Navigation {
                         return None;
                     };
                     let index = request.with_str(|word| {
-                        if word.is_empty() {
-                            plan.sheet_stops(route).next().map(|_| 0)
-                        } else {
-                            plan.sheet_stop(route, word)
+                        if plan.sheet_stops(route).next().is_some() {
+                            return if word.is_empty() {
+                                Some(0)
+                            } else {
+                                plan.sheet_stop(route, word)
+                            };
                         }
+                        let Value::Str(stops) = props.get(PropId::NavigationDetent as u16)? else {
+                            return None;
+                        };
+                        stops.with_str(|stops| {
+                            stops
+                                .split_ascii_whitespace()
+                                .position(|stop| word.is_empty() || stop == word)
+                        })
                     })?;
                     let serial = match props.get(PropId::NavigationDetentRequest as u16) {
                         Some(Value::Int(n)) => u32::try_from(*n).unwrap_or_default(),
