@@ -793,6 +793,7 @@ component App:
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
+            assert!(expected.insert("prop.screencapture".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.atomFaces".into()));
@@ -1175,6 +1176,25 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
         }
     }
     check_screen_column(crate::vocab::PropId::Wakelock, support::WAKE_ROWS);
+}
+
+#[test]
+fn only_android_keeps_a_window_out_of_captures() {
+    let plan = contract::compile(
+        "component App\n  view\n    column screencapture=\"none\"\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(window_requests_required(&plan));
+    for (name, host) in SCREEN_HOSTS {
+        let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+        let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
+        let refused = missing.contains_key("prop.screencapture");
+        assert_eq!(refused, !admitted, "{name}");
+    }
+    check_screen_column(
+        crate::vocab::PropId::Screencapture,
+        support::WINDOW_REQUESTS,
+    );
 }
 
 const SCREEN_HOSTS: [(&str, AdmissionHost); 5] = [

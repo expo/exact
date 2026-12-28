@@ -132,6 +132,7 @@ read_plan_features() {
         has_video_policy:--has-video-policy \
         has_video_poster:--has-video-poster \
         has_wakelock:--has-wakelock \
+        has_window_requests:--has-window-requests \
         has_wall_clock:--has-wall-clock \
         material_sp:--material-sp \
         has_tier2:--tier2-text

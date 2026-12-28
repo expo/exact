@@ -100,6 +100,8 @@ mod wake;
 mod wall_clock;
 #[cfg(exact_widget_values)]
 mod widget_values;
+#[cfg(exact_window_requests)]
+mod window_requests;
 use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub(crate) mod tier2;

@@ -104,6 +104,7 @@ pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
 pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
+pub(crate) const WINDOW_REQUESTS: bool = HOST_TOOL || cfg!(exact_window_requests);
 pub(crate) const KEYBOARD_ACCESSORY: bool =
     cfg!(any(not(exact_core_product), exact_keyboard_accessory));
 /// Whether a field can turn off inline predictions and Writing Tools.
@@ -145,6 +146,7 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
                 && prop == crate::vocab::PropId::AudiovisualBackgroundPlaybackPolicy as u16)
             || (WAKE_ROWS && prop == crate::vocab::PropId::Wakelock as u16)
             || (ORIENTATION_ROWS && prop == crate::vocab::PropId::Orientationlock as u16)
+            || (WINDOW_REQUESTS && prop == crate::vocab::PropId::Screencapture as u16)
             || (cfg!(any(not(exact_core_product), exact_mac_type_select))
                 && prop == crate::vocab::PropId::TypeSelect as u16)
             || (KEYBOARD_ACCESSORY && prop == crate::vocab::PropId::KeyboardAccessory as u16)
@@ -208,6 +210,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         #[cfg(any(not(exact_core_product), exact_inline_atoms))]
         "prop.atomFaces" if INLINE_ATOMS && apple_canvas => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
+        }
+        "prop.screencapture" if WINDOW_REQUESTS && canvas => {
+            Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
         }
         "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),

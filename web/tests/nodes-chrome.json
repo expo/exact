@@ -732,6 +732,10 @@
   {
    "property": "deferredGestureEdges",
    "reason": "Remove `-exact-defer-system-gestures` outside iOS."
+  },
+  {
+   "property": "screencapture",
+   "reason": "only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"
   }
  ],
  "View": {

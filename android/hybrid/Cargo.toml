@@ -138,6 +138,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_widget_values)',
   'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
+  'cfg(exact_window_requests)',
   'cfg(exact_android_open_url)',
   'cfg(exact_android_delivery)',
   'cfg(exact_android_haptics)',

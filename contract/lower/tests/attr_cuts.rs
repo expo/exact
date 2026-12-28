@@ -922,3 +922,27 @@ fn keyboard_accessory_requires_a_literal_on_a_textarea() {
         );
     }
 }
+
+#[test]
+fn a_screen_capture_request_is_the_one_word() {
+    for mapped in [false, true] {
+        for body in [
+            "column screencapture=\"none\"",
+            "dialog id=\"pin\" aria-label=\"PIN\" screencapture=\"none\"",
+        ] {
+            lower(body, mapped).unwrap();
+        }
+        for (body, needle) in [
+            ("column screencapture=\"all\"", "takes \"none\""),
+            ("column screencapture=\"None\"", "takes \"none\""),
+            ("column screencapture=false", "takes"),
+            ("column FLAG_SECURE=true", "`screencapture`"),
+        ] {
+            let errs = lower(body, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter().any(|e| e.message.contains(needle)),
+                "{body}: {errs:?}"
+            );
+        }
+    }
+}

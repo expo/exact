@@ -140,3 +140,4 @@ images/ImageResultsStubKt.class
 orientation/OrientationActivityStubKt.class
 orientation/ScreenActivityStubKt.class
 power/WakeActivityStubKt.class
+power/WindowRequestsStubKt.class

@@ -17,6 +17,7 @@ fn a_signed_update_host_needs_the_release_bridge_even_when_the_apk_never_reads_s
 fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     for (request, class, method) in [
         ("wakelock=\"screen\"", "power.WakeNative", "takeDelta"),
+        ("screencapture=\"none\"", "power.WindowNative", "capture"),
         (
             "orientationlock=\"current\"",
             "orientation.OrientationNative",

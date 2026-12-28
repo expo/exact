@@ -166,6 +166,41 @@ component App:
 }
 
 #[test]
+fn only_android_keeps_a_screen_out_of_captures() {
+    let app = |inside: &str| {
+        format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      text "4111"{inside}
+"#
+        )
+    };
+    let everywhere = app(" screencapture=\"none\"");
+    let android =
+        app("\n      if page.platform == \"android\":\n        column screencapture=\"none\"");
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let check = |source: &str| {
+            let app = include_bytes!("../../../../apps/hello/app.json");
+            let files: &[(&str, &[u8])] = &[("app.contract", source.as_bytes()), ("app.json", app)];
+            run(&format!("exact check {host}"), files).0
+        };
+        let report = check(&everywhere);
+        let refused = host != "android";
+        assert_eq!(report.exit_code, i32::from(refused), "{host} {report:?}");
+        let named = report.findings.iter().any(|d| {
+            d.message.contains("`screencapture`")
+                && d.message.contains(r#"`if page.platform == "android":`"#)
+        });
+        assert_eq!(named, refused, "{host} {report:?}");
+        let report = check(&android);
+        assert_eq!(report.exit_code, 0, "{host} {report:?}");
+    }
+}
+
+#[test]
 fn only_android_wraps_an_input() {
     let app = br#"component App:
   state address = ""

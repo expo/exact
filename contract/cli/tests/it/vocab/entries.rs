@@ -56,6 +56,14 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
             ][..],
         ),
         (
+            "screencapture",
+            &[
+                "display: none",
+                "an empty `column` is enough",
+                "Only Android has it so far",
+            ][..],
+        ),
+        (
             "orientationlock",
             &[
                 "manifest's `orientation`",

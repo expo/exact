@@ -27,6 +27,7 @@ nothing.
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
+| [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
@@ -701,6 +702,42 @@ On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
 origin collection or has a nonempty `surfaces` or `worlds` object in
 `app.json`. On iOS, it also refuses `wakelock` if the app has both a `canvas`
 element and a `data/Cargo.toml` file.
+
+## Keep a screen out of screenshots
+
+On Android, set `screencapture="none"` on an element that shows something
+private. While the element is displayed on a visible route, screenshots,
+recordings, casts and the list of recent apps leave the app's window out.
+Android sets
+[`FLAG_SECURE`](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_SECURE)
+on the window and on every dialog and menu over it, before the first frame
+that shows the element.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  state shown = false
+  resource page = exactPage() as shape Page
+  action flip:
+    shown = !shown
+  view:
+    column:
+      button "Card number" press=flip
+      if shown:
+        text "4111 1111 1111 1111"
+        if page.platform == "android":
+          column screencapture="none"
+```
+
+The request ends when the last such element leaves or is hidden, once its
+page has finished moving out. An element that is scrolled out of view, or
+under a sheet, still asks. To ask only in some state, put the element in an
+`if`, as here. An empty `column` is enough.
+
+The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
+them too keeps it under `if page.platform == "android":`. There, show the
+private value only after a press.
 
 ## Lock the screen orientation
 
