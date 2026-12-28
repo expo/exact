@@ -270,8 +270,14 @@ private final class ChromeTitle {
       }
       #if TEXT_STYLES
         if weight != 0 {
+          // UIKit stops its own inline title at this size, so that more of a long one fits.
+          let largest = UITraitCollection(preferredContentSizeCategory: .extraExtraLarge)
           func font(_ style: UIFont.TextStyle) -> UIFont {
-            let size = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
+            var size = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
+            if style == .headline {
+              size = min(
+                size, UIFont.preferredFont(forTextStyle: style, compatibleWith: largest).pointSize)
+            }
             return .systemFont(ofSize: size, weight: textWeight(weight))
           }
           appearance.titleTextAttributes[.font] = font(.headline)

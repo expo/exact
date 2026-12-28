@@ -622,6 +622,12 @@ extension ChromeBarItemsMain {
       check(
         expected?.pointSize != original && labels[0].font == expected,
         "leading title missed a change in text size")
+      // UIKit's own title stops growing here.
+      let largest = UITraitCollection(preferredContentSizeCategory: .extraExtraLarge)
+      let limit = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: largest)
+      check(
+        labels.allSatisfy { $0.font.pointSize <= limit.pointSize },
+        "an accessibility text size made the title longer than the bar")
       session.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
       session.updateTraitsIfNeeded()
       session.refreshChromeTitles(nil)
