@@ -39,7 +39,7 @@ const hardware = {
 };
 
 /** Publishes the app and opens it with its startup scripts held. */
-async function held(kind, gate, check, address = '') {
+async function held(kind, gate, check, address = '', edit = text => text) {
   const [config, startup, write, parts] = {...kinds, ...mapped, ...parted}[kind];
   const root = mkdtempSync(join(tmpdir(), 'exact-startup-modules-')), app = join(root, 'app'), site = join(root, 'site');
   const requests = [], waiting = [], release = Promise.withResolvers(), started = Promise.withResolvers();
@@ -53,7 +53,7 @@ async function held(kind, gate, check, address = '') {
     }
     writeFileSync(join(app, 'label.ts'), 'export const label = "Written by the app";');
     writeFileSync(join(app, 'app.ts'), "import {label} from './label'; export function load() { return label; } export async function save() { return label; }");
-    writeFileSync(join(app, 'app.contract'), source(gate, write, parts));
+    writeFileSync(join(app, 'app.contract'), edit(source(gate, write, parts)));
     const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
     expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
     server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -64,7 +64,7 @@ async function held(kind, gate, check, address = '') {
         started.resolve();
         await release.promise;
       }
-      const file = Bun.file(join(site, pathname === '/' || pathname === '/about/us' ? 'index.html' : pathname));
+      const file = Bun.file(join(site, pathname === '/' || pathname.startsWith('/about/') ? 'index.html' : pathname));
       return await file.exists() ? new Response(file) : new Response(null, {status: 404});
     }});
     browser = await suiteBrowser();
@@ -125,3 +125,26 @@ test('a client shell does not request a module that only another address asks fo
     await page.waitForLoadState('networkidle');
     expect(modules()).toEqual([]);
   }, 'about/us'), 30000);
+
+const windowed = text => text.replace('component App:', 'type Window = {\n  width: number,\n}\ncomponent App:\n  resource window = exactViewport() as shape Window');
+for (const [input, gate, address, edit] of [
+  ['the width of the window', ' when window.width < 600', '', windowed],
+  ['a route parameter', ' when top(nav).name == "home" || top(nav).params.id != "us"', 'about/us'],
+]) test(`a module is not requested when the gate is closed by ${input}`, () =>
+  held('shell', gate, async ({page, modules, release}) => {
+    release();
+    await page.getByText('About', {exact: true}).waitFor();
+    await page.waitForLoadState('networkidle');
+    expect(modules()).toEqual([]);
+  }, address, edit), 30000);
+
+test('a module is not requested when the gate is closed by a stored state', () =>
+  held('shell', ' when !opened', async ({page, modules, release}) => {
+    release();
+    await page.getByTestId('label').filter({hasText: 'Written by the app'}).waitFor();
+    await page.getByRole('button', {name: 'Open'}).click();
+    const before = modules();
+    await page.reload({waitUntil: 'networkidle'});
+    await page.getByText('Home', {exact: true}).waitFor();
+    expect(modules()).toEqual(before);
+  }, '', text => text.replace('state opened = false', 'state opened = false persist')), 30000);

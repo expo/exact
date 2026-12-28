@@ -178,10 +178,12 @@ impl Server {
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
         // The one document of a client shell has the markup of its root page.
-        let one = (shared.client_shell.then(|| crate::routes::requests::samples(plan)))
-            .into_iter()
-            .flatten()
-            .map(|sample| (sample, "/", "index.html"));
+        let one = (shared
+            .client_shell
+            .then(|| crate::routes::requests::samples(plan)))
+        .into_iter()
+        .flatten()
+        .map(|sample| (sample, "/", "index.html"));
         let own = shared
             .routes
             .iter()

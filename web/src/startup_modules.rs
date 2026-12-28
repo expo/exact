@@ -44,8 +44,8 @@ fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
     Some(entry)
 }
 
-/// Whether the page at `url` calls `app.ts` as it opens. A gate that waits for an answer or a
-/// guard can keep the module from ever loading.
+/// Whether every reader's page at `url` calls `app.ts` as it opens. A guard, or a gate that the
+/// browser decides, can keep the module from ever loading.
 fn asks_app(plan: &Plan, url: &str) -> bool {
     let Ok(runner) = plan.boot(url) else {
         return false;
@@ -57,7 +57,7 @@ fn asks_app(plan: &Plan, url: &str) -> bool {
                 && row.each.is_empty()
                 && row.gate.iter().all(|id| {
                     let gate = plan.arg(id).expr;
-                    !native_route::reads_pending(plan, gate)
+                    !native_route::opens_otherwise(plan, gate)
                         && matches!(runner.eval_root(gate), Ok(Value::Bool(true)))
                 })
         })
