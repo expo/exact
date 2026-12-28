@@ -51,6 +51,7 @@ fn only_sharing_requires_a_unique_command_target() {
             text: "item".into(),
             url: None,
             pictures: vec![id.into()],
+            paths: vec![],
             html: "<b>item</b>".into(),
             preview: preview.map(str::to_owned),
         })))
@@ -80,6 +81,30 @@ fn only_sharing_requires_a_unique_command_target() {
             matches!(command, HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>" && item.preview == preview)
         );
     }
+}
+
+#[test]
+fn a_share_keeps_paths_between_their_pictures() {
+    let files = |path: &str| {
+        let none = || Value::Option(None);
+        let list = ["#first", path, "#second"].map(Value::str);
+        share(
+            &[none(), Value::str("CSV"), none(), Value::list(list.into())],
+            None,
+        )
+    };
+    for bad in [
+        "",
+        "#",
+        "file:///words.csv",
+        "/data/words.csv",
+        "app:/data/x\0y",
+    ] {
+        assert!(files(bad).is_none(), "{bad:?}");
+    }
+    let request = files("app:/data/words.csv").unwrap();
+    assert_eq!(request.pictures, ["first", "second"]);
+    assert_eq!(request.paths, [(1, "app:/data/words.csv".to_owned())]);
 }
 
 #[test]

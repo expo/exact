@@ -427,6 +427,17 @@ impl SourceMap {
         }
     }
 
+    /// File reads to install with the share command, independent of drag and upload grants.
+    pub fn share_reads(&self) -> exact_grants::GrantSet {
+        if self.sites.share_files.is_empty() {
+            return exact_grants::GrantSet::none();
+        }
+        self.sources
+            .manifest
+            .as_ref()
+            .map_or_else(Default::default, |m| crate::grants::share(m))
+    }
+
     /// The manifest selected for this compilation and its input bytes.
     pub fn admitted_manifest(&self) -> Option<(&crate::Manifest, &[u8])> {
         self.sources

@@ -1326,35 +1326,55 @@ fn an_ios_picture_update_needs_no_installed_drag_grants() {
 
 #[test]
 fn an_ios_update_keeps_the_installed_drag_read_folders() {
-    check_drag_update(false);
+    check_read_update(false, false);
 }
 
 #[test]
 fn a_mac_update_keeps_the_installed_drag_read_folders() {
-    check_drag_update(true);
+    check_read_update(true, false);
 }
 
-fn check_drag_update(mac: bool) {
+#[test]
+fn an_update_keeps_the_share_read_folders_on_both_apple_hosts() {
+    for mac in [false, true] {
+        check_read_update(mac, true);
+    }
+}
+
+fn check_read_update(mac: bool, share: bool) {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let entry = root.join("app.contract");
     fs::write(
         &entry,
         r#"component App:
+  action send:
+    share(files=["app:/data/mail/a"])
   view:
-    link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a"], names=["A"]):
+    link press=send href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a"], names=["A"]):
       text "Drag"
 "#,
     )
     .unwrap();
-    let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
     let build = |folder| {
+        let (drag, send) = if share {
+            ("mail", folder)
+        } else {
+            (folder, "mail")
+        };
+        let manifest = serde_json::json!({
+            "app": {"name":"Words", "id":"org.example.words"},
+            "grants": [format!("fs.read app:/data/{send}")]
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let (_, map) = contract::compile_path_mapped(&entry).unwrap();
         fs::write(
             root.join("app.ts"),
-            format!(r#"export const grants = "fs.read app:/data/{folder}";"#),
+            format!(r#"export const grants = "fs.read app:/data/{drag}";"#),
         )
         .unwrap();
-        crate::build::stage_drag_reads(root, &plan, &map).unwrap();
+        crate::build::stage_file_reads(root, &plan, &map).unwrap();
         let data = bootstrap(&signed_root()).to_string().into_bytes();
         let bytes = if mac {
             record_mac_host(
@@ -1389,10 +1409,11 @@ fn check_drag_update(mac: bool) {
     let result = fixture
         .open()
         .stage_update(fixture.signed(1, &update).input(), signed::SCHEMA);
-    assert!(result
-        .unwrap_err()
-        .to_string()
-        .contains("ExactDragReads.json"));
+    assert!(result.unwrap_err().to_string().contains(if share {
+        "ExactShareReads.json"
+    } else {
+        "ExactDragReads.json"
+    }));
     update.linked_capabilities = build("mail");
     if !mac {
         check_ios_update(None, &plan, &update).unwrap();

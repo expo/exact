@@ -849,18 +849,20 @@ impl SourceMap {
                 .system_spacing
                 .and_then(|span| system_spacing_error(target, span)),
         );
+        let apple = matches!(target, "ios" | "macos");
+        let reads = apple.then(|| map.share_reads()).unwrap_or_default();
         // Whether the share at `pc` never runs on this target.
-        let skips_share = |id, pc| {
+        let skips_share = |id, pc, files| {
             let body = full.code_at(full.action(id).body);
             let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
                 .flatten()
                 .collect();
             let at = ops.iter().position(|op| op.pc == pc);
-            at.is_some_and(|at| page::skips_command(full, &ops, at, target))
+            at.is_some_and(|at| page::skips_with_file_sharing(full, &ops, at, target, files))
         };
         if !matches!(target, "ios" | "macos") {
             for (&(id, pc), &span) in &sites.share_previews {
-                if !skips_share(id, pc) {
+                if !skips_share(id, pc, target == "web") {
                     errors.push(refusal(
                         "share-preview-target",
                         span,
@@ -877,19 +879,41 @@ impl SourceMap {
             return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos" | "android") {
-            let mut found = BTreeSet::new();
+            let mut unavailable = BTreeSet::new();
+            let mut denied = BTreeSet::new();
             for (&(id, pc), paths) in &sites.share_files {
-                if !skips_share(id, pc) {
-                    found.extend(paths);
+                // A read grant alone cannot deliver a file to the native picker.
+                if !skips_share(id, pc, false) {
+                    unavailable.extend(paths.iter().map(|(span, _)| *span));
+                } else if !reads.is_empty() && !skips_share(id, pc, true) {
+                    for (span, path) in paths {
+                        if !crate::grants::share_permitted(&reads, path) {
+                            denied.insert(*span);
+                        }
+                    }
                 }
             }
-            let message = format!(
-                "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
-                 field of `exactPage()` is true. It is false here, even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            for &span in found {
-                errors.push(refusal("share-file-target", span, message.clone()));
+            for span in unavailable {
+                errors.push(refusal(
+                    "share-file-target",
+                    span,
+                    format!(
+                        "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
+                         field of `exactPage()` is true. It is false here, even with `fs.read`. \
+                         Share text with `text=` or a picture with `files=[\"#id\"]`."
+                    ),
+                ));
+            }
+            for span in denied {
+                errors.push(refusal(
+                    "share-file-target",
+                    span,
+                    format!(
+                        "`{target}` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` \
+                         with a matching `fs.read` grant in app.json. Add a line such as \
+                         `fs.read app:/data` to `grants`, or share the contents with `text=`."
+                    ),
+                ));
             }
         }
         let handles = sites.block_handles;
