@@ -10,7 +10,20 @@ use exact_apple_tool::{
     build::{actor, dev_host, module_pack, resident::InteractiveHost},
     sign, Result,
 };
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+/// The roster and the simulator archive both build the app's drawing crate.
+pub(super) fn drawing_inputs(app: &Path) -> std::result::Result<BTreeSet<PathBuf>, String> {
+    use exact_engine_carrier::{drawing_module, query_inputs, Supply};
+    let (data, package, _) = drawing_module(app)?;
+    query_inputs(
+        &data,
+        &package,
+        &contract::root::checkout(),
+        Supply::Checkout,
+    )
+}
 
 /// The identifier under which this host installs the app. An app linked whole keeps its own.
 pub(super) fn bundle_id(app: &Path, host: &InteractiveHost) -> Option<String> {

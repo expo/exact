@@ -666,9 +666,33 @@ fn a_mac_app_keeps_running_until_an_edit_changes_it() {
     let bundles = || fs::read_dir(&runner.cache_dir).unwrap().flatten();
     let kept = bundles().filter(|entry| entry.file_name().to_string_lossy().contains(".gen-"));
     assert_eq!(kept.count(), 1);
-    write("app.contract", &view("Second"));
+    write(
+        "app.contract",
+        "use { Caption } from \"./label.contract\" by platform\ncomponent App:\n  view:\n    Caption()\n",
+    );
+    let caption = |text| view(text).replace("component App:", "component Caption:");
+    write("label.contract", &caption("Base caption"));
     runner.reload(&mut inputs).unwrap();
     assert_ne!(pid(&runner), first);
+    let mut expect = |label: &str| {
+        inputs.rebuild(false, |inputs| runner.reload(inputs).unwrap());
+        let path = runner
+            .current_bundle
+            .as_ref()
+            .unwrap()
+            .join("Contents/Resources/plan.bin");
+        let plan = fs::read(path).unwrap();
+        assert!(
+            plan.windows(label.len())
+                .any(|part| part == label.as_bytes()),
+            "{label}"
+        );
+    };
+    expect("Base caption");
+    write("label.macos.contract", &caption("Native caption"));
+    expect("Native caption");
+    fs::remove_file(app.path().join("label.macos.contract")).unwrap();
+    expect("Base caption");
 }
 
 #[test]
@@ -946,4 +970,93 @@ fn dev_preview_respects_the_string_table_read_limit() {
         .err()
         .unwrap();
     assert_eq!(errors[0].id, "strings-table", "{errors:?}");
+}
+
+#[test]
+fn ios_follows_the_drawers_current_path_dependencies() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let data = app.join("data");
+    let sibling = temp.path().join("palette");
+    for dir in [&data, &sibling] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.colors","name":"Colors"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    canvas surface=rectangle(2) width=12 height=12\n",
+    )
+    .unwrap();
+    fs::write(
+        sibling.join("Cargo.toml"),
+        "[package]\nname='palette'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let color = sibling.join("src/lib.rs");
+    fs::write(&color, "pub const COLOR:u32=1;").unwrap();
+    let manifest = "[package]\nname='drawing'\nversion='0.1.0'\n[workspace]\n[package.metadata.exact]\ndata-source='Drawing'\n";
+    fs::write(
+        data.join("Cargo.toml"),
+        format!("{manifest}[dependencies]\npalette={{path='../../palette'}}\n"),
+    )
+    .unwrap();
+    fs::write(data.join("src/lib.rs"), "pub use palette::COLOR;").unwrap();
+    let mut watch = InputWatch::new(&app);
+    watch.opens(Some("ios"));
+    watch.rebuild(true, |inputs| observe_ios(inputs, &app));
+    let mut poll = || {
+        let mut builds = 0;
+        watch.rebuild(false, |inputs| {
+            builds += 1;
+            observe_ios(inputs, &app);
+        });
+        builds
+    };
+    assert_eq!(poll(), 0);
+    fs::write(&color, "pub const COLOR:u32=2;").unwrap();
+    assert_eq!(poll(), 1);
+    fs::write(data.join("Cargo.toml"), manifest).unwrap();
+    fs::write(data.join("src/lib.rs"), "pub const COLOR:u32=3;").unwrap();
+    assert_eq!(poll(), 1);
+    fs::write(color, "pub const COLOR:u32=4;").unwrap();
+    assert_eq!(poll(), 0);
+}
+
+#[test]
+fn a_web_refresh_keeps_the_missing_ios_override_under_observation() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap();
+    fs::create_dir(app.join(".parts")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.caption","name":"Caption"}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.contract"),"use { Caption } from \"./.parts/label.contract\" by platform\ncomponent App:\n  view:\n    Caption()\n").unwrap();
+    let caption = "component Caption:\n  view:\n    text \"Base\"\n";
+    fs::write(app.join(".parts/label.contract"), caption).unwrap();
+    let mut inputs = InputWatch::new(&app);
+    let refresh = |inputs: &mut InputWatch| {
+        observe_ios(inputs, &app);
+        inputs.observe(SourceTarget::Web, vec![], true);
+    };
+    inputs.rebuild(true, refresh);
+    let path = app.join(".parts/label.ios.contract");
+    for add in [true, false] {
+        if add {
+            fs::write(&path, caption.replace("Base", "Native")).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        let mut rebuilt = false;
+        inputs.rebuild(false, |inputs| {
+            rebuilt = true;
+            refresh(inputs);
+        });
+        assert!(rebuilt, "adding override = {add}");
+    }
 }
