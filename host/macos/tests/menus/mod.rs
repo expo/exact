@@ -956,7 +956,7 @@ fn measure_popovers(name: &str, id: &str, contract: &str, swift: &str) {
 #[ignore = "measures native popover frames in a visible AppKit window"]
 fn popover_position_area() {
     measure_popovers(
-        "Definitions",
+        "PopoverSides",
         "definition",
         include_str!("sides.contract"),
         include_str!("SidesWindow.swift"),

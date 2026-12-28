@@ -38,18 +38,38 @@ func macPopoverOrigin(
   }
 }
 
+/// The place of the box `id`, with the part of it that shows.
+private func macBox(
+  _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot
+) -> MacPopoverHost.Anchor? {
+  let view: NSView
+  let rect: NSRect
+  if let own = macStatusButton(host, id) ?? host.views[id] {
+    (view, rect) = (own, own.bounds)
+  } else {
+    guard snapshot.node(id) != nil else { return nil }
+    // A box that only lays out its children has no view of its own.
+    let place = host.placement(id, in: snapshot)
+    (view, rect) = (place.parent, place.frame)
+  }
+  guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return nil }
+  let shown = rect.intersection(view.visibleRect)
+  return shown.isEmpty ? nil : (view, shown)
+}
+
 func macPopoverMovement(
-  _ snapshot: Snapshot, _ id: UInt32, _ invoker: UInt32, _ anchor: MacPopoverHost.Anchor,
-  _ overlay: NSView?, _ panel: NSPopover?
+  _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ invoker: UInt32,
+  _ anchor: MacPopoverHost.Anchor, _ overlay: NSView?, _ panel: NSPopover?
 ) -> ((Snapshot) -> Void)? {
-  let (view, rect) = anchor
-  var edge = macPopoverEdge(snapshot, id, invoker, view)
-  return { [weak view, weak overlay, weak panel] next in
-    guard let view else { return }
-    let preferred = macPopoverEdge(next, id, invoker, view)
-    guard preferred != edge else { return }
-    edge = preferred
-    moveMacPopover(next, id, invoker, (view, rect), preferred, overlay, panel)
+  weak var view = anchor.view
+  var rect = anchor.rect
+  var edge = macPopoverEdge(snapshot, id, invoker, anchor.view)
+  return { [weak host, weak overlay, weak panel] next in
+    guard let host, let box = macBox(host, invoker, next) else { return }
+    let preferred = macPopoverEdge(next, id, invoker, box.view)
+    guard overlay != nil || (box.view, box.rect, preferred) != (view, rect, edge) else { return }
+    (view, rect, edge) = (box.view, box.rect, preferred)
+    moveMacPopover(next, id, invoker, box, preferred, overlay, panel)
   }
 }
 
