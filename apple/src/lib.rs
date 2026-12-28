@@ -79,6 +79,8 @@ mod inset_clip;
 mod keyboard_context;
 #[cfg(exact_mac_meter)]
 mod meter;
+#[cfg(all(exact_native, exact_list_rotors))]
+mod list_rotors;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
 #[cfg(exact_scroll_clip)]
