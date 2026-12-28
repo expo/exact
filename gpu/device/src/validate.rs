@@ -675,6 +675,7 @@ impl<'a> Validator<'a> {
                 self.table
                     .buffer(source, BufferUsage::COPY_SRC, *offset, len)?;
             }
+            #[cfg(not(target_arch = "wasm32"))]
             CopyBlocks { source, target } => {
                 let d = self.table.texture(target)?;
                 let row = d.format.row_bytes(d.size.width);
