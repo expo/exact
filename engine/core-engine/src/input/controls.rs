@@ -576,6 +576,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 None => Verdict::Dropped,
             };
         }
+        #[cfg(feature = "contact-input")]
+        if let exact_engine_api::FieldAction::Select(selection) = action {
+            return match self.selection_event(node, selection) {
+                Some((id, kind, record)) => self.deliver_action_args(id, kind, &[record], writes),
+                None => Verdict::Dropped,
+            };
+        }
         let session = self.session.as_ref().expect("mounted target");
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {

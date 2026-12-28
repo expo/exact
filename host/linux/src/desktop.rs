@@ -724,6 +724,14 @@ impl WindowState {
                 announce(&native.widget, &message, if urgent { High } else { Medium });
             }
         }
+        #[cfg(feature = "commands")]
+        if frame.unselect {
+            let labels = self
+                .widgets
+                .values()
+                .filter_map(|n| inline::label(&n.widget));
+            labels.for_each(|label| label.select_region(0, 0));
+        }
         ground.aim.replace(native::aim::mount(
             &self.widgets,
             &self.editors,
