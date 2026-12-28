@@ -304,11 +304,11 @@ class SceneSelectView: MacFormView {
   return host.keyGroups.asked(form.nodeId, scene) == true
 }
 
-private final class MacCheckbox: NSButton {
+final class MacCheckbox: NSButton {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
-private final class MacSwitch: NSSwitch {
+final class MacSwitch: NSSwitch {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
@@ -321,7 +321,7 @@ func exactSwitchMetrics(_ out: UnsafeMutablePointer<ExactSceneMetrics>) {
   out.pointee.height = Float(macSwitchSize.height)
 }
 
-private final class MacSlider: NSSlider {
+final class MacSlider: NSSlider {
   override func mouseDown(with event: NSEvent) {
     guard let range = target as? SceneRangeView else { return super.mouseDown(with: event) }
     range.trackDrag { super.mouseDown(with: event) }

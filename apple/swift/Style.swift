@@ -98,6 +98,7 @@ final class SceneScroll: SceneScrollBase {
         #endif
         notifyScrollRebalanceImages(host)
       }
+      if origin != oldValue.origin { canonicalScrollHook(self) }
     }
   }
   override func layoutSubviews() {
@@ -1085,6 +1086,7 @@ private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { 
 private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 private func notifyScrollRebalanceImages(_: some UIView) {}
+private func canonicalScrollHook(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }

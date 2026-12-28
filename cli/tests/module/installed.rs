@@ -558,6 +558,17 @@ fn the_article_of_the_guide_advances_only_on_completion() {
     let (passed, said) = run(&["module", "install", "speech-synthesis"]);
     assert!(passed, "{said}");
     let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, reader) = guide.split_once("Save the `voiceURI`").unwrap();
+    let (_, reader) = reader.split_once("```contract\n").unwrap();
+    fs::write(
+        app.join("app.contract"),
+        reader.split_once("```").unwrap().0,
+    )
+    .unwrap();
+    for host in ["ios", "macos", "android", "web"] {
+        let (passed, said) = run(&["check", host]);
+        assert!(passed, "{host}: {said}");
+    }
     let (_, section) = guide
         .split_once("### Read an article sentence by sentence")
         .unwrap();
