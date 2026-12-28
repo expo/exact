@@ -123,6 +123,7 @@ read_plan_features() {
         has_text_decoration:--has-text-decoration \
         has_text_groups:--has-text-groups \
         has_text_language:--has-text-language \
+        has_text_line_ink:--has-text-line-ink \
         has_text_selection:--has-text-selection \
         has_tile_reorder:--has-tile-reorder \
         has_time_picker:--has-time-picker \

@@ -5567,6 +5567,21 @@
       ]
     },
     {
+      "name": "TextLineInk",
+      "rows": "text_line_inks",
+      "feature": "text_line_ink",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["lines", "u32", [1, 3], "The lines of `TextStyle.decoration` with a colour of their own. Bit 0 is the underline and bit 1 the line through."],
+        ["underline_light", "u32"],
+        ["underline_dark", "u32"],
+        ["through_light", "u32"],
+        ["through_dark", "u32"]
+      ]
+    },
+    {
       "name": "BoxEdges",
       "rows": "box_edges",
       "feature": "box_edges",
