@@ -442,6 +442,44 @@ fn choosing_a_photo_needs_no_library_permission() {
 }
 
 #[test]
+fn finding_a_photo_asks_for_images_and_links_no_picker() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/photos/tests/find");
+    let out = dir.path().join("found");
+    stage_package(&app, &out);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    for permission in [
+        r#"android.permission.READ_MEDIA_IMAGES" />"#,
+        r#"android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />"#,
+        r#"android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />"#,
+    ] {
+        assert!(manifest.contains(permission), "{permission}\n{manifest}");
+    }
+    assert!(!manifest.contains("PICK_IMAGES") && !manifest.contains("READ_MEDIA_VIDEO"));
+    assert!(out.join("Library.kt").is_file() && !out.join("Picker.kt").exists());
+    let calls = read("calls.kt");
+    let asks = r#""local/@exact/photos/queryLibrary" -> setOf("android.permission.READ_MEDIA_IMAGES", "android.permission.READ_EXTERNAL_STORAGE")"#;
+    assert!(calls.contains(asks), "{calls}");
+    let bindings = read("bindings_0.kt");
+    assert!(bindings.contains("`openPhoto`(") && !bindings.contains("`pickMedia`("));
+
+    let copy = dir.path().join("unexplained");
+    std::fs::create_dir(&copy).unwrap();
+    let config = std::fs::read_to_string(app.join("app.json")).unwrap();
+    let config = config.replace("Finds the photo you took with a reading.", " ");
+    std::fs::write(copy.join("app.json"), config).unwrap();
+    let plan = android_plan(&app);
+    let error =
+        crate::stage_android_native_views(&plan, &copy, &dir.path().join("bad")).unwrap_err();
+    assert!(
+        error.contains("Explain android.permission.READ_MEDIA_IMAGES"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_contact_pick_adds_no_permission() {
     let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
     let dir = tempfile::tempdir().unwrap();

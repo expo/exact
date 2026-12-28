@@ -594,6 +594,7 @@ pub(crate) fn stage_or_check(
     };
     let mut custom_tabs = false;
     let mut photo_picker = false;
+    let mut photo_library = false;
     let mut chooses_icon = false;
     let mut scanned = false;
     let mut media_linked = false;
@@ -805,11 +806,25 @@ pub(crate) fn stage_or_check(
             sources += 1;
             (schema, contacts::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == photos::PACKAGE_ID {
-            let (schema, _) = granted(plan, id, &root)?;
-            photo_picker = true;
-            write(dir, "Picker.kt", photos::ANDROID_PICKER)?;
+            let (schema, permission) = granted(plan, id, &root)?;
+            write(dir, "PhotoFiles.kt", photos::ANDROID_FILES)?;
             write(dir, "PhotoSelection.kt", photos::ANDROID_SELECTION)?;
             sources += 2;
+            if schema.slice(photos::PICKER).is_some() {
+                photo_picker = true;
+                write(dir, "Picker.kt", photos::ANDROID_PICKER)?;
+                sources += 1;
+            }
+            if schema.slice(photos::LIBRARY).is_some() {
+                photo_library = true;
+                write(dir, "Library.kt", photos::ANDROID_LIBRARY)?;
+                sources += 1;
+                // Each Android version asks for the one that it has.
+                let asked = [photos::READ_IMAGES, photos::READ_STORAGE].join("\", \"");
+                prompts.push_str(&prompt(id, photos::QUERY_LIBRARY, &asked));
+                permissions.extend(permission);
+                permissions.extend([photos::READ_STORAGE, photos::READ_SELECTED].map(String::from));
+            }
             (schema, photos::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == local_auth::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
@@ -1001,6 +1016,10 @@ pub(crate) fn stage_or_check(
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
     let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
+    if photo_library {
+        // Android 13 replaced the permission with one for each kind of media.
+        contributions.push(BundleContribution::AndroidReadExternalStorageThrough32);
+    }
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }

@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.*
 
-data class PhotoAsset(val id: String, val kind: String)
+data class PhotoAsset(val id: String, val kind: String, val path: String?)
 
 fun main() {
     val app = Context()
@@ -39,6 +39,7 @@ fun main() {
         if (!ok) failures.add(label)
     }
     try {
+        library(::expect)
         expect((pick().await().exceptionOrNull() as? ExactCallFailure)?.code == "Cancelled", "cancel")
         val pair = pick(photo, video).await().getOrThrow()
         expect(pair.map { it.kind } == listOf("image", "video"), "mixed")

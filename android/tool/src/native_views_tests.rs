@@ -965,6 +965,8 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         "location/tests/nearby",
         "media/tests/clip",
         "media/tests/still",
+        "photos/tests/choose",
+        "photos/tests/find",
         "sensors/tests/page",
     ]
     .map(|app| {

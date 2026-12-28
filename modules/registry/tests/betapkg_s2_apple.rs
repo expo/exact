@@ -118,7 +118,17 @@ pub const SLICES: &[Slice] = &[
         dir: "photos",
         slice: "picker",
         schema: exact_pkg_photos::schema,
-        swift: &["swift/ExactPhotos.swift", "swift/PickerProvider.swift"],
+        swift: &[
+            "swift/ExactPhotos.swift",
+            "swift/Module.swift",
+            "swift/PickerProvider.swift",
+        ],
+    },
+    Slice {
+        dir: "photos",
+        slice: "library",
+        schema: exact_pkg_photos::schema,
+        swift: &["swift/Library.swift", "swift/Module.swift"],
     },
     Slice {
         dir: "sign-in",
@@ -274,8 +284,8 @@ fn every_swift_slice_typechecks_alone_and_with_its_package() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    // Seventeen slices, the recording control and three combined packages.
-    assert_eq!(passed, 21);
+    // Eighteen slices, the recording control and four combined packages.
+    assert_eq!(passed, 23);
     assert_eq!(packages().len(), 13);
     println!("Swift 6 typecheck against iphonesimulator: {passed} modules");
 }
@@ -749,6 +759,12 @@ fn photo_provider() {
             &probe,
             &probe_tag(&probe, tag),
             &|_, rel, mut src| {
+                if rel.ends_with("Module.swift") {
+                    src = src.replace(
+                        "let directory",
+                        "let probe = Presentation()\n  let directory",
+                    );
+                }
                 if rel.ends_with("PickerProvider.swift") {
                     src = src
                         .replace("context.present(call)", "probe.present(call)")
@@ -759,10 +775,6 @@ fn photo_provider() {
                         .replace(
                             "picker?.dismiss(animated: false)",
                             "self.probe.dismissed = picker != nil",
-                        )
-                        .replace(
-                            "let directory",
-                            "let probe = Presentation()\n  let directory",
                         );
                 }
                 if let Some((from, to)) = edits {
@@ -776,6 +788,60 @@ fn photo_provider() {
         } else {
             let error = result.expect_err(&format!("seed {tag} passed"));
             assert!(error.contains(failure), "{error}");
+        }
+    }
+}
+
+/// Reads the Simulator's own photo library through PhotoKit.
+#[test]
+#[ignore = "needs the iOS Simulator"]
+fn photo_library() {
+    let device = Device::create();
+    for (tag, answer, checks, edits, failure) in [
+        ("pass", "grant", 9, ("\0", ""), ""),
+        ("refused", "revoke", 2, ("\0", ""), ""),
+        ("bound", "grant", 0, ("\">=\"", "\">\""), "newest first"),
+        (
+            "order",
+            "grant",
+            0,
+            ("ascending: false", "ascending: true"),
+            "newest first",
+        ),
+        (
+            "limit",
+            "grant",
+            0,
+            ("options.fetchLimit =", "_ ="),
+            "the limit",
+        ),
+        (
+            "access",
+            "revoke",
+            0,
+            ("status: .denied", "status: .granted"),
+            "a refusal is an answer",
+        ),
+    ] {
+        let probe = harness::Probe {
+            name: "photo-library",
+            dir: "photos",
+            slices: &["library"],
+            swift: "PhotoLibraryProbe.swift",
+            support: &[],
+            rust_core: None,
+            checks,
+        };
+        device.photo_access(answer);
+        let result = run_probe(&device, &probe, &probe_tag(&probe, tag), &|_, _, src| {
+            src.replace("try context.registerPickedFiles", "keepFiles")
+                .replace(edits.0, edits.1)
+        });
+        if failure.is_empty() {
+            assert_eq!(result.unwrap(), probe.checks, "{tag}");
+        } else {
+            let error = result.expect_err(&format!("seed {tag} passed"));
+            assert!(error.contains(failure), "{tag}: {error}");
         }
     }
 }

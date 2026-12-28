@@ -562,6 +562,7 @@ fn photos_belong_to_the_requesting_window() {
         &exact_pkg_photos::schema(),
         &[
             package.join("swift/ExactPhotos.swift"),
+            package.join("swift/Module.swift"),
             package.join("swift/PickerProvider.swift"),
             package.join("tests/Windows.swift"),
         ],

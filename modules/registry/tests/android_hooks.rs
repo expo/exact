@@ -177,6 +177,11 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/media",
+        "still",
+        Called("StillPhoto.kt", &["android.permission.CAMERA"], &[]),
+    ),
+    (
+        "@exact/media",
         "playback",
         Called("PlaybackLevel.kt", &[], &[]),
     ),
@@ -188,7 +193,7 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/photos",
         "library",
-        Refused("library access has no Android adapter"),
+        Called("Library.kt", &["android.permission.READ_MEDIA_IMAGES"], &[]),
     ),
     ("@exact/clipboard", "core", Served("ExactClipboard.kt", &[])),
     ("@exact/clipboard", "link", Refused("Linux and the web")),
@@ -705,31 +710,23 @@ fn seeded_android_defects_are_each_refused() {
         (
             "a slice served on Android that no adapter implements",
             |packages| {
-                let photos = package_mut(packages, "@exact/photos");
-                for target in &mut photos.schema.providers[0].targets {
+                let server = package_mut(packages, "@exact/local-server");
+                for target in &mut server.schema.providers[0].targets {
                     if target.target == Target::Android {
                         target.predicates.clear();
                     }
                 }
             },
-            &["@exact/photos:library: links on Android, declared refused"],
+            &["@exact/local-server:ipc: links on Android, declared refused"],
         ),
         (
             "a refused slice that an adapter implements",
             |packages| {
-                let photos = package_mut(packages, "@exact/photos");
-                let picker = photos.sources.get_mut("Picker.kt").unwrap();
-                picker.push_str("\nclass Library : ExactPhotosLibrarySlice {}\n");
-                for target in &mut photos.schema.providers[0].targets {
-                    if target.target == Target::Android {
-                        target.predicates = vec![SupportPredicate {
-                            field: SLICE_PREDICATE.into(),
-                            allowed_values: vec!["picker".into()],
-                        }];
-                    }
-                }
+                let server = package_mut(packages, "@exact/local-server");
+                let adapter = server.sources.get_mut("ExactLocalServer.kt").unwrap();
+                adapter.push_str("\nclass Ipc : ExactLocalServerIpcSlice {}\n");
             },
-            &["@exact/photos:library: android/Picker.kt implements ExactPhotosLibrarySlice, so the slice is served"],
+            &["@exact/local-server:ipc: android/ExactLocalServer.kt implements ExactLocalServerIpcSlice, so the slice is served"],
         ),
         (
             "a refusal whose declared reason is not the expected one",

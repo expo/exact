@@ -120,7 +120,7 @@ Check each package's entry for browser requirements.
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
-| [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia`, `queryLibrary`, `openPhoto` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU or Vulkan |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -3016,14 +3016,16 @@ A contextual palette can offer undo and redo. Leave `ignore` and
 
 Use `pickMedia` on the web or in a standalone iOS, macOS or Android app
 without collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
-receives only the files a person selects. All four targets refuse
-`queryLibrary` even with the `photos.library` grant. The other native
-targets refuse both calls.
+receives only the files a person selects. To find a photo before the person
+chooses one, a standalone iOS or Android app can
+[search the library](#find-a-photo-by-its-capture-time). `exact check` refuses
+that on the web and macOS, and every call on the other native targets.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `pickMedia` | none | `PhotoAsset[]` | none |
-| `queryLibrary` | none | `PhotoAsset[]` | `photos.library` |
+| `queryLibrary` | `takenAfter?: number, takenBefore?: number, limit?: number` | `PhotoLibrary` | `photos.library` |
+| `openPhoto` | `id: string` | `PhotoAsset` | `photos.library` |
 
 `PhotoAsset` is `{ id: string, kind: string, path: string? }`, where `kind` is `"image"`
 or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
@@ -3043,6 +3045,80 @@ first photo finishes downloading last. Each `path` names a copy under
 `app:/tmp/picked/` until the session ends or the app releases the file.
 On Android and the web, `path` is `none`. The web adapter supplies an
 `objectUrl` for the file.
+
+#### Find a photo by its capture time
+
+`queryLibrary` lists photos of the person's library, newest first, without
+reading their files. The app compares the times and opens only the photo it
+wants. An app that only calls `pickMedia` asks for none of this.
+
+```json
+{
+  "app": { "id": "com.example.readings", "name": "Readings" },
+  "packages": ["@exact/photos"],
+  "grants": ["photos.library"],
+  "apple": { "permissions": { "NSPhotoLibraryUsageDescription": "Finds the photo you took with a reading." } },
+  "permissions": { "android.permission.READ_MEDIA_IMAGES": "Finds the photo you took with a reading." }
+}
+```
+
+`takenAfter` and `takenBefore` are epoch milliseconds. A photo taken exactly
+at `takenAfter` matches, and one taken exactly at `takenBefore` does not.
+`limit` is from 1 to 500, and 50 without it.
+
+`PhotoLibrary` is `{ status, photos }`. Each photo is `{ id, takenAt? }`.
+`takenAt` is the capture time in epoch milliseconds, or `none` if the library
+has no time for the photo. With either bound, photos without a time do not
+match. Without bounds they come last.
+
+| `status` | Meaning |
+|---|---|
+| `"granted"` | The app can read every photo. An empty `photos` means that none matches. |
+| `"limited"` | The person shared some photos, and `photos` holds only those that match. |
+| `"denied"` | The person or a device setting refused. |
+| `"prompt"` | Android could not ask. Call again from a button. |
+
+The first call asks for access. iOS can ask when the app opens, and Android
+only after a press. Later calls use the person's choice. With `"limited"`,
+iOS offers to share more photos once each time the app starts. On Android the
+person changes the selection in the system settings.
+
+`openPhoto(id=...)` copies one photo for this session and answers with a
+`PhotoAsset`, as `pickMedia` does. Show it with `image(photo.id)`. On iOS the
+photo can come from iCloud, so the call can take a while. The copy keeps the
+photo's location on iOS, and Android removes it. The call fails with
+`NotFound` if the photo was deleted or is no longer shared, and with
+`PermissionDenied` without access. It opens JPEG, PNG, WebP, HEIC, HEIF and
+GIF files of up to 50 MiB. Use an `id` only on the device that gave it.
+
+```contract
+use queryLibrary, openPhoto, PhotoLibrary, PhotoAsset from "@exact/photos"
+component App:
+  state reading = 1766750400000
+  mutation library as shape PhotoLibrary
+  mutation photo as shape PhotoAsset
+  derive near = match library { case some(l) => l.photos, case none => [] }
+  derive access = match library { case some(l) => l.status, case none => "waiting" }
+  action find:
+    send library = queryLibrary(takenAfter=reading - 300000, takenBefore=reading + 300000, limit=10)
+  action open(id: string):
+    send photo = openPhoto(id=id)
+  view:
+    column:
+      button "Find photos" press=find disabled=pending(library)
+      if access == "denied":
+        text "Allow photos for this app in Settings"
+      for item in near key=item.id:
+        button "Open" press=open(item.id)
+      match photo:
+        some(file):
+          image(file.id, width=168, height=149, object-fit="contain", alt="The photo taken with the reading")
+        none:
+          text "No photo open"
+```
+
+The [complete example](packages/photos/tests/find) has scenario tests for
+limited access and a refusal.
 
 **Scan a photographed page on macOS or iOS.** Run `exact module install scanner`.
 In `app.json`, list both `"local/scanner"` and `"@exact/photos"` in `packages`
