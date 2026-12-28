@@ -171,9 +171,9 @@ pub fn check_android_commands(
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
         check = match (name, arity) {
-            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange", _) if fields => Ok(()),
-            ("focus" | "selectText" | "blur" | "setSelectionRange", _) => {
-                Err("Use focus(id), selectText(id), blur(), blur(id) or setSelectionRange(id, start, end) with --cfg exact_field_commands")
+            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange" | "format", _) if fields => Ok(()),
+            ("focus" | "selectText" | "blur" | "setSelectionRange" | "format", _) => {
+                Err("Use focus(id), selectText(id), blur(), blur(id), setSelectionRange(id, start, end) or format(id, command) with --cfg exact_field_commands")
             }
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
@@ -210,7 +210,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         InitialColour,
         Input(String),
         DateStep,
-        MarkdownField,
+        MarkdownPills,
+        Format,
         Frame(String),
         FrameCommand(String),
         Decorations(String),
@@ -236,6 +237,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     {
         gaps.entry(Gap::Seek).or_default();
     }
+    if !crate::plan_uses_markdown_field(p)
+        && exact_core_plan::any_command(p, |name, _| name == "format")
+    {
+        gaps.entry(Gap::Format).or_default();
+    }
     let commands = |wrong: fn(&str, u64) -> bool| exact_core_plan::any_command(p, wrong);
     if commands(|name, n| name == "requestPictureInPicture" && n != 1) {
         gaps.entry(Gap::PictureOptions).or_default();
@@ -252,9 +258,9 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let site = AdmissionSite::NodeBinding(NodesId(i as u32), step);
             record(Gap::DateStep, site);
         }
-        if let Some(id) = crate::atoms::markdown_field(p, &node) {
+        if let Some(id) = crate::atoms::markdown_pills(p, &node) {
             record(
-                Gap::MarkdownField,
+                Gap::MarkdownPills,
                 AdmissionSite::NodeBinding(NodesId(i as u32), id),
             );
         }
@@ -466,10 +472,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 message,
                 r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, message with `messageOrigins`, and newwindow with a `partition`."#.into(),
             ),
-            Gap::MarkdownField => (
+            Gap::MarkdownPills => (
                 "prop.markup".into(),
-                r#"Android edits a plain `textarea` and cannot display `markup="markdown"` in it."#.into(),
-                r#"Remove `markup` to edit the source or use `text` with `markup="markdown"` for a preview."#.into(),
+                r#"Android draws the `atoms` of a plain `textarea` and not of one with `markup="markdown"`."#.into(),
+                "Remove `markup` to keep the pills, or remove `atoms` and `atomFaces` to keep the Markdown styles.".into(),
+            ),
+            Gap::Format => (
+                "command.format".into(),
+                r#"`format` needs a `textarea markup="markdown"`, and this app has none."#.into(),
+                r#"Add `markup="markdown"` to the `textarea` with that `id`, or remove the command."#.into(),
             ),
             Gap::Atoms(message) => (
                 "prop.atomFaces".into(),

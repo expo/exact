@@ -46,6 +46,7 @@ impl SwiftHooks {
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
+        self.access_disabled = reloadable || selection::access_disabled(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
@@ -272,6 +273,7 @@ impl SwiftHooks {
                 | "tab-hints"
                 | "editor-hints"
                 | "disclosure-access"
+                | "collection-items"
                 | "system-actions"
                 | "input-labels"
                 | "access-focus"

@@ -17,6 +17,7 @@ pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
     field_decorations: bool,
+    markdown_field: bool,
     field_scheme: bool,
     field_sizing: bool,
     vertical_input: bool,
@@ -211,6 +212,7 @@ impl Features {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             field_decorations: exact_core_plan::field_decorations(plan),
+            markdown_field: link::plan_uses_markdown_field(plan),
             keyboard,
             keyboard_dismissal,
             scroll_drags,
@@ -358,6 +360,9 @@ impl Features {
         if self.atoms {
             map.push_str(" Java_exact_android_AtomNative_tokens;");
         }
+        if self.markdown_field {
+            map.push_str(" Java_exact_android_MarkdownNative_*;");
+        }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
         }
@@ -491,6 +496,7 @@ impl Features {
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_decorations, "fields", "FieldDecorations"),
+            (self.markdown_field, "fields", "MarkdownField"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.field_sizing, "fields", "GrowingField"),
             (self.vertical_input, "fields", "VerticalInput"),
@@ -755,6 +761,7 @@ pub(crate) fn compile_rust(
     for (selected, flag) in [
         (features.field_length, "--cfg=exact_field_length"),
         (features.field_decorations, "--cfg=exact_field_decorations"),
+        (features.markdown_field, "--cfg=exact_markdown_field"),
         (features.field_scheme, "--cfg=exact_field_scheme"),
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),

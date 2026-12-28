@@ -464,6 +464,12 @@ pub(super) fn plan_refusals(
     out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
     for (required, key, missing, fix) in [
         (
+            crate::select::mac_access_sets(plan),
+            "host.macos.access-sets",
+            "This macOS host cannot present tree, treeitem, aria-rowcount, aria-colcount or aria-rowindex",
+            "Build a standalone AppKit app without a world or omit these roles and attributes.",
+        ),
+        (
             exact_core_plan::field_decorations(plan),
             "prop.decorations",
             "This macOS host has no field decoration reader",
