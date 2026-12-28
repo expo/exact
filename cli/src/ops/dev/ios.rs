@@ -95,3 +95,89 @@ impl Modules {
         Ok(result.product)
     }
 }
+
+/// The executable is signed again for every plan. Compare the host build key
+/// and every resource outside the publication and its signature.
+fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    let mut files = Vec::new();
+    for path in exact_engine_carrier::contents(bundle) {
+        let name = path.strip_prefix(bundle).unwrap();
+        if path.is_file()
+            && !matches!(
+                name.to_str(),
+                Some(
+                    "Hello"
+                        | "hello.plan"
+                        | "hello.sites"
+                        | "hello.selections"
+                        | "_CodeSignature/CodeResources"
+                )
+            )
+        {
+            files.push((
+                name.to_owned(),
+                exact_toolchain::digest(&std::fs::read(path)?),
+            ));
+        }
+    }
+    Ok(files)
+}
+
+pub(super) fn publish(
+    dir: &Path,
+    current: &super::Publication,
+    next: Option<&super::Publication>,
+) -> Result<()> {
+    let next = next.ok_or("This edit needs a different host.")?;
+    let key = |p: &super::Publication| p.build().publication.as_ref().map(|b| b.cache_key.clone());
+    if key(current).is_none()
+        || key(current) != key(next)
+        || resources(&current.bundle)? != resources(&next.bundle)?
+    {
+        return Err("The host or its resources changed.".into());
+    }
+    let bytes = std::fs::read(next.bundle.join("hello.plan"))?;
+    send_edit(dir, &bytes)
+}
+
+#[cfg(unix)]
+fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixStream,
+        time::Duration,
+    };
+    if bytes.len() > 2_097_152 {
+        return Err("The plan exceeds the 2 MiB live edit limit.".into());
+    }
+    // simctl returns a PID before UIKit has opened the first scene.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let mut socket = loop {
+        match UnixStream::connect(dir.join("edit")) {
+            Ok(socket) => break socket,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && std::time::Instant::now() < until =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let timeout = Some(Duration::from_secs(10));
+    socket.set_read_timeout(timeout)?;
+    socket.set_write_timeout(timeout)?;
+    socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    socket.write_all(bytes)?;
+    let mut reply = String::new();
+    BufReader::new(socket).read_line(&mut reply)?;
+    if serde_json::from_str::<serde_json::Value>(&reply)?["applied"] != true {
+        return Err("The running session kept its frame. This edit requires a rebuild.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn send_edit(_: &Path, _: &[u8]) -> Result<()> {
+    Err("Simulator edits require macOS.".into())
+}

@@ -373,10 +373,20 @@ pub fn launch_bundle(
     identifier: &str,
     url: &str,
 ) -> Result<Option<u32>> {
+    launch_with_edits(sim, bundle, identifier, url, None)
+}
+
+pub fn launch_with_edits(
+    sim: &HumanSimulator,
+    bundle: &Path,
+    identifier: &str,
+    url: &str,
+    edits: Option<&Path>,
+) -> Result<Option<u32>> {
     let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
     let stdout = crate::stage("installing and opening the app", || {
         simulator::simctl(&["install", &sim.udid, bundle])?;
-        simulator::simctl(&[
+        let mut args = vec![
             "launch",
             "--terminate-running-process",
             &sim.udid,
@@ -384,7 +394,14 @@ pub fn launch_bundle(
             "--interactive",
             "--url",
             url,
-        ])
+        ];
+        if let Some(path) = edits {
+            args.extend([
+                "--edit-socket",
+                path.to_str().ok_or("invalid edit socket path")?,
+            ]);
+        }
+        simulator::simctl(&args)
     })?;
     Ok(parse_launch_pid(&stdout))
 }

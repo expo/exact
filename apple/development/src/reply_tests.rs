@@ -1193,3 +1193,36 @@ component App:
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn interactive_save_replaces_only_presentation_on_the_open_session() {
+    let mut session = boot();
+    show(&mut session);
+    shown(&mut session, "Waiting");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("replies.contract");
+    let compiled = Compiled::new(&path).unwrap();
+    let mut plan = compiled.plan().clone();
+    let mut edit = |from: &str, to: &str| {
+        let index = (0..plan.strings.len())
+            .find(|i| &plan.strings[*i] == from)
+            .unwrap();
+        plan.strings.set(index, to);
+        plan.encode()
+    };
+    let saved = edit("Waiting", "Loading");
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .replace_presentation(&saved)
+        .unwrap();
+    shown(&mut session, "Loading");
+    let incompatible = edit("advance", "renamed");
+    assert!(session
+        .engine()
+        .unwrap()
+        .engine
+        .replace_presentation(&incompatible)
+        .is_err());
+    shown(&mut session, "Loading");
+}

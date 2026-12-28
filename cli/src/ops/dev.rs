@@ -461,6 +461,7 @@ struct IosRunner {
     run_root: PathBuf,
     generation: u64,
     current: Option<Publication>,
+    edits: Option<tempfile::TempDir>,
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
@@ -483,6 +484,7 @@ impl IosRunner {
             run_root,
             generation: 0,
             current: None,
+            edits: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
             current_dir: None,
@@ -546,10 +548,18 @@ impl IosRunner {
             return Ok(());
         }
         let host = self.preflight(io::stderr())?;
-        self.stamp_and_launch(Some(host))
+        self.stamp(Some(host), self.running.is_some())
     }
 
     fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
+        self.stamp(host, false)
+    }
+
+    fn stamp(
+        &mut self,
+        host: Option<InteractiveHost>,
+        saving: bool,
+    ) -> exact_apple_tool::Result<()> {
         let (Some(sim), Some(host)) = (self.active_sim.clone(), host) else {
             return Ok(());
         };
@@ -559,7 +569,7 @@ impl IosRunner {
         self.generation += 1;
         let gen_dir = self.run_root.join(format!("gen-{}", self.generation));
         eprintln!(
-            "exact dev (iOS): building and launching on {} ({})...",
+            "exact dev (iOS): building for {} ({})...",
             sim.name,
             sim.os_label()
         );
@@ -583,9 +593,47 @@ impl IosRunner {
             let _ = fs::remove_dir_all(gen_dir);
             return Ok(());
         }
+        if saving && open {
+            if let (Some(edits), Some(current)) = (&self.edits, &self.current) {
+                let result = ios::publish(edits.path(), current, publication.as_ref());
+                if let Err(why) = result {
+                    drop(publication);
+                    let _ = fs::remove_dir_all(gen_dir);
+                    return Err(
+                        format!("{why} Press r or restart `exact dev ios` to rebuild.").into(),
+                    );
+                }
+                self.follow_watch(&sim, &bundle);
+                drop(publication);
+                let _ = fs::remove_dir_all(gen_dir);
+                self.running = built;
+                eprintln!(
+                    "exact dev (iOS): applied the save in place [pid {}]",
+                    self.launched_pid.unwrap()
+                );
+                return Ok(());
+            }
+        }
+        let edits = (cfg!(unix)
+            && publication.is_some()
+            && !bundle.join("canvas-drawers.json").exists()
+            && !bundle.join("app.ibc").exists())
+        .then(|| {
+            let mut builder = tempfile::Builder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(fs::Permissions::from_mode(0o700));
+            }
+            builder.prefix("exact-edit-").tempdir_in("/tmp")
+        })
+        .transpose()?;
+        let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
         interactive::boot_and_raise(&sim)?;
         let url = interactive::first_url(&self.app, &bundle)?;
-        let pid = interactive::launch_bundle(&sim, &bundle, &identifier, &url)?;
+        let pid =
+            interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
+        self.edits = edits;
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.
