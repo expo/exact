@@ -768,7 +768,7 @@ impl Packages {
     }
 
     /// Whether a provider runs at launch.
-    pub(in crate::build) fn launches(&self) -> bool {
+    pub fn launches(&self) -> bool {
         !self.launch.is_empty()
     }
 
@@ -1181,7 +1181,7 @@ impl Packages {
         if self.calls {
             sources.push(host.join("NativeCalls.swift"));
         }
-        if self.installed_abi || self.launches() {
+        if sdk != "macosx" && (self.installed_abi || self.launches()) {
             sources.push(host.join("ModuleLaunch.swift"));
         }
         if self.views {

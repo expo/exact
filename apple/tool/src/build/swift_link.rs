@@ -13,6 +13,12 @@ mod product;
 use product::*;
 pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
 
+impl core_product::Selected {
+    fn has_intent_parameters(&self) -> bool {
+        self.tools.is_some() || self.activity_presses
+    }
+}
+
 impl crate::admit::Playback {
     pub(super) fn now_playing(self) -> bool {
         self.background && self.exclusive
@@ -990,6 +996,7 @@ pub(super) fn compile_and_link(
         && !hooks.sdui
         && ctx.resident.is_none()
         && ctx.canvas_product.is_none()
+        && !ctx.own.activity_presses
         && packages.can_reuse_host();
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     let mut link = Vec::new();
@@ -1009,7 +1016,7 @@ pub(super) fn compile_and_link(
         && !separate
         && !ctx.compile_only
         && ctx.manifest.json.get("controls").is_none()
-        && ctx.own.tools.is_none()
+        && !ctx.own.has_intent_parameters()
         && ctx.own.placed_widgets.is_none();
     let incremental = if combined && ctx.combined_simulator {
         let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
@@ -1041,7 +1048,12 @@ pub(super) fn compile_and_link(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
         );
+        sources.swift(
+            ctx.own.module_tasks || ctx.own.activity_presses,
+            "background/BackgroundWake",
+        );
         sources.swift(ctx.own.module_tasks, "background/ModuleTasks");
+        sources.swift(ctx.own.activity_presses, "background/PressHost");
         attach(clipboard::Adapter::Background {
             has_exact_modules: clipboard,
         })?;
@@ -1134,7 +1146,7 @@ pub(super) fn compile_and_link(
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
     // App Intents uses reflection to match a parameter to its stored field.
-    let app_swift = has_app_swift(packages, false) || ctx.own.tools.is_some();
+    let app_swift = has_app_swift(packages, false) || ctx.own.has_intent_parameters();
     let mut exported_hooks = Vec::new();
     if !development {
         args.extend(macos_release_swift_flags(app_swift));

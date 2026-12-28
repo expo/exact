@@ -459,6 +459,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         background::emit_hooks(
             out,
             &self.background_tasks,
+            &self.activity_presses,
             self.background_calls,
             self.app_http,
         );

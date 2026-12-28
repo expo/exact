@@ -104,7 +104,7 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     assert!(out.contains("import ExactBackgroundAdapter"));
     assert!(out.contains("exactStartBackgroundHost("));
     assert!(out.contains(
-        "exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: { context.isAuthorized })"
+        "exactRunBundledCarrier(handlerName, args: args, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: { context.isAuthorized })"
     ));
     assert!(out.contains(
         "invokeHandler: { name, context in exactInvokeBundledBackgroundHandler(name, context) }"
@@ -144,7 +144,7 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     }
     .emit(&mut out_mod);
     assert!(out_mod.contains(
-        "exactInvokeBackgroundHandlerWithModules(handlerName, context, plan: plan, ibc: ibc)"
+        "exactInvokeBackgroundHandlerWithModules(handlerName, context, args: args, plan: plan, ibc: ibc)"
     ));
     assert!(out_mod.contains(
         "invokeHandler: { name, context in exactInvokeBundledBackgroundHandler(name, context) }"
@@ -193,6 +193,21 @@ fn a_handler_is_verified_with_what_a_wake_supplies() {
         let verify = |ibc: &[u8]| prepare("com.example.dash", &manifest, &plan, Some(ibc), false);
         let verified = verify(&bytes("refreshVehicle"));
         assert_eq!(verified.unwrap().len(), 1);
+        if !keeps {
+            let refused = prepare(
+                "com.example.dash",
+                &pressed_manifest("answer"),
+                &pressed_plan(),
+                Some(&bytes("answer")),
+                false,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains("Live Activity press") && refused.contains("exact:http"),
+                "{refused}"
+            );
+        }
         let missing = verify(&bytes("renamed")).unwrap_err().to_string();
         assert!(missing.contains("refreshVehicle"), "{missing}");
     }
@@ -210,15 +225,15 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
     let tasks = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
     let serves = "exactServeModuleTasks(self, [\"nights\": \"drainOutbox\", ]) { name, context in exactInvokeBundledBackgroundHandler(name, context) }";
     let mut out = String::new();
-    emit_hooks(&mut out, &tasks, true, false);
+    emit_hooks(&mut out, &tasks, &[], true, false);
     assert!(out.contains(serves), "{out}");
     assert!(!out.contains("(id: \"nights\""), "{out}");
     let mut plain = String::new();
-    emit_hooks(&mut plain, &tasks[1..], true, false);
+    emit_hooks(&mut plain, &tasks[1..], &[], true, false);
     assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
     // Without a scheduled task the app starts no scheduler.
     let mut own = String::new();
-    emit_hooks(&mut own, &tasks[..1], true, false);
+    emit_hooks(&mut own, &tasks[..1], &[], true, false);
     assert!(
         own.contains(serves) && !own.contains("exactStartBackgroundHost"),
         "{own}"
@@ -230,6 +245,82 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
         error.contains("\"nights\"") && error.contains("requires app.launch"),
         "{error}"
     );
+}
+
+fn pressed_plan() -> exact_plan::Plan {
+    contract::compile(
+        r#"component App:
+  resource r1 = answer("a", "stop", "") as shape bool else empty()
+  resource r2 = withParam(1) as shape bool else empty()
+  view:
+    text (r1 ? "a" : (r2 ? "b" : "c"))
+"#,
+    )
+    .unwrap()
+}
+
+fn pressed_manifest(press: &str) -> contract::Manifest {
+    contract::Manifest {
+        json: serde_json::json!({"live_activities": [{
+            "kind": "fast", "component": "Fast", "state": "State", "preview": {}, "press": press
+        }]}),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_press_of_an_activity_reaches_its_app_source_without_a_task() {
+    let plan = pressed_plan();
+    let ibc = sample_ibc("export function answer(id, name, value) { return true; }");
+    let check = |press: &str, ibc: Option<&[u8]>, delivery: bool| {
+        prepare(
+            "com.example.dash",
+            &pressed_manifest(press),
+            &plan,
+            ibc,
+            delivery,
+        )
+        .map(|tasks| tasks.len())
+        .map_err(|e| e.to_string())
+    };
+    assert_eq!(check("answer", Some(&ibc), false), Ok(0));
+    for (press, ibc, delivery, why) in [
+        (
+            "missing",
+            Some(&ibc[..]),
+            false,
+            "declare an app source missing(activity: string",
+        ),
+        (
+            "withParam",
+            Some(&ibc[..]),
+            false,
+            "declare an app source withParam(activity: string",
+        ),
+        ("answer", None, false, "needs bundled app bytecode"),
+        ("answer", Some(&ibc[..]), true, "over-the-air delivery"),
+        (
+            "answer",
+            Some(&sample_ibc("export function other() {}")[..]),
+            false,
+            "answer",
+        ),
+    ] {
+        let refused = check(press, ibc, delivery).unwrap_err();
+        assert!(refused.contains(why), "{press}: {refused}");
+    }
+
+    let presses = [("fast".to_owned(), "answer".to_owned())];
+    for app_modules in [false, true] {
+        let mut out = String::new();
+        emit_hooks(&mut out, &[], &presses, app_modules, false);
+        assert!(out.contains("[\"fast\": \"answer\", ]"), "{out}");
+        assert!(
+            out.contains("exactInvokeBundledBackgroundHandler(source, context, args)"),
+            "{out}"
+        );
+        assert!(!out.contains("extension AppDelegate"), "{out}");
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -317,7 +408,9 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             );
                         }
                         // Only an app with modules can have a task of kind `module`.
-                        emit_hooks(&mut swift, if app_modules { own } else { tasks }, app_modules, true);
+                        let presses = [("fast".to_owned(), "refreshVehicle".to_owned())];
+                        let tasks = if app_modules { own } else { tasks };
+                        emit_hooks(&mut swift, tasks, &presses, app_modules, true);
                         swift.push_str(crate::build::APP_UPLOAD_STUB);
                         swift.push_str(crate::build::APP_DOWNLOAD_STUB);
                         swift.push_str(crate::build::http_reader_link(false));
@@ -347,7 +440,10 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             .arg(&bridge)
                             .arg(root().join("apple/native-views/HttpSender.swift"))
                             .arg(root().join("apple/background/WakeHTTP.swift"))
-                            .arg(root().join("apple/background/BackgroundHost.swift"));
+                            .arg(root().join("apple/background/BackgroundHost.swift"))
+                            .arg(root().join("apple/background/BackgroundWake.swift"))
+                            .arg(root().join("apple/background/PressHost.swift"))
+                            .arg(root().join("apple/activities/Press.swift"));
                         if app_modules {
                             cmd.arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
                                 .arg(root().join("modules/apple-runtime/ExactSDK.swift"))
