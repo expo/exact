@@ -86,15 +86,24 @@ pub fn plan_uses_hrefs(p: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
 }
 
-/// Whether a link's `target` can only be `_blank` and its address only one outside the app. A
-/// host then opens it in the person's browser, as it does without a `target`.
-pub fn opens_browser(p: &Plan, node: &NodesRow) -> bool {
+/// Whether a link's `target` can only be `_blank` and its address only one that starts with one of
+/// `schemes`. A host then opens it in the person's browser, as it does without a `target`.
+pub fn opens_browser(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
     let bound = |id| node_bindings(p, node).find(|b| b.is_prop(id));
-    let only = |b: &BindingsRow, test: fn(&str) -> bool| !may_supply(p, b, |word| !test(word));
-    bound(PropId::Target).is_some_and(|b| only(&b, |word| word.eq_ignore_ascii_case("_blank")))
-        // Without routes, no address leads into the app.
-        && (p.router.is_none()
-            || bound(PropId::Href).is_some_and(|b| only(&b, on_the_web) || begins_on_the_web(p, &b)))
+    let on_the_web = |address: &str| schemes.iter().any(|scheme| address.starts_with(scheme));
+    let blank = |b| !may_supply(p, &b, |word| !word.eq_ignore_ascii_case("_blank"));
+    bound(PropId::Target).is_some_and(blank)
+        && bound(PropId::Href).is_some_and(|b| {
+            let mut leads_out = true;
+            // A link with an empty address does nothing.
+            if code::closed_string_words(p, &b, |word| {
+                leads_out &= word.is_empty() || on_the_web(word);
+            }) {
+                return leads_out;
+            }
+            // Without routes, no address leads into the app.
+            literal_start(p, &b).map_or(p.router.is_none(), on_the_web)
+        })
 }
 
 /// Whether the element is the app's search tab and its `rel` says nothing else. A host that draws
@@ -113,44 +122,32 @@ pub fn rel_search(rel: &str) -> bool {
     words.peek().is_some() && words.all(|word| word.eq_ignore_ascii_case("search"))
 }
 
-fn on_the_web(address: &str) -> bool {
-    address.starts_with("https://") || address.starts_with("http://")
-}
-
-/// Whether the text joins values onto a literal web address.
-fn begins_on_the_web(p: &Plan, b: &BindingsRow) -> bool {
+/// The literal onto which the text joins its other values.
+fn literal_start<'p>(p: &'p Plan, b: &BindingsRow) -> Option<&'p str> {
     use Opcode::{
-        Call, Concat, Field, LoadDerive, LoadIndex, LoadItem, LoadLocal, LoadSlot, Number, Return,
-        Str,
+        Add, Bool, Call, Concat, Div, Eq, Field, Ge, Gt, Jump, JumpIfFalse, Le, LoadBound,
+        LoadDerive, LoadIndex, LoadItem, LoadLocal, LoadSlot, Lt, Mul, Ne, Neg, Not, Number, Rem,
+        Return, Str, Sub,
     };
     let mut ops = instructions_of(p.code_at(b.expr)).flatten();
-    let first = ops.next().filter(|op| op.op == Str);
-    if !first.is_some_and(|op| on_the_web(p.str(StrId(op.args[0] as u32)))) {
-        return false;
-    }
-    // The address stays at the bottom of the stack until `Concat` takes it as the left side.
+    let first = ops.next().filter(|op| op.op == Str)?;
+    // The literal stays at the bottom of the stack until `Concat` takes it as the left side.
     let mut above = 0usize;
     for op in ops {
-        let taken = match op.op {
-            Str | Number | LoadSlot | LoadDerive | LoadItem | LoadIndex | LoadLocal => 0,
-            Field => 1,
-            Call => match Stdlib::from_wire(op.args[0] as u8) {
-                Some(function) => function.arity(),
-                None => return false,
-            },
-            Concat if above > 0 => {
-                above -= 1;
-                continue;
-            }
-            Return => return above == 0,
-            _ => return false,
+        let (taken, left) = match op.op {
+            Str | Bool | Number | LoadSlot | LoadDerive | LoadItem | LoadIndex | LoadBound
+            | LoadLocal => (0, 1),
+            Field | Not | Neg => (1, 1),
+            Eq | Ne | Lt | Le | Gt | Ge | Add | Sub | Mul | Div | Rem => (2, 1),
+            Call => (Stdlib::from_wire(op.args[0] as u8)?.arity(), 1),
+            // The second arm of a choice leaves its value in place of the first.
+            Concat | JumpIfFalse | Jump => (1, 0),
+            Return => return (above == 0).then(|| p.str(StrId(first.args[0] as u32))),
+            _ => return None,
         };
-        let Some(left) = above.checked_sub(taken) else {
-            return false;
-        };
-        above = left + 1;
+        above = above.checked_sub(taken)? + left;
     }
-    false
+    None
 }
 
 /// An explicit role takes precedence over the role implied by a nonempty href.

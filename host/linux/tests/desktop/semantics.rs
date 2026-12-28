@@ -371,6 +371,12 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
 
 #[test]
 fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
+    links_dispatch(());
+    #[cfg(feature = "reader")]
+    links_dispatch(reader::Documents::default());
+}
+
+fn links_dispatch(pages: impl crate::Http + 'static) {
     let plan = contract::compile(
         r#"routes nav:
   home "/"
@@ -389,7 +395,7 @@ component Reader:
 "#,
     )
     .unwrap();
-    let host = Host::boot(plan, "/", (), (), (320, 180)).unwrap();
+    let host = Host::boot(plan, "/", (), pages, (320, 180)).unwrap();
     let choose = target(&host, "choose");
     let read = target(&host, "read");
     let (send, opened) = mpsc::channel();

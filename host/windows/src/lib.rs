@@ -660,7 +660,9 @@ impl Program {
             use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
             node_bindings(&plan, node).any(|b| b.is_prop(PropId::Target))
         };
-        if (plan.nodes.iter()).any(|n| targets(&n) && !exact_core_plan::opens_browser(&plan, &n)) {
+        if (plan.nodes.iter()).any(|n| {
+            targets(&n) && !exact_core_plan::opens_browser(&plan, &n, &["https://", "http://"])
+        }) {
             return Err("Windows preview opens only web addresses with a link target".into());
         }
         let admitted = admitted?;

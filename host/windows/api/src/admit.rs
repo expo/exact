@@ -706,7 +706,7 @@ impl Report<'_> {
                 continue;
             }
             if binding.is_prop(PropId::Target) {
-                if !exact_core_plan::opens_browser(self.plan, node) {
+                if !exact_core_plan::opens_browser(self.plan, node, &["https://", "http://"]) {
                     self.refuse(BLANK.into(), Some(site));
                 }
                 continue;

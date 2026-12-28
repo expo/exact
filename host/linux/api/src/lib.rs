@@ -753,7 +753,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             (n.bindings.iter().map(|id| p.binding(id)))
                 .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
         };
-        if exact_core_plan::opens_browser(p, &n) {
+        if exact_core_plan::opens_browser(p, &n, &["https://"]) {
             browser_links.extend(n.bindings.iter().map(|id| id.0));
         }
         if exact_core_plan::marks_search_tab(p, &n) {
