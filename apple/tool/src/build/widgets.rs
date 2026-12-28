@@ -534,6 +534,10 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
     let product = build_path(Options::release(true), "toolface", &source, true)?;
     let out = product.bundle.parent().unwrap();
     let swift = fs::read_to_string(out.join("AppTools.swift"))?;
+    let request = swift
+        .find(r#"$input.requestValue("What did you eat?")"#)
+        .unwrap();
+    assert!(request < swift.find("requestConfirmation(").unwrap());
     assert!(swift.contains("throw needsToContinueInForegroundError()"));
     // Xcode records requestValueDialog in the parameter initializer, outside extract.actionsdata.
     let constants: Vec<Value> =

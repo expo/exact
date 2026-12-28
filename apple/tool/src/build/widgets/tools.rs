@@ -100,9 +100,10 @@ pub fn lower(
         } else {
             "throw ToolFailure.failed"
         };
-        let prompt = face["parameters"][key]["prompt"]
-            .as_str()
-            .map(|text| format!(", requestValueDialog: {}", literal(text)))
+        let question = face["parameters"][key]["prompt"].as_str().map(literal);
+        let prompt = question
+            .as_ref()
+            .map(|text| format!(", requestValueDialog: {text}"))
             .unwrap_or_default();
         let auth = match apple["authentication"].as_str() {
             None | Some("required") => "requiresAuthentication",
@@ -130,8 +131,14 @@ struct {intent}: ForegroundContinuableIntent {{
   @Parameter(title: {label}{prompt}) var input: String
 
   func perform() async throws -> some IntentResult & ReturnsValue<Double> {{
+    let argument: String
+    if #available(iOS 18.2, *), case .unset = $input.valueState {{
+      argument = try await $input.requestValue({question})
+    }} else {{
+      argument = input
+    }}
     {confirm}
-    let (value, failed) = try await callTool({action}, {result}, {fails}, input)
+    let (value, failed) = try await callTool({action}, {result}, {fails}, argument)
     if failed {{
       {failure}
     }}
@@ -139,6 +146,7 @@ struct {intent}: ForegroundContinuableIntent {{
   }}
 }}
 "#,
+            question = question.unwrap_or_default(),
             title = literal(title),
             description = literal(plan.str(row.description)),
             label = literal(parameter["title"].as_str().unwrap_or(key)),
