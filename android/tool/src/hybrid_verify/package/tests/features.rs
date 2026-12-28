@@ -766,10 +766,8 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
         assert!(has("Paragraph.kt"));
         assert!(has("links/LinkRole.kt"));
         assert!(!has("LinkRoleStub.kt"));
-        for name in ["InlineControls", "VirtualHitTest"] {
-            assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
-            assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
-        }
+        assert_eq!(has("InlineControls.kt"), inline, "{body}");
+        assert_eq!(has("InlineControlsStub.kt"), !inline, "{body}");
     }
 }
 
@@ -832,7 +830,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
             ("WheelScroll", scrollable),
             ("SceneOverflow", scrollable),
             ("RoundedClips", body == rounded),
-            ("VirtualHitTest", body == rounded),
+            ("VirtualHitTest", true),
         ] {
             assert_eq!(has(&format!("{name}.kt")), selected, "{name} for {body}");
             assert_eq!(
@@ -932,12 +930,6 @@ fn each_box_feature_ships_only_its_own_reader() {
             assert_eq!(has(source), selected == Some(i), "{source}{style}");
             assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
         }
-        // TalkBack finds a box where its keyframes draw it.
-        assert_eq!(
-            has("geometry/VirtualHitTest.kt"),
-            selected == Some(5),
-            "{style}"
-        );
     }
 }
 
