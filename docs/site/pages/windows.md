@@ -227,6 +227,26 @@ component Player:
 
 ## Window size and relaunch
 
+Use `resize` to reflow a page as its size changes. To wait until the reader lets go of the window edge before regenerating thumbnails, run `exact module install window-resize` in the app directory. It works in standalone macOS and iPadOS apps. Set `host.ios.minimumOS` to `"26.0"` or later in `app.json`.
+
+Read `windowResize()` in the root component. The stream starts with the state of this window. `active` stays true through a pause. `completed` counts the releases since this read began, even if the last size arrived earlier. A keyboard, a rotation or a switch between displays alone leaves both fields unchanged.
+
+```contract
+use WindowResize, windowResize from "local/window-resize"
+
+component Reader:
+  resource drag = windowResize() as shape WindowResize else empty()
+  state thumbnails = 0
+  task redraw when drag.completed > 0 key=drag.completed:
+    change(regenerate)
+  action regenerate:
+    thumbnails = thumbnails + 1
+  view:
+    column:
+      text (drag.active ? "Resizing" : "Ready") testId="status"
+      text `Thumbnail updates: ${thumbnails}`
+```
+
 Set the first Mac window's size with [`host.macos.window`](platforms/macos.md#window-and-system-version) in `app.json`. Its default content size is 900 by 640 points and its default minimum is 320 by 240. A new window normally starts at the size of the window that opened it.
 
 A Mac app relaunches with one window. When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Settings remembers the last pane only until the app quits.

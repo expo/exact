@@ -1,5 +1,6 @@
 //! Typed trampolines live in the provider target with its internal provider class.
 use exact_module_schema::{codegen, FieldDecl, ModuleSchema, StreamContract, TypeRef};
+use exact_plan::Plan;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -507,4 +508,20 @@ extension SessionView {
 "#),
         (false,false) => {}
     }
+}
+
+/// UIKit reports a window drag from iOS 26, so an app that reads it cannot support less.
+pub(super) fn check_window_resize(plan: &Plan, app: &Path) -> Result<(), String> {
+    if !super::local::calls(plan).any(|m| {
+        plan.str(m.package) == "local/window-resize" && plan.str(m.declared) == "windowResize"
+    }) {
+        return Ok(());
+    }
+    let manifest = contract::Manifest::read(app)?;
+    if manifest.json.pointer("/host/ios/minimumOS").is_none()
+        || exact_apple_stamp::plist::minimum_os(&manifest, Some("26.0")).is_err()
+    {
+        return Err("windowResize needs iOS 26 or later. Set host.ios.minimumOS to \"26.0\" or remove windowResize.".into());
+    }
+    Ok(())
 }

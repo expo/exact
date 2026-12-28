@@ -21,7 +21,7 @@ mod assets;
 mod car;
 mod channels;
 mod television;
-pub use activities::Activity;
+pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};

@@ -489,6 +489,7 @@ impl Loader<'_, '_> {
                         platform_files,
                         elsewhere,
                     ) = {
+                        let preview = self.cx.preview.take();
                         let mut loader =
                             Loader::new(self.cx, app_root, &entry, entry.clone(), &src, &other_key);
                         std::mem::swap(&mut loader.declaration_files, &mut decl_files);
@@ -566,6 +567,7 @@ impl Loader<'_, '_> {
                         } else {
                             None
                         };
+                        loader.cx.preview = preview;
                         loader.declaration_files.boundary = boundary;
                         std::mem::swap(&mut loader.declaration_files, &mut decl_files);
                         (
@@ -781,6 +783,10 @@ impl Loader<'_, '_> {
             .and_then(|dir| dir.strip_prefix(self.app_root).ok())
             .unwrap_or_else(|| Path::new(""))
             .to_path_buf();
+        let mut manifest = manifest;
+        if self.cx.preview.is_some() {
+            crate::previews::isolate(&mut manifest);
+        }
         self.sources.manifest = Some(manifest);
         self.sources.manifest_bytes = bytes;
         diagnostics

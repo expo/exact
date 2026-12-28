@@ -45,6 +45,13 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let host = request.host;
+    let preview = request.string("preview");
+    if preview.is_some() && host != Some("macos") {
+        return Outcome::refused(vec![refused(
+            "To open a named preview, use exact dev macos --preview <name>.",
+            None,
+        )]);
+    }
     if host == Some("linux") {
         return super::linux::dev(request);
     }
@@ -128,6 +135,7 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
+    macos.preview = preview.map(str::to_owned);
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(&s.url());
     }
@@ -351,10 +359,11 @@ fn run_once(request: &Request) -> Outcome {
     }
     if host == Some("macos") {
         let cache = dev_cache(app, "dev-macos");
-        let product = match build::build_dev_generation_observing(app, &cache, None, None) {
-            Ok(product) => product.bundle,
-            Err(err) => return Outcome::refused(macos_refusals(request, err)),
-        };
+        let product =
+            match build::build_dev_selection(app, &cache, None, None, request.string("preview")) {
+                Ok(product) => product.bundle,
+                Err(err) => return Outcome::refused(macos_refusals(request, err)),
+            };
         remove_older_hosts(&cache, &product);
         let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
         return dev_result(host, None, 1, None, false, text);
@@ -664,6 +673,7 @@ impl Drop for IosRunner {
 }
 
 struct MacosRunner {
+    preview: Option<String>,
     app: PathBuf,
     cache_dir: PathBuf,
     generation: u64,
@@ -679,6 +689,7 @@ impl MacosRunner {
         Self {
             app,
             cache_dir,
+            preview: None,
             generation: 0,
             current_bundle: None,
             running: None,
@@ -701,11 +712,12 @@ impl MacosRunner {
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
         let next_gen = self.generation + 1;
         let mut paths = Vec::new();
-        let product = build::build_dev_generation_observing(
+        let product = build::build_dev_selection(
             &self.app,
             &self.cache_dir,
             Some(next_gen),
             Some(&mut paths),
+            self.preview.as_deref(),
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
         let product = product?;

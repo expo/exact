@@ -66,6 +66,19 @@ fn a_percentage_in_a_row_keeps_the_layouts_of_the_columns_around_it() {
         let inside = half_in(around);
         assert_eq!(added(&inside, HALF), added(&inside, LengthValue::Auto));
     }
+    // The height of the columns reaches no ratio in a wrapping row or in a block.
+    let least = |mut row: Node, height| {
+        row.2[0].2[0].0.min_size[1] = height;
+        row
+    };
+    let wrapping = |height| least(ratio_in(wrapping_row()), height);
+    let in_a_block = |height| {
+        let row = least(ratio_in(style(Display::Flex)), height);
+        node(style(Display::Block), vec![row])
+    };
+    for inside in [&wrapping as &dyn Fn(_) -> _, &in_a_block] {
+        assert_eq!(added(inside, FULL), added(inside, LengthValue::Auto));
+    }
     // A basis stands in for the height of the item, whatever that is.
     let growing = |height| {
         let mut row = grower_in_a_row();
@@ -225,20 +238,62 @@ fn a_percentage_in_a_row_follows_its_item() {
     }
 }
 
+/// `row` around an item with a box of `min-height: 100%` and a ratio, beside a box of 60px.
+fn ratio_in(row: BoxStyle) -> Node {
+    let mut tile = style(Display::Block);
+    tile.min_size[1] = FULL;
+    tile.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    let item = node(style(Display::Block), vec![node(tile, vec![])]);
+    node(row, vec![item, fixed(20., 60.)])
+}
+
+fn wrapping_row() -> BoxStyle {
+    row_of(|s| s.flex_wrap = FlexWrap::Wrap)
+}
+
 /// A box with a ratio is as wide as its height makes it, and its item then too: Chromium's item is
-/// 120px wide once a column around it has a height, and has no width before.
+/// 120px wide once a column around it has a height, and has no width before. In Chromium and
+/// Firefox it never has one where the row wraps, or where a block is around the row.
 #[test]
 fn a_height_reaches_a_ratio_in_a_row() {
-    for (height, width) in [(LengthValue::Auto, 0), (px(30.), 120), (px(200.), 120)] {
-        let mut tile = style(Display::Block);
-        tile.min_size[1] = FULL;
-        tile.aspect_ratio = Some(AspectRatio::new(2., 1.));
-        let item = node(style(Display::Block), vec![node(tile, vec![])]);
-        let row = node(style(Display::Flex), vec![item, fixed(20., 60.)]);
-        let page = page(row, 2, height);
+    for height in [LengthValue::Auto, px(30.), px(200.)] {
+        let given = if height.is_auto() { 0 } else { 120 };
+        let row = || ratio_in(style(Display::Flex));
+        for (inside, item, width) in [
+            (row(), 4, given),
+            (ratio_in(wrapping_row()), 4, 0),
+            (node(style(Display::Block), vec![row()]), 5, 0),
+            (node(style(Display::Flex), vec![row()]), 5, 120),
+        ] {
+            let page = page(inside, 2, height);
+            for how in [Lay::Fresh, Lay::FreshInSteps] {
+                let first = turns(&ConstraintSpace::default(), &page, &[], how).0;
+                assert_eq!(first[0][item].2.width, units(width));
+            }
+        }
+    }
+}
+
+/// `flex-wrap` has no effect in a grid (CSS Flexbox 1 §5.2): it gives an item that it stretches the
+/// height of the row, and a ratio the item's width.
+#[test]
+fn a_grid_ignores_the_wrapping_of_a_row() {
+    for height in [LengthValue::Auto, px(30.), px(200.)] {
+        let boxes = |flex_wrap, how| {
+            let mut grid = style(Display::Grid);
+            grid.flex_wrap = flex_wrap;
+            let mut tile = style(Display::Block);
+            tile.aspect_ratio = Some(AspectRatio::new(2., 1.));
+            tile.align_self = AlignSelf::Stretch;
+            tile.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Start);
+            let grid = node(grid, vec![node(tile, vec![])]);
+            let row = node(style(Display::Flex), vec![grid, fixed(20., 60.)]);
+            let page = page(row, 2, height);
+            turns(&ConstraintSpace::default(), &page, &[], how).0
+        };
+        let expected = boxes(FlexWrap::Nowrap, Lay::FreshInSteps);
         for how in [Lay::Fresh, Lay::FreshInSteps] {
-            let first = turns(&ConstraintSpace::default(), &page, &[], how).0;
-            assert_eq!(first[0][4].2.width, units(width));
+            assert_eq!(boxes(FlexWrap::Wrap, how), expected);
         }
     }
 }
@@ -278,6 +333,7 @@ fn an_edit_lets_a_percentage_in_a_row_read_the_columns() {
         let item = node(style(Display::Block), vec![item]);
         node(style(Display::Flex), vec![item, fixed(20., 60.)])
     };
+    let in_a_block = || node(style(Display::Block), vec![ratio_in(style(Display::Flex))]);
     let mut empty = beside_60(style(Display::Flex), least(Display::Block));
     empty.2[0].2[0].2.clear();
     // Each case with the place of the edited box in it, in tree order.
@@ -290,6 +346,10 @@ fn an_edit_lets_a_percentage_in_a_row_read_the_columns() {
         // The width of a box begins to follow its height.
         (empty, 2, ratio(least(Display::Block))),
         (in_a_tile_row(false), 3, ratio(style(Display::Block))),
+        // The row or the block begins to give its height to a box with a ratio.
+        (ratio_in(wrapping_row()), 0, style(Display::Flex)),
+        (in_a_block(), 0, style(Display::Flex)),
+        (in_a_block(), 0, column()),
         (beside_60(style(Display::Flex), wrapping), 2, wraps),
         // The basis no longer stands in for all that reads the height, or for the height.
         (grower_in_a_row(), 2, least_half),

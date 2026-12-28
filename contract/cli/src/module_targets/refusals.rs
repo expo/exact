@@ -129,6 +129,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
     },
     AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::color_alpha,
+        site: |sites| sites.color_alpha,
+        message: "cannot edit the opacity of a color. Remove `alpha` and use a six-digit color",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::activation_point,
         site: |sites| sites.activation_point,
