@@ -195,7 +195,7 @@ component App:
 
 - **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`. To hide a column for a while, set the same `display=(oneLevel ? "none" : "flex")` on its `th` and `td`. The order, the sort arrow and the widths that a person chose stay as they were, also after the app starts again.
 - **View → Focus Editor** (⌘3) moves the focus to `documentField`. **View → Reset Pane Widths** restores the widths that the app starts with.
-- **File → New Document from Selection** copies the title and the body into a new text document.
+- **File → New Document from Selection** copies the title and body into a new text document. Finish composing text first. If the focused field uses `change`, the command sends its edit to the app. If the app is still processing the edit, choose the command again when it becomes available.
 
 Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
 

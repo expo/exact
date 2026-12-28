@@ -208,6 +208,7 @@ pub use schema::TypeSchema;
 pub mod shared;
 pub mod strings;
 pub mod surface_arguments;
+mod surface_colors;
 pub mod value;
 
 /// Generated from `tables/format.json`.
@@ -403,6 +404,8 @@ impl Plan {
         self.validate_send_keys_in(&mut code)?;
         #[cfg(exact_dials)]
         self.validate_dials()?;
+        #[cfg(exact_surface_colors)]
+        self.validate_surface_colors()?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]

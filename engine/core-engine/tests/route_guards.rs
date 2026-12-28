@@ -947,7 +947,7 @@ fn a_guard_asks_again_after_a_reset_in_another_window() {
     press(first, "out");
     second.sync_auth_fence();
     let asked = second.take_work();
-    assert_eq!(targets(&asked), ["session"]);
+    assert_eq!(targets(&asked), ["other", "session"]);
     press(second, "private");
     assert_eq!(
         find(second, "ask"),

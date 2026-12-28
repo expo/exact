@@ -63,7 +63,7 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
-pub use world::{check_worlds, link_swift_product, world_surface_selector};
+pub use world::{check_worlds, link_swift_product, world_surface_selector, world_table_name};
 pub use world_target::build_target_world_archive_with_options;
 pub mod button_metrics;
 mod captured_inputs;
@@ -405,6 +405,8 @@ fn build_at(
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
         publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        exact_module_schema::local::check_apple_client(&plan, &manifest.json, &identifier)
+            .map_err(Failure::check)?;
         reader::stage(&plan, app_dir, &bundle)?;
         if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));

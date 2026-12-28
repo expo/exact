@@ -116,11 +116,6 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
 }
 
-private final class StubStore {
-  var sources: [UInt32: [UInt8]] = [:]
-  var sizeBatches: [[(UInt32, Float, Float, String)]] = []
-}
-
 func exact_images_snapshot_source(
   _ raw: UnsafeRawPointer?, _ id: UInt32, _ count: UnsafeMutablePointer<Int>?
 ) -> UnsafePointer<UInt8>? {
@@ -1135,6 +1130,7 @@ struct ImageLoadMain {
     }
     checkImageJump()
     checkRecycledSymbol()
+    checkVariableSymbol()
     checkAbandonedDownloads()
     print("IMAGE_LOAD_RUNTIME_PASSED")
     exit(0)
@@ -1227,6 +1223,8 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "variableSymbol",
+        "variableButtonSymbol",
         "updateAssetPriority",
         "loadCachedRemote",
         "ImageLoadHost",
@@ -1269,9 +1267,11 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         fs::write(
             &harness_path,
             format!(
-                "{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolPainted = false; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
+                "{}\n{}\n{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolPainted = false; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../image-pipeline/SymbolPaint.swift"),
+                include_str!("../../image-pipeline/SymbolValue.swift"),
+                include_str!("images/VariableSymbol.swift"),
                 include_str!("../../image-pipeline/ButtonSymbol.swift"),
                 IMAGE_LOAD_HARNESS_SWIFT
             ),

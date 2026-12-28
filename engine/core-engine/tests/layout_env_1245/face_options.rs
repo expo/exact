@@ -16,6 +16,7 @@ fn symbols_and_capitals_inherit_while_texts_are_drawn_with_their_own_tightening(
       column -exact-symbol-variant=(selected ? "fill" : "none"):
         button appearance="auto" aria-label="Keep":
           image "symbol:sf/bell" testId="native"
+      image "symbol:sf/wifi" testId="wifi" -exact-symbol-value=(selected ? 1 : 0)
       column font-variant-caps=(selected ? "all-small-caps" : "small-caps") -exact-allows-tightening="true":
         text "Read Later" testId="small" -exact-allows-tightening=(!selected)
         text "Read Later" testId="reset" font-variant-caps="normal" font-variant-numeric="tabular-nums"
@@ -32,9 +33,19 @@ fn symbols_and_capitals_inherit_while_texts_are_drawn_with_their_own_tightening(
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     let button = node_id(&mut engine, "row");
+    let wifi = node_id(&mut engine, "wifi");
     for selected in [false, true, false] {
         sync_snapshot(&mut engine, &mut scene);
         let (images, _) = engine.image_and_vector_rows().unwrap();
+        let symbol = images.iter().find(|i| i.node == wifi).unwrap();
+        let level = if selected { 1f32 } else { 0f32 };
+        assert_eq!(symbol.source, "wifi");
+        assert_eq!(symbol.symbol_value, level.to_bits() + 1);
+        #[cfg(exact_canvas_images)]
+        {
+            let (style, _) = scene.row::<exact_scene::ImageStyle>(wifi).unwrap();
+            assert_eq!(style.palette_count, symbol.symbol_value << 2);
+        }
         for (id, plain, filled) in [
             ("star", "star", "star+fill"),
             ("stated", "star.fill", "star.fill"),

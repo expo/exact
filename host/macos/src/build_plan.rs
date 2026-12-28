@@ -75,6 +75,8 @@ pub fn record_signing_plan(
     let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
     let unused = (&mut String::new(), &mut Vec::new());
     admit_updates(app_dir, unused, &packages, origin, use_pack).map_err(BuildError::Admission)?;
+    local::check_apple_client(&plan, &manifest.json, &config.bundle_id)
+        .map_err(BuildError::Admission)?;
     let groups = app_groups(&manifest);
     if let Err(error) = check_signing(options, packages.needs_profile(), account.is_some())
         .and_then(|_| check_groups(&groups, options, packages.needs_profile()))

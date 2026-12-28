@@ -81,7 +81,9 @@ fn every_target_refuses_the_same_images_and_dialogs() {
         [7, 8, 9, 10, 11, 12, 13, 14, 16, 19, 21, 22, 23],
         "{expected:?}"
     );
-    for target in exact_plan::page::PLATFORMS {
+    // A phone's build compiles its watch companion, so the watch is no target of its own.
+    let builds = exact_plan::page::PLATFORMS.into_iter();
+    for target in builds.filter(|target| *target != "watchos") {
         let (refused, found) = found(FORMS, Some(target));
         assert!(refused, "{target}: {found:?}");
         assert!(found.iter().all(|e| !e.is_warning()), "{target}");

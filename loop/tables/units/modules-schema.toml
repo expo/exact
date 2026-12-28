@@ -60,6 +60,7 @@ paths = [
   "modules/registry/declarations/photos.json",
   "modules/registry/declarations/sensors.json",
   "modules/registry/declarations/shader.json",
+  "modules/registry/declarations/sign-in.json",
   "modules/registry/declarations/translation.json",
   "modules/registry/declarations/webview.json",
   "modules/rust-runtime",

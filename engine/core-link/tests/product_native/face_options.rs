@@ -95,3 +95,27 @@ fn symbol_replacement_is_an_apple_image_effect() {
         .to_string()
         .contains("style.symbol_effect"));
 }
+
+#[test]
+fn variable_symbols_take_literals_and_live_values_only_on_apple_images() {
+    let plan = |node: &str, value: &str| {
+        contract::compile(&format!(
+            "component App:\n  state level = 0\n  view:\n    {node} -exact-symbol-value={value}\n"
+        ))
+        .unwrap()
+    };
+    let wifi = r#"image "symbol:sf/wifi" alt="Wi-Fi""#;
+    let live = plan(wifi, "level");
+    for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+        let linked = emit(&live, true, true, true, true).unwrap();
+        assert!(!linked.contains("parse_scalar_open"));
+        for value in ["0", "0.5", "1", r#""none""#] {
+            let linked = emit(&plan(wifi, value), true, true, true, true).unwrap();
+            assert!(linked.contains("symbol_value("), "{value}");
+        }
+        let error = emit(&plan(r#"text "Wi-Fi""#, "1"), true, true, true, true).unwrap_err();
+        assert!(error.to_string().contains("style.symbol_value"), "{error}");
+    }
+    let error = exact_core_link::emit_android(&live).unwrap_err();
+    assert!(error.to_string().contains("style.symbol_value"), "{error}");
+}

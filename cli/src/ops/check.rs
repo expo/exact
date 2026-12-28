@@ -105,6 +105,21 @@ fn check_standalone(
             }
         }
     }
+    if matches!(host, "ios" | "macos") {
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| m.lists_package(exact_module_schema::local::SIGN_IN))
+        {
+            let id = match (arg("bundle-id"), host) {
+                (Some(id), _) => id.to_owned(),
+                (_, "ios") => exact_apple_stamp::plist::declared_bundle_id(manifest)
+                    .unwrap_or(&manifest.id)
+                    .to_owned(),
+                _ => exact_macos::MacosAppConfig::load(root)?.bundle_id,
+            };
+            exact_module_schema::local::check_apple_client(plan, &manifest.json, &id)?;
+        }
+    }
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
