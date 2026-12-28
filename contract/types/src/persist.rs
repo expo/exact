@@ -103,7 +103,15 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
                 scalar,
                 Ty::Number | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool
             ) {
-                sink.push(TypeError::new("type-persist-type",format!("Use `restore` on a scalar, optional scalar or list of scalars. Keep `{}` as ordinary state.",p.name),p.span));
+                sink.push(TypeError::new(
+                    "type-persist-type",
+                    format!(
+                        "Use `restore` on a scalar, optional scalar or list of scalars. \
+                         Keep `{}` as ordinary state.",
+                        p.name
+                    ),
+                    p.span,
+                ));
             }
         } else if let Some(message) = refusal(&p.name, t, &types.shapes) {
             sink.push(TypeError::new("type-persist-type", message, p.span));

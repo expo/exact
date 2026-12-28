@@ -194,7 +194,10 @@ fn readers(plan: &str) -> Selection {
         };
         return Selection {
             surface_colors: general,
-            restoration_state: general,
+            restoration_state: general
+                && (std::env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                    || std::env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
+                    || std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some()),
             ..whole(code, general)
         };
     };

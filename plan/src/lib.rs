@@ -71,6 +71,9 @@ pub use refusal::{CodeError, PlanError, MAX_SITE_DEPTH};
 pub use units::Units;
 pub use unsettled::is_literal;
 
+/// Maximum UTF-8 bytes for a window's `restore` values and header.
+pub const WINDOW_STATE_LIMIT: usize = 16 * 1024;
+
 /// Whether the product prints `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
 pub const FULL_DATES: bool = cfg!(all(exact_date_styles, exact_full_dates));
 
