@@ -655,6 +655,60 @@ fn a_press_or_key_opens_one_picker_and_only_its_mount_gets_the_result() {
     }
 }
 
+#[cfg(any(exact_show_picker, not(exact_core_product)))]
+#[test]
+fn a_command_waits_for_the_projection_of_its_action() {
+    use exact_core_engine::HostCommand::ShowPicker;
+    for (commands, opens) in [
+        (["late", "gone"], "late"),
+        (["late", "file"], "late"),
+        (["once", "file"], "file"),
+    ] {
+        let [first, second] = commands;
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state shown = false
+  action choose(prefix: string):
+    shown = true
+    showPicker(prefix + "{first}")
+    showPicker(prefix + "{second}")
+  view:
+    column:
+      button "Choose" press=choose("") testId="choose"
+      input type="file" id="file" display="none" aria-label="File" testId="file"
+      input type="file" id="once" disabled=shown display="none" aria-label="Once" testId="once"
+      if shown:
+        input type="file" id="late" display="none" aria-label="Late" testId="late"
+"#
+        ))
+        .unwrap();
+        let (mut engine, mut scene, nodes) = mount(plan, &["choose"]);
+        assert_eq!(
+            engine.post(Event::Press { node: nodes[0] }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(engine.take_host_commands(), [], "{commands:?}");
+        let revision = engine.take_revision().unwrap().unwrap();
+        scene.apply(&revision).unwrap();
+        let shown = Acknowledgement {
+            session: revision.header.session,
+            generation: revision.header.generation,
+            revision: revision.header.revision,
+        };
+        assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        let test_id = opens.into();
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id }) else {
+            panic!("missing {opens}")
+        };
+        let opened = engine.take_acknowledged_host_commands(shown);
+        assert!(
+            matches!(opened[..], [ShowPicker { id, .. }] if id == node),
+            "{commands:?}: {opened:?}"
+        );
+    }
+}
+
 #[test]
 fn multiple_dates_round_trip_local_days_in_range() {
     let plan = contract::compile(r#"component App:

@@ -35,6 +35,17 @@
         "name": "LanguageModelAvailability"
       },
       "slice": "status"
+    },
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "downloadModel",
+      "options": {},
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "download"
     }
   ],
   "publishedValues": {},
@@ -88,6 +99,20 @@
     }
   },
   "slices": {
+    "download": {
+      "adapterSources": {
+        "android": [
+          "android/Model.kt",
+          "android/Download.kt"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_language_model_download",
+      "targetRefusals": {
+        "ios": "Use downloadModel only on Android. On Apple devices the system manages installation. Check availability instead.",
+        "macos": "Use downloadModel only on Android. On Apple devices the system manages installation. Check availability instead."
+      }
+    },
     "prompt": {
       "adapterSources": {
         "android": [

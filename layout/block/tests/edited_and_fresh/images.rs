@@ -1134,6 +1134,43 @@ fn an_image_in_a_row_takes_its_width_from_the_height_that_its_column_sets() {
     }
 }
 
+/// A row from a flex basis of zero has a definite height, which the image in it follows once the
+/// text beside it is too long for the line, and no longer once it is short again.
+#[test]
+fn an_image_in_a_row_from_a_basis_of_zero_follows_an_edit_beside_it() {
+    let auto = LengthValue::Auto;
+    let row = |basis| BoxStyle {
+        flex_basis: basis,
+        ..flex(FlexDirection::Row)
+    };
+    let mut image = sized(px(44.), auto);
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let page = |words, source| {
+        let content = block(vec![text(style(Display::Block), words)]);
+        let items = vec![content, Node(image.clone(), source, vec![])];
+        block(vec![node(column(), vec![node(row(px(0.)), items)])])
+    };
+    let edits = [
+        Edit::Text(4, 9),
+        Edit::Text(4, 5),
+        Edit::Text(5, loaded(3, 3)),
+        Edit::Style(2, row(auto)),
+        Edit::Text(4, 9),
+        Edit::Style(2, row(px(0.))),
+        Edit::Text(5, UNLOADED),
+        Edit::Text(5, loaded(4, 2)),
+        Edit::Text(4, 1),
+    ];
+    for words in [1, 5, 9] {
+        for source in [UNLOADED, loaded(4, 2)] {
+            assert_fresh(page(words, source), &edits);
+            assert_kept(&page(words, source), &edits);
+        }
+    }
+}
+
 /// A height that a row gets later can change the width of an image that it stretches: one that
 /// follows the image's height, or a least width that does where the line is too short. The block
 /// around the row gives it no height. Both solvers know the same of each.
