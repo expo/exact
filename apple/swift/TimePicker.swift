@@ -1,6 +1,6 @@
 import UIKit
 
-/// A picker of wall time that delivers when it is confirmed.
+/// A wheel of wall time. A combined date and time keeps its draft until Done.
 class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegate {
   private weak var sheet: UINavigationController?
   private weak var picker: UIDatePicker?
@@ -16,7 +16,8 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
   func content(_ picker: UIDatePicker, in panel: UINavigationController) -> UIView {
     picker.datePickerMode = .time
     picker.preferredDatePickerStyle = .wheels
-    panel.popoverPresentationController?.adaptiveSheetPresentationController.detents = [.medium()]
+    panel.isNavigationBarHidden = true
+    picker.addTarget(self, action: #selector(changed), for: .valueChanged)
     return picker
   }
 
@@ -66,14 +67,21 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     picker.minimumDate = value.lower
     picker.maximumDate = value.upper
     picker.setDate(value.chosen, animated: false)
-    panel.view.backgroundColor = .systemBackground
+    panel.view.backgroundColor = kind == .time ? .clear : .systemBackground
     page.view = content(picker, in: panel)
     page.title = accessibilityLabel
     page.edgesForExtendedLayout = []
-    page.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      barButtonSystemItem: .cancel, target: self, action: #selector(finish))
-    page.navigationItem.rightBarButtonItem = UIBarButtonItem(
-      barButtonSystemItem: .done, target: self, action: #selector(finish))
+    if kind == .dateTime {
+      page.navigationItem.leftBarButtonItem = UIBarButtonItem(
+        barButtonSystemItem: .cancel, target: self, action: #selector(finish))
+      page.navigationItem.rightBarButtonItem = UIBarButtonItem(
+        barButtonSystemItem: .done, target: self, action: #selector(finish))
+    } else {
+      window?.endEditing(true)
+      guard let host, stillOwns(input, in: host, at: UInt32(clamping: tag)),
+        isEnabled, isUserInteractionEnabled, self.value == value
+      else { return }
+    }
     let size = picker.sizeThatFits(.zero)
     panel.preferredContentSize = CGSize(width: size.width, height: size.height + space)
     panel.presentationController?.delegate = self
@@ -82,6 +90,28 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     sheet = panel
     self.picker = picker
     target = input
+  }
+
+  func adaptivePresentationStyle(
+    for _: UIPresentationController, traitCollection _: UITraitCollection
+  ) -> UIModalPresentationStyle {
+    kind == .time ? .none : .automatic
+  }
+
+  @objc private func changed(_ sender: UIDatePicker) {
+    guard sender === picker, let sheet, sheet.presentingViewController != nil,
+      !sheet.isBeingDismissed, var input = target, let snapshot = host?.snapshot,
+      let text = PickerValue.display(sender.date, .time)
+    else { return }
+    guard recipient(input) != nil else { return close() }
+    // Keep the wheel open across an echo so the next turn can set the minutes.
+    let next = PickerValue(
+      .time, text: text, bounds: snapshot.row(input.target.node, .formcontrol),
+      locale: value?.locale)
+    guard next != value else { return }
+    value = next
+    input.target.revision = snapshot.header.revision
+    deliver(input, text)
   }
 
   @objc private func finish(_ sender: UIBarButtonItem) {
