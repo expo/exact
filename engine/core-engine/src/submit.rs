@@ -927,7 +927,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.queue.is_empty() {
             return Verdict::OutOfOrder;
         }
-        match &event {
+        let posted = self.enqueue(event, false, true);
+        if posted != Verdict::Queued {
+            return posted;
+        }
+        let input = self.park_input().expect("posted above");
+        self.run_published_shown(identity, target, input, accepts)
+    }
+
+    /// As `dispatch_published_shown`, for an input that the companion parked.
+    pub fn run_published_shown(
+        &mut self,
+        identity: ShownIdentity,
+        target: exact_scene::Target,
+        mut input: ParkedInput,
+        accepts: impl FnOnce(&Self, exact_scene::Target) -> bool,
+    ) -> Verdict {
+        if let Err(v) = self.check_shown(identity) {
+            return v;
+        }
+        match input.event() {
             Event::Shown { .. } => return Verdict::Dropped,
             Event::Press { node } | Event::Text { node, .. } if *node != target.node => {
                 return Verdict::Dropped
@@ -955,7 +974,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             _ => {}
         }
-        let eligible = match event {
+        let eligible = match input.event() {
             Event::Press { .. } | Event::Text { .. } => self
                 .displayed_by(target, accepts, exact_scene::Snapshot::accepts_target)
                 .is_some(),
@@ -964,11 +983,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !eligible {
             return Verdict::Dropped;
         }
-        let posted = self.enqueue(event, false, true);
-        if posted != Verdict::Queued {
-            return posted;
-        }
-        self.run()
+        input.item.captured = true;
+        self.run_parked(input)
     }
 
     pub(super) fn queue_shown(

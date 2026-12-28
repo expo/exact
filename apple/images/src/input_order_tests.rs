@@ -2,6 +2,8 @@ use super::*;
 use crate::entries::{exact_images_clock_shown_field_edit_queued, exact_images_clock_shown_submit};
 use exact_core_scene::{NativeEvent, Observation, Observed, Phase};
 
+#[path = "arrival_tests.rs"]
+mod arrival_tests;
 #[path = "navigation_tests.rs"]
 mod navigation_tests;
 
@@ -205,7 +207,7 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
         !edit_queued(),
         "a parked observation belongs to another session"
     );
-    assert_eq!(session.run_next::<0>().unwrap().0, Verdict::WrongSession);
+    assert_eq!(session.run_next().unwrap().0, Verdict::WrongSession);
     let before = session.base.engine().unwrap().engine.next_turn_index();
     assert!(input.post(raw, owner, shown));
     assert_eq!(edit_queued(), input.edits_text());
@@ -490,15 +492,16 @@ fn image_field_capture_stays_secure_when_an_earlier_turn_reveals_the_field() {
             let raw = (&mut session as *mut ImageSession).cast();
             let mut queued = false;
             assert!(unsafe { exact_images_press(raw, &reveal, &shown, &mut queued) } && queued);
-            assert!(input.post(raw, owner, shown));
-            if forget {
-                let Some(Pending::Shown(_, _, _, secure)) = session.pending.back_mut() else {
-                    panic!("the fixture requires a secure captured edit");
-                };
-                assert!(*secure);
-                *secure = false;
+            if !forget {
+                assert!(input.post(raw, owner, shown));
             }
             assert!(unsafe { exact_images_run(raw) });
+            if forget {
+                // The privacy of the field is read only after it was revealed.
+                session.publish();
+                let owner = session.test_target("owner");
+                assert!(input.post(raw, owner, shown));
+            }
             assert!(unsafe { exact_images_run(raw) });
             let engine = &session.base.engine().unwrap().engine;
             let turn = &engine.turns(2)[0];
@@ -558,11 +561,11 @@ fn a_shown_press_reads_the_already_due_timer() {
     time.set(6.);
     assert!(unsafe { exact_images_press(raw, &target, &shown, &mut queued) } && queued);
     time.set(10.);
-    assert_eq!(session.run_next::<0>().unwrap().0, Verdict::Accepted);
+    assert_eq!(session.run_next().unwrap().0, Verdict::Accepted);
     let engine = session.base.engine().unwrap();
     if let Some(arm) = engine.engine.armed_deadline() {
         assert_eq!(engine.engine.post_deadline(arm, 10.), Verdict::Queued);
-        assert_eq!(session.run_next::<0>().unwrap().0, Verdict::Accepted);
+        assert_eq!(session.run_next().unwrap().0, Verdict::Accepted);
     }
     let engine = session.base.engine().unwrap();
     let turns = engine.turns(before);
@@ -616,7 +619,7 @@ fn unchanged_images_still_deliver_dialog_commands_once() {
         assert_eq!((commands[0].action, commands[0].target), (action, dialog));
         assert!(images.take(engine).unwrap().is_none());
         if action == ShowModal {
-            images.set_presented_dialogs(engine, &[dialog]);
+            engine.set_presented_dialogs(&[dialog]);
         }
     }
 }
@@ -678,7 +681,7 @@ component App:
         };
         assert_eq!(result, 1, "{path}");
         session.publish();
-        let (verdict, recorded) = session.run_next::<0>().unwrap();
+        let (verdict, recorded) = session.run_next().unwrap();
         let engine = &mut session.base.engine().unwrap().engine;
         let taps = engine.state(&["taps".into()]).unwrap();
         if path == "bypass" {
@@ -766,7 +769,7 @@ component App
         };
         assert_eq!(result, 1, "{path}");
         s.publish();
-        let (verdict, _) = s.run_next::<0>().unwrap();
+        let (verdict, _) = s.run_next().unwrap();
         let observed = s
             .base
             .engine()
@@ -829,7 +832,7 @@ component App
     };
     s.publish();
     press(&mut s, "open");
-    assert_eq!(s.run_next::<0>().unwrap().0, Verdict::Accepted);
+    assert_eq!(s.run_next().unwrap().0, Verdict::Accepted);
     s.publish();
     let sheet = s.test_target("sheet");
     let id = ContentOwnerId {

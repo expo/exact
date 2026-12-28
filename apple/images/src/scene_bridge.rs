@@ -1,6 +1,6 @@
 //! CoreEngine-backed companion image/vector scene publisher for Apple image archives.
-use exact_apple_session::CoreEngine;
 use exact_apple_session::{let_or_return, return_if};
+use exact_apple_session::{CoreEngine, ParkedInput};
 use exact_engine_api::*;
 use exact_image_api::ImageSize;
 use exact_scene as scene;
@@ -329,45 +329,75 @@ impl CoreImageScene {
     ) -> Verdict {
         return_if!(shown.construction.session != self.session() => Verdict::WrongSession);
         #[cfg(exact_native)]
-        let use_shown = secure
+        let judged = secure
             || matches!(
                 event,
                 Event::Native { .. } | Event::Submit { .. } | Event::Observed { .. }
             );
         #[cfg(not(exact_native))]
-        let use_shown = matches!(event, Event::Observed { .. });
-        if !use_shown {
-            return engine.dispatch_published_shown(shown, target, event, |_, t| {
-                let held = scene::Target::new(t.revision, t.node, t.generation);
-                self.producer.snapshot().accepts_target(&held)
-            });
+        let judged = matches!(event, Event::Observed { .. });
+        if !judged {
+            return engine.dispatch_published_shown(shown, target, event, |_, t| self.accepts(t));
         }
-        let_or_return!(Some(inner_rev) = self.inner_revision(target.revision) => Verdict::Dropped);
+        let input = self.shown_input(
+            target,
+            event,
+            #[cfg(exact_native)]
+            secure,
+        );
+        let_or_return!(Some((revision, input)) = input => Verdict::Dropped);
+        let posted = engine.post_shown(shown, revision, target.generation, input);
+        return_if!(posted != Verdict::Queued => posted);
+        engine.run()
+    }
+
+    fn accepts(&self, t: exact_core_scene::Target) -> bool {
+        let held = scene::Target::new(t.revision, t.node, t.generation);
+        self.producer.snapshot().accepts_target(&held)
+    }
+
+    /// Run a parked press or edit, judged against the image scene.
+    pub(super) fn run_shown(
+        &self,
+        engine: &mut CoreEngine,
+        shown: ShownIdentity,
+        target: exact_core_scene::Target,
+        input: ParkedInput,
+    ) -> Verdict {
+        return_if!(shown.construction.session != self.session() => Verdict::WrongSession);
+        engine.run_published_shown(shown, target, input, |_, t| self.accepts(t))
+    }
+
+    /// The input as the engine judges it, with the engine's revision behind the image scene.
+    /// None if the host no longer shows the target's image scene.
+    pub(super) fn shown_input(
+        &self,
+        target: exact_core_scene::Target,
+        event: Event,
+        #[cfg(exact_native)] secure: bool,
+    ) -> Option<(u64, ShownInput)> {
+        let revision = self.inner_revision(target.revision)?;
         #[cfg(exact_native)]
         let mut event = event;
         #[cfg(exact_native)]
         if let Event::Native { target: input, .. } | Event::Submit { target: input } = &mut event {
-            if *input != target {
-                return Verdict::Dropped;
-            }
-            input.revision = inner_rev;
+            return_if!(*input != target => None);
+            input.revision = revision;
         }
         #[cfg(exact_native)]
-        let input: ShownInput = match event {
+        let input = match event {
             Event::Text { node, text } => ShownInput::text(node, text, secure),
             Event::Native {
-                target: inner_target,
+                target,
                 kind: exact_core_scene::NativeEvent::Key,
                 value,
                 ..
-            } => ShownInput::key(inner_target, value, secure),
+            } => ShownInput::key(target, value, secure),
             other => ShownInput::from(other),
         };
         #[cfg(not(exact_native))]
         let input = ShownInput::from(event);
-        let posted = engine.post_shown(shown, inner_rev, target.generation, input);
-        return_if!(posted != Verdict::Queued => posted);
-        engine.run()
+        Some((revision, input))
     }
 
     #[cfg(any(feature = "reports", test))]

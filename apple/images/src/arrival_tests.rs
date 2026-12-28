@@ -1,0 +1,176 @@
+use super::*;
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+
+const SOURCE: &str = r#"component App
+  state trace = ""
+  state blocked = false
+  action mark(name: string)
+    trace = trace + name
+  action tick
+    trace = trace + "T"
+  action block
+    trace = trace + "X"
+    blocked = true
+  action typed(value: string)
+    trace = trace + "I"
+  action keyed(key: string)
+    trace = trace + "K"
+  task alarm mount
+    after(5, tick)
+  view
+    column
+      image "symbol:star"
+      text `${trace}`
+      button "A" press=mark("A") testId="a"
+      button "B" press=mark("B") testId="b"
+      button "Block" press=block testId="block"
+      input type="search" aria-label="Field" input=typed keydown=keyed blur=mark("L") cancel=mark("C") disabled=blocked testId="field"
+"#;
+
+struct Clocked {
+    session: ImageSession,
+    shown: ShownIdentity,
+    time: Rc<Cell<f64>>,
+    /// Asking the engine for a node would run the inputs that wait in it.
+    nodes: BTreeMap<String, Node>,
+    /// Posts to the engine instead of the image session, as a host without images does.
+    direct: bool,
+}
+
+impl Clocked {
+    fn new(source: &str, direct: bool) -> Self {
+        let plan = contract::compile(source).unwrap().encode();
+        let mut session = test_session(&plan, |engine| {
+            engine.install_field_policy();
+            engine.install_key_receiver();
+            engine.select_dialog_commands().unwrap();
+        });
+        session.publish();
+        let shown = unsafe { *Box::from_raw(capture(&mut session)) };
+        let time = Rc::new(Cell::new(0.));
+        let read = time.clone();
+        let names = source.split("testId=\"").skip(1);
+        let nodes = names.map(|rest| {
+            let name = rest.split('"').next().unwrap();
+            (name.into(), session.test_target(name).node)
+        });
+        let nodes = nodes.collect();
+        let engine = &mut session.base.engine().unwrap().engine;
+        engine.live_clock(Box::new(move || read.get()));
+        Self {
+            session,
+            shown,
+            time,
+            nodes,
+            direct,
+        }
+    }
+
+    fn engine(&mut self) -> &mut CoreEngine {
+        &mut self.session.base.engine().unwrap().engine
+    }
+
+    fn target(&self, name: &str) -> Target {
+        let (node, shown) = (self.nodes[name], self.session.images.producer.snapshot());
+        let generation = shown.item(node).unwrap().node.generation;
+        Target::new(shown.header.revision, node, generation)
+    }
+
+    fn post(&mut self, at: f64, name: &str, event: impl FnOnce(Target) -> Event) {
+        self.time.set(at);
+        let mut target = self.target(name);
+        if self.direct {
+            let shown = self.shown;
+            target.revision = self.session.images.inner_revision(target.revision).unwrap();
+            let posted =
+                self.engine()
+                    .post_shown(shown, target.revision, target.generation, event(target));
+            return assert_eq!(posted, Verdict::Queued);
+        }
+        let raw = (&mut self.session as *mut ImageSession).cast();
+        let mut queued = false;
+        let shown = self.shown;
+        let accepted = unsafe {
+            match event(target) {
+                Event::Press { .. } => exact_images_press(raw, &target, &shown, &mut queued),
+                Event::Text { text, .. } => {
+                    exact_images_text(raw, &target, &shown, text.as_ptr(), text.len(), &mut queued)
+                }
+                Event::Native { kind, value, .. } => exact_images_native(
+                    raw,
+                    &target,
+                    &shown,
+                    kind as u32,
+                    0,
+                    value.as_ptr(),
+                    value.len(),
+                    &mut queued,
+                ),
+                _ => unreachable!(),
+            }
+        };
+        assert!(accepted && queued);
+    }
+
+    /// Runs every waiting input at `at` and returns what the actions did, in order.
+    fn finish(&mut self, at: f64) -> String {
+        self.time.set(at);
+        self.session.drain(&mut false).unwrap();
+        let trace = self.engine().state(&["trace".into()]).unwrap();
+        trace[0].trim_matches('"').into()
+    }
+}
+
+fn press(target: Target) -> Event {
+    Event::Press { node: target.node }
+}
+
+fn native(kind: NativeEvent) -> impl FnOnce(Target) -> Event {
+    move |target| Event::Native {
+        target,
+        kind,
+        request: 0,
+        value: String::new(),
+    }
+}
+
+#[test]
+fn a_waiting_input_keeps_its_arrival_among_timers_and_later_inputs() {
+    for direct in [true, false] {
+        // Each input runs once, on its side of the timer that is due at 5.
+        let mut host = Clocked::new(SOURCE, direct);
+        host.post(2., "a", press);
+        host.post(3., "field", |t| Input::Key.event(t));
+        host.post(4., "field", |t| Input::Text.event(t));
+        host.post(7., "b", press);
+        assert_eq!(host.finish(10.), "AKITB", "direct={direct}");
+
+        // An input that goes straight to the engine while another waits runs after it.
+        let mut host = Clocked::new(SOURCE, direct);
+        host.post(2., "a", press);
+        let node = host.target("b").node;
+        host.time.set(7.);
+        host.engine().post(Event::Press { node });
+        assert_eq!(host.finish(10.), "ATB", "direct={direct}");
+    }
+}
+
+#[test]
+fn leaving_a_live_field_is_heard_after_an_earlier_press_disables_it() {
+    for direct in [true, false] {
+        for (kind, trace) in [
+            (NativeEvent::Blur, "XL"),
+            (NativeEvent::RequestClose, "XC"),
+            (NativeEvent::Key, "X"),
+        ] {
+            let mut host = Clocked::new(SOURCE, direct);
+            host.post(1., "block", press);
+            if kind == NativeEvent::Key {
+                host.post(2., "field", |t| Input::Key.event(t));
+            } else {
+                host.post(2., "field", native(kind));
+            }
+            assert_eq!(host.finish(3.), trace, "{kind:?} direct={direct}");
+        }
+    }
+}

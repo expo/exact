@@ -956,13 +956,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.queue.drain(..).map(|item| item.event).collect()
     }
-
-    /// Restore drained events back onto the input queue.
-    pub fn restore_posted_events(&mut self, events: Vec<Event>) {
-        for event in events {
-            let _ = self.enqueue(event, false, false);
-        }
-    }
 }
 
 #[cfg(test)]
