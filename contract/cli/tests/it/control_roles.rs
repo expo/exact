@@ -392,6 +392,27 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
     );
 }
 
+// The accent passes both checks at the default, and has its lowest ratio at another hue.
+#[test]
+fn an_accent_that_follows_a_dial_is_judged_at_its_lowest_ratio() {
+    let view = "component App\n  view\n    column\n      button \"Save\" buttonStyle=\"bordered-prominent\"\n      link \"Read\" href=\"https://example.org\"\n";
+    let path = app("accent-dial", "\"ios\": {}", "", view);
+    let said = |words: &str| {
+        let text = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1{words}\n\ntheme\n  AccentColor = light-dark(oklch(0.54 0.13 hue), oklch(0.66 0.15 hue))\n");
+        std::fs::write(path.with_file_name("app.forma"), text).unwrap();
+        contrast(&path)
+    };
+    assert_eq!(said(""), Vec::<String>::new());
+    let said = said("  runtime");
+    assert_eq!(said.len(), 2, "{said:?}");
+    for expected in [
+        "2.75:1 under a prominent button's white label in dark at hue=191:",
+        "4.47:1 as a link's text on the page in light at hue=186:",
+    ] {
+        assert!(said.iter().any(|s| s.contains(expected)), "{said:?}");
+    }
+}
+
 // WCAG asks 4.5:1 of text, and a link is text in the accent, so an accent that passes under a
 // white label can fail there.
 #[test]
