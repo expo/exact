@@ -185,6 +185,25 @@ fn a_forgotten_value_leaves_the_store_once_its_turn_stands() {
 }
 
 #[test]
+fn a_value_the_browser_does_not_remove_gives_way_to_the_shown_one_on_the_next_turn() {
+    let key = "exact:persist:v1:dev.exact.test:units";
+    let kept = format!(r#"[["{key}","\"F\""]]"#);
+    let refuse = "const remove=localStorage.removeItem;console.warn=()=>{};\
+                  localStorage.removeItem=()=>{localStorage.removeItem=remove;throw Error('blocked')};";
+    // `forgets` ends with a turn that changes nothing.
+    let said = on_page(
+        RESET,
+        "",
+        &kept,
+        &format!(
+            "{refuse}{}console.log(JSON.stringify([...store]))",
+            forgets("'C'")
+        ),
+    );
+    assert_eq!(said, kept.replace('F', "C"));
+}
+
+#[test]
 fn a_forgotten_setting_does_not_import_its_older_key_again() {
     let settings =
         r#","web_settings":{"version":1,"slots":{"units":{"from":[{"key":"old-units"}]}}}"#;

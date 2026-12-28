@@ -108,12 +108,13 @@ function persistRemove(index, initial) {
   /*}else{*//*}account*/// A later assignment in the turn is a choice.
   if (persistSnapshot(read()[index]) !== initial) return persistSave();
   const row = PERSIST_SLOTS.find(r => r[0] === index), key = row[1];
-  row.saved = initial;
   try {
     const storage = /*window{*/row[4] ? globalThis.sessionStorage : /*}else{*//*}window*/globalThis.localStorage;
     storage.removeItem(key);
     // The empty import keeps the next start from importing the older key again.
     /*settings{*/if (row[3]) /*legacy{*/if (row[3].length) storage.setItem(key + ':import', ''); else /*}else{*//*}legacy*/storage.removeItem(key + ':import');/*}else{*//*}settings*/
+    // After a refused removal, the next accepted turn saves the initial value.
+    row.saved = initial;
     row.lost = 0;
   } catch (why) {
     console.warn(key + ' was not forgotten. The next start reads the last saved value. ' + why);

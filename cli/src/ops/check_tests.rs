@@ -644,15 +644,17 @@ fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
         let argv = ["check", host].map(String::from);
         let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
         let findings = (op.handler)(&request).findings;
-        findings
+        let said = findings
             .iter()
-            .any(|d| format!("{d:?}").contains("can remove a kept value."))
+            .find(|d| format!("{d:?}").contains("can remove a kept value."));
+        said.map(|d| d.range.as_ref().map(|at| at.line))
     };
-    for host in ["ios", "macos", "android", "windows"] {
-        assert!(refused(host), "{host}");
+    for host in ["ios", "macos", "android"] {
+        assert_eq!(refused(host), Some(Some(4)), "{host}");
     }
+    assert!(refused("windows").is_some());
     for host in ["web", "linux"] {
-        assert!(!refused(host), "{host}");
+        assert_eq!(refused(host), None, "{host}");
     }
 }
 
