@@ -1027,3 +1027,55 @@ fn camera_review_keeps_the_shot_until_retake() {
             .unwrap(),
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gallery_saves_only_a_readable_image_after_authorization() {
+    run_installed("gallery", include_str!("../../../tests/GalleryTest.swift"));
+}
+
+#[test]
+fn gallery_requires_add_access_on_both_mobile_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("gallery").unwrap() {
+        let path = app.join("modules/gallery").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use saveImage from "local/gallery"
+component App:
+  mutation result as shape string
+  action keep:
+    send result = saveImage(path="app:/data/edit.png")
+  view:
+    button "Save" press=keep
+"#,
+    )
+    .unwrap();
+    for approved in [false, true] {
+        let manifest = serde_json::json!({
+            "app":{"name":"Gallery","id":"dev.exact.gallery"},
+            "packages":["local/gallery"],
+            "grants":if approved {vec!["device.photos-add"]} else {vec![]},
+            "apple":{"permissions":{"NSPhotoLibraryAddUsageDescription":"Save an edited copy."}}
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        for host in ["ios", "android"] {
+            let result = contract::compile_path_ported_for_target(&entry, host);
+            if approved {
+                result.unwrap();
+            } else {
+                let error = result.err().unwrap();
+                assert!(
+                    error.iter().any(|e| e.id == "manifest-grant-missing"
+                        && e.message == "Add `device.photos-add` to grants in app.json."),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+}

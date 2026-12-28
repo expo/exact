@@ -15,7 +15,9 @@ final class GalleryModule: ExactModule {
           !$0.isEmpty && !$0.elementsEqual(".".utf8) && !$0.elementsEqual("..".utf8)
         })
       else { return nil }
-      let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
+      guard let base = realpath(NSHomeDirectory(), nil) else { return nil }
+      let home = String(cString: base)
+      free(base)
       let file = home + "/Library/Application Support/" + path.dropFirst("app:/".count)
       let fd = open(file, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
       guard fd >= 0 else { return nil }
@@ -28,6 +30,13 @@ final class GalleryModule: ExactModule {
       guard let source = CGImageSourceCreateWithData(data as CFData, nil),
         let type = CGImageSourceGetType(source),
         [UTType.jpeg.identifier, UTType.png.identifier].contains(type as String),
+        CGImageSourceCreateThumbnailAtIndex(
+          source, 0,
+          [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1,
+            kCGImageSourceShouldCacheImmediately: true,
+          ] as CFDictionary) != nil,
         CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
       else { return nil }
       return data

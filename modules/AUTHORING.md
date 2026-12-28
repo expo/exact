@@ -195,7 +195,9 @@ call fails or the user declines.
   In the Save button’s action, write
   `send result = saveImage(path="app:/data/edit.png")`. Pass a finished JPEG
   or PNG up to 32 MiB under `app:/data/`. Keep the file unchanged until the
-  call returns. Each save creates a new photo with the file’s metadata.
+  call returns. Each save creates a new photo. The system keeps the image
+  data and may rewrite the file header. Both providers check that the
+  image decodes at thumbnail size. This can miss damage elsewhere in the file.
   The result is `"saved"` after publication, `"refused"` if the system denies
   access or `"failed"` if the image cannot be read or written. The module
   never asks to read the library.

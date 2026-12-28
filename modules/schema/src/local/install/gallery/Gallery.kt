@@ -2,14 +2,18 @@ package exact.local.gallery
 
 import android.content.ContentValues
 import android.graphics.ImageDecoder
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore.Images.Media
+import android.system.Os
+import android.system.OsConstants
 import exact.android.ExactModuleContext
-import java.io.File
 import java.io.DataInputStream
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
@@ -32,14 +36,7 @@ suspend fun saveImage(context: ExactModuleContext, path: String): String =
 private fun publish(context: ExactModuleContext, path: String): String {
     val app = context.androidContext ?: return "failed"
     if (!path.startsWith("app:/data/") || path.any { it in "%\\\u0000" }) return "failed"
-    val file = File(app.filesDir.canonicalFile, path.removePrefix("app:/"))
-    if (path.split('/').any { it == "" || it == "." || it == ".." } ||
-        file.canonicalFile != file || !file.isFile) return "failed"
-    val image = Files.newByteChannel(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { channel ->
-        val size = channel.size()
-        if (size !in 1L..(32L shl 20)) return "failed"
-        ByteArray(size.toInt()).also { DataInputStream(Channels.newInputStream(channel)).readFully(it) }
-    }
+    val image = readImage(app.filesDir.toPath(), path.removePrefix("app:/").split('/')) ?: return "failed"
     // Check the encoded image without allocating a full-size bitmap or re-encoding it.
     var mime = ""
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(image))) { decoder, info, _ ->
@@ -68,6 +65,39 @@ private fun publish(context: ExactModuleContext, path: String): String {
         published = resolver.update(uri, ready, null, null) == 1
         return if (published) "saved" else "failed"
     } finally {
-        if (!published) resolver.delete(uri, null, null)
+        if (!published) runCatching { resolver.delete(uri, null, null) }
+    }
+}
+
+// Keep the parent open until the next component is pinned. A rename cannot
+// redirect a later open through a replacement link.
+private fun readImage(root: Path, names: List<String>): ByteArray? {
+    if (names.any { it.isEmpty() || it == "." || it == ".." }) return null
+    var directory = root
+    var parent: ParcelFileDescriptor? = null
+    try {
+        for (name in names.dropLast(1)) {
+            val fd = Os.open(directory.resolve(name).toString(),
+                OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW, 0)
+            try {
+                if (!OsConstants.S_ISDIR(Os.fstat(fd).st_mode)) return null
+                parent?.close()
+                parent = ParcelFileDescriptor.dup(fd)
+                directory = Paths.get("/proc/self/fd").resolve(parent.fd.toString())
+            } finally {
+                Os.close(fd)
+            }
+        }
+        val file = directory.resolve(names.last())
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null
+        return Files.newByteChannel(file, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val size = channel.size()
+            if (size !in 1L..(32L shl 20)) return null
+            ByteArray(size.toInt()).also {
+                DataInputStream(Channels.newInputStream(channel)).readFully(it)
+            }
+        }
+    } finally {
+        parent?.close()
     }
 }
