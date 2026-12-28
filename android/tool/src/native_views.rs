@@ -347,7 +347,9 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
     for entry in contributions {
         if let BundleContribution::AndroidPermission { name } = entry {
             // The location provider asks only for the first of its two.
-            if permissions.is_empty() || films(&schema) && !permissions.contains(name) {
+            if permissions.is_empty()
+                || schema.package_id == local::media::PACKAGE_ID && !permissions.contains(name)
+            {
                 permissions.push(name.clone());
             }
         }
@@ -374,11 +376,6 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         field.optional = false;
     }
     Ok((schema, permissions))
-}
-
-/// Whether the app records video.
-fn films(schema: &ModuleSchema) -> bool {
-    schema.package_id == local::media::PACKAGE_ID && schema.slice(local::media::VIDEO).is_some()
 }
 
 fn passkey_sources(schema: &ModuleSchema) -> Result<BTreeMap<&str, &'static str>> {
@@ -494,7 +491,7 @@ pub fn stage_hybrid(
     out: &Path,
     module: Option<&[u8]>,
 ) -> Result<(usize, u32)> {
-    stage_or_check(plan, app, Some(out), module)
+    stage_or_check(plan, app, Some(out), module, false)
 }
 
 /// Without an output directory, check whether the resource linker can build the
@@ -504,6 +501,7 @@ pub(crate) fn stage_or_check(
     app: &Path,
     out: Option<&Path>,
     module: Option<&[u8]>,
+    offline: bool,
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
@@ -531,10 +529,14 @@ pub(crate) fn stage_or_check(
     let tabs = webkit::used(plan);
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
+    if offline {
+        network::check_offline(plan, module)?;
+    }
     let plain_http = network::sends(module)?;
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
-    let needs_activity = orientation.is_some()
+    let needs_activity = offline
+        || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
         || folds
@@ -566,6 +568,7 @@ pub(crate) fn stage_or_check(
     let mut custom_tabs = false;
     let mut photo_picker = false;
     let mut scanned = false;
+    let mut media_linked = false;
     let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
@@ -583,7 +586,15 @@ pub(crate) fn stage_or_check(
             continue;
         }
         if local::provider_interface(id) == local::media::PACKAGE_ID {
+            if media_linked {
+                continue;
+            }
+            media_linked = true;
             let (schema, asked) = granted(plan, id, &root)?;
+            if let Some(view) = schema.views.first() {
+                let tag = local::view_tag(id, &view.name);
+                views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
+            }
             let staged = media::stage(id, &schema, &asked, dir)?;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
@@ -732,6 +743,7 @@ pub(crate) fn stage_or_check(
             sources += 1;
             (schema, local_auth::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == local_network::PACKAGE_ID {
+            reject_if!(offline => "Remove @exact/local-network or omit --offline.");
             let (schema, permission) = permitted(plan, id, &root)?;
             // The permission is granted at install, so no call asks for it.
             permissions.insert(permission);
@@ -932,7 +944,10 @@ pub(crate) fn stage_or_check(
             }
         }
     }
-    let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
+    let mut base = crate::hybrid_verify::hybrid_manifest(min_sdk);
+    if offline {
+        network::omit_permissions(&mut base, &contributions)?;
+    }
     let mut manifest =
         exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
     if let Some(package) = &package {

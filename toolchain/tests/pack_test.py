@@ -190,6 +190,7 @@ class PackHost(unittest.TestCase):
                          "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",
+                         "modules/packages/media/swift/Viewfinder.swift",
                          "modules/packages/notifications/swift/PushOnly.swift",
                          "modules/packages/passkeys/swift/Passkeys.swift",
                          "modules/packages/translation/swift/Prepare.swift",
@@ -212,8 +213,9 @@ class PackHost(unittest.TestCase):
                          "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                          "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
                          "android/hybrid/consumer_rules.py",
+                         "android/hybrid/provider-flags.sh",
                          "android/hybrid/rust-modules.sh", "android/hybrid/rust-queries.sh",
-                         "android/hybrid/sounds.sh", "android/hybrid/widgets.sh",
+                         "android/hybrid/sounds.sh", "android/hybrid/widgets.sh", "android/hybrid/offline.sh",
                          "android/hybrid/compile/compile-only.txt",
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):

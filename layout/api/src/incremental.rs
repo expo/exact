@@ -292,6 +292,8 @@ enum AsWide {
     /// They are not, or the turn does not ask.
     #[default]
     No,
+    /// They are not, up to a box that this one asked. Its climb asks the others once it is here.
+    From(NodeKey),
     Ask,
     Yes,
 }

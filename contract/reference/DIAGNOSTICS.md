@@ -700,6 +700,37 @@ font "Bad":
 2:3 [syntax-font-weight] font face weight `1001` is not a whole number from 1 to 1000
 ```
 
+### `syntax-forget-name`
+
+```contract
+component A:
+  state start = 1
+  state count = start + 1 persist
+  action reset(start: number):
+    forget count
+  view:
+    button count.toString() press=reset(2)
+```
+
+```text
+5:12 [syntax-forget-name] the initial value of `count` reads `start`, which is another value in `reset`. Rename it in the action
+```
+
+### `syntax-forget-target`
+
+```contract
+component A:
+  state units = "C"
+  action reset:
+    forget units
+  view:
+    button units press=reset
+```
+
+```text
+4:12 [syntax-forget-target] `forget` removes a kept value; `units` is not kept. Assign its initial value
+```
+
 ### `syntax-fragment-cycle`
 
 ```contract
@@ -7926,6 +7957,12 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-live-page`
+
+```text
+`…` is `live`, but in a route's page or a list's row the native apps ask for it once and do not see later changes. Declare it in the root component and pass its value here, or `refresh` it
+```
+
 ### `lower-lowest-param`
 
 ```contract
@@ -10091,6 +10128,7 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
+Place a Viewfinder from @exact/media to call takePhoto on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.

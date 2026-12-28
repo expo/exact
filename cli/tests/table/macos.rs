@@ -567,17 +567,23 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
         (
             "PointerEvent",
             r#"view id="pad" width=40 height=40 pointerdown"#,
-            &[
-                "e.target",
-                "e.width",
-                "e.height",
-                "e.movementX",
-                "e.movementY",
-            ],
-            &sent[..2],
+            &["e.target", "e.width", "e.height"],
+            &["web", "macos"],
+        ),
+        (
+            "PointerEvent",
+            r#"view id="pad" width=40 height=40 pointerdown"#,
+            &["e.movementX", "e.movementY"],
+            &["web", "macos", "linux"],
         ),
     ] {
-        for read in reads.iter().chain(&locks) {
+        // GTK tells the lock keys of a pointer, and not the size of its contact.
+        let locks = if reads.contains(&"e.width") {
+            &[]
+        } else {
+            &locks[..]
+        };
+        for read in reads.iter().chain(locks) {
             let source = app(record, node, read);
             for host in ["web", "android", "linux", "ios", "macos", "windows"] {
                 let out = check_focus(host, &source);

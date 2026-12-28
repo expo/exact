@@ -48,6 +48,9 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         #[cfg(feature = "contact-input")]
         Contact(contact) => match contact.edge {
             exact_engine_api::ContactEdge::Down => EventKind::Pointerdown,
+            exact_engine_api::ContactEdge::Move | exact_engine_api::ContactEdge::Over => {
+                EventKind::Pointermove
+            }
             exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
             exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
         },
@@ -227,7 +230,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub(super) fn admits_release(&self, target: Target, value: &str) -> bool {
         let mounted = |scene: &Snapshot, t: &Target| Self::mounted_item(scene, t).is_some();
-        crate::carried::released_key(value).is_some() && self.displayed(target, mounted).is_some()
+        crate::carried::released_key(value).is_some()
+            && self
+                .unshown_end(target)
+                .or_else(|| self.displayed(target, mounted))
+                .is_some()
     }
 
     /// A navigation's target: as a shown input's, but a link need not take input.
@@ -283,11 +290,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let ends_press = matches!(kind, E::PointerUp | E::PointerCancel);
         #[cfg(not(any(exact_host_appkit, exact_pointer_events)))]
         let ends_press = false;
+        if submit::ends(kind, "") {
+            if let Some(id) = self.unshown_end(target) {
+                return Some(id);
+            }
+        }
         let id = self.displayed(target, |scene, t| {
-            let Some(item) = Self::mounted_item(scene, t) else {
+            if Self::mounted_item(scene, t).is_none() {
                 return false;
-            };
-            let node = &item.node;
+            }
             if finish.is_some() || ends_press {
                 return true;
             }
@@ -304,10 +315,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if super::tab_bar::owns_image(scene, t.node, kind) {
                 return true;
             }
-            let refused = &self.receiver.refused;
-            (node.kind != Kind::NativeView as u32
-                || refused.binary_search(&target.revision).is_err())
-                && (reached || self.reachable(scene, t, kind))
+            reached || self.reachable(scene, t, kind)
         })?;
         if let Some(handler) = finish {
             self.session.as_ref()?.handler(id, handler)?;
@@ -383,10 +391,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Event::Field { action, .. } = input {
             // Receiving a crossing, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
-            // A press also ends on a range that the app disabled or covered since.
+            // A press also ends on an element that the app disabled or covered since.
             #[cfg(feature = "contact-input")]
-            let ends = matches!(action, FieldAction::Contact(c)
-                if c.edge != exact_engine_api::ContactEdge::Down);
+            let ends = matches!(action, FieldAction::Contact(c) if c.edge.ends());
             #[cfg(not(feature = "contact-input"))]
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.
@@ -402,7 +409,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Some(Kind::Range)
                 }
                 #[cfg(feature = "contact-input")]
-                FieldAction::Contact(_) => Some(Kind::Range),
+                FieldAction::Contact(_) => None,
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
                 _ => return self.displayed(target, accepts).is_some(),
             };

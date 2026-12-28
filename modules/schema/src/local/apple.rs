@@ -684,7 +684,8 @@ pub fn apple_provider(
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let playback = schema.slice(media::PLAYBACK).is_some();
-        recording = !playback || schema.slices.len() > 1;
+        let photos = schema.slice(media::CAMERA).is_some();
+        recording = schema.slice(media::AUDIO).is_some() || schema.slice(media::VIDEO).is_some();
         let control =
             target == Target::Ios && release::read_manifest(app)?.get("controls").is_some();
         let mut sources = if recording {
@@ -696,9 +697,14 @@ pub fn apple_provider(
                     "RecordingProvider.swift"
                 }),
             ]
+        } else if photos {
+            vec![]
         } else {
             vec![folder.join("PlaybackProvider.swift")]
         };
+        if photos {
+            sources.push(folder.join("Viewfinder.swift"));
+        }
         let audio = schema.slice(media::AUDIO).is_some();
         if audio {
             sources.push(folder.join("Voice.swift"));

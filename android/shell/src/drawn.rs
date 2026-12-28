@@ -1,6 +1,21 @@
 //! What the view of an app's `Surface` and its frame thread pass each other (LLP 1009).
 use exact_gpu_surface::Link;
+#[cfg(any(test, target_os = "android"))]
+use exact_gpu_surface::Phase;
 use std::sync::{Arc, OnceLock};
+
+#[cfg(any(test, target_os = "android"))]
+// MotionEvent actions, normalized to the one contact that changed.
+pub(crate) fn phase(action: i32) -> Phase {
+    match action {
+        0 => Phase::Down,
+        1 => Phase::Up,
+        2 => Phase::Move,
+        7 | 9 => Phase::Hover,
+        10 => Phase::Leave,
+        _ => Phase::Cancel,
+    }
+}
 
 type Ask = Box<dyn Fn() + Send + Sync>;
 
@@ -113,6 +128,25 @@ impl Glyphs for AndroidGlyphs {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn mouse_hover_coalesces_separately_from_contacts() {
+        use exact_gpu_surface::{Input, Pointer};
+        let drawn = Drawn::new(Arc::new(|| {}), Arc::new(|_, _| None));
+        for action in [9, 7] {
+            drawn.step(Input::Pointer(Pointer::new(
+                phase(action),
+                [action as f32, 0.],
+            )));
+        }
+        assert_eq!(
+            drawn.link.take_steps(),
+            [Input::Pointer(Pointer::new(Phase::Hover, [7., 0.]))]
+        );
+        assert_eq!(phase(9), Phase::Hover);
+        assert_eq!(phase(10), Phase::Leave);
+        assert_eq!(phase(3), Phase::Cancel);
+    }
 
     #[test]
     fn a_changed_argument_asks_for_one_frame_and_an_equal_one_for_none() {

@@ -869,15 +869,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.dragend-event")
                 }
-                #[cfg(not(exact_core_no_std))]
-                E::Pointerdown | E::Pointerup | E::Pointercancel
-                    if host == AdmissionHost::Gtk && !sites::range_input(p, &n) =>
+                // GTK sends the pointer to a button and not to what the button shows.
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
+                    if host == AdmissionHost::Gtk && runs::in_button(&opt_outs.mounts, &n) =>
                 {
                     Some("handlers.pointer-target")
                 }
                 #[cfg(not(exact_core_no_std))]
                 E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
-                    if matches!(host, AndroidCanvas | UIKit)
+                    if matches!(host, AndroidCanvas | UIKit | AdmissionHost::Gtk)
                         && (matches!(name, Some("TextInput" | "NativeView" | "WebView"))
                             || name == Some("Text") && runs::in_text(&opt_outs.mounts, &n)) =>
                 {
@@ -1261,7 +1262,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
-                && (b.is_style(StyleId::SymbolRendering) || b.is_style(StyleId::SymbolPalette))
+                && matches!(
+                    b.style_id(),
+                    Some(StyleId::SymbolRendering | StyleId::SymbolPalette | StyleId::SymbolEffect)
+                )
             {
                 mark(location, &format!("value.{bname}"), true);
             }
@@ -1398,27 +1402,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     a.count_str("nodes.arm", arm_nodes, true);
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    {
-        use presentation::{swipe_cue, SWIPE_HAPTIC};
-        if host == AdmissionHost::Gtk {
-            presentation::gesture_option_sites(p, swipe_cue, |at| {
-                if let Some(at) = at {
-                    site(at, SWIPE_HAPTIC);
-                }
-                a.count_str(SWIPE_HAPTIC, 1, true);
-            });
-        }
+    if host == AdmissionHost::Gtk {
+        events::swipe_haptics(p, &mut a, &mut site);
     }
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
     let node = |i: usize| p.node(NodesId(i as u32));
     let layout_parent = |i| parent(&node(i)).map(|n| n.0 as usize);
-    let choices = if const { links::positions(SELECT) } {
-        choices.as_deref().unwrap()
-    } else {
-        &[]
-    };
+    let choices = choices.as_deref().unwrap_or_default();
     let zero_minima = style_selection::positioned_gaps::<SELECT>(
         choices,
         p,

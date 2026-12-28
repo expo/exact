@@ -113,6 +113,7 @@ fn plain(c: &Control) -> bool {
         && c.meta.opacity == 1.
         && !c.meta.mouse_press
         && !c.meta.has_hover
+        && !layers::hears_pointer(&c.meta)
         && inline::parts(c).is_none()
         && !layers::asks_context(&c.meta)
         && !c.meta.has_gesture

@@ -842,7 +842,9 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
             .unwrap()
             .0
     };
-    let metadata = section("> \"$stage/providers.meta\"\n", "api_level=");
+    let (metadata, _) = include_str!("../provider-flags.sh")
+        .split_once("api_level=")
+        .unwrap();
     let fonts = section("has_scene_admission=0\n", "if [ \"$has_clock\"");
     let selection = section("links=\"\"\nstub_gestures=0\n", "sysroot=\"\"");
     let queries = include_str!("../rust-queries.sh");
@@ -861,6 +863,7 @@ dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
+has_collection=0
 rust_queries=0
 has_pan=0
 has_route_sheets=0
@@ -1254,7 +1257,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
+rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done

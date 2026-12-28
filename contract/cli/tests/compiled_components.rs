@@ -27,10 +27,14 @@ mod icons;
 mod if_roots;
 #[path = "compiled_components/page_components.rs"]
 mod page_components;
+#[path = "compiled_components/placed_cards.rs"]
+mod placed_cards;
 #[path = "compiled_components/repeated_children.rs"]
 mod repeated_children;
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
+#[path = "compiled_components/scroller_roots.rs"]
+mod scroller_roots;
 #[path = "compiled_components/svg_tint_and_selective.rs"]
 mod svg_tint_and_selective;
 #[path = "compiled_components/uses.rs"]

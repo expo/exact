@@ -43,6 +43,7 @@ mod request;
 pub(crate) mod secrets;
 pub(crate) mod unarranged;
 
+pub use calls::action_button;
 use calls::*;
 
 /// The source records kept by the hostless test session.
@@ -510,7 +511,7 @@ fn tap_requirement(form: &TapForm, modifiers: &str) -> Option<&'static str> {
         return Some("a modified press");
     }
     Some(match form {
-        TapForm::Press | TapForm::Contextmenu => return None,
+        TapForm::Press | TapForm::Contextmenu | TapForm::Action(_) => return None,
         TapForm::PressAt(..) => "a press at a point",
         TapForm::Hover => "pointer hover",
         TapForm::Dblclick => "a double click",
@@ -553,6 +554,11 @@ impl exact_core_plan::RootSettings for Settings {
             return eprintln!("{}", not_saved(plan.str(row.name)));
         };
         kept.insert(plan.str(row.name).into(), text);
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        self.0.lock().unwrap().remove(name);
     }
 }
 
@@ -1274,6 +1280,16 @@ fn drive(
                     Some(node) => node,
                     None => named(client, target)?,
                 };
+                if let TapForm::Action(name) = form {
+                    let (button, disabled) = action(client, node, target, name)?;
+                    if !disabled {
+                        return input::post(client, step, Event::Press { node: button }, wait);
+                    }
+                    return match step {
+                        Step::TapRefusal { .. } => settle(client),
+                        _ => Err(disabled_action(target, name)),
+                    };
+                }
                 Event::Press { node }
             }
         }
