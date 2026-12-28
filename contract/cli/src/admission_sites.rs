@@ -674,6 +674,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(crate::share::refusals(plan, target, None));
     errors.extend(crate::frames::refusals(plan, target, None));
     errors.extend(crate::pictures::refusals(plan, target, None));
+    errors.extend(crate::surface_colors::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
@@ -913,6 +914,7 @@ impl SourceMap {
         errors.extend(crate::share::refusals(full, target, Some(map)));
         errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
+        errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })

@@ -143,7 +143,7 @@ pub(super) fn title_twice(title: &Node, content: &[&Node], out: &mut Vec<LowerEr
         out.push(LowerError {
             id: "lower-title-twice",
             message: format!(
-                "this heading says {words}, as the route's `header` heading does, so the title shows twice: on iOS {bar} and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, \"Results\") — the bar's title already names the screen (docs/recipes/navigation-stack.md)"
+                "this heading says {words}, as the route's `header` heading does, so the title shows twice: on iOS {bar} and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, \"Results\") — the bar's title already names the screen (`contract vocab navigation-stack`)"
             ),
             span,
         });
