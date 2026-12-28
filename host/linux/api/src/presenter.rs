@@ -196,6 +196,8 @@ pub fn field_groups(plan: &Plan) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionWindow {
     Commands,
+    /// A device-local collection, whose boxes move without a gesture.
+    Origin,
     Local,
     Reads,
     Sends,
@@ -214,6 +216,11 @@ impl MotionWindow {
                 Provider::Commands,
                 "commands-motion-v4",
                 "exact-linux-commands-motion",
+            ),
+            Self::Origin => (
+                Provider::OriginCommands,
+                "origin-motion-v1",
+                "exact-linux-origin-motion",
             ),
             Self::Local => (
                 Provider::LocalCommands,
@@ -640,6 +647,9 @@ impl App {
                     false => Provider::OriginScript,
                 }
             }
+            Some(Payload::Device(_)) if super::motion::used(plan) => {
+                return MotionWindow::Origin.presenter(true)
+            }
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
@@ -651,6 +661,7 @@ impl App {
             motion,
             collection_commands,
             other_commands,
+            ..
         } = interactions(plan, false);
         let window = collection_commands
             || other_commands

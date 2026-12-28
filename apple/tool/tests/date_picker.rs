@@ -235,10 +235,7 @@ fn empty_day_is_unselected_until_chosen() {
     );
     let tall = time.replace("picker.frame.height + space", "2000");
     let untranslated_day = date.replace("days.locale = locale", "_ = locale");
-    let untranslated_time = time.replace(
-        "picker.locale = value.calendar.locale",
-        "picker.locale = nil",
-    );
+    let untranslated_time = time.replace("picker.locale = value.locale", "picker.locale = nil");
     let unaligned_day = date.replace("alignPicker(days)", "");
     let unaligned_time = time.replace("alignPicker(picker)", "");
     let grey = date.replace("configuration = .plain()", "configuration = .gray()");

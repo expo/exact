@@ -209,10 +209,14 @@ To test an app that branches on a failure’s `code`, use
 `fail call "pay" as error "card_declined" times 1` with 1 to 64 printable
 ASCII characters and no spaces in the code (`reason` stays empty).
 
-For local notifications, set `prefer permission.notifications granted`
-or `prefer permission.notifications denied`. The permission belongs to
-one test. The denied case reports `PermissionDenied` and the test never
-shows a system prompt.
+For local notifications and the number on the app's icon, set
+`prefer permission.notifications granted` or
+`prefer permission.notifications denied`. Inside a test, the preference
+applies to that test. Above the first test, it sets the default for the
+file. The test never shows a system prompt.
+
+With the `denied` preference, `scheduleLocal` and `setAppBadge` fail
+with `PermissionDenied`, and `clearAppBadge` still succeeds.
 
 ### Test a local view
 
@@ -709,6 +713,7 @@ test "Two callers share a refresh":
 - To test replies in another order, defer each address and release them in the order you want.
 - `nav = reset(…)` starts a new module, discards the held replies and fails the calls that wait for it.
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a standalone iOS or macOS development app.
 - `expect no failures` allows every caller of a request to fail with it.
 
 ### Pass a reply to TypeScript
