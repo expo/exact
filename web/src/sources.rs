@@ -793,7 +793,7 @@ pub(crate) fn wire(
         runtime = share_answers(plan, runtime, !asked.is_empty())?;
     }
     runtime = before_scenes(plan, runtime, !asked.is_empty())?;
-    runtime += &hear_resets(plan)?;
+    runtime = hear_resets(plan, runtime)?;
     if !extended {
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
@@ -834,7 +834,7 @@ pub(crate) fn drops_answers(plan: &Plan) -> bool {
 /// Let a page drop its answers when another tab calls `reset`, since they can be the last person's.
 /// The other tab may still tell its server of the sign-out. An answer that is asked for now is
 /// therefore not stored, and the fence asks for the sources of the guards (`note_answers`).
-fn hear_resets(plan: &Plan) -> Checked<String> {
+fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
     let (mut first, guards) = (String::new(), guard_sources(plan));
     for (index, row) in plan.resources.iter().enumerate() {
         let other =
@@ -844,11 +844,17 @@ fn hear_resets(plan: &Plan) -> Checked<String> {
         }
     }
     if first.is_empty() || plan.facts.route_options.fresh.is_none() {
-        return Ok(String::new());
+        return Ok(runtime);
     }
     let source = include_str!("reset-answers.js").replace("/*first*/", &first);
+    let source = source.replace("/*gates*/", gate_call(&runtime));
     let source = select_template(&source, "drops", drops_answers(plan));
-    Ok(crate::events::compact_script(&source))
+    // The first accepted turn has shown the answers that the page started from.
+    runtime.after(
+        "function release(){",
+        "if(!$started){$started=true;queueMicrotask($hearReset);}",
+    )?;
+    Ok(runtime + &crate::events::compact_script(&source))
 }
 
 /// The call that asks what the turn needs.
