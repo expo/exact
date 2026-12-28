@@ -41,6 +41,10 @@ pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
     for stops in exact_core_plan::native_tables::page_stops(plan) {
         let _ = writeln!(out, "page {stops:?}");
     }
+    // A build without the attribute has no code that changes the stops of an open sheet.
+    if exact_core_plan::native_tables::limits_sheet_stops(plan) {
+        out.push_str("limits\n");
+    }
     for (route, form, width) in plan.sheet_sizes() {
         let _ = writeln!(out, "size {:?}", (route.0 + 1, form, width));
     }

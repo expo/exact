@@ -650,6 +650,11 @@ component App:
     for part in ["sheetStopIds", "limitSheetStops", "offered", "sheet_stops"] {
         assert!(!swift.contains(part), "{part}");
     }
+    // An installed app without that code refuses an update that needs it.
+    let settings =
+        |source: &str| super::super::numbered_settings(&contract::compile(source).unwrap());
+    assert_eq!(settings(source).replace("limits\n", ""), settings(&plain));
+    assert_ne!(settings(source), settings(&plain));
     // Without a request or an undimmed limit the page still links the change.
     let bare = source
         .replace(" navigationSelectedDetent=stop", "")
