@@ -182,8 +182,15 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
             || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
                 .any(|(_, node)| node.node_type != NodeType::WebView as u8)
+            || back_title(plan)
             || replacement_back(plan)
             || header_default(plan))
+}
+
+pub(crate) fn back_title(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::NavigationBackDisplay) && may_return_word(plan, &b, "text"))
 }
 
 fn replacement_back(plan: &Plan) -> bool {

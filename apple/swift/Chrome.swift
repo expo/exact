@@ -116,6 +116,8 @@ private struct ChromeBackKey: Equatable {
   let id: UInt32
   let testId: String?
   let label: String?
+  let display: BarBackTitle
+  var title: String? { display.text }
   let disabled: Bool
 }
 
@@ -612,10 +614,11 @@ extension SessionView {
         let explicit: ExactSceneLabel? = s.row(backNode, .label)
         let name = explicit == nil ? "" : s.name(backNode)
         let label = name.allSatisfy(\.isWhitespace) ? nil : name
-        if disabled || label != nil {
+        let title = barBackTitle(self, backNode)
+        if disabled || label != nil || title != nil {
           backKey = ChromeBackKey(
             id: backNode, testId: barIdentifier(testIdentifier(backNode)), label: label,
-            disabled: disabled)
+            display: BarBackTitle(text: title), disabled: disabled)
         }
       }
     #endif
@@ -737,8 +740,8 @@ extension SessionView {
     var leftItems: [UIBarButtonItem] = []
     if let back = sig.back {
       let backButton = BoundBackItem()
-      backButton.primaryAction = UIAction(title: "", image: UIImage(systemName: "chevron.backward"))
-      {
+      let chevron = back.title == nil ? UIImage(systemName: "chevron.backward") : nil
+      backButton.primaryAction = UIAction(title: back.title ?? "", image: chevron) {
         [weak controller, weak backButton] _ in
         guard let controller, let backButton, backButton.isEnabled,
           controller.navigationItem.leftBarButtonItem === backButton,
@@ -752,7 +755,7 @@ extension SessionView {
       }
       backButton.isEnabled = !back.disabled
       backButton.accessibilityLabel =
-        back.label
+        back.label ?? back.title
         ?? Bundle(for: UINavigationBar.self).localizedString(forKey: "Back", value: nil, table: nil)
       backButton.accessibilityIdentifier = back.testId
       leftItems.append(backButton)
@@ -1000,6 +1003,7 @@ extension SessionView {
       let hidden = isCovered(self, id) || lacksBox(view, s.node(id))
       if view.isHidden != hidden { view.isHidden = hidden }
     }
+    if !coverage.isEmpty { nativeViewsShown(self) }
     if changed || nodesRemoved || !itemRoutes.isEmpty {
       ChromeBarCache.attached(to: self)?.prune(liveControllers: controllers, in: s, on: self)
     }
@@ -1071,6 +1075,7 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @MainActor private func chromeReadoutCacheEnabled(_: some AnyObject) -> Bool { false }
 @MainActor private func remountReleasedReadoutsHook(_: some UIView, _: Snapshot) {}
+@inline(__always) private func nativeViewsShown(_: some UIView) {}
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
 private func titleScroll(_: some UIView, _: UInt32, _: UIViewController) -> UIScrollView? { nil }
 

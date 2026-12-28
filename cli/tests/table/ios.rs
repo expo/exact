@@ -122,7 +122,7 @@ fn a_timer_that_waits_names_the_hosts_that_run_it() {
 }
 
 #[test]
-fn a_host_typesets_a_text_in_its_language_or_names_lang() {
+fn a_host_typesets_a_text_in_its_language() {
     let source = "component App:\n  view:\n    text \"骨\" lang=\"ja\"\n";
     let manifest = br#"{"app":{"id":"org.example.language","name":"Language"}}"#;
     let files = [
@@ -131,14 +131,7 @@ fn a_host_typesets_a_text_in_its_language_or_names_lang() {
     ];
     for host in ["web", "android", "linux", "ios", "macos", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        if host != "windows" {
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-            continue;
-        }
-        let [error] = &out.findings[..] else {
-            panic!("{host}: {:?}", out.findings)
-        };
-        assert!(error.message.contains("Remove `lang`"), "{}", error.message);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 
@@ -1233,14 +1226,28 @@ fn local_auth_answers_on_supported_hosts() {
         ("app.contract", &entry[..]),
         ("app.test.contract", &tests[..]),
     ];
-    for op in [
-        "exact check ios",
-        "exact check android",
-        "exact check macos",
-        "exact test",
-    ] {
-        let (out, _) = run(op, &files);
-        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    // Hides what it showed when the person leaves. The next prompt waits for a press.
+    let relock = [
+        ("app.json", &manifest[..]),
+        (
+            "app.contract",
+            include_bytes!("../../../modules/packages/local-auth/tests/relock/app.contract"),
+        ),
+        (
+            "app.test.contract",
+            include_bytes!("../../../modules/packages/local-auth/tests/relock/app.test.contract"),
+        ),
+    ];
+    for app in [files, relock] {
+        for op in [
+            "exact check ios",
+            "exact check android",
+            "exact check macos",
+            "exact test",
+        ] {
+            let (out, _) = run(op, &app);
+            assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+        }
     }
     for host in ["web", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);

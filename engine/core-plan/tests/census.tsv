@@ -5,7 +5,7 @@ plan	apple-alerts	app	0	0
 plan	apple-alerts/inline-tip	app	0	0
 default	plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
 appkit	plan	apple-appearance	app	0	0
-plan	apple-fields	app	0	0
+plan	apple-fields	app	1	4	prop.keyboardContext=4
 plan	apple-gestures	app	0	0
 default	plan	apple-gestures/ink	app	1	1	handlers.event.pan=1
 appkit	plan	apple-gestures/ink	app	0	0
@@ -53,9 +53,9 @@ plan	navigation-forms	app	0	0
 plan	notes	app	0	0
 plan	notes/document	app	0	0
 plan	plant-life	app	0	0
-portable	default	plan	player	app	8	18	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1
+portable	default	plan	player	app	11	21	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.pointercancel=1 handlers.event.pointerdown=1 handlers.event.pointerup=1 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1
 portable	appkit	plan	player	app	2	2	handlers.ratechange-target=1 node.Audio=1
-native	default	plan	player	app	10	20	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1 node.Head=1 prop.headTitle=1
+native	default	plan	player	app	13	23	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.pointercancel=1 handlers.event.pointerdown=1 handlers.event.pointerup=1 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1 node.Head=1 prop.headTitle=1
 native	appkit	plan	player	app	4	4	handlers.ratechange-target=1 node.Audio=1 node.Head=1 prop.headTitle=1
 plan	process-identity	app	0	0
 plan	product-tabs	app	0	0
@@ -222,7 +222,7 @@ used	handlers.event.focusin	2
 used	handlers.event.focusout	2
 used	handlers.event.heightrelease	2
 used	handlers.event.hover	2
-used	handlers.event.input	81
+used	handlers.event.input	82
 used	handlers.event.key	13
 used	handlers.event.keycapture	2
 used	handlers.event.keyup	2
@@ -232,9 +232,9 @@ used	handlers.event.message	25
 used	handlers.event.navigate	13
 used	handlers.event.pan	1
 used	handlers.event.panrelease	1
-used	handlers.event.pointercancel	1
-used	handlers.event.pointerdown	1
-used	handlers.event.pointerup	1
+used	handlers.event.pointercancel	2
+used	handlers.event.pointerdown	2
+used	handlers.event.pointerup	2
 used	handlers.event.press	1013
 used	handlers.event.ratechange	2
 used	handlers.event.reachend	6
@@ -278,11 +278,11 @@ used	node.SvgCircle	9
 used	node.SvgPath	48
 used	node.SvgRect	2
 used	node.Text	2997
-used	node.TextInput	104
+used	node.TextInput	108
 used	node.Video	2
 used	node.View	1711
 used	node.WebView	2
-used	nodes.arm	4860
+used	nodes.arm	4864
 used	nodes.surface	12
 used	opcode.Add	528
 used	opcode.BindLocal	3754
@@ -293,7 +293,7 @@ used	opcode.Command	394
 used	opcode.Concat	2561
 used	opcode.Div	468
 used	opcode.DropLocal	4922
-used	opcode.Eq	1506
+used	opcode.Eq	1507
 used	opcode.FailedMoreResource	2
 used	opcode.FailedMutation	23
 used	opcode.FailedResource	80
@@ -301,32 +301,32 @@ used	opcode.FailureMutation	9
 used	opcode.FailureResource	7
 used	opcode.Field	4726
 used	opcode.Filter	140
-used	opcode.Ge	73
+used	opcode.Ge	75
 used	opcode.Gt	185
 used	opcode.HasMoreResource	2
-used	opcode.Jump	4136
-used	opcode.JumpIfFalse	3199
+used	opcode.Jump	4138
+used	opcode.JumpIfFalse	3201
 used	opcode.JumpIfNone	937
 used	opcode.Le	133
 used	opcode.List	330
 used	opcode.LoadBound	73
-used	opcode.LoadDerive	3319
+used	opcode.LoadDerive	3321
 used	opcode.LoadIndex	112
 used	opcode.LoadItem	1626
 used	opcode.LoadLocal	6898
-used	opcode.LoadParam	753
+used	opcode.LoadParam	754
 used	opcode.LoadResource	885
-used	opcode.LoadSlot	3067
+used	opcode.LoadSlot	3071
 used	opcode.Lt	121
 used	opcode.Map	115
 used	opcode.MoreResource	2
 used	opcode.Mul	433
 used	opcode.NativeProps	56
 used	opcode.Ne	395
-used	opcode.Neg	162
+used	opcode.Neg	176
 used	opcode.None	748
 used	opcode.Not	873
-used	opcode.Number	13442
+used	opcode.Number	13475
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -335,17 +335,17 @@ used	opcode.Record	369
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	38422
+used	opcode.Return	38463
 used	opcode.Send	83
 used	opcode.Some	128
-used	opcode.StoreSlot	2233
-used	opcode.Str	28088
+used	opcode.StoreSlot	2248
+used	opcode.Str	28106
 used	opcode.Sub	433
-used	opcode.Unit	923
+used	opcode.Unit	924
 used	opcode.Unwrap	937
-used	pool.code	281532
+used	pool.code	281921
 used	pool.data	834
-used	pool.strings	14468
+used	pool.strings	14484
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25
@@ -355,7 +355,7 @@ used	prop.accessibilityHasPopup	4
 used	prop.accessibilityHeadingLevel	150
 used	prop.accessibilityInvalid	5
 used	prop.accessibilityKeyShortcuts	80
-used	prop.accessibilityLabel	389
+used	prop.accessibilityLabel	393
 used	prop.accessibilityLive	1
 used	prop.accessibilityPressed	47
 used	prop.accessibilityRole	1391
@@ -400,6 +400,7 @@ used	prop.id	309
 used	prop.imageSource	65
 used	prop.inputMode	6
 used	prop.interactiveWidget	1
+used	prop.keyboardContext	4
 used	prop.keyboardDismissMode	1
 used	prop.listRows	14
 used	prop.listStyle	4
@@ -441,7 +442,7 @@ used	prop.scrollContentInset	1
 used	prop.scrollFollowEnd	1
 used	prop.scrollIndicatorAdjustment	1
 used	prop.scrollInsetAdjustment	1
-used	prop.semanticTag	281
+used	prop.semanticTag	283
 used	prop.smartDashes	2
 used	prop.smartQuotes	1
 used	prop.spellcheck	5
@@ -458,14 +459,14 @@ used	prop.title	2
 used	prop.toolbarPlacement	1
 used	prop.transferText	1
 used	prop.type	732
-used	prop.value	125
+used	prop.value	129
 used	prop.viewBox	37
 used	prop.viewportFit	7
 used	prop.virtualized	23
 used	prop.volume	2
 used	regions.kind.each	237
 used	regions.kind.match	41
-used	regions.kind.when	766
+used	regions.kind.when	767
 used	resource.exactActivities	1
 used	resource.exactDelivery	1
 used	resource.exactGeometry	118
@@ -505,7 +506,7 @@ used	send.scheduled	31
 used	send.sources	47
 used	send.startActivity	2
 used	send.updateActivity	1
-used	slots.init	621
+used	slots.init	622
 used	slots.late	1
 used	slots.owner	73
 used	slots.persist	2
@@ -555,7 +556,7 @@ used	stdlib.toString	1531
 used	stdlib.toUpperCase	2
 used	stdlib.top	79
 used	stdlib.trim	49
-used	style-binding.implied	7205
+used	style-binding.implied	7209
 used	style.accent_color	1
 used	style.align_items	505
 used	style.align_self	44
@@ -604,7 +605,7 @@ used	style.font_variant_numeric	72
 used	style.font_weight	736
 used	style.glass_tint	1
 used	style.grid_template_columns	4
-used	style.height	757
+used	style.height	761
 used	style.hyphens	26
 used	style.justify_content	279
 used	style.left	154
@@ -621,15 +622,15 @@ used	style.min_height	222
 used	style.min_width	116
 used	style.object_fit	28
 used	style.opacity	8
-used	style.overflow_wrap	41
+used	style.overflow_wrap	43
 used	style.overflow_x	119
 used	style.overflow_y	123
-used	style.padding_bottom	516
+used	style.padding_bottom	518
 used	style.padding_inline_end	2
 used	style.padding_inline_start	2
-used	style.padding_left	589
-used	style.padding_right	589
-used	style.padding_top	525
+used	style.padding_left	591
+used	style.padding_right	591
+used	style.padding_top	527
 used	style.placeholder_color	1
 used	style.pointer_events	37
 used	style.position_area	4
@@ -664,29 +665,29 @@ used	style.transition	1
 used	style.translate	2
 used	style.translate_percent	2
 used	style.translate_z	2
-used	style.white_space	84
-used	style.width	691
+used	style.white_space	86
+used	style.width	695
 used	style.x	2
 used	style.y	2
 used	style.z_index	5
 used	surfaces.mode.named	5
 used	surfaces.mode.positional	7
-used	table.actions	871
+used	table.actions	874
 used	table.activity_slots	16
 used	table.args	919
-used	table.arms	1851
-used	table.bindings	33004
+used	table.arms	1853
+used	table.bindings	33038
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
 used	table.component_use_frames	29
 used	table.component_uses	147
-used	table.derives	844
+used	table.derives	845
 used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	2
 used	table.fields	1718
-used	table.handlers	1242
+used	table.handlers	1246
 used	table.hatches	6
 used	table.icons	8
 used	table.list_maxima	166
@@ -695,11 +696,11 @@ used	table.modules	31
 used	table.mutation_failures	3
 used	table.mutation_refreshes	16
 used	table.mutations	48
-used	table.nodes	6295
+used	table.nodes	6299
 used	table.params	319
 used	table.query_params	5
 used	table.redirects	2
-used	table.regions	1044
+used	table.regions	1045
 used	table.resource_pages	2
 used	table.resources	295
 used	table.route_form_widths	1
@@ -707,7 +708,7 @@ used	table.route_sheet_options	2
 used	table.route_sheet_sizes	3
 used	table.route_splits	1
 used	table.routes	232
-used	table.slots	621
+used	table.slots	622
 used	table.source_params	169
 used	table.sources	181
 used	table.stack_members	1032
@@ -719,7 +720,7 @@ used	table.theme	8
 used	table.timers	20
 used	table.types	1206
 used	table.views	20
-used	table.writes	1880
+used	table.writes	1893
 used	timers.change	7
 used	timers.frame	2
 used	timers.gate	15
@@ -743,8 +744,12 @@ default	missing	command.saveFile	4	10
 default	missing	handlers.event.error	4	5
 default	missing	command.setRangeText	2	3
 missing	handlers.event.beforeunload	2	2
+default	missing	handlers.event.pointercancel	2	2
+default	missing	handlers.event.pointerdown	2	2
+default	missing	handlers.event.pointerup	2	2
 native	missing	value.prop.href	2	2
 default	missing	command.fastSeek	1	6
+missing	prop.keyboardContext	1	4
 default	missing	handlers.event.durationchange	1	2
 default	missing	handlers.event.ended	1	2
 default	missing	handlers.event.ratechange	1	2
@@ -752,9 +757,6 @@ default	missing	handlers.event.timeupdate	1	2
 missing	command.relaunch	1	1
 missing	completion.modules	1	1
 default	missing	handlers.event.pan	1	1
-default	missing	handlers.event.pointercancel	1	1
-default	missing	handlers.event.pointerdown	1	1
-default	missing	handlers.event.pointerup	1	1
 appkit	missing	handlers.ratechange-target	1	1
 missing	modules.send	1	1
 missing	node.Audio	1	1

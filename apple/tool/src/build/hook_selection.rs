@@ -100,12 +100,18 @@ impl SwiftHooks {
         self.select_chrome_extras(chrome, plan, reloadable, sources);
         config.header_default = self.header_default;
         config.bar_axis = self.bar_axis;
+        config.back_display = self.back_display;
         let menus = config.uikit.bar_menus && self.alerts;
         let contexts = self.hrefs
             && (reloadable || selection::native_property(plan, &[PropId::ContextPopover]))
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::tab_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
+        let previews = menus
+            && contexts
+            && self.hrefs
+            && (reloadable || selection::native_property(plan, &[PropId::ContextPreview]));
+        sources.swift(previews, "swift/LinkContentPreview");
         let rows = menus && contexts && (reloadable || selection::row_menus(plan));
         sources.swift(rows, "swift/RowPreview");
         swift_sources! { out;

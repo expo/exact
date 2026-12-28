@@ -111,6 +111,7 @@ fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     for carrier in [false, true] {
         let archive = SessionArchive::for_plan(&menu, carrier, None).unwrap();
         assert!(archive.select_control);
+        assert!(!archive.search_tokens);
         assert_eq!(archive.ibex_carrier, carrier);
         assert!(!archive.gestures);
     }
@@ -195,6 +196,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
             live_options: false,
+            search_tokens: false,
+            keyboard_context: false,
             suggestions: false,
             inset_clip: false,
             text_size_limit: false,
@@ -218,6 +221,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             popover_anchor: false,
             background_layers: false,
             box_edges: false,
+            scroll_clip: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,

@@ -1220,9 +1220,7 @@ fn a_check_names_each_widget_attribute_that_its_screen_reader_does_not_get() {
     };
     let readonly = (3, "aria-readonly");
     let numbers = [(3, "aria-rowcount"), (4, "aria-rowindex")];
-    let mut mac = warned("macos");
-    mac.sort();
-    assert_eq!(mac, named(&[readonly, numbers[0], numbers[1]]));
+    assert_eq!(warned("macos"), named(&[readonly]));
     assert_eq!(warned("android"), named(&[readonly]));
     assert_eq!(warned("linux"), named(&numbers));
 }

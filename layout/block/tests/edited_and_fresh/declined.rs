@@ -637,3 +637,35 @@ fn a_box_handed_over_after_its_widths_shows_the_edit_in_an_absolute_box() {
         assert_fresh(root, &edits);
     }
 }
+
+/// The height of a box gives its content widths through its ratio, also where the box has a width.
+/// The fast path and the general solver record the same ones.
+#[test]
+fn a_box_with_a_ratio_and_both_sizes_has_one_content_width() {
+    let wide = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(3., 1.)),
+        ..style(Display::Block)
+    };
+    let displays = [
+        Display::Block,
+        Display::Flex,
+        Display::Grid,
+        Display::GridLanes,
+    ];
+    for around in displays.map(style) {
+        for display in displays {
+            let fixed = BoxStyle {
+                aspect_ratio: Some(AspectRatio::new(2., 1.)),
+                size: [px(20.), px(87.)],
+                ..style(display)
+            };
+            for inside in [vec![], vec![block(vec![node(wide.clone(), vec![])])]] {
+                let item = node(fixed.clone(), inside);
+                let root = block(vec![node(around.clone(), vec![item])]);
+                let edit = [Edit::Style(1, around.clone())];
+                let kept = std::panic::catch_unwind(|| assert_kept(&root, &edit));
+                assert!(kept.is_ok(), "{display:?} in {:?}", around.display);
+            }
+        }
+    }
+}

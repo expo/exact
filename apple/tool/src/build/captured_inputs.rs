@@ -340,6 +340,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "scene/SearchOptions");
         sources.swift(scopes && self.header_search, "controls/HeaderScopes");
         sources.swift(scopes, "controls/SearchSegments");
+        if scopes && (self.owner.search_tokens || self.owner.reloadable) {
+            sources.swift(true, "scene/SearchFilters");
+            sources.swift(true, "search/SearchTokens");
+        }
         sources.swift(detail, "search/SearchResults");
         sources.swift(keyboard, "keyboard/KeyboardHost");
         self.layout_sources(keyboard, sources);
@@ -433,7 +437,8 @@ pub(super) fn emit_field_entries(
     }
     *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !fields.submit {
-        *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
+        *swift += "extension SessionView { func returnField(_ field: TextInputView) -> Bool { fieldCompletion(field, .returnKey) } }\n";
+        *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;
     }
     crate::swift_sources! { *swift;

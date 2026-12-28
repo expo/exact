@@ -292,13 +292,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if !selected.field || !selected.archive_plan.composition {
         swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
     }
+    if selected.archive_plan.suggestions {
+        header.push_str(
+            "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
+        );
+        swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
+        swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+    }
     if selected.field {
-        if selected.archive_plan.suggestions {
-            header.push_str(
-                "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
-            );
-            swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
-            swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+        if selected.field_suggestions {
             swift.push_str(include_str!("../swift/MacSuggestions.swift"));
         }
         swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
@@ -366,6 +368,13 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
                  @inline(__always) func cutCommittedLine(_: any MacSingleLine) {}\n\
                  @MainActor @inline(__always) func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }\n",
             );
+            area
+        };
+        let area = if selected.archive_plan.vertical_input {
+            writeln!(swift, "typealias MacVerticalBase = {area}").unwrap();
+            swift.push_str(include_str!("../swift/VerticalInput.swift"));
+            "MacVerticalArea"
+        } else {
             area
         };
         if selected.archive_plan.paste {
@@ -1086,10 +1095,14 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
         "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) -> Bool" => "host.deliverFieldSubmit(nodeId: id)", "false";
         @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? SceneTextField)?.saveInterruptedEdit()";
     }
+    let vertical = optional(
+        selected.archive_plan.vertical_input,
+        " || hints?.contentSizing == 1",
+    );
     let recipient = |source| optional(selected.recipient_fields, source);
     swift_sources!(swift; selected.field => [
         r#"@MainActor func makeMacFieldView(_ id: UInt32, multiline: Bool, hints: MacFieldHints?, host: SessionView) -> (NSView, Bool) {
-  if multiline { return SceneTextAreaScroll.mount(id, in: host) }
+  if multiline"#, vertical, r#" { return SceneTextAreaScroll.mount(id, in: host) }
   if hints?.secure == 1 {
     let field = SceneSecureTextField(nodeId: id, frame: .zero)
     field.host = host
@@ -1102,7 +1115,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return (field, false)
 }
 func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool {
-  if multiline { return view is SceneTextAreaScroll }
+  if multiline"#, vertical, r#" { return view is SceneTextAreaScroll }
 "#,
         recipient("  if hints?.multiple == 1 { return view is SceneRecipientField }\n"),
         r#"  return hints?.secure == 1 ? (view is SceneSecureTextField) : (view is SceneTextField)

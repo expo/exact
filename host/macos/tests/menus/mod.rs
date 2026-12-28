@@ -596,6 +596,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     let app = include_str!("links/app.contract");
     let config = MacosAppConfig::defaults_for("Links");
     let plain = app
+        .replace(r#" window="tab""#, "")
+        .replace(r#" window="separate""#, "")
         .replace(r#" target="_blank""#, "")
         .replace(r#" target="compose""#, "")
         .replace(r#" target="cover""#, "")
@@ -616,6 +618,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
             true,
         ),
         (local, r#" window="new""#, true, false),
+        (local, r#" window="tab""#, true, false),
+        (local, r#" window="separate""#, true, false),
         (local, r#" window="reuse""#, true, false),
         (local, r#" window="auto""#, true, false),
         ("https://example.org/", r#" target="_blank""#, false, false),
@@ -632,7 +636,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
         let selected = select_for_plan(&plan, &config, true);
         let found = (selected.multi_window, selected.named_windows);
         assert_eq!(found, (windows, named), "{href} {target:?}");
-        let (header, _) = exact_macos::links::emit_links(&selected);
+        let (header, swift) = exact_macos::links::emit_links(&selected);
+        assert_eq!(swift.contains("saveFrame(of: self)"), named);
         assert_eq!(header.contains("exact_app_for_window("), windows);
     }
     let no_names = app
@@ -775,13 +780,17 @@ fn a_japanese_app_keeps_one_edit_menu_across_windows() {
 #[ignore = "exercises link activation and target reuse in offscreen AppKit windows"]
 fn settings_link_opens_and_reuses_its_own_window() {
     let ws = workspace_root();
-    let _home = exercise_window(
+    let home = build_window_fixture(
         &ws.join("host/macos/tests/menus/links"),
         &ws.join("target/macos-link-window"),
         "Links",
         include_str!("links/LinkWindow.swift"),
-        false,
+        WindowMode::Visible,
     );
+    run_window(&home, "Links", ["--exact-background"]);
+    for preference in ["manual", "always"] {
+        run_window(&home, "Links", ["-AppleWindowTabbingMode", preference]);
+    }
 }
 
 #[test]

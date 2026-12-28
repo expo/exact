@@ -2392,8 +2392,8 @@
         "hit-ignores-clip"
       ],
       "infrastructure": false,
-      "find": "  if !inside && view.clipsToBounds { return nil }\n  let mask = view.layer.mask as? CAShapeLayer\n  let clipped =\n",
-      "replace": "  if !inside && view.clipsToBounds { return nil }\n  var mask = view.layer.mask as? CAShapeLayer\n  #if DEVELOPMENT\n    var host = view.superview\n    while let at = host, !(at is SessionView) { host = at.superview }\n    if (host as? SessionView)?.seeded(\"hit-ignores-clip\") == true { mask = nil }\n  #endif\n  let clipped =\n"
+      "find": "  let mask = view.layer.mask as? CAShapeLayer\n  let clipped =\n",
+      "replace": "  var mask = view.layer.mask as? CAShapeLayer\n  #if DEVELOPMENT\n    var host = view.superview\n    while let at = host, !(at is SessionView) { host = at.superview }\n    if (host as? SessionView)?.seeded(\"hit-ignores-clip\") == true { mask = nil }\n  #endif\n  let clipped =\n"
     },
     {
       "file": "Style.swift",
@@ -2652,8 +2652,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (trimmed ? 1 << 58 : 0)\n      | (tightening ? 1 << 59 : 0)\n    let cache = typoCache\n",
-      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (trimmed ? 1 << 58 : 0)\n      | (tightening ? 1 << 59 : 0)\n      | (dropUL ? 1 << 60 : 0)\n    let cache = typoCache\n"
+      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (tightening ? 1 << 59 : 0)\n    let cache = typoCache\n",
+      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (tightening ? 1 << 59 : 0)\n      | (dropUL ? 1 << 60 : 0)\n    let cache = typoCache\n"
     },
     {
       "file": "Typography.swift",
