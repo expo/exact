@@ -37,7 +37,9 @@ const ask = async (allowFallback, foundAdapter) => {
   if (!navigator.gpu) throw Error('WebGPU unavailable; fix: enable WebGPU in a secure browser');
   const adapter = foundAdapter ?? await navigator.gpu.requestAdapter(); current();
   if (!adapter || (adapter.info.isFallbackAdapter && !allowFallback)) throw Object.assign(Error('hardware adapter required; fix: enable hardware WebGPU or explicitly allow fallback'), { adapter });
-  const desc = webGpuDeviceDescriptor(adapter, gpuTimestamps ? ['texture-compression-astc', 'texture-compression-bc', 'timestamp-query', 'indirect-first-instance'] : ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance']);
+  const features = ['texture-formats-tier1', 'texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance'];
+  if (gpuTimestamps) features.push('timestamp-query');
+  const desc = webGpuDeviceDescriptor(adapter, features);
   const found = await adapter.requestDevice(desc); if (stopped) found.destroy(); current(); raw = found; return found;
 };
 let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));
