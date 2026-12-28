@@ -175,7 +175,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     orthogonal_flow: space.orthogonal_flow,
                     epoch: info.epoch,
                     max_content_only: rec.max_content_only,
-                    ..Default::default()
+                    ..IntrinsicInput::new(HeightKnown::First)
                 }
                 .normalize_for(
                     rec.child_solver,

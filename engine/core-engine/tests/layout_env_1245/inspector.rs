@@ -205,6 +205,50 @@ fn keyed_info_attaches_only_to_its_live_detail_and_back_commits_once() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn only_an_unpainted_sheet_can_yield_its_background_to_uikit() {
+    for (fill, implicit) in [("", 1), (r#"background-color="Canvas""#, 0)] {
+        let source = SOURCE
+            .replace("navigationInspector=true", fill)
+            .replace("navigationSplit=\"split\"", "")
+            .replace(
+                "  action pop:",
+                "  action next:\n    nav = push(nav, \"/detail\")\n  action pop:",
+            )
+            .replace(
+                "text \"Information\"",
+                "button \"Next\" testId=\"next\" press=next",
+            );
+        let plan = compile(&source);
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 810.).viewport())).unwrap();
+        engine.open("/info").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let info = node_id(&mut engine, "info");
+        let row = scene.row::<exact_scene::Chrome>(info).unwrap().0;
+        assert_eq!(row.implicit_backgrounds, implicit, "{fill}");
+        press(&mut engine, &mut scene, "next");
+        let detail = node_id(&mut engine, "detail");
+        let child = scene
+            .entries()
+            .into_iter()
+            .find(|(e, _)| e.node == detail)
+            .unwrap()
+            .0;
+        assert_ne!(child.modal_group, 0);
+        assert_eq!(child.presentation, exact_scene::Presentation::Push as u32);
+        assert_eq!(
+            scene
+                .row::<exact_scene::Chrome>(detail)
+                .unwrap()
+                .0
+                .implicit_backgrounds,
+            1
+        );
+    }
+}
+
 #[test]
 fn keyed_modal_without_an_inspector_is_an_ordinary_sheet() {
     use exact_plan::RoutePresentation::{FullScreen, Push, Sheet};
@@ -426,10 +470,7 @@ fn implicit_fills_follow_the_named_scroll_and_the_live_inspector_pair() {
         let check = |scene: &Snapshot, scroll, expected| {
             let row = scene.row::<exact_scene::Chrome>(info).unwrap().0;
             assert_eq!(row.scroll, scroll);
-            assert_eq!(
-                row.implicit_backgrounds,
-                if inspector { expected } else { 0 }
-            );
+            assert_eq!(row.implicit_backgrounds, expected);
         };
         check(&scene, node_id(&mut engine, "map"), 3);
         let node = node_id(&mut engine, "change");
@@ -833,6 +874,99 @@ fn check_selection(source: &str, large: u32, small: u32) {
             grabber = 2;
         }
         assert_eq!(chrome.sheet_grabber, grabber, "{id}");
+    }
+}
+
+#[cfg(all(exact_native, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn a_shared_page_leaves_the_routes_own_stops_intact() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail" modal detents="120 medium large"
+    plain "/plain" modal
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}`:
+            text "Presenter"
+        else:
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="200 large" testId="page":
+            text "Definition"
+"#;
+    let restricted = source
+        .replace("else:", r#"if e.name == "detail":"#)
+        .replace("200 large", "large");
+    for (page, expected) in [(source, 0), (restricted.as_str(), 0b100)] {
+        let plan = compile(page);
+        let mut engine = grouped::uikit(&plan, host(sample_at(390., 810.).viewport()));
+        engine.open("/detail").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let root = node_id(&mut engine, "page");
+        assert!(scene.entries().iter().any(|(entry, _)| entry.node == root));
+        let (chrome, _) = scene.row::<exact_scene::Chrome>(root).unwrap();
+        assert_eq!(chrome.sheet_stops, expected);
+    }
+}
+
+#[cfg(all(exact_native, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn a_page_publishes_the_stops_it_leaves_available() {
+    let source = r#"
+routes nav:
+  home "/":
+    detail "/detail" modal detents="large 120 medium" undimmed="120"
+component App:
+  state stops = 0
+  action choose(value: number):
+    stops = value
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}`:
+            text "Presenter"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` navigationDetent=(stops == 0 ? "120 medium large" : (stops == 1 ? "medium large" : "120")) navigationBar="none" position="absolute" inset=0 testId="detail":
+            button "All" press=choose(0) testId="all"
+            button "Taller" press=choose(1) testId="taller"
+            button "Peek" press=choose(2) testId="peek"
+"#;
+    let plan = compile(source);
+    let mut engine = grouped::uikit(&plan, host(sample_at(390., 810.).viewport()));
+    engine.open("/detail").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let root = node_id(&mut engine, "detail");
+    let visit = |scene: &Snapshot| {
+        let entries = scene.entries();
+        entries
+            .iter()
+            .find(|(e, _)| e.node == root)
+            .unwrap()
+            .0
+            .visit
+    };
+    let opened = visit(&scene);
+    for (id, stops) in [("", 0), ("taller", 0b101), ("peek", 0b010), ("all", 0)] {
+        if !id.is_empty() {
+            let node = node_id(&mut engine, id);
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        let (chrome, _) = scene.row::<exact_scene::Chrome>(root).unwrap();
+        assert_eq!(
+            (chrome.sheet_stops, chrome.selected_detent),
+            (stops, 0),
+            "{id}"
+        );
+        assert_eq!(visit(&scene), opened);
     }
 }
 

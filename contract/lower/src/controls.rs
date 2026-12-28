@@ -158,6 +158,7 @@ pub(crate) fn check_link_interactions(
     let (mut drag_first, mut drop_first, mut springload) = (None, None, None);
     for a in attrs {
         match a.name.as_str() {
+            "dataTransfer" if attrs.iter().any(|a| a.name == "reorderFor") => {}
             "draggable"
             | "dataTransfer"
             | "dragstart"
@@ -373,6 +374,39 @@ pub(crate) fn check_rel_and_tab_role(
         }
     }
     Ok(())
+}
+
+/// The `tabPlacement` of a search tab. UIKit throws when a bar gives up its separate tab and takes
+/// it again, so the word is a literal.
+pub(crate) fn separate_tab(
+    attrs: &[contract_syntax::Attr],
+) -> Result<Option<&contract_syntax::Attr>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == "tabPlacement") else {
+        return Ok(None);
+    };
+    let word = |name: &str| {
+        (attrs.iter().rev().find(|a| a.name == name)).and_then(|a| match &a.value {
+            Expr::Str(s, _) => Some(s.as_str()),
+            _ => None,
+        })
+    };
+    if !word("role").is_some_and(|role| exact_kernel_style::bars::rel_has(role, "tab"))
+        || !word("rel").is_some_and(|rel| exact_kernel_style::bars::rel_has(rel, "search"))
+    {
+        return err(
+            "lower-attr-tag",
+            "`tabPlacement` belongs on the app's search tab. Write `role=\"tab\" rel=\"search\"` beside it, or remove it",
+            a.span,
+        );
+    }
+    if word("tabPlacement").is_none() {
+        return err(
+            "lower-attr-value",
+            "Write `tabPlacement=\"separate\"` as a literal, because the placement lasts as long as the tab bar. For another platform, put a tab without it in the other arm of `if page.platform == \"ios\"`",
+            a.span,
+        );
+    }
+    Ok(Some(a))
 }
 
 /// The form control an element is (LLP 1069.001 D1), refusing a bound

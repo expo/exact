@@ -23,7 +23,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
+    println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tab_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
+    println!("cargo:rustc-check-cfg=cfg(exact_sheet_stops)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
@@ -58,6 +61,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_show_file)");
     println!("cargo:rustc-check-cfg=cfg(exact_apple_motion)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
@@ -82,6 +86,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
     println!("cargo:rustc-check-cfg=cfg(exact_select_wheel)");
     println!("cargo:rustc-check-cfg=cfg(exact_multiple_dates)");
+    println!("cargo:rustc-check-cfg=cfg(exact_search_tokens)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");

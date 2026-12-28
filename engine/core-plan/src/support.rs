@@ -94,6 +94,7 @@ pub(crate) const FIND_ROWS: bool = cfg!(any(not(exact_core_product), exact_docum
 pub(crate) const LOST_ROWS: bool = cfg!(any(not(exact_core_product), exact_reader_lost));
 pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
 pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
+pub(crate) const SHOW_ROWS: bool = HOST_TOOL || cfg!(exact_show_file);
 pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
 /// No native host answers `motion("id", then=action)` yet, so no host tool admits it.
@@ -247,7 +248,7 @@ pub(crate) fn lookup_for(
             crate::vocab::PropId::Screenbrightness as u16,
             K::Float,
         )),
-        "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
+        "prop.textAxis" if VERTICAL_INPUT && apple_canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))

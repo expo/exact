@@ -339,6 +339,7 @@ for row in \
     has_open_url:url/OpenUrlGrants.kt \
     has_quiet_push:quiet-push \
     has_share_pictures:SharedPngs.kt \
+    has_show_file:ShownFiles.kt \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
@@ -536,6 +537,7 @@ for option in \
     "$has_media_seek:--cfg exact_media_seek" \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
+    "$has_show_file:--cfg exact_show_file" \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
     "$has_show_picker:--cfg exact_show_picker" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
@@ -634,6 +636,7 @@ for option in \
     "$has_share_pictures:android_share_pictures" \
     "$has_shared_elements:shared_elements" \
     "$has_sounds:sounds" \
+    "$has_restoration_state:restoration_state" \
     "$has_root_settings:root_settings" \
     "$has_shared_settings:shared_settings" \
     "$has_swipe_rows:swipe_rows" \
@@ -881,8 +884,8 @@ if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
     fi
 else
     # The general engine sends the root field in every dialog row, even without routed sheets.
-    # It also retains layout pans and viewport readers for a later plan.
-    has_pan=1
+    # It also retains layout pans, viewport readers and the keyboard's focus for a later plan.
+    has_pan=1 has_focus_stops=1
     has_route_sheets=1
     has_full_size_sheets=1
     viewport_scheme=1
@@ -1209,7 +1212,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures" != "0000" ]; then
+    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file" != "00000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

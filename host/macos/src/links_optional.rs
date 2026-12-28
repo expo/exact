@@ -598,6 +598,11 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
 }
 
 fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    let paint_margin = selected.scroll && selected.archive_plan.scroll_clip;
+    if paint_margin {
+        exact_apple_tool::build::scroll_clip::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/ScrollPaint.swift"));
+    }
     let active = selected.scroll && selected.worker_engine && !selected.origin;
     bindings! { header, swift, "exact_worker_";
         active, "void", "scroll_active", "void *, bool" => "let setAppScrollActive";
@@ -765,7 +770,9 @@ struct MacSectionHeaders {
     radius: CGFloat(paint.top_left_x),
     border: NSEdgeInsets(
       top: CGFloat(paint.top), left: CGFloat(paint.left),
-      bottom: CGFloat(paint.bottom), right: CGFloat(paint.right)))
+      bottom: CGFloat(paint.bottom), right: CGFloat(paint.right))"#,
+        optional(paint_margin, ", margin: scrollPaintMargin(snapshot, id)"),
+        r#")
   // A content-derived name could visit every mounted row on each scroll.
   let label: ExactSceneLabel? = snapshot.row(id, .label)
   scroll.syncAccessibility(label: label == nil ? "" : snapshot.name(id), identifier: testId ?? "", hidden: axHidden)

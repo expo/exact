@@ -10,7 +10,7 @@ use crate::answer::{Answer, HttpAnswer, Mail, Mailbox, Typed};
 use crate::font;
 use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
-use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
+use crate::paint::{dialog, field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
 #[cfg(feature = "hints")]
 pub use exact_core_engine::terminal_menus::Binding;
@@ -1140,7 +1140,7 @@ impl<
         }
         self.prevented = false;
         let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| self.find(id));
+        let dialog = top.and_then(|id| dialog(&self.companion, id));
         let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine

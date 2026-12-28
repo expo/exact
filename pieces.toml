@@ -849,6 +849,7 @@ grow = [
   [4, "Keep an Android screen private or bright while an element is displayed."],
   [105, "Keep grouped list spacing and reading positions stable as rows change."],
   [13, "Split long files into smaller source files."],
+  [114, "Fade pictures in over a stand-in, post forms on routed pages, and run change tasks on every stream delivery."],
 ]
 
 [[piece]]
@@ -1197,6 +1198,7 @@ grow = [
   [30, "Follow path dependencies when checking the design record."],
   [36, "Build direct Android APKs for the Arm ABIs an app selects."],
   [3, "Split long files into smaller source files."],
+  [320, "Save literal text edits in a running Simulator app, check release data providers and streams, and count the pages that a test reaches."],
 ]
 
 [[piece]]
@@ -1295,6 +1297,7 @@ grow = [
   [18, "Color underlines and strikethroughs on the web, Android and Linux."],
   [6, "Share a row’s pressed background across its buttons."],
   [5, "Redraw variable SF Symbols when their level changes."],
+  [38, "Carry item selection, tree and grid structure, native control sizes and image stand-ins."],
 ]
 
 [[piece]]
@@ -1428,6 +1431,7 @@ grow = [
   [3, "Bundle the Swift compatibility libraries an Apple app imports."],
   [2, "Run a named UIKit accessibility action in an iOS session."],
   [6, "Link Sign in with Apple for standalone iOS and macOS apps."],
+  [110, "Check share grants and copy each shared file so that later edits do not change it."],
 ]
 
 [[piece]]
@@ -2791,6 +2795,7 @@ grow = [
   [18, "Keep grouped list spacing and reading positions stable as rows change."],
   [23, "Split long files into smaller source files."],
   [77, "Ask for missing Siri inputs and offer to open on a failed tool call."],
+  [2423, "Route status bar taps, preview routed links above their menus, keep clipped controls available to VoiceOver, size native controls, and remember the keyboard of each editor."],
 ]
 
 [[piece]]
@@ -2967,6 +2972,7 @@ grow = [
   [10, "Report the screen's orientation on the web and Android."],
   [37, "Let a visible page follow the hinge on iOS and Android."],
   [104, "Refuse verification in a session of another Exact build."],
+  [134, "Check the latest arguments of native streams, and count the pages that a test reaches."],
 ]
 
 [[piece]]
@@ -4394,6 +4400,7 @@ grow = [
   [74, "Keep grouped list spacing and reading positions stable as rows change."],
   [64, "Split long files into smaller source files."],
   [13, "Ask for missing Siri inputs and offer to open on a failed tool call."],
+  [1682, "Restore root state with each window's navigation record, report share outcomes, size native controls, and wrap button titles on Windows."],
 ]
 
 [[piece]]
@@ -4637,6 +4644,7 @@ grow = [
   [-120, "Re-export the shared page model from the plan crate (LLP 1253.000 D3)."],
   [5, "Mark row reads of independent page status as opaque (LLP 1262)."],
   [70, "Share the compiler’s live activity envelope limit with installed presenters (LLP 1231.000 D30)."],
+  [9, "Check Apple share grants and the outcomes that a share reports."],
 ]
 
 [[piece]]
@@ -4735,6 +4743,9 @@ check = "cargo test -p exact-uniform --lib"
 seeded = "cargo test -p exact-uniform --lib seeded_"
 interface = "uniform/src/lib.rs"
 ceiling = 7201
+grow = [
+  [577, "Scroll and stretch pages on Android, and show their text fields."],
+]
 
 [[piece]]
 path = "uniform/text"
@@ -4742,6 +4753,9 @@ check = "cargo test -p exact-uniform-text"
 seeded = "cargo test -p exact-uniform-text seeded_"
 interface = "uniform/text/src/lib.rs"
 ceiling = 603
+grow = [
+  [115, "Shape and draw the renderer's text in Exact's fonts."],
+]
 
 [[piece]]
 path = "studio"
@@ -4798,6 +4812,7 @@ grow = [
   [245, "Build an app's own surfaces for Android."],
   [5, "Refuse arguments on the canvas of a game."],
   [2, "Pass a colour of the design to a canvas surface on the web and Android."],
+  [194, "Build the shader canvas for Android."],
 ]
 
 [[piece]]
@@ -4915,6 +4930,7 @@ grow = [
   [39, "Send Android keyboard edits to the focused GPU canvas."],
   [1021, "Bake game shaders for OpenGL ES 3.1."],
   [50, "Pass a colour of the design to a canvas surface on the web and Android."],
+  [539, "Draw the shader canvas on Android, and scroll the uniform renderer's tiles there."],
 ]
 
 [[piece]]
@@ -5108,6 +5124,7 @@ grow = [
   [22, "Keep static canvases mounted and draw colour emoji on Windows."],
   [4, "Send Android keyboard edits to the focused GPU canvas."],
   [1, "Bake game shaders for OpenGL ES 3.1."],
+  [57, "Accept the same pages in a game preview and its delivery, and reload every edit."],
 ]
 
 [[piece]]
@@ -5626,6 +5643,7 @@ grow = [
   [152, "Distribute fixed grid height across spanning items in one pass."],
   [8, "Split long files into smaller source files."],
   [7, "Apply a wrapping column’s maximum height when breaking lines."],
+  [263, "Size grid rows under height limits, and keep wrapping columns and boxes with a ratio on the fast path."],
 ]
 
 [[piece]]
@@ -5812,6 +5830,7 @@ grow = [
   [16, "Skip general scene checks and style resolution for fixed labels."],
   [56, "Color underlines and strikethroughs on the web, Android and Linux."],
   [2, "Split long files into smaller source files."],
+  [60, "Size native controls, and give the uniform renderer Exact's fonts."],
 ]
 
 [[piece]]
@@ -6053,6 +6072,7 @@ grow = [
   [150, "Select text in photos on iOS and macOS."],
   [4, "Let an iOS widget supply the navigation bar’s scroll view."],
   [35, "Capture an Android still from the camera’s JPEG output."],
+  [3143, "Connect to Bluetooth LE peripherals, keep a sentence selectable under its readings, record one process on macOS, find photos by capture time, hold Fn keys on macOS, and report incoming calls on iOS."],
 ]
 
 [[piece]]
@@ -6346,6 +6366,7 @@ grow = [
   [39, "Pass a colour of the design to a canvas surface on the web and Android."],
   [30, "Keep an Android screen private or bright while an element is displayed."],
   [19, "Split long files into smaller source files."],
+  [262, "Edit Markdown with styles and a toolbar, choose files with a file input, and close popovers as a browser does."],
 ]
 
 [[piece]]
@@ -6507,6 +6528,7 @@ grow = [
   [196, "Build direct Android APKs for the Arm ABIs an app selects."],
   [11, "Capture an Android still from the camera’s JPEG output."],
   [3, "Split long files into smaller source files."],
+  [672, "Package the on-device language model, the shader canvas and Bluetooth LE."],
 ]
 
 [[piece]]
@@ -6653,6 +6675,7 @@ grow = [
   [118, "Route Android canvas gestures, keys and descriptions to GPU surfaces."],
   [24, "Send mouse hover and leave to Android GPU canvases."],
   [83, "Send Android keyboard edits to the focused GPU canvas."],
+  [36, "Host the shader canvas on Android."],
 ]
 
 [[piece]]
@@ -6882,6 +6905,7 @@ grow = [
   [2, "Draw a dialog’s backdrop colour on Windows."],
   [2, "Color underlines and strikethroughs on the web, Android and Linux."],
   [6, "Let Windows apps draw and operate radio buttons."],
+  [3, "Accept text in several languages and prominent buttons with captions, and refuse the file picker by name."],
 ]
 
 [[piece]]
@@ -7126,6 +7150,7 @@ grow = [
   [40, "Keep static canvases mounted and draw colour emoji on Windows."],
   [118, "Preserve range selections and edits that fit in Windows fields."],
   [12, "Keep spaced letters separate on Android and Windows."],
+  [126, "Wrap button titles, and follow a paragraph's language and spacing."],
 ]
 
 [[piece]]
@@ -7564,6 +7589,7 @@ grow = [
   [97, "Let Windows apps draw and operate radio buttons."],
   [96, "Keep grouped list spacing and reading positions stable as rows change."],
   [4, "Split long files into smaller source files."],
+  [266, "Open a picker from a button, and show a stand-in while an image loads."],
 ]
 
 [[piece]]
@@ -7722,6 +7748,7 @@ grow = [
   [4, "Read and move scrollers from actions on Android and Linux."],
   [1, "Color underlines and strikethroughs on the web, Android and Linux."],
   [6, "Split long files into smaller source files."],
+  [41, "Admit pickers that a button opens, and image stand-ins."],
 ]
 
 [[piece]]
@@ -8454,6 +8481,7 @@ grow = [
   [12, "Let an alert’s Cancel button run an action."],
   [1, "Keep grouped list spacing and reading positions stable as rows change."],
   [8, "Split long files into smaller source files."],
+  [1860, "Show menu popovers as submenus in the menu bar, capture a list's keys when its menu opens, size native controls, and set named window sizes."],
 ]
 
 [[piece]]

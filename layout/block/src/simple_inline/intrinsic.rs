@@ -187,7 +187,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     .normalize_for(cinfo.deps, cinfo.hints)
                     .percent_basis,
                 max_content_only: widest,
-                ..child_ask_sp.intrinsic_input(cinfo.epoch)
+                ..child_ask_sp.intrinsic_input(cinfo.epoch, inp.height_known.inside(s, calc))
             };
             let mut find = |cold: &mut ColdContext<'_>| match cs.display {
                 Display::Block => try_answer_cold_block_intrinsic(

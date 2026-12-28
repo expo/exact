@@ -191,12 +191,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// AppKit delivers an opening document or link and the drafts of a document type before it
-  /// finishes launching. Only an app that declares none of these can start sooner.
+  /// Wait for AppKit to deliver any opening document, link or Spotlight selection.
   func applicationWillFinishLaunching(_ notification: Notification) {
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
-    if waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
+    if !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
   }
   func applicationDidFinishLaunching(_ notification: Notification) { startIfNeeded() }
 
@@ -264,6 +263,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     macDeliveryRefused()
     fputs(reason, stderr)
     exit(EXIT_FAILURE)
+  }
+
+  @MainActor func showPrimaryWindow() {
+    if let window { showMacWindow(window) }
   }
 
   func releasePrimaryWindow(_ closed: NSWindow) {
@@ -383,6 +386,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
+
+@inline(__always) private func waitsForSpotlight(_: some NSObject) -> Bool { false }
 
 @inline(__always) private func macLaunchLocation<T: NSObject>(_ app: T, _ raw: String) -> String {
   raw

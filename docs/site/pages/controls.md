@@ -309,7 +309,7 @@ Android, Linux and Windows refuse the `resize` style. For an app that also runs 
 
 ### Show a long value on several lines
 
-An `input` shows one line, so a long web address runs out of view. On Android, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
+An `input` shows one line, so a long web address runs out of view. On Android, iOS and macOS, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
 
 ```contract
 component App:
@@ -323,7 +323,7 @@ component App:
       text applied width="100%" overflow-wrap="break-word"
 ```
 
-It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, iOS, macOS, Linux and Windows so far. There, show the whole value below an ordinary field:
+It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, Linux and Windows. There, show the whole value below an ordinary field:
 
 ```contract
 component App:
@@ -531,6 +531,8 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 Use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. The picker stays blank until an option matches the bound value.
 
+The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
+
 ```contract
 component App:
   state plan = "team"
@@ -618,7 +620,9 @@ component App:
 
 Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
 
-`exact check` refuses `select multiple` on every host but the web. There, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
+On iOS, put `select multiple change=choose aria-controls="q" toolbarPlacement="search"` beside an `input id="q" type="search"` in a header or inline. Give every option a distinct ID without a NUL character, including options the person has yet to choose. Each chosen option appears as a removable token. Removing a token or undoing a removal sends the chosen IDs to `choose`. The input keeps its query. If the keyboard is composing text, changes to `selected` appear when composition ends.
+
+For a list on a native host, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
 
 ### Open a long list of choices as a page
 
@@ -950,7 +954,7 @@ On iOS and macOS the remaining marks must be evenly spaced and include both ends
 
 Linux and Windows hide marks closer than 8 pixels. A browser decides what to draw and shows no marks on a slider with your own track or thumb. Android refuses `list`. Omit it there to keep the stepped slider.
 
-On the web, on Windows and in a GTK window on Linux, a drag sends `input` for each new value, and `change` once if it ends at another value. To show a preview only while the person holds the slider, use the pointer events of the range. They also run when the drag ends at the value it began from, which sends no `change`:
+On the web, iOS, macOS, Windows and GTK on Linux, a drag sends `input` for each new value, and `change` once if it ends at another value. To show a preview only while the person holds the slider, use the pointer events of the range. They also run when the drag ends at the value it began from, which sends no `change`:
 
 ```contract
 component App:
@@ -976,7 +980,9 @@ component App:
       text `Page ${saved}`
 ```
 
-`pointerup` comes before `change`. `pointercancel` comes instead of `pointerup` when the system takes the pointer, and no `change` follows. A key sends `input` and `change` and no pointer event. The web, Android, Linux and Windows accept all three events. On Android, Linux and Windows, a slider that the app disables or hides with `display="none"` during a drag also sends `pointercancel`. A slider that an `if` removes sends nothing more, so end the preview in the action that removes it. For the other hosts, show the preview while `page != saved`.
+`pointerup` comes before `change`. `pointercancel` comes instead of `pointerup` when the system takes the pointer, and no `change` follows. A key sends `input` and `change` and no pointer event. The web, iOS, macOS, Android, Linux and Windows accept all three events. On macOS, a slider sends `pointermove` when AppKit reports a drag through the slider’s value action. Use `input` for the value at each new step.
+
+On macOS, Android, Linux and Windows, disabling a slider or hiding it with `display="none"` during a drag also sends `pointercancel`. A slider that an `if` removes sends nothing more, so end the preview in the action that removes it.
 
 `appearance="-exact-stepper"` draws a range as the platform's stepper on iOS and macOS. It uses the same bounds and value as a slider. Its two buttons move the value by `step` and repeat while held. Each step sends `input`. Releasing the button sends one `change` if the value differs from the starting value. The stepper shows no number, so add a label beside it to show the value. `contract vocab native-stepper` has an example. `contract vocab stepper` shows plus and minus buttons for every host.
 

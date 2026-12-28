@@ -433,6 +433,7 @@ pub(super) struct SwiftHooks {
     pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
+    pub vertical_input: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -512,6 +513,7 @@ pub(super) struct SwiftHooks {
     pub view_timelines: bool,
     pub drag_timelines: bool,
     pub native_tab_bar: bool,
+    pub tab_placement: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
@@ -556,6 +558,7 @@ pub(super) struct SwiftHooks {
     pub chrome_prominence: bool,
     pub header_default: bool,
     pub bar_axis: bool,
+    pub back_display: bool,
     pub viewport: bool,
     pub fold_env: bool,
     pub keyboard_geometry: bool,
@@ -631,6 +634,8 @@ pub(super) struct SwiftHooks {
     pub page_detents: Vec<(u32, Vec<String>)>,
     pub selected_stop: bool,
     pub route_grabber: bool,
+    /// A page chooses among the stops of its sheet route.
+    pub sheet_stops: bool,
     pub sheet_options: Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,

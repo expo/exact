@@ -527,6 +527,25 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
         #[cfg(exact_native)]
         if kind == Kind::Select || cfg!(exact_host_appkit) && kind == Kind::Field {
+            #[cfg(any(not(exact_core_product), exact_search_tokens))]
+            if kind == Kind::Select && row.properties.flag(PropId::Multiple as u16) == Some(true) {
+                // The label row and the edit both use NUL to separate strings.
+                let reader = core.reader();
+                let order = reader.child_order(row.id);
+                let mut seen = alloc::collections::BTreeSet::new();
+                for option in (0..order.len()).filter_map(|i| reader.get(order.get(i)?)) {
+                    let value = option
+                        .properties
+                        .owned(StringProperty::Value)
+                        .map_err(fault)?;
+                    if !value.is_some_and(|id| !id.contains('\0') && seen.insert(id)) {
+                        return Err(
+                            "Give each search option a distinct value without NUL characters"
+                                .into(),
+                        );
+                    }
+                }
+            }
             if let Some(control_size) = computed_style
                 .as_deref()
                 .map(|s| s.button_configuration()[1])
@@ -670,7 +689,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             _ => 0,
         };
         let mut listeners = 0;
-        let mut drags = false;
+        let mut scroll_events = 0;
         if SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && kind == Kind::Scroll
             && site.declaration != exact_core_plan::lists::VIEW
@@ -679,9 +698,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             for id in declaration.handlers.iter() {
                 match self.plan.handler(id).event {
                     exact_plan::EventKind::Scrolldragstart
-                    | exact_plan::EventKind::Scrolldragend => drags = true,
+                    | exact_plan::EventKind::Scrolldragend => scroll_events |= 1,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
-                    exact_plan::EventKind::Scrollend | exact_plan::EventKind::Scrollsnapchange => {
+                    exact_plan::EventKind::Scrollsnapchange => {
+                        scroll_events |= 2;
+                        listeners |= exact_scene::flag::SCROLLCOMPLETION
+                    }
+                    exact_plan::EventKind::Scrollend => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
@@ -867,9 +890,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_selection))]
         if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
             use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
-            // With `delete=` this state of the list says that a row is selected.
-            let deletes = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
-            state.0 &= !SELECTED;
+            // On AppKit `SELECTED` says that the list has a selected row, which a menu can take,
+            // and `SELECTIONMODE` that its `delete=` can.
+            let held = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
+            let deletes = held
+                && self
+                    .plan
+                    .node(exact_plan::NodesId(site.declaration))
+                    .handlers
+                    .iter()
+                    .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Delete);
+            state.0 &= !(if held { 0 } else { SELECTED });
             state.0 |= if bound_list { BOUNDLIST } else { 0 };
             state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
@@ -912,7 +943,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 &host,
                 clips,
-                drags,
+                scroll_events,
                 extended,
                 &item,
                 computed_style.as_deref(),
@@ -1217,7 +1248,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                         .and_then(|s| s.try_string().ok())
                         .unwrap_or_default()
                 });
-            if !menu_placement.is_empty() || !key_shortcuts.is_empty() {
+            #[cfg(all(exact_list_selection, exact_host_appkit))]
+            let takes_keys = self
+                .plan
+                .nodes
+                .get(site.declaration as usize)
+                .is_some_and(|n| exact_core_plan::lists::takes_menu_keys(&self.plan, &n));
+            #[cfg(not(all(exact_list_selection, exact_host_appkit)))]
+            let takes_keys = false;
+            if !menu_placement.is_empty() || !key_shortcuts.is_empty() || takes_keys {
                 let title = sides
                     .labels
                     .get(&u64::from(node))
@@ -1228,7 +1267,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let disabled = (item.flags & exact_scene::flag::DISABLED) != 0;
                 use exact_scene::state::{CHECKED, PRESSED, SELECTED};
                 let checked = state.0 & (CHECKED | PRESSED | SELECTED) != 0;
-                let flags = u32::from(disabled) | (u32::from(checked) << 1);
+                let flags =
+                    u32::from(disabled) | (u32::from(checked) << 1) | (u32::from(takes_keys) << 2);
                 let spec = format!(
                     "{}:{menu_placement}{}:{key_shortcuts}{}:{title}",
                     menu_placement.len(),

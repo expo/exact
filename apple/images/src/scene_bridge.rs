@@ -121,6 +121,8 @@ impl CoreImageScene {
     ) -> Result<Option<scene::Revision>, String> {
         return_if!(self.producer.taken => Ok(None));
         let (delta, image_edits) = engine.take_image_update()?;
+        #[cfg(exact_motion_transaction)]
+        let still = delta.as_ref().is_some_and(|rev| rev.still_transitions);
         let inner = delta.as_ref().map(|rev| {
             let h = rev.header;
             Acknowledgement::new(h.session, h.revision, h.generation)
@@ -175,6 +177,10 @@ impl CoreImageScene {
         }
         #[cfg(not(feature = "reports"))]
         let _ = (paired, list_parents);
+        #[cfg(exact_motion_transaction)]
+        {
+            rev.still_transitions = still;
+        }
         self.inner_flight = inner;
         self.producer.taken = true;
         self.accessible = accessible;

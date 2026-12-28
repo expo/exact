@@ -116,6 +116,8 @@ private struct ChromeBackKey: Equatable {
   let id: UInt32
   let testId: String?
   let label: String?
+  let display: BarBackTitle
+  var title: String? { display.text }
   let disabled: Bool
 }
 
@@ -268,8 +270,14 @@ private final class ChromeTitle {
       }
       #if TEXT_STYLES
         if weight != 0 {
+          // UIKit stops its own inline title at this size, so that more of a long one fits.
+          let largest = UITraitCollection(preferredContentSizeCategory: .extraExtraLarge)
           func font(_ style: UIFont.TextStyle) -> UIFont {
-            let size = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
+            var size = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
+            if style == .headline {
+              size = min(
+                size, UIFont.preferredFont(forTextStyle: style, compatibleWith: largest).pointSize)
+            }
             return .systemFont(ofSize: size, weight: textWeight(weight))
           }
           appearance.titleTextAttributes[.font] = font(.headline)
@@ -612,10 +620,11 @@ extension SessionView {
         let explicit: ExactSceneLabel? = s.row(backNode, .label)
         let name = explicit == nil ? "" : s.name(backNode)
         let label = name.allSatisfy(\.isWhitespace) ? nil : name
-        if disabled || label != nil {
+        let title = barBackTitle(self, backNode)
+        if disabled || label != nil || title != nil {
           backKey = ChromeBackKey(
             id: backNode, testId: barIdentifier(testIdentifier(backNode)), label: label,
-            disabled: disabled)
+            display: BarBackTitle(text: title), disabled: disabled)
         }
       }
     #endif
@@ -737,8 +746,8 @@ extension SessionView {
     var leftItems: [UIBarButtonItem] = []
     if let back = sig.back {
       let backButton = BoundBackItem()
-      backButton.primaryAction = UIAction(title: "", image: UIImage(systemName: "chevron.backward"))
-      {
+      let chevron = back.title == nil ? UIImage(systemName: "chevron.backward") : nil
+      backButton.primaryAction = UIAction(title: back.title ?? "", image: chevron) {
         [weak controller, weak backButton] _ in
         guard let controller, let backButton, backButton.isEnabled,
           controller.navigationItem.leftBarButtonItem === backButton,
@@ -752,7 +761,7 @@ extension SessionView {
       }
       backButton.isEnabled = !back.disabled
       backButton.accessibilityLabel =
-        back.label
+        back.label ?? back.title
         ?? Bundle(for: UINavigationBar.self).localizedString(forKey: "Back", value: nil, table: nil)
       backButton.accessibilityIdentifier = back.testId
       leftItems.append(backButton)
@@ -917,7 +926,9 @@ extension SessionView {
       if arrangementOwnsBar(self, c) {
         title?.clearEdge(nil)
       } else {
-        let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
+        let reader =
+          scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
+          ?? titleScroll(self, entry.node, c)
         // UIKit can pin a fitting page to the new end, then shift that
         // offset by the height released as the large title collapses.
         let top = reader.map { -$0.adjustedContentInset.top }
@@ -998,6 +1009,7 @@ extension SessionView {
       let hidden = isCovered(self, id) || lacksBox(view, s.node(id))
       if view.isHidden != hidden { view.isHidden = hidden }
     }
+    if !coverage.isEmpty { nativeViewsShown(self) }
     if changed || nodesRemoved || !itemRoutes.isEmpty {
       ChromeBarCache.attached(to: self)?.prune(liveControllers: controllers, in: s, on: self)
     }
@@ -1069,7 +1081,9 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @MainActor private func chromeReadoutCacheEnabled(_: some AnyObject) -> Bool { false }
 @MainActor private func remountReleasedReadoutsHook(_: some UIView, _: Snapshot) {}
+@inline(__always) private func nativeViewsShown(_: some UIView) {}
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
+private func titleScroll(_: some UIView, _: UInt32, _: UIViewController) -> UIScrollView? { nil }
 
 /// An app whose buttons can show a spinner links the concrete overloads.
 @MainActor @inline(__always) private func barSpinner<T>(_: T) -> UIButton? { nil }

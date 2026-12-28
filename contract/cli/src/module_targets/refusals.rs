@@ -29,6 +29,14 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: |plan| plan.nodes.iter().any(|node| {
+            exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")
+        }),
+        site: |sites| sites.reorder_copy,
+        message: "cannot copy a row with `effectAllowed=\"copyMove\"`. To move rows only, remove `dataTransfer` from the `reorderFor` grip",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::multiple_dates,
         site: |sites| sites.multiple_dates,
@@ -51,6 +59,18 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::bar_axis,
         site: |sites| sites.bar_axis,
         message: "cannot choose a bar button’s axis. Remove `-exact-bar-axis` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::back_display,
+        site: |sites| sites.back_display,
+        message: "cannot show a title in place of the Back chevron. Remove `navigationBackDisplay` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::tab_placement,
+        site: |sites| sites.tab_placement,
+        message: "cannot set a tab apart from the others. Remove `tabPlacement` outside iOS",
     },
     AppleOnly {
         hosts: IOS,
@@ -394,10 +414,10 @@ pub(crate) fn option_refusals<'a>(
 }
 
 pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` cuts the content of a `scroll` at its edges. Remove `-exact-scroll-clip-margin` and leave room for a shadow inside the `scroll`, such as `padding-top=8 padding-bottom=8`, which makes it 16 taller. The web and Android draw past the edges."),
+        message: format!("`{target}` cuts the content of a `scroll` at its edges. Remove `-exact-scroll-clip-margin` and leave room for a shadow inside the `scroll`, such as `padding-top=8 padding-bottom=8`, which makes it 16 taller. iOS, macOS, Android and the web draw past the edges."),
     }.into())
 }
 
@@ -524,6 +544,15 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
+}
+
+/// `list_selection_refusal` already answers for a host whose lists have no selection.
+pub(crate) fn list_menu_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (can_select_rows(target) && target != "macos").then(|| name_error(
+        "lower-handler-type",
+        format!("On `{target}`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly."),
+        span,
+    ))
 }
 
 /// Only the Apple hosts hide a split's pane and hear the system hide it.

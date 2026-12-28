@@ -616,6 +616,9 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    hooks.tab_placement =
+        hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
+    sources.swift(hooks.tab_placement, "tabs/SeparateTab");
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
     let menus = hooks.native_tab_bar
@@ -908,9 +911,7 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
-    if ctx.own.links.is_some() && !ctx.own.config.field_length {
-        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
-    }
+    ctx.own.select_scene_fields(&mut bridge);
     hooks.link_dialog_fields(&mut bridge, &mut sources);
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {

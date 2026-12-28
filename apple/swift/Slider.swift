@@ -145,6 +145,12 @@ final class SceneSlider: UISlider {
     }
   }
 
+  override func cancelTracking(with event: UIEvent?) {
+    // The pointer observer can interrupt tracking before UIKit sends touchCancel.
+    cancel()
+    super.cancelTracking(with: event)
+  }
+
   @objc private func cancel() {
     guard let start = finishDrag()?.start else { return }
     let changed = !matchesLastValue(start)

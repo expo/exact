@@ -360,6 +360,10 @@ impl SwiftHooks {
         let mut factories = String::new();
         let mut faces = String::new();
         let mut pickers = Vec::new();
+        if scopes && (self.owner.search_tokens || self.owner.reloadable) {
+            types.push_str("  case SceneKind.select.rawValue where view.snapshot?.hasSearchTokens(node.node) == true: return UIButton.self\n");
+            faces.push_str("  case SceneKind.select.rawValue where view.snapshot?.hasSearchTokens(id) == true: inlineSearchTokens(view, id)\n  case SceneKind.field.rawValue: inlineSearchTokens(view, id)\n");
+        }
         if self.date_picker.multiple {
             pickers.push("child is SceneMultipleDates".into());
             types.push_str("  case SceneKind.date.rawValue where ((view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0) & 64 != 0: return SceneMultipleDates.self\n");
@@ -433,6 +437,11 @@ impl SwiftHooks {
             }
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
+            }
+            if self.vertical_input {
+                let _ = writeln!(out, "typealias VerticalInputBase = {base}");
+                out.push_str(include_str!("../../../controls/VerticalInput.swift"));
+                types.push_str("    if node.flags & SceneFlag.fieldMultiline == 0, let hints: ExactSceneFieldHints = view.snapshot?.row(node.node, .fieldhints), hints.content_sizing == 1 { return VerticalInput.self }\n");
             }
             out.push_str("@MainActor func installEditor(_ view: SessionView, _ child: UIView) {\n  if let field = child as? UITextField { view.installField(field) }\n");
             if self.textarea {

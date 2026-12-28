@@ -67,6 +67,8 @@ impl SwiftHooks {
                 });
         self.selected_stop = self.live_routes()
             || navigation && selection::native_property(plan, &[PropId::NavigationSelectedDetent]);
+        self.sheet_stops = self.live_routes()
+            || sheets && exact_core_plan::native_tables::limits_sheet_stops(plan);
         self.route_sheet_sizes = plan.sheet_sizes().collect();
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
@@ -100,6 +102,7 @@ impl SwiftHooks {
         self.select_chrome_extras(chrome, plan, reloadable, sources);
         config.header_default = self.header_default;
         config.bar_axis = self.bar_axis;
+        config.back_display = self.back_display;
         let menus = config.uikit.bar_menus && self.alerts;
         let contexts = self.hrefs
             && (reloadable || selection::native_property(plan, &[PropId::ContextPopover]))
