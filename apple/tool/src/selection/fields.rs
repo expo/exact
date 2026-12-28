@@ -89,12 +89,13 @@ pub fn textarea(plan: &Plan) -> bool {
 
 pub fn textarea_input(plan: &Plan) -> bool {
     textareas(plan).any(|node| {
-        node.handlers.iter().any(|id| {
-            let handler = plan.handler(id);
-            handler.event == EventKind::Input
-                && (handles(plan, &node, EventKind::Selectionchange)
-                    || plan.takes_record(std::iter::once(handler), 1, |_| true))
-        })
+        !exact_core_plan::vertical_input(plan, &node)
+            && node.handlers.iter().any(|id| {
+                let handler = plan.handler(id);
+                handler.event == EventKind::Input
+                    && (handles(plan, &node, EventKind::Selectionchange)
+                        || plan.takes_record(std::iter::once(handler), 1, |_| true))
+            })
     })
 }
 
@@ -216,11 +217,12 @@ fn field_type_may_be_secure(plan: &Plan, expr: exact_plan::Code) -> bool {
     literal_string(plan, expr).is_none_or(|value| value.eq_ignore_ascii_case("password"))
 }
 
-fn line_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+pub(super) fn line_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     inputs(plan).filter(|node| {
-        !node_bindings(plan, node).any(|b| {
-            b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("textarea")
-        })
+        !exact_core_plan::vertical_input(plan, node)
+            && !node_bindings(plan, node).any(|b| {
+                b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("textarea")
+            })
     })
 }
 

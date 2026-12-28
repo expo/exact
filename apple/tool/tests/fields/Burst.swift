@@ -210,11 +210,11 @@ extension Observe {
     XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
     let height = editor.frame.height
     let url = "https://example.org/" + String(repeating: "a", count: 82)
-    editor.tap()
-    editor.typeText(url)
-    XCTAssertGreaterThan(editor.frame.height, height)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     let done = app.keyboards.buttons["Done"]
     XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
+    editor.typeText(url)
+    XCTAssertGreaterThan(editor.frame.height, height)
     done.tap()
     let receipt = app.staticTexts["receipt"]
     XCTAssertTrue(receipt.wait(for: \.label, toEqual: "1 " + url, timeout: 5), app.debugDescription)

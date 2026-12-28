@@ -336,13 +336,6 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         } else {
             area
         };
-        let area = if selected.archive_plan.vertical_input {
-            writeln!(swift, "typealias MacVerticalBase = {area}").unwrap();
-            swift.push_str(include_str!("../swift/VerticalInput.swift"));
-            "MacVerticalArea"
-        } else {
-            area
-        };
         let area = if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
@@ -373,6 +366,13 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
                  @inline(__always) func cutCommittedLine(_: any MacSingleLine) {}\n\
                  @MainActor @inline(__always) func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }\n",
             );
+            area
+        };
+        let area = if selected.archive_plan.vertical_input {
+            writeln!(swift, "typealias MacVerticalBase = {area}").unwrap();
+            swift.push_str(include_str!("../swift/VerticalInput.swift"));
+            "MacVerticalArea"
+        } else {
             area
         };
         if selected.archive_plan.paste {

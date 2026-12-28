@@ -8,6 +8,10 @@ final class FieldChecks {
     DispatchQueue.main.async { self.next() }
   }
   @MainActor func next() {
+    if let host, CommandLine.arguments.contains("--vertical-input") {
+      Task { @MainActor in await checkVerticalInput(host) }
+      return
+    }
     let sheet = CommandLine.arguments.contains("--sheet")
     if let host, sheet || CommandLine.arguments.contains("--stack") {
       Task { @MainActor in await checkFocus(host, sheet: sheet) }
@@ -629,6 +633,72 @@ final class FieldChecks {
     sender.sendAction(stale)
     press("Close")
     await expect("no stale quote ran") { !disabled() && shows("quoted 2 4:7") }
+  }
+
+  @MainActor private func checkVerticalInput(_ host: SessionView) async {
+    defer { finish() }
+    func area(_ label: String) -> UITextView? {
+      host.views.values.compactMap { $0 as? UITextView }.first { $0.accessibilityLabel == label }
+    }
+    func check(_ ok: Bool, _ name: String) {
+      if !ok { failures.append(name) }
+    }
+    await expect("mount") { area("Code") != nil && host.window != nil }
+    guard let address = area("Address"), let code = area("Code"),
+      address.becomeFirstResponder()
+    else { return failures.append("missing input") }
+    let url = "https://example.org/" + String(repeating: "a", count: 82)
+    let empty = address.bounds.height
+    UIPasteboard.general.string = url + "\r\n"
+    address.paste(nil)
+    await expect("paste") { address.text == url && address.bounds.height > empty }
+    // At larger text sizes even the wider field can reach the cap.
+    func textHeight() -> CGFloat {
+      address.sizeThatFits(CGSize(width: address.bounds.width, height: .greatestFiniteMagnitude))
+        .height
+    }
+    let wide = textHeight()
+    check(address.selectedRange == NSRange(102..<102), "caret after paste")
+    press("Width")
+    await expect("cap") { address.bounds.width == 88 && address.bounds.height == 80 }
+    check(wide < textHeight() && address.isScrollEnabled, "scroll at the cap")
+    address.setMarkedText("に", selectedRange: NSRange(1..<1))
+    check(address.markedTextRange != nil, "marked text")
+    check(
+      host.textView(address, shouldChangeTextIn: address.selectedRange, replacementText: "\n"),
+      "the input method owns Return during composition")
+    address.insertText("日")
+    press("Width")
+    await expect("candidate") { address.bounds.width == 340 && address.text == url + "日" }
+    address.insertText("\n")
+    await expect("one submit") { shows("1 " + url + "日") }
+    for label in ["Locked", "Disabled", "Inert"] {
+      guard let locked = area(label) else { return failures.append("missing \(label)") }
+      let before = locked.selectedRange
+      check(
+        !host.textView(locked, shouldChangeTextIn: NSRange(1..<2), replacementText: "x\ny")
+          && locked.text == "kept" && locked.selectedRange == before, "\(label) replacement")
+      locked.insertText("x\ny")
+      check(locked.text == "kept" && locked.selectedRange == before, "\(label) insert")
+    }
+    code.becomeFirstResponder()
+    check(
+      !host.textView(code, shouldChangeTextIn: code.selectedRange, replacementText: "\nabcd!")
+        && code.text == "abcd" && code.selectedRange == NSRange(4..<4),
+      "delegate maxlength \(code.text.debugDescription)")
+    code.selectedRange = NSRange(0..<code.text.utf16.count)
+    code.insertText("w\r\nxyz!")
+    check(code.text == "wxyz", "insert maxlength \(code.text.debugDescription)")
+    code.insertText("\n")
+    await expect("change before submit") { shows("Confirmed wxyz") }
+    press("Replace")
+    await expect("setRangeText") { code.text == "ab" && code.selectedRange == NSRange(0..<2) }
+    code.selectedRange = NSRange(0..<code.text.utf16.count)
+    await expect("selection") { shows("0:\(code.text.utf16.count)") }
+    press("Commit")
+    await expect("range commit") {
+      shows("applied 0:2") && code.text == "xy" && code.selectedRange == NSRange(2..<2)
+    }
   }
 
   /// Replaces the text of ranges that a menu, the page or a selection event gave to the app.

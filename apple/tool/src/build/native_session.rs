@@ -398,6 +398,7 @@ impl Host {
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (hooks.vertical_input, "exact_vertical_input"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
                     "exact_layout_pan",
