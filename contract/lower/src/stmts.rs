@@ -645,6 +645,11 @@ impl Lowerer<'_> {
                 }
                 self.emit_command(asm, action, name, flat.len(), *span)?;
             }
+            // The assignment before it stores the initial value.
+            Stmt::Command { name, args, .. } if name == contract_syntax::inline::forget::FORGET => {
+                expr::compile(self, asm, &args[0], scope, locals)?;
+                asm.command(self.b.str(exact_plan::FORGET), 1);
+            }
             Stmt::Command { name, args, span }
                 if matches!(name.as_str(), "showPane" | "hidePane") =>
             {

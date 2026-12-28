@@ -867,6 +867,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
+        ("command.forget", "Assign the state its initial value here, which this host keeps. Only the web and Linux can remove a kept value"),
+        #[cfg(not(exact_core_product))]
         ("resource.exactMIDI", MIDI),
         #[cfg(not(exact_core_product))]
         ("completion.exactMIDI", MIDI),

@@ -550,6 +550,11 @@ impl exact_core_plan::RootSettings for Settings {
         };
         kept.insert(plan.str(row.name).into(), text);
     }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        self.0.lock().unwrap().remove(name);
+    }
 }
 
 #[derive(Clone)]

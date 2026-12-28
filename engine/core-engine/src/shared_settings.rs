@@ -36,15 +36,26 @@ impl RootSettings for Shared {
         self.store.load(plan, id)
     }
 
-    // Saves run one at a time, so the last one recorded is the value the store holds.
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        self.record(id, || self.store.save(plan, id, value));
+    }
+
+    #[cfg(not(exact_core_product))]
+    fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
+        self.record(id, || self.store.forget(plan, id, initial));
+    }
+}
+
+impl Shared {
+    // Saves run one at a time, so the last one recorded is the value the store holds.
+    fn record(&self, id: SlotsId, write: impl FnOnce()) {
         if self.adopting.lock().unwrap().contains(&id) {
             return;
         }
         let saves = &self.app.saves;
         {
             let mut last = saves.last.lock().unwrap();
-            self.store.save(plan, id, value);
+            write();
             let epoch = saves.epoch.load(Ordering::Relaxed) + 1;
             last.insert(id.0, (epoch, self.session));
             saves.epoch.store(epoch, Ordering::Release);
@@ -88,8 +99,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Read again each slot another window saved, and settle the values that
     /// differ in one turn. An absent or invalid stored value and a refused
-    /// turn leave this window's value alone. No window removes a setting, so
-    /// an absent value is a save the store did not keep.
+    /// turn leave this window's value alone. The store gives the
+    /// initial value of a forgotten one, so an absent value is a save it did not keep.
     pub(crate) fn adopt_saved_settings(&mut self) {
         let Some(shared) = &self.shared_settings else {
             return;
