@@ -8,6 +8,8 @@ import android.os.Build
 import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import java.io.File
+import java.io.InputStream
+import java.io.InterruptedIOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.*
@@ -75,8 +77,20 @@ fun library(expect: (Boolean, String) -> Unit) {
         app.contentResolver.stream = { throw java.io.FileNotFoundException() }
         expect(refusal("9") == "NotFound", "deleted before the read")
         expect(copy.parentFile?.list()?.size == 1, "no partial copies")
-        host.service!!.close()
-        expect(!copy.exists(), "library cleanup")
+        // The session ends during a read that returns, and during one that the end interrupts.
+        for (interrupted in listOf(false, true)) {
+            app.contentResolver.stream = { object : InputStream() {
+                override fun read(): Int {
+                    host.service!!.close()
+                    if (interrupted) throw InterruptedIOException()
+                    return 0
+                }
+            } }
+            expect(refusal("9") == "Cancelled", "session end, interrupted $interrupted")
+            expect(copy.parentFile?.list()?.size == 0, "library cleanup")
+            expect(refusal("9") == "Cancelled", "call after the session")
+            host.service = null
+        }
     } finally {
         host.service?.close()
         app.cacheDir.deleteRecursively()

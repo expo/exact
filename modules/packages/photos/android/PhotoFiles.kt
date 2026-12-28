@@ -30,8 +30,10 @@ internal class PhotoFiles : AutoCloseable {
     /** Runs [read] after the reads before it. It can ask whether its call is still current. */
     suspend fun <T> run(call: ExactModuleContext, read: (current: () -> Boolean) -> T): T = suspendCoroutine { reply ->
         val retired = AtomicBoolean()
+        val current = { !retired.get() && !worker.isShutdown }
         val task = object : FutureTask<Result<T>>({
-            runCatching { read { !retired.get() && !worker.isShutdown } }
+            // The end of a call can interrupt the read, which then fails in its own way.
+            runCatching { read(current) }.recoverCatching { throw if (current()) it else cancelled() }
         }) {
             override fun done() {
                 reply.resumeWith(if (isCancelled) Result.failure(cancelled()) else get())
@@ -40,7 +42,8 @@ internal class PhotoFiles : AutoCloseable {
         try {
             worker.execute(task)
         } catch (_: RejectedExecutionException) {
-            reply.resumeWith(Result.failure(ExactCallFailure("Unavailable", "Too many photo reads are waiting.")))
+            val busy = ExactCallFailure("Unavailable", "Too many photo reads are waiting.")
+            reply.resumeWith(Result.failure(if (current()) busy else cancelled()))
             return@suspendCoroutine
         }
         call.onStop {

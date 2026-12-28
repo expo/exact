@@ -3185,7 +3185,7 @@ at `takenAfter` matches, and one taken exactly at `takenBefore` does not.
 `PhotoLibrary` is `{ status, photos }`. Each photo is `{ id, takenAt? }`.
 `takenAt` is the capture time in epoch milliseconds, or `none` if the library
 has no time for the photo. With either bound, photos without a time do not
-match. Without bounds they come last.
+match. Without bounds, Android lists them last.
 
 | `status` | Meaning |
 |---|---|
@@ -3202,10 +3202,21 @@ person changes the selection in the system settings.
 `openPhoto(id=...)` copies one photo for this session and answers with a
 `PhotoAsset`, as `pickMedia` does. Show it with `image(photo.id)`. On iOS the
 photo can come from iCloud, so the call can take a while. The copy keeps the
-photo's location on iOS, and Android removes it. The call fails with
-`NotFound` if the photo was deleted or is no longer shared, and with
-`PermissionDenied` without access. It opens JPEG, PNG, WebP, HEIC, HEIF and
-GIF files of up to 50 MiB. Use an `id` only on the device that gave it.
+photo's location on iOS. By default, Android
+[removes it](https://developer.android.com/training/data-storage/shared/media#media-location-permission).
+Use an `id` only on the device that gave it.
+
+`openPhoto` opens JPEG, PNG, WebP, HEIC, HEIF and GIF files of up to 50 MiB,
+and `image(...)` displays files up to 16 MiB. The call can fail with these
+codes:
+
+| Code | Meaning |
+|---|---|
+| `NotFound` | The photo was deleted or is no longer shared. |
+| `PermissionDenied` | The app has no access. |
+| `Unsupported` | The file has another format or is empty. |
+| `TooLarge` | The file is larger than 50 MiB. |
+| `Unavailable` | iOS could not reach iCloud, or too many reads are waiting on Android. |
 
 ```contract
 use queryLibrary, openPhoto, PhotoLibrary, PhotoAsset from "@exact/photos"

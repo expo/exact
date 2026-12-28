@@ -325,6 +325,15 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
     Ok((schema, permission))
 }
 
+/// Drops the types that no linked slice uses.
+fn retain_reached(schema: &mut ModuleSchema) {
+    let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+    let types = exact_module_schema::codegen::reachable_types(schema, &slices);
+    let shapes = types.shapes.into_iter().cloned().collect();
+    schema.enums = types.enums.into_iter().cloned().collect();
+    schema.shapes = shapes;
+}
+
 /// The schema of a standard provider and the permissions that the linked calls ask for. The app
 /// must grant its capabilities and explain the requests.
 fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, Vec<String>)> {
@@ -832,7 +841,7 @@ pub(crate) fn stage_or_check(
             sources += 1;
             (schema, contacts::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == photos::PACKAGE_ID {
-            let (schema, permission) = granted(plan, id, &root)?;
+            let (mut schema, permission) = granted(plan, id, &root)?;
             write(dir, "PhotoFiles.kt", photos::ANDROID_FILES)?;
             write(dir, "PhotoSelection.kt", photos::ANDROID_SELECTION)?;
             sources += 2;
@@ -851,6 +860,7 @@ pub(crate) fn stage_or_check(
                 permissions.extend(permission);
                 permissions.extend([photos::READ_STORAGE, photos::READ_SELECTED].map(String::from));
             }
+            retain_reached(&mut schema);
             (schema, photos::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == local_auth::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
@@ -878,11 +888,7 @@ pub(crate) fn stage_or_check(
             passkeys::PACKAGE_ID | language_model::ID
         ) {
             let (mut schema, _) = granted(plan, id, &root)?;
-            let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-            let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
-            let shapes = types.shapes.into_iter().cloned().collect();
-            schema.enums = types.enums.into_iter().cloned().collect();
-            schema.shapes = shapes;
+            retain_reached(&mut schema);
             let (package, files) = if schema.package_id == language_model::ID {
                 permissions.insert(language_model::BIND.into());
                 (language_model::PACKAGE, language_model::sources(&schema)?)

@@ -794,7 +794,7 @@ fn photo_provider() {
 fn photo_library() {
     let device = Device::create();
     for (tag, answer, checks, edits, failure) in [
-        ("pass", "grant", 11, ("\0", ""), ""),
+        ("pass", "grant", 28, ("\0", ""), ""),
         ("limited", "grant", 3, ("\0", ""), ""),
         (
             "registry",
@@ -826,6 +826,48 @@ fn photo_library() {
             ("status: .denied", "status: .granted"),
             "a refusal is an answer",
         ),
+        (
+            "unsupported",
+            "grant",
+            0,
+            ("[.jpeg,", "[.tiff, .jpeg,"),
+            "a TIFF file",
+        ),
+        (
+            "large",
+            "grant",
+            0,
+            ("data.count <= 50", "data.count <= 500"),
+            "a file above 50 MiB",
+        ),
+        (
+            "empty",
+            "grant",
+            0,
+            ("!data.isEmpty", "true"),
+            "an empty file",
+        ),
+        (
+            "network",
+            "grant",
+            0,
+            (", PHPhotosError.networkError", ""),
+            "PhotoKit's error 3169",
+        ),
+        (
+            "cancelled",
+            "grant",
+            0,
+            ("case is CancellationError, ", "case "),
+            "PhotoKit ended the read",
+        ),
+        (
+            "late",
+            "grant",
+            0,
+            ("if Task.isCancelled {", "if false {"),
+            "a call cancelled after an empty",
+        ),
     ] {
         let probe = harness::Probe {
             name: "photo-library",
@@ -838,6 +880,10 @@ fn photo_library() {
         };
         device.photo_access(answer);
         let result = run_probe(&device, &probe, &probe_tag(&probe, tag), &|_, _, src| {
+            let src = src.replace(
+                "PHImageManager.default().requestImageDataAndOrientation",
+                "PhotoReads().requestImageDataAndOrientation",
+            );
             if tag == "limited" {
                 // simctl can only grant or deny. Supply the two PhotoKit values the device cannot seed.
                 src.replace(

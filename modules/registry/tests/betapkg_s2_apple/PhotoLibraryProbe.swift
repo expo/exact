@@ -1,8 +1,36 @@
 import ExactAppModules
 import ExactModules
 import Foundation
+import ImageIO
 import Photos
 import UIKit
+
+/// PhotoKit's answer to a read, or the one that a check supplies.
+struct PhotoReads {
+  typealias Answer =
+    @Sendable (Data?, String?, CGImagePropertyOrientation, [AnyHashable: Any]?) -> Void
+  struct Supplied {
+    var data: Data?
+    var info: [AnyHashable: Any]?
+    /// Ends the call after the answer, or in place of an answer that has no data.
+    var cancels = false
+  }
+  nonisolated(unsafe) static var supplied: Supplied?
+
+  func requestImageDataAndOrientation(
+    for asset: PHAsset, options: PHImageRequestOptions?, resultHandler: @escaping Answer
+  ) -> PHImageRequestID {
+    if let supplied = Self.supplied {
+      if supplied.data != nil || !supplied.cancels {
+        resultHandler(supplied.data, "public.jpeg", .up, supplied.info)
+      }
+      if supplied.cancels { withUnsafeCurrentTask { $0?.cancel() } }
+      return PHInvalidImageRequestID
+    }
+    return PHImageManager.default().requestImageDataAndOrientation(
+      for: asset, options: options, resultHandler: resultHandler)
+  }
+}
 
 @main
 struct PhotoLibraryProbe {
@@ -27,6 +55,8 @@ struct PhotoLibraryProbe {
         return "opened"
       } catch ModuleCallError.custom(let code, _) {
         return code
+      } catch ModuleCallError.cancelled(let id) where id == call.requestId {
+        return "Cancelled"
       } catch { return "\(error)" }
     }
     // Runs share a device, and each starts in another second.
@@ -40,15 +70,31 @@ struct PhotoLibraryProbe {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let canvas = CGRect(x: 0, y: 0, width: 3000, height: 2000)
-    let picture = UIGraphicsImageRenderer(size: canvas.size, format: format)
-      .jpegData(withCompressionQuality: 0.8) {
-        UIColor.red.setFill()
-        $0.fill(canvas)
-      }
+    let image = UIGraphicsImageRenderer(size: canvas.size, format: format).image {
+      UIColor.red.setFill()
+      $0.fill(canvas)
+    }.cgImage!
+    func file(_ type: String) -> Data {
+      let data = NSMutableData()
+      let file = CGImageDestinationCreateWithData(data, type as CFString, 1, nil)!
+      let place =
+        [kCGImagePropertyGPSLatitude: 51.5, kCGImagePropertyGPSLatitudeRef: "N"] as [CFString: Any]
+      CGImageDestinationAddImage(
+        file, image, [kCGImagePropertyGPSDictionary: place] as CFDictionary)
+      CGImageDestinationFinalize(file)
+      return data as Data
+    }
+    let picture = file("public.jpeg")
+    // Readers ignore the bytes after the end of a JPEG image.
+    let large = picture + Data(count: 50 * 1024 * 1024)
+    let files: [(Double, Data)] = [
+      (100, picture), (0, picture), (200, picture), (-1e11, file("public.tiff")),
+      (100 - 1e11, large),
+    ]
     try await PHPhotoLibrary.shared().performChanges {
-      for offset in [100.0, 0, 200] {
+      for (offset, data) in files {
         let request = PHAssetCreationRequest.forAsset()
-        request.addResource(with: .photo, data: picture, options: nil)
+        request.addResource(with: .photo, data: data, options: nil)
         request.creationDate = Date(timeIntervalSince1970: (base + offset) / 1000)
       }
     }
@@ -81,18 +127,67 @@ struct PhotoLibraryProbe {
     checks.that(
       opened.id.hasPrefix("app:/tmp/picked/") && opened.path == opened.id && opened.kind == .image
         && size == canvas.size, "a session copy of the chosen photo")
+    let source = bytes.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+    let facts = source.flatMap {
+      CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any]
+    }
+    checks.that(facts?[kCGImagePropertyGPSDictionary] != nil, "the copy keeps the location")
     checks.that(await refusal("missing") == "NotFound", "an unknown photo is not found")
 
     let folders = { try FileManager.default.contentsOfDirectory(atPath: module.directory.path) }
     let before = try folders()
-    let stopped = Task { await refusal(all.photos[1].id) }
+    let others = try await query(after: base - 1e11, before: base + 1000 - 1e11).photos.map(\.id)
+    checks.that(await refusal(others[1]) == "Unsupported", "a TIFF file is not supported")
+    checks.that(await refusal(others[0]) == "TooLarge", "a file above 50 MiB is too large")
+
+    let chosen = all.photos[1].id
+    func answer(_ data: Data?, _ info: [AnyHashable: Any]? = nil) async -> String {
+      PhotoReads.supplied = PhotoReads.Supplied(data: data, info: info)
+      defer { PhotoReads.supplied = nil }
+      return await refusal(chosen)
+    }
+    checks.that(await answer(Data()) == "Unsupported", "an empty file is not supported")
+    let codes: [(PHPhotosError.Code, String)] = [
+      (.identifierNotFound, "NotFound"), (.missingResource, "NotFound"),
+      (.networkAccessRequired, "Unavailable"), (.networkError, "Unavailable"),
+      (.accessRestricted, "PermissionDenied"), (.accessUserDenied, "PermissionDenied"),
+      (.userCancelled, "Cancelled"),
+    ]
+    for (code, name) in codes {
+      let said = await answer(nil, [PHImageErrorKey: PHPhotosError(code)])
+      checks.that(said == name, "PhotoKit's error \(code.rawValue) is \(name): \(said)")
+    }
+    let other = NSError(domain: "Library", code: 1)
+    checks.that(
+      await answer(nil, [PHImageErrorKey: other]) == "\(other)", "another error keeps its text")
+    checks.that(
+      await answer(nil, [PHImageCancelledKey: true]) == "Cancelled", "PhotoKit ended the read")
+
+    let stopped = Task { await refusal(chosen) }
     stopped.cancel()
-    checks.that(await stopped.value == "\(CancellationError())", "a cancelled call ends")
-    checks.that(try folders() == before, "a cancelled call leaves no copy")
+    checks.that(await stopped.value == "Cancelled", "a call cancelled before the read")
+    for (data, label) in [(nil, "during"), (picture, "after"), (Data(), "after an empty")] {
+      PhotoReads.supplied = PhotoReads.Supplied(data: data, cancels: true)
+      let said = await Task { await refusal(chosen) }.value
+      checks.that(said == "Cancelled", "a call cancelled \(label) read: \(said)")
+    }
+    PhotoReads.supplied = nil
+    let search = Task { try await query() }
+    search.cancel()
+    checks.that(
+      await search.result.failure as? ModuleCallError == .cancelled(requestId: call.requestId),
+      "a cancelled query")
+    checks.that(try folders() == before, "a refused or cancelled call leaves no copy")
     host.close()
     checks.that(
       !FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path),
       "session cleanup")
     checks.finish()
+  }
+}
+
+extension Result {
+  fileprivate var failure: Failure? {
+    if case .failure(let error) = self { error } else { nil }
   }
 }

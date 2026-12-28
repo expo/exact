@@ -1077,6 +1077,18 @@ fn photo_provider() {
         ("bounds", "DATE_TAKEN} < ?", "DATE_TAKEN} <= ?", "bounds"),
         ("limit", "checkSize(total)", "", "limit"),
         (
+            "session end",
+            "throw if (current()) it else cancelled()",
+            "throw it",
+            "session end",
+        ),
+        (
+            "late call",
+            "if (current()) busy else cancelled()",
+            "busy",
+            "call after the session",
+        ),
+        (
             "fallback",
             "picker.resolveActivity(context.packageManager) != null",
             "true",
