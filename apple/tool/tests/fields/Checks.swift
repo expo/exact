@@ -19,6 +19,10 @@ final class FieldChecks {
       Task { @MainActor in await checkFocus(host, sheet: sheet) }
       return
     }
+    if let host, CommandLine.arguments.contains("--field-actions") {
+      Task { @MainActor in await checkFieldActions(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--selection-menu") {
       Task { @MainActor in await checkMenus(host) }
       return
@@ -482,6 +486,44 @@ final class FieldChecks {
       host!.views.values.compactMap { $0 as? UIButton }.first {
         ($0.accessibilityLabel ?? $0.currentTitle) == label
       }!)
+  }
+
+  @MainActor private func checkFieldActions(_ host: SessionView) async {
+    defer { finish() }
+    await expect("mount") { host.window?.isKeyWindow == true && shows("ready") }
+    guard let word = host.views.values.compactMap({ $0 as? UITextField }).first,
+      let area = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first
+    else { return failures.append("missing editors") }
+    let sender = UIControl()
+    var previous: UIAction?
+    let editors: [TextInputView] = [word, area]
+    let original = editors.map { $0.inputAssistantItem.trailingBarButtonGroups }
+    for (index, editor) in editors.enumerated() {
+      let bar = editor.inputAssistantItem
+      let leading = bar.leadingBarButtonGroups
+      guard editor.becomeFirstResponder() else { return failures.append("focus") }
+      let selection = NSRange(location: 2, length: index == 0 ? 1 : 3)
+      select(editor, selection)
+      let groups = bar.trailingBarButtonGroups
+      guard bar.leadingBarButtonGroups == leading, groups.dropLast() == original[index][...],
+        let buttons = groups.last?.barButtonItems, buttons.count == 1,
+        let action = buttons.first?.primaryAction,
+        action.title == (index == 0 ? "Add reading" : "Insert example")
+      else { return failures.append("shortcut groups for \(editor.accessibilityLabel ?? "field")") }
+      sender.sendAction(action)
+      if let previous { sender.sendAction(previous) }
+      await expect(action.title) {
+        editor.isFirstResponder && editor.textInputSelection == selection
+          && shows(index == 0 ? "reading 2:3" : "example 2:5")
+      }
+      previous = action
+    }
+    area.resignFirstResponder()
+    if let previous { sender.sendAction(previous) }
+    await expect("retire") {
+      editors.map { $0.inputAssistantItem.trailingBarButtonGroups } == original
+        && shows("example 2:5")
+    }
   }
 
   /// UIKit asks the delegate for each menu and keeps its actions while the menu is up.

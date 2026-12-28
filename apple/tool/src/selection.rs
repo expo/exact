@@ -366,6 +366,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || menu_commands(plan)
         || list_placement && icon_rows(plan)
         || selection_actions(plan)
+        || keyboard_actions(plan)
         || marked_input(plan)
         || composition(plan)
         || paste(plan)
@@ -386,7 +387,14 @@ pub fn menu_commands(plan: &Plan) -> bool {
                 value.split_whitespace().any(|word| {
                     !matches!(
                         word,
-                        "none" | "dock" | "status" | "selection" | "only" | "search" | "separator"
+                        "none"
+                            | "dock"
+                            | "status"
+                            | "selection"
+                            | "only"
+                            | "search"
+                            | "separator"
+                            | "keyboard"
                     )
                 })
             })
@@ -401,6 +409,10 @@ pub fn icon_rows(plan: &Plan) -> bool {
 /// Whether a button joins the selection menu of a field.
 pub fn selection_actions(plan: &Plan) -> bool {
     exact_core_plan::native_tables::plan_uses_menu_placement(plan, "selection")
+}
+
+pub(crate) fn keyboard_actions(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "keyboard")
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {

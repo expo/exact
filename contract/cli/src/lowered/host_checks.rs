@@ -43,25 +43,43 @@ pub(super) fn selection_actions(
                     editor = None;
                     continue;
                 };
+                let keyboard = word(attrs, "toolbarPlacement") == Some("keyboard");
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
-                let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
+                let (attr, value) = if keyboard {
+                    ("toolbarPlacement", "keyboard")
+                } else if let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu))
+                {
+                    ("-exact-menu", menu)
+                } else {
                     editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
                 };
-                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                let has = |name| attrs.iter().any(|a| a.name == name);
+                let fix = if keyboard && !matches!(host, None | Some("ios")) {
+                    "requires iOS. Omit the placement and use a page button on this host."
+                } else if keyboard
+                    && (tag != "button"
+                        || !has("press")
+                        || has("-exact-menu")
+                        || has("commandfor")
+                        || has("popovertarget"))
+                {
+                    "needs a button with press=. Use a separate button for a menu, command or popover."
+                } else if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
-                } else if editor.is_none() || word(attrs, "aria-controls") != editor {
+                } else if editor.is_none_or(str::is_empty) || word(attrs, "aria-controls") != editor
+                {
                     "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
                 } else {
                     continue;
                 };
                 return Err(contract_lower::LowerError {
                     id: "lower-menu-placement",
-                    message: format!(r#"`-exact-menu="{menu}"` {fix}"#),
+                    message: format!(r#"`{attr}="{value}"` {fix}"#),
                     span: attrs
                         .iter()
                         .rev()
-                        .find(|a| a.name == "-exact-menu")
+                        .find(|a| a.name == attr)
                         .map_or(node.span(), |a| a.span),
                 });
             }

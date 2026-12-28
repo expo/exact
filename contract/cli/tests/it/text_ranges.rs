@@ -188,3 +188,27 @@ component App:
         assert_eq!(refused(source, host).2, "");
     }
 }
+
+#[test]
+fn keyboard_buttons_take_the_named_editors_range_on_ios() {
+    let keyboard = APP.replace(
+        r#"-exact-menu="selection""#,
+        r#"toolbarPlacement="keyboard""#,
+    );
+    assert_eq!(refused(&keyboard, "ios").2, "");
+    for host in ["macos", "web", "android", "windows", "linux"] {
+        let (_, line, message) = refused(&keyboard, host);
+        assert_eq!(line, 24, "{host}: {message}");
+        assert!(
+            message.contains(r#"toolbarPlacement="keyboard"` requires iOS"#),
+            "{message}"
+        );
+    }
+    for broken in [
+        keyboard.replace("aria-controls=\"word\"", "aria-controls=\"other\""),
+        keyboard.replace("textarea ", "input type=\"password\" "),
+        keyboard.replace("press=edit", "-exact-menu=\"selection\" press=edit"),
+    ] {
+        assert_eq!(refused(&broken, "ios").0, "lower-menu-placement");
+    }
+}

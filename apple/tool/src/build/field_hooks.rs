@@ -87,7 +87,11 @@ impl SwiftHooks {
         self.field_selection = self.field && enabled(selection::field_selection);
         config.selection_events = self.field_selection;
         self.selection_actions = self.field && enabled(selection::selection_actions);
-        sources.swift(self.selection_actions, "scene/ActionButtons");
+        self.keyboard_actions = self.field && enabled(selection::keyboard_actions);
+        let actions = self.selection_actions || self.keyboard_actions;
+        sources.swift(actions, "scene/ActionButtons");
+        sources.swift(actions && config.text_ranges, "selection/PressRange");
+        sources.swift(self.keyboard_actions, "keyboard/KeyboardActions");
         sources.swift(self.selection_actions, "selection/SelectionActions");
         config.writing_suggestions = self.select_typing(plan, reloadable);
         config.composition =
@@ -107,7 +111,10 @@ fn field_sources(
     reloadable: bool,
 ) -> (CoreArchivePlan, Vec<PathBuf>, SwiftHooks) {
     let commands = super::super::sharing::select(plan, canvas, false, reloadable).unwrap();
-    let mut config = CoreArchivePlan::default();
+    let mut config = CoreArchivePlan {
+        text_ranges: commands.text_ranges,
+        ..Default::default()
+    };
     let mut sources = Vec::new();
     let mut hooks = SwiftHooks {
         field: commands.field,
@@ -232,5 +239,26 @@ fn keyboard_context_emits_the_override_and_reader_together() {
             swift.contains("override var textInputContextIdentifier"),
             selected
         );
+    }
+}
+
+#[test]
+fn keyboard_actions_link_without_selection_or_command_menus() {
+    let source = include_str!("../../tests/fields/field-actions.contract");
+    for (attribute, keyboard, menu) in [
+        (r#"toolbarPlacement="keyboard""#, true, false),
+        (r#"-exact-menu="selection""#, false, true),
+    ] {
+        let plan = contract::compile(&source.replace(r#"toolbarPlacement="keyboard""#, attribute))
+            .unwrap();
+        let (_, sources, hooks) = field_sources(&plan, false, false);
+        assert_eq!(hooks.selection_actions, menu);
+        assert!(sources.iter().any(|p| p.ends_with("PressRange.swift")));
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("KeyboardActions.swift")),
+            keyboard
+        );
+        assert!(!selection::menu_commands(&plan));
+        assert!(selection::native_hints(&plan));
     }
 }

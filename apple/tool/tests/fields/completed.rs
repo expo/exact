@@ -1204,7 +1204,11 @@ fn open_editors(suite: &str, fixture: &str) -> Result<(Simulator, Product)> {
         "phase-field-composition",
         &field_source(suite, fixture),
     )?;
-    let mut device = Simulator::named(&format!("field-{suite}"))?;
+    let device = if suite == "field-actions" {
+        Simulator::pad(suite)?
+    } else {
+        Simulator::named(&format!("field-{suite}"))?
+    };
     device.install(&product)?;
     Ok((device, product))
 }
@@ -1251,4 +1255,10 @@ fn a_text_range_ends_with_the_text_it_was_taken_from() -> Result<()> {
 #[ignore = "pastes, resizes and confirms marked text in a wrapping UIKit input"]
 fn vertical_input_edits() -> Result<()> {
     run_editors("vertical-input", include_str!("vertical_input.contract"))?.delete()
+}
+
+#[test]
+#[ignore = "presses the shortcut bar of mounted iPad editors"]
+fn mounted_field_actions() -> Result<()> {
+    run_editors("field-actions", include_str!("field-actions.contract"))?.delete()
 }
