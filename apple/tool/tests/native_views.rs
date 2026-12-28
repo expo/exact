@@ -319,7 +319,8 @@ final class MaskModule: ExactModule {
   }
 }
 
-final class MaskedInstance: ExactNativeInstance {
+final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
+  func claims(_ touch: UITouch) -> Bool { touch.type == .pencil }
   private let surface = UIView()
   private var mask: UIView.AutoresizingMask = .flexibleHeight
   private(set) var titleLengths: [Int] = []
@@ -371,6 +372,7 @@ struct ContainerMaskMain {
     let mount = NativeMount()
     // 1. Mount applies containerAutoresizingMask and resizes container + child with superview.
     try! mount.configure(owner: owner, parent: container, node: 1, generation: 1, payload: "masked\0{}", accepted: true) { _, _ in }
+    check(mount.instance is ExactTouchOwner, "mounted policy missing")
     check(container.autoresizingMask == .flexibleHeight, "mount must apply containerAutoresizingMask")
     superview.bounds = CGRect(x: 0, y: 0, width: 200, height: 180)
     superview.layoutIfNeeded()
@@ -411,6 +413,7 @@ struct ContainerMaskMain {
     // 7. Explicit teardown resets containerAutoresizingMask.
     try! mount.configure(owner: owner, parent: container, node: 1, generation: 9, payload: "masked\0{}", accepted: true) { _, _ in }
     mount.teardown()
+    check(mount.instance == nil, "teardown must drop the touch owner")
     check(container.autoresizingMask == [], "teardown must reset containerAutoresizingMask")
 
     // 8. Default empty mask preserves an externally installed autoresizingMask (e.g. tab accessory).
@@ -1101,6 +1104,34 @@ fn a_covered_view_takes_no_frames() -> exact_apple_tool::Result<()> {
             &format!("native_views/frames/{contract}.contract"),
             test,
             include_str!("native_views/frames/Observe.swift"),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requests a grade reversal on an owned simulator"]
+fn review_undo() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "k-apple-module-examples-review",
+        "native_views/review/app.contract",
+        "testReview",
+        include_str!("native_views/review/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens and closes a TipKit lesson with fresh simulator history"]
+fn inline_tip() -> exact_apple_tool::Result<()> {
+    for test in ["testBrowse", "testClose", "testAdd"] {
+        check_fixture_on(
+            exact_apple_tool::simulator::Simulator::fresh_named,
+            "k-apple-module-examples-tip",
+            "../../../apps/apple-alerts/inline-tip/app.contract",
+            test,
+            include_str!("native_views/InlineTip.swift"),
         )?;
     }
     Ok(())

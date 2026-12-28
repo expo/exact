@@ -700,6 +700,17 @@ pub(super) struct ContainerMetrics {
     /// Whether the width of a box in it can depend on a height.
     pub(super) reads_height: bool,
     pub(super) has_image: bool,
+    pub(super) lines: LineBreaks,
+}
+
+/// What a container asks of the lines of a wrapping column, itself or one inside it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineBreaks {
+    Keep,
+    /// It is a wrapping column of a known width, which its items fit.
+    Fit,
+    /// A line can break, and widen its column, once the height found is definite.
+    Break,
 }
 
 impl ContainerMetrics {
@@ -824,12 +835,14 @@ pub(super) fn stands_at_its_size(
 }
 
 /// Whether the row laid out as `id` is unproved for the widths of its own items alone. The general
-/// solver gives percentages in an item with a ratio another base once it asks the row again.
+/// solver gives an item with a ratio another definite height once it asks the row again.
 #[inline(never)]
 fn only_stretches_ratios(ctx: &StepContext<'_>, id: FragmentId) -> bool {
     let tree = ctx.tree;
-    let reads_height = |node, style| {
-        own_reads_block_basis(style, false, tree.calc_table())
+    let reads_height = |node, style: &BoxStyle| {
+        // Lanes stretch and align their last items to it.
+        style.display == Display::GridLanes
+            || own_reads_block_basis(style, false, tree.calc_table())
             || (tree.children(node).iter()).any(|&child| tree.deps(child).reads_basis(1, false))
     };
     let stands = |child: &PlacedChild| {

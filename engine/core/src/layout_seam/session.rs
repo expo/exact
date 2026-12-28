@@ -294,6 +294,19 @@ impl TextSource {
         }
     }
 
+    /// Horizontal allowance, fitted height and system font, in layout units.
+    #[cfg(exact_host_appkit)]
+    pub fn control_metrics(&self, kind: LayoutKind, size: u32) -> Option<[i32; 3]> {
+        let Some(HostText::Platform(host, ..)) = self.host.as_deref() else {
+            return None;
+        };
+        let [inset, height, font] = (host.0)(&points::TextRequest {
+            control: Some((kind, size)),
+            ..Default::default()
+        });
+        (height > 0. && font > 0.).then(|| [inset, height, font].map(|v| (v * 64.) as i32))
+    }
+
     /// The session uses the built-in hostless grid.
     pub fn uses_default_grid(&self) -> bool {
         self.host.is_none()

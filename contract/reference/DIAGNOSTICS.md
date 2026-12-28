@@ -1681,6 +1681,12 @@ component App:
 6:7 [syntax-state] a second `:active` in `button`: write its rows in one block
 ```
 
+### `syntax-state-storage`
+
+```text
+Choose one modifier. Use `persist` for shared state or `restore` for this window.
+```
+
 ### `syntax-statement-depth`
 
 ```text
@@ -5494,7 +5500,7 @@ component BadPending:
 ### `route-guard-resource-shape`
 
 ```text
-guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`
+guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`: guard on a state instead, and set it when the answer arrives
 ```
 
 ### `route-guard-static-render`
@@ -9857,6 +9863,23 @@ component A:
 `…` has no plan type
 ```
 
+### `lower-unshown-app`
+
+```contract
+component Masthead:
+  view:
+    text "The Village Post"
+component App:
+  view:
+    column:
+      Masthead()
+      text "Today's stories"
+```
+
+```text
+4:1 warning [lower-unshown-app] nothing shows `App`: the app opens the first component in the file, which is `Masthead`. Move `App` above `Masthead`
+```
+
 ### `lower-view-no-height`
 
 ```contract
@@ -9937,6 +9960,12 @@ component App:
 
 ```text
 3:5 warning [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+```
+
+### `lower-window-restore`
+
+```text
+`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`

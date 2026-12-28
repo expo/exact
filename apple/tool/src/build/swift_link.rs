@@ -470,6 +470,8 @@ pub(super) fn select_opt_in_hosts(
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
+        sized_select: reloadable
+            || selection::sized_control(plan, exact_schema::text::ControlSample::Select),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         option_groups: reloadable || exact_core_plan::option_groups(plan).next().is_some(),
         option_lines: reloadable || exact_core_plan::option_lines(plan).next().is_some(),
@@ -594,11 +596,14 @@ pub(super) fn select_opt_in_hosts(
     hooks.custom_fonts =
         hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
     hooks.face_options = reloadable || selection::face_options(plan);
+    hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
+    sources.swift(hooks.inset_clip, "clip/InsetClip");
+    sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");

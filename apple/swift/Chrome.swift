@@ -655,6 +655,7 @@ extension SessionView {
     if let chrome, hasHeader { collect(chrome.header) }
     if let toolbar { collect(toolbar) }
     projectTitleSegments(self, controller, segments, in: s)
+    projectWordmark(self, controller, chrome)
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
     var bottomKeys = rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil }
@@ -813,7 +814,7 @@ extension SessionView {
       if row?.title_mode == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }
       c.navigationItem.largeTitleDisplayMode = row?.title_mode == 1 ? .always : .never
     }
-    syncBlankLargeTitle(self, c, node)
+    setPageTitle(self, c, node)
     prepareLeadingTitle(c, arranged ? nil : row)
     let key = ObjectIdentifier(c)
     let prior = ChromeBarCache.attached(to: self)?.titles[key]
@@ -956,6 +957,7 @@ extension SessionView {
         }
       #endif
       refreshChromeBadges(self, touched, ancestors)
+      if !changed { refreshWordmarks(self, ancestors, itemRoutes) }
     }
     if !changed, !gates.isEmpty || !touched.isEmpty,
       let back = ChromeBarCache.attached(to: self)?.backByNode, !back.isEmpty
@@ -1031,6 +1033,16 @@ private func searchDetailRoot(_: some UINavigationController) -> UIViewControlle
 
 @MainActor
 func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UInt32) {
+  setPageTitle(host, c, node)
+  projectWordmark(host, c, host.chrome(node))
+}
+
+@MainActor private func refreshWordmarks(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
+
+@MainActor private func projectWordmark(_: some UIView, _: UIViewController, _: ExactSceneChrome?) {
+}
+
+@MainActor private func setPageTitle(_ host: SessionView, _ c: UIViewController, _ node: UInt32) {
   let raw = host.chromeTitle(node)
   let blank = raw.unicodeScalars.allSatisfy {
     $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint

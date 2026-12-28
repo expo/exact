@@ -1,11 +1,13 @@
 mod export;
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_box_edges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     for name in [
         "snapshot",
         "revision",
         "observation",
+        "inset_clip",
         "box_edges",
         "language",
         "sliders",

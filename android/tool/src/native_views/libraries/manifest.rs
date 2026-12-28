@@ -90,10 +90,11 @@ pub(super) fn manifest(
                 let target = library && node.has_attribute((ANDROID, "targetSdkVersion"));
                 // It lifts no minimum here: each library that it names is checked by its own.
                 let lifted = library && node.has_attribute((approvals::TOOLS, "overrideLibrary"));
-                let known = [min.is_some(), target, lifted];
+                let lint = library && node.has_attribute((approvals::TOOLS, "ignore"));
+                let known = [min.is_some(), target, lifted, lint];
                 if !empty || attrs != known.into_iter().filter(|known| *known).count() {
                     refuse(if library {
-                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion, android:targetSdkVersion and tools:overrideLibrary."
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion, android:targetSdkVersion, tools:overrideLibrary and tools:ignore."
                     } else {
                         "unsupported uses-sdk declaration. Keep only android:minSdkVersion."
                     });

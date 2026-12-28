@@ -289,6 +289,9 @@ pub const THEME_MODES: &str = "// theme modes\n";
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.
 pub const DIALS: &str = "// dials\n";
 
+/// Root values carried in window restoration records.
+pub const RESTORATION_STATE: &str = "// restoration state\n";
+
 /// Fixed products only read the colours of surface arguments when a canvas passes one.
 pub const SURFACE_COLORS: &str = "// surface colours\n";
 

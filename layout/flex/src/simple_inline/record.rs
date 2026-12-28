@@ -78,6 +78,9 @@ pub(super) fn record_flex_child_obs(
     if shown && !cfg!(debug_assertions) {
         return record(layout, cold);
     }
+    // Each item of a column as wide as its content is measured at its own width, whether the column
+    // wraps or not.
+    let single_line = single_line || a == 1 && c_inner[0].is_none();
     let mut content_height = false;
     // Stretched to its line or to the widest item, an item does not have the width at which its
     // height was measured.

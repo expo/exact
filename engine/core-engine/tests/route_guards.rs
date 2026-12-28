@@ -1055,3 +1055,40 @@ component App:
         }
     }
 }
+
+#[test]
+fn restoring_equal_values_waits_for_the_background_tab() {
+    let source = SESSION.replace(
+        "component App:",
+        "component App:\n  state collapsed = false restore",
+    );
+    let saved = opened(&source, "/").export_nav_snapshot().unwrap();
+    let mut engine = opened(&source, "/");
+    let turn = engine.next_turn_index();
+    engine.restore_nav_snapshot(&saved).unwrap();
+    assert_eq!(
+        engine.slot_by_name("@route_hold"),
+        Some(&exact_plan::Value::Bool(true))
+    );
+    assert_eq!(engine.next_turn_index(), turn + 1);
+    assert!(find(&mut engine, "page").is_some());
+
+    let refuse = |engine: &mut CoreEngine| {
+        let call = engine.take_work().remove(0).capability;
+        let answer = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: br#"{"signedIn":false}"#.to_vec(),
+        };
+        assert_eq!(engine.deliver(&call, answer), Verdict::Accepted);
+    };
+    refuse(&mut engine);
+    assert_eq!(engine.url(), "/login");
+    let mut denied = opened(&source, "/");
+    refuse(&mut denied);
+    assert!(denied
+        .restore_nav_snapshot(&saved)
+        .unwrap_err()
+        .contains("route_guards"));
+    assert_eq!(denied.url(), "/");
+}

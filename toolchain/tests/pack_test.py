@@ -107,6 +107,7 @@ class PackHost(unittest.TestCase):
             pack.stage_module_guide(root, tracked)
             guide = root / "examples/modules/AUTHORING.md"
             self.assertTrue(guide.is_file())
+            self.assertTrue((guide.parent / "packages/calls/README.md").is_file())
             for doc in (root / "examples").rglob("*.md"):
                 for ref in re.findall(r"\]\(((?:\.\./|schema/)[^)]+)\)", doc.read_text(encoding="utf-8")):
                     self.assertTrue((doc.parent / ref.split("#")[0]).exists(), (doc, ref))

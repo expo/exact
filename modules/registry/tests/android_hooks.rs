@@ -165,6 +165,11 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/media",
+        "still",
+        Called("StillPhoto.kt", &["android.permission.CAMERA"], &[]),
+    ),
+    (
+        "@exact/media",
         "video",
         Called(
             "VideoProvider.kt",
