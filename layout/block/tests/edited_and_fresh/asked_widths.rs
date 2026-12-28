@@ -268,3 +268,33 @@ fn a_least_width_that_was_not_asked_for_is_not_kept() {
         }
     }
 }
+
+/// The edit makes the row around its text wider. That row is in a grid's column of a given width,
+/// so the grid and what is around it are as wide as before. The climb ends below the grid, however
+/// many rows that has. In the other column, every box around the row follows it.
+#[test]
+fn an_edit_stops_below_a_box_that_does_not_follow_a_wider_one_inside() {
+    let words = |n| text(style(Display::Block), n);
+    let mut columns = style(Display::Grid);
+    columns.grid.columns = vec![GridTrackSize::Length(px(200.)), GridTrackSize::MinContent];
+    let mut fitted = flex(FlexDirection::Column);
+    fitted.align_items = AlignItems::FlexStart;
+    let mut centred = style(Display::Block);
+    centred.margin = [px(0.), LengthValue::Auto, px(0.), LengthValue::Auto];
+    let page = |rows: usize, column: usize| {
+        let mut items: Vec<_> = (0..2 * rows).map(|_| words(2)).collect();
+        items[column] = node(fitted.clone(), vec![row(vec![words(1)]), words(2)]);
+        let grid = node(columns.clone(), items);
+        node(
+            flex(FlexDirection::Column),
+            vec![node(centred.clone(), vec![grid])],
+        )
+    };
+    let work = |rows| assert_fresh(page(rows, 0), &[2, 3, 1, 4].map(|n| Edit::Text(5, n)));
+    let [few, many] = [2, 20].map(|rows| work(rows)[0][1..].to_vec());
+    assert_eq!(few, many);
+
+    let [long, short, middle] = wrapping_columns::ONE_WORD;
+    let edits = [long, short, middle, 3, long].map(|n| Edit::Text(6, n));
+    assert_fresh(page(2, 1), &edits);
+}

@@ -125,7 +125,9 @@ struct ExactPhotosSelection {
 /// Routes one controller's callbacks to the pick it was presented for, so a controller whose
 /// pick was retired can never settle a later pick.
 @MainActor
-final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate {
+final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
   private weak var pick: PendingPick?
   private weak var session: ExactPhotosSession?
 
@@ -140,6 +142,10 @@ final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate 
       results.map {
         ExactPhotosSelection(provider: $0.itemProvider, assetIdentifier: $0.assetIdentifier)
       })
+  }
+
+  func presentationControllerDidDismiss(_ controller: UIPresentationController) {
+    finish([])
   }
 
   func finish(_ selection: [ExactPhotosSelection]) {
@@ -218,7 +224,7 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
 
   /// Settles the pick bound to `requestId` as cancelled, stops its loads and dismisses its
   /// controller. A request that is no longer active is left alone.
-  nonisolated private func cancelPendingPick(requestId: UInt64) {
+  nonisolated func cancelPendingPick(requestId: UInt64) {
     let claimed = state.lock.withLock { () -> ClaimedPick? in
       guard let pick = state.active, pick.requestId == requestId else { return nil }
       return state.claimLocked(pick)
@@ -291,6 +297,7 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
     let picker = PHPickerViewController(configuration: makeConfiguration())
     let delegate = ExactPhotosPickerDelegate(pick: pick, session: self)
     picker.delegate = delegate
+    picker.presentationController?.delegate = delegate
     try state.lock.withLock {
       if state.destroyed {
         throw ModuleCallError.cancelled(requestId: context.requestId)
