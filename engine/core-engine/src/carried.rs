@@ -1120,10 +1120,27 @@ pub(crate) fn progress_valued_state(
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
 }
 
+/// The text of a meter: the text it already has, else a nonempty `aria-valuetext`.
+#[cfg(any(test, exact_mac_meter))]
+pub(super) fn meter_text(
+    text: Option<String>,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    if text.is_some() {
+        return Ok(text);
+    }
+    set.and_then(|set| column_text(set, PropId::AccessibilityValueText))
+        .filter(|words| !words.with_str(str::is_empty))
+        .map(|words| words.try_string())
+        .transpose()
+}
+
 #[cfg(test)]
 mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
+#[cfg(test)]
+mod meter_tests;
 
 /// The title of an element. AppKit also takes the description, which follows it after a NUL.
 #[cfg(any(

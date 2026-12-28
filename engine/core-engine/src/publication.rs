@@ -1156,21 +1156,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         );
         let role = authored.unwrap_or(default_role as u32);
         #[cfg(exact_mac_meter)]
-        let fields = if kind == Kind::Box && role == exact_scene::Role::Meter as u32 {
+        let mut fields = fields;
+        #[cfg(exact_mac_meter)]
+        if kind == Kind::Box && role == exact_scene::Role::Meter as u32 {
             if let Some([min, max, value]) = columns.range {
                 side(sides, exact_scene::MeterRange::new(node, min, max, value));
             }
-            let mut fields = fields;
-            fields.text = carried_ref
-                .and_then(|set| carried::column_text(set, PropId::AccessibilityValueText))
-                .filter(|text| !text.with_str(str::is_empty))
-                .map(|text| text.try_string())
-                .transpose()
-                .map_err(fault)?;
-            fields
-        } else {
-            fields
-        };
+            fields.text = carried::meter_text(fields.text, carried_ref).map_err(fault)?;
+        }
         // UIKit gives a plain text its access itself, unless the text has this row.
         #[cfg(all(exact_access_options, not(exact_host_appkit)))]
         let placed = carried_ref.is_some_and(carried::places_touch);
