@@ -146,6 +146,36 @@ impl ActiveEngine {
     }
 }
 
+#[cfg(all(exact_native, any(exact_select_control, exact_android_toggles)))]
+impl crate::Session {
+    /// Each handler needs its own engine turn so the next one sees the write.
+    pub(crate) fn collection_control(
+        &mut self,
+        target: exact_scene::Target,
+        value: &str,
+        now_ms: u64,
+    ) -> bool {
+        use exact_scene::NativeEvent::{ControlChange, ControlInput};
+        let mut delivered = false;
+        for kind in [ControlInput, ControlChange] {
+            let event = Event::Native {
+                target,
+                kind,
+                request: 0,
+                value: value.into(),
+            };
+            delivered |= self.run_displayed(
+                target.revision,
+                target.generation,
+                event.into(),
+                now_ms,
+                false,
+            );
+        }
+        delivered
+    }
+}
+
 impl Device {
     fn settled(&mut self) {
         self.unsettled = self.started.engine.0.next_turn_index();

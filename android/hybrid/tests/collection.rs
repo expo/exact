@@ -338,3 +338,58 @@ fn a_record_added_above_moves_the_offset_by_its_row() {
     assert!(grown > 0.0);
     assert_eq!(f32::from_bits(total), grown);
 }
+
+#[cfg(all(exact_native, exact_android_toggles, exact_select_control))]
+#[test]
+fn each_control_handler_sees_the_previous_write() {
+    for (control, ty) in [
+        (r#"input type="checkbox" checked=false"#, "bool"),
+        (r#"input type="checkbox" switch checked=false"#, "bool"),
+        (r#"select value="a""#, "string"),
+    ] {
+        let options = if ty == "string" {
+            ":\n        option \"A\" value=\"a\"\n        option \"B\" value=\"b\""
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"type Book = {{ id: string, title: string }}
+collection books: Book key id origin:
+  order (title)
+component Books:
+  action first(v: {ty}):
+    write added = books.add(Book(title="Input"))
+  action second(v: {ty}):
+    if pending(added):
+      write books.add(Book(title="Change"))
+  view:
+    column:
+      {control} input=first change=second aria-label="Both"{options}
+      list virtualized=true height=384 estimated-item-height=48:
+        for b in books:
+          row height=48:
+            text b.title aria-label=`Remove ${{b.title}}`
+"#
+        );
+        let files = tempfile::tempdir().unwrap();
+        let app = app(&source, files.path());
+        let mut window = open(&app, 1).unwrap();
+        if ty == "string" {
+            let (node, generation) = window.control("Both");
+            let revision = window.mirror.revision;
+            assert!(window
+                .session
+                .text(revision, node, generation, "1\0B\0b".into(), 0));
+            window.draw();
+        } else {
+            window.press("Both");
+        }
+        assert_eq!(window.titles(), ["Change", "Input"], "{control}");
+        drop(window);
+        assert_eq!(
+            open(&app, 2).unwrap().titles(),
+            ["Change", "Input"],
+            "{control}"
+        );
+    }
+}
