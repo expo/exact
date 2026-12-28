@@ -68,10 +68,11 @@ private class App {
     val files get() = File(activity.cacheDir, "tmp").list().orEmpty().size
 
     init {
-        context.permission = { name ->
+        context.permissions = { names ->
+            val name = names.single()
             asked.add(name)
             if (answer) activity.granted.add(name)
-            answer
+            mapOf(name to answer)
         }
     }
 
@@ -214,10 +215,10 @@ private fun openingPreview() {
     app.activity.granted.add(SOUND)
     app.activity.request = { check(it == CAMERA) }
     val screen = Screen(app)
-    app.context.permission = {
-        app.activity.granted.add(it)
+    app.context.permissions = { names ->
+        app.activity.granted.add(names.single())
         app.activity.watchers.single().onActivityResumed(app.activity)
-        true
+        names.associateWith { true }
     }
     val timeout = app.start()
     check(timeout() == null) { "Start did not wait for the opening preview" }
@@ -243,13 +244,13 @@ private fun promptSwitch() {
     screen.open()
     screen.picture()
     val rear = app.camera
-    app.context.permission = {
-        check(it == SOUND)
+    app.context.permissions = { names ->
+        check(names.single() == SOUND)
         screen.turn()
         screen.open()
         screen.picture()
-        app.activity.granted.add(it)
-        true
+        app.activity.granted.add(SOUND)
+        names.associateWith { true }
     }
     app.start("environment")()!!.getOrThrow()
     check(rear.closed && app.camera.id == "1" && app.camera.targets.size == 2) { "Recorded a stale lens" }

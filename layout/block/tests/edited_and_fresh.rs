@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 #[path = "edited_and_fresh/after_resizes.rs"]
 mod after_resizes;
+#[path = "edited_and_fresh/another_display.rs"]
+mod another_display;
 #[path = "edited_and_fresh/asked_widths.rs"]
 mod asked_widths;
 #[path = "edited_and_fresh/baseline_rows.rs"]
