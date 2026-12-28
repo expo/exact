@@ -31,19 +31,11 @@ fn refuses_markup(program: &str, message: &str) {
             fragment: None,
         });
         assert_eq!(result.exit_code, 1, "{:?}", result.findings);
-        assert!(
-            result
-                .findings
-                .iter()
-                .all(|finding| finding.id == "web.static-required" && finding.message == message),
-            "{:?}",
-            result.findings
-        );
-        let ranges: Vec<_> = result
-            .findings
-            .iter()
-            .filter_map(|finding| finding.range.as_ref())
-            .collect();
+        assert_eq!(result.findings.len(), 1, "{:?}", result.findings);
+        let finding = &result.findings[0];
+        assert_eq!(finding.id, "web.static-required", "{finding:?}");
+        assert_eq!(finding.message, message);
+        let range = finding.range.as_ref().unwrap();
         let line = program
             .lines()
             .position(|line| line.contains("markup="))
@@ -56,13 +48,13 @@ fn refuses_markup(program: &str, message: &str) {
             .sum::<usize>();
         let file = app.path().file_name().unwrap().to_string_lossy();
         assert_eq!(
-            ranges,
-            [&exact_diag::Range::in_text(
+            *range,
+            exact_diag::Range::in_text(
                 format!("{file}/app.contract"),
                 program,
                 start + row.len() - row.trim_start().len(),
                 start + row.len(),
-            )]
+            )
         );
         assert!(!out.exists());
     }
@@ -70,18 +62,39 @@ fn refuses_markup(program: &str, message: &str) {
 
 #[test]
 fn a_row_dependent_markup_mode_explains_how_to_use_fixed_modes() {
-    refuses_markup(
-        concat!(
-            "type Entry = { id: number, body: string, formatted: bool }\n",
-            "component Reader:\n",
-            "  state entries: Entry[] = [Entry(id=1, body=\"**Answer**\", formatted=true)]\n",
-            "  view:\n",
-            "    column:\n",
-            "      for entry in entries key=entry.id:\n",
-            "        text entry.body markup=(entry.formatted ? \"markdown\" : \"plain\")\n",
-        ),
-        "The web needs literal `markup=\"markdown\"` on the Markdown element. Use separate `if` branches and omit `markup` in the plain text branch.",
+    const ROW: &str = "text entry.body markup=(entry.formatted ? \"markdown\" : \"none\")";
+    let entry = "type Entry = { id: number, body: string, formatted: bool }\n";
+    let view = "  view:\n    column:\n      for entry in";
+    let message = concat!(
+        "The web needs literal `markup=\"markdown\"` on the Markdown element. ",
+        "Use separate `if` branches and omit `markup` in the plain text branch. ",
+        "In a list row, the branches need a live resource and ",
+        "`\"web_live_markdown\": true` in app.json."
     );
+    let state = format!("{entry}component Reader:\n  state entries: Entry[] = [Entry(id=1, body=\"**Answer**\", formatted=true)]\n{view} entries key=entry.id:\n        {ROW}\n");
+    refuses_markup(&state, message);
+
+    let live = format!("{entry}type Reply = {{ entries: Entry[] }}\nsource chat() -> Reply:\n  url \"https://reader.example/chat\"\n  live\ncomponent Reader:\n  resource reply = chat() as shape Reply\n{view} reply.entries key=entry.id:\n        ");
+    refuses_markup(&format!("{live}{ROW}\n"), message);
+
+    // The spelling that the message gives.
+    let app = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/hello/app.json")).unwrap();
+    manifest["web_live_markdown"] = true.into();
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        format!("{live}if entry.formatted:\n          text entry.body markup=\"markdown\"\n        else:\n          text entry.body\n"),
+    )
+    .unwrap();
+    let result = build(&Build {
+        app: app.path().into(),
+        out: app.path().join("out"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
 
 fn refuses_bound_motion(name: &str) {

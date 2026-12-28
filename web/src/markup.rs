@@ -197,7 +197,9 @@ fn text_binding(plan: &Plan, site: NodesId) -> Result<Option<exact_plan::Binding
     if !matches!(crate::lowering::text(plan, markup.expr), Ok(Some(mode)) if mode == "markdown") {
         return Err(concat!(
             "The web needs literal `markup=\"markdown\"` on the Markdown element. ",
-            "Use separate `if` branches and omit `markup` in the plain text branch."
+            "Use separate `if` branches and omit `markup` in the plain text branch. ",
+            "In a list row, the branches need a live resource and ",
+            "`\"web_live_markdown\": true` in app.json."
         )
         .into());
     }
