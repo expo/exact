@@ -993,8 +993,8 @@ pub(super) fn measure(
     inset: taffy::Rect<f32>,
 ) -> Option<ButtonMeasure> {
     let horizontal = inset.left + inset.right;
-    let width = known.width.map_or_else(
-        || match space.width {
+    let width = known.width.map_or(
+        match space.width {
             AvailableSpace::Definite(w) => AxisOffer::Definite(w + horizontal),
             AvailableSpace::MinContent => AxisOffer::MinContent,
             AvailableSpace::MaxContent => AxisOffer::MaxContent,

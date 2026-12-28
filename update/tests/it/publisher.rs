@@ -573,7 +573,7 @@ try {
         files
             .get(rel)
             .and_then(|v| v.as_str())
-            .map(&decode_b64)
+            .map(decode_b64)
             .ok_or_else(|| format!("{url} not found"))
     };
     let Ok(Check::Staged { entry, seq, sunset }) =

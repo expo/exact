@@ -314,63 +314,6 @@ impl ImageData {
     }
 }
 
-#[cfg(test)]
-mod size_tests {
-    use super::*;
-
-    #[test]
-    fn redraw_retires_only_the_missing_subscriptions() {
-        let t = ImageTable::default();
-        for canvas in [3, 1, 3] {
-            t.size(canvas, "a");
-            t.size(canvas, "b");
-        }
-        assert_eq!(t.take_requests(), ["a", "b"]);
-        t.drew(3);
-        t.size(3, "b");
-        t.drew(3);
-        assert_eq!(t.answer("a", Ok((1, 2)), &[]), [1]);
-        assert_eq!(t.answer("b", Ok((3, 4)), &[1]), [3, 1]);
-        t.forget(1);
-        assert!(!t.named("a"));
-        assert!(t.named("b"));
-    }
-
-    #[test]
-    fn oversized_dimensions_return_an_exception() {
-        assert_eq!(
-            ImageData::new_with_sw(0, 1).unwrap_err().name,
-            "IndexSizeError"
-        );
-        for (width, height) in [(u32::MAX, u32::MAX), (65_536, 65_536)] {
-            let error = ImageData::new_with_sw(width, height).unwrap_err();
-            assert_eq!(error.name, "IndexSizeError");
-        }
-        let ctx = Context2d::new();
-        assert_eq!(
-            ctx.create_image_data_with_sw_and_sh(65_536.0, 65_536.0)
-                .unwrap_err()
-                .name,
-            "RangeError"
-        );
-        assert_eq!(
-            ctx.create_image_data_with_sw_and_sh(u32::MAX as f64, 1.0)
-                .unwrap_err()
-                .name,
-            "TypeError"
-        );
-        let ordinary = ImageData::new_with_sw(7, 9).unwrap();
-        assert_eq!(ordinary.data.len(), 7 * 9 * 4);
-        assert_eq!(
-            ctx.create_image_data_with_imagedata(&ordinary)
-                .unwrap()
-                .data
-                .len(),
-            7 * 9 * 4
-        );
-    }
-}
-
 /// A `CanvasPattern`: an id in its context's list.
 #[derive(Clone)]
 pub struct CanvasPattern {
@@ -724,5 +667,62 @@ impl Context2d {
         }
         self.g().op(Op::PutImageData, &ops);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn redraw_retires_only_the_missing_subscriptions() {
+        let t = ImageTable::default();
+        for canvas in [3, 1, 3] {
+            t.size(canvas, "a");
+            t.size(canvas, "b");
+        }
+        assert_eq!(t.take_requests(), ["a", "b"]);
+        t.drew(3);
+        t.size(3, "b");
+        t.drew(3);
+        assert_eq!(t.answer("a", Ok((1, 2)), &[]), [1]);
+        assert_eq!(t.answer("b", Ok((3, 4)), &[1]), [3, 1]);
+        t.forget(1);
+        assert!(!t.named("a"));
+        assert!(t.named("b"));
+    }
+
+    #[test]
+    fn oversized_dimensions_return_an_exception() {
+        assert_eq!(
+            ImageData::new_with_sw(0, 1).unwrap_err().name,
+            "IndexSizeError"
+        );
+        for (width, height) in [(u32::MAX, u32::MAX), (65_536, 65_536)] {
+            let error = ImageData::new_with_sw(width, height).unwrap_err();
+            assert_eq!(error.name, "IndexSizeError");
+        }
+        let ctx = Context2d::new();
+        assert_eq!(
+            ctx.create_image_data_with_sw_and_sh(65_536.0, 65_536.0)
+                .unwrap_err()
+                .name,
+            "RangeError"
+        );
+        assert_eq!(
+            ctx.create_image_data_with_sw_and_sh(u32::MAX as f64, 1.0)
+                .unwrap_err()
+                .name,
+            "TypeError"
+        );
+        let ordinary = ImageData::new_with_sw(7, 9).unwrap();
+        assert_eq!(ordinary.data.len(), 7 * 9 * 4);
+        assert_eq!(
+            ctx.create_image_data_with_imagedata(&ordinary)
+                .unwrap()
+                .data
+                .len(),
+            7 * 9 * 4
+        );
     }
 }

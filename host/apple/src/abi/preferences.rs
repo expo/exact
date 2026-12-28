@@ -554,7 +554,7 @@ pub type LiveClockFn = extern "C" fn() -> f64;
 
 /// The runner's sampler for `wall`.
 pub(super) fn sampler(wall: LiveClockFn) -> Box<dyn FnMut() -> f64> {
-    Box::new(move || wall())
+    Box::new(wall)
 }
 
 #[cfg(test)]

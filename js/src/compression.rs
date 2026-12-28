@@ -23,6 +23,16 @@ const MAX_GZIP_HEADER: usize = 128 << 10;
 /// Maximum open codec contexts per module.
 pub(crate) const MAX_CODECS: usize = 64;
 
+/// Grows `out` to `len` with zeros, in blocks: `Vec::resize` writes byte by
+/// byte in an unoptimized build.
+fn grow_zeroed(out: &mut Vec<u8>, len: usize) {
+    static ZEROS: [u8; STEP] = [0; STEP];
+    while out.len() < len {
+        let more = STEP.min(len - out.len());
+        out.extend_from_slice(&ZEROS[..more]);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Format {
     Deflate,
@@ -417,7 +427,7 @@ impl Decompressor {
                 let next = at.saturating_add(grow).min(limit);
                 out.try_reserve_exact(next - out.len())
                     .map_err(|_| TOO_LARGE.to_string())?;
-                out.resize(next, 0);
+                grow_zeroed(out, next);
             }
             let r = miniz_oxide::inflate::stream::inflate(
                 &mut self.inflate,
@@ -581,7 +591,7 @@ impl Compressor {
                 let next = at.saturating_add(grow).min(limit);
                 out.try_reserve_exact(next - out.len())
                     .map_err(|_| TOO_LARGE.to_string())?;
-                out.resize(next, 0);
+                grow_zeroed(out, next);
             }
             let r = miniz_oxide::deflate::stream::deflate(
                 &mut self.deflate,

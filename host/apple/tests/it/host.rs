@@ -1146,9 +1146,7 @@ fn two_runtimes_live_apart_in_one_thread_and_a_dead_handle_is_refused() {
     // counter, so a handle made on another thread is a stranger here too.
     let c = handles::exact_create();
     assert!(c > b, "never reused: {a} {b} {c}");
-    let elsewhere = std::thread::spawn(|| handles::exact_create())
-        .join()
-        .unwrap();
+    let elsewhere = std::thread::spawn(handles::exact_create).join().unwrap();
     assert!(elsewhere > c, "process-wide, never per thread: {elsewhere}");
     let stranger = out(elsewhere, handles::exact_boot(elsewhere, 1.0, 1.0, none, 0));
     assert!(stranger.contains("no such runtime"), "{stranger}");

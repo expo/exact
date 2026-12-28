@@ -447,7 +447,7 @@ fn steepest([x1, y1, x2, y2]: [f64; 4]) -> f64 {
     // the output's quadratic Y and the input's X, whose cubic terms cancel.
     let (q2, q1, q0) = (a * e - b * d, 2.0 * (a * f - c * d), b * f - c * e);
     let turns = if q2 == 0.0 {
-        [(q1 != 0.0).then(|| -q0 / q1), None]
+        [(q1 != 0.0).then_some(-q0 / q1), None]
     } else {
         let discriminant = q1 * q1 - 4.0 * q2 * q0;
         if discriminant < 0.0 {
@@ -456,7 +456,7 @@ fn steepest([x1, y1, x2, y2]: [f64; 4]) -> f64 {
             // Both roots without cancellation: q adds the root's term of
             // -q1's sign to -q1, and the roots are q / q2 and q0 / q.
             let q = -0.5 * (q1 + q1.signum() * discriminant.sqrt());
-            [Some(q / q2), (q != 0.0).then(|| q0 / q)]
+            [Some(q / q2), (q != 0.0).then_some(q0 / q)]
         }
     };
     (turns.into_iter().flatten())

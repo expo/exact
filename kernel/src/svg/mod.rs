@@ -248,7 +248,7 @@ pub(crate) fn natural_ratio(arena: &crate::arena::NodeArena, slot: u32) -> Optio
         return None;
     }
     let vb = view_box(arena.props(slot))?;
-    (vb.width > 0.0 && vb.height > 0.0).then(|| vb.width / vb.height)
+    (vb.width > 0.0 && vb.height > 0.0).then_some(vb.width / vb.height)
 }
 
 /// SVG paint (`fill`, `stroke`, `stop-color`): `none`, `currentcolor`, a

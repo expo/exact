@@ -88,26 +88,6 @@ impl RetiredViews {
     }
 }
 
-#[cfg(test)]
-mod retired_views_tests {
-    use super::*;
-
-    #[test]
-    fn retirement_runs_merge_without_filling_gaps_or_wrapping() {
-        let mut retired = RetiredViews::default();
-        for view in [0, 2, 5, 4, ViewId::MAX, 1, 1] {
-            retired.insert(view);
-        }
-        assert_eq!(retired.0.len(), 3);
-        for view in [0, 1, 2, 4, 5, ViewId::MAX] {
-            assert!(retired.contains(view));
-        }
-        for view in [3, 6, ViewId::MAX - 1] {
-            assert!(!retired.contains(view));
-        }
-    }
-}
-
 /// Generation-checked handle to one node allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeKey {
@@ -289,6 +269,26 @@ impl BoxInset {
                 |item| item.y,
             ),
             text_item,
+        }
+    }
+}
+
+#[cfg(test)]
+mod retired_views_tests {
+    use super::*;
+
+    #[test]
+    fn retirement_runs_merge_without_filling_gaps_or_wrapping() {
+        let mut retired = RetiredViews::default();
+        for view in [0, 2, 5, 4, ViewId::MAX, 1, 1] {
+            retired.insert(view);
+        }
+        assert_eq!(retired.0.len(), 3);
+        for view in [0, 1, 2, 4, 5, ViewId::MAX] {
+            assert!(retired.contains(view));
+        }
+        for view in [3, 6, ViewId::MAX - 1] {
+            assert!(!retired.contains(view));
         }
     }
 }
