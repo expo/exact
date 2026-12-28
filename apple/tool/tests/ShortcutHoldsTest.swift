@@ -1,0 +1,182 @@
+import AppKit
+import Carbon
+
+@MainActor class ExactModule { func destroy() {} }
+struct CallContext {}
+struct LocalShortcutHolds_ShortcutHoldsStreamInput {
+  let keys: [String]
+  let cancelOnEscape: Bool?
+}
+struct ShortcutHold: Sendable {
+  let phase, keys, reason: String
+}
+enum ModuleCallError: Error { case declaredRefusal(reason: String) }
+
+// Drive the installed callbacks with Quartz events without posting keys to the desktop.
+@MainActor private final class Keyboard {
+  var listen = true
+  var trusted = true
+  var refuseFilter = false
+  var secure = false
+  var taps = [CGEventType: (CFMachPort, CGEventTapCallBack, UnsafeMutableRawPointer?)]()
+
+  func live(_ type: CGEventType) -> Bool {
+    taps[type].map { CFMachPortIsValid($0.0) } ?? false
+  }
+
+  func send(
+    _ code: Int, _ flags: CGEventFlags, _ type: CGEventType = .flagsChanged, consumed: Bool = false
+  ) {
+    let tap = type == .keyDown ? type : .flagsChanged
+    guard live(tap), let (_, callback, data) = taps[tap] else {
+      precondition(type == .keyDown && !consumed)
+      return
+    }
+    let event = CoreGraphics.CGEvent(
+      keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!
+    event.type = type
+    event.flags = flags
+    let result = callback(OpaquePointer(bitPattern: 1)!, type, event, data)
+    precondition(consumed ? result == nil : result?.takeUnretainedValue() === event)
+  }
+}
+
+private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
+@MainActor private func CGPreflightListenEventAccess() -> Bool { keyboard.get()!.listen }
+@MainActor private func AXIsProcessTrusted() -> Bool { keyboard.get()!.trusted }
+@MainActor private func IsSecureEventInputEnabled() -> Bool { keyboard.get()!.secure }
+
+@MainActor private enum CGEvent {
+  static func tapCreate(
+    tap: CGEventTapLocation, place: CGEventTapPlacement, options: CGEventTapOptions,
+    eventsOfInterest: CGEventMask, callback: @escaping CGEventTapCallBack,
+    userInfo: UnsafeMutableRawPointer?
+  ) -> CFMachPort? {
+    let board = keyboard.get()!
+    let type: CGEventType = options == .listenOnly ? .flagsChanged : .keyDown
+    precondition(tap == .cgSessionEventTap && !board.live(type))
+    precondition(eventsOfInterest == 1 << type.rawValue)
+    if type == .keyDown && board.refuseFilter { return nil }
+    var context = CFMachPortContext()
+    let port = CFMachPortCreate(nil, { _, _, _, _ in }, &context, nil)!
+    board.taps[type] = (port, callback, userInfo)
+    return port
+  }
+
+  static func tapIsEnabled(tap: CFMachPort) -> Bool { CFMachPortIsValid(tap) }
+}
+
+@main struct Main {
+  typealias Stream = AsyncThrowingStream<ShortcutHold, Error>
+
+  @MainActor static func main() async throws {
+    let board = Keyboard()
+    try await keyboard.withValue(board) {
+      let module = ShortcutHoldsModule()
+      let fn: CGEventFlags = .maskSecondaryFn
+      let both: CGEventFlags = [fn, .maskControl]
+      let keys = ["Globe", "Fn+Control"]
+      @MainActor func open(_ names: [String], _ cancel: Bool? = nil) -> Stream {
+        module.shortcutHolds(
+          context: CallContext(), args: .init(keys: names, cancelOnEscape: cancel))
+      }
+      @MainActor func check(_ stream: Stream, _ expected: [String]) async throws {
+        module.destroy()
+        precondition(!board.live(.flagsChanged) && !board.live(.keyDown))
+        var values = [String]()
+        for try await event in stream {
+          values.append(
+            [event.phase, event.keys, event.reason].filter { !$0.isEmpty }.joined(separator: " "))
+        }
+        precondition(values == expected, "Expected \(expected), got \(values)")
+      }
+
+      board.listen = false
+      try await check(open(["Escape"]), ["unavailable unsupported"])
+      try await check(open(keys), ["unavailable input-monitoring"])
+      board.listen = true
+      board.trusted = false
+      try await check(open(keys, true), ["unavailable accessibility"])
+      let passive = open(keys)
+      board.send(kVK_RightControl, both)
+      board.send(kVK_Function, fn)
+      board.send(kVK_Function, fn)
+      precondition(!board.live(.keyDown))
+      board.send(kVK_Control, both)
+      board.send(kVK_Control, fn)
+      board.send(kVK_Control, both)
+      board.send(kVK_Function, .maskControl)
+      board.send(kVK_Function, both)
+      board.send(kVK_Function, .maskControl)
+      board.send(kVK_Control, [])
+      let transfer = ["ready", "pressed Fn", "released Fn", "pressed Control+Fn"]
+      try await check(
+        passive, transfer + ["released Control+Fn", "pressed Control+Fn", "released Control+Fn"])
+
+      board.trusted = true
+      let exclusive = open(["Fn", "Control+Fn"], true)
+      precondition(!board.live(.keyDown))
+      board.send(kVK_Function, fn)
+      board.send(kVK_RightControl, both)
+      board.send(kVK_Space, both, .keyDown)
+      board.send(kVK_Escape, [both, .maskCommand], .keyDown)
+      board.send(kVK_Escape, both, .keyDown, consumed: true)
+      precondition(!board.live(.keyDown))
+      board.send(kVK_Escape, both, .keyDown)
+      board.send(kVK_RightControl, fn)
+      board.send(kVK_Function, [])
+      board.send(kVK_Function, fn)
+      board.send(kVK_Function, [])
+      precondition(!board.live(.keyDown))
+      try await check(exclusive, transfer + ["cancelled Control+Fn", "pressed Fn", "released Fn"])
+
+      board.refuseFilter = true
+      let failed = open(keys, true)
+      board.send(kVK_Function, fn)
+      try await check(failed, ["ready", "unavailable unsupported"])
+      board.refuseFilter = false
+      for loss in [false, true] {
+        let lost = open(["Fn"], true)
+        board.send(kVK_Function, fn)
+        board.trusted = !loss
+        board.send(kVK_Escape, fn, loss ? .keyDown : .tapDisabledByTimeout)
+        precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
+        try await check(
+          lost, ["ready", "pressed Fn", "cancelled Fn " + (loss ? "accessibility" : "unsupported")])
+      }
+      board.trusted = true
+      let secure = open(keys, true)
+      board.send(kVK_Function, fn)
+      board.secure = true
+      NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+      precondition(!board.live(.keyDown))
+      try await check(secure, ["ready", "pressed Fn", "cancelled Fn secure-input"])
+      board.secure = false
+
+      // Retirement takes effect before the main actor gets to detach the old tap.
+      let lastFilter = board.taps[.keyDown]?.0
+      _ = open(keys, true)
+      board.send(kVK_Function, fn)
+      precondition(board.taps[.keyDown]?.0 === lastFilter)
+      withExtendedLifetime(open(keys, true)) { board.send(kVK_Function, fn) }
+      board.send(kVK_Escape, fn, .keyDown)
+      let next = open(keys, true)
+      await Task { @MainActor in }.value
+      board.send(kVK_Function, fn)
+      NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+      precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
+      try await check(next, ["ready", "pressed Fn"])
+
+      let full = open(keys, true)
+      for _ in 0..<8 {
+        board.send(kVK_Function, fn)
+        board.send(kVK_Function, [])
+      }
+      precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
+      do {
+        for try await _ in full {}
+        preconditionFailure("Lost an edge without reporting overflow")
+      } catch ModuleCallError.declaredRefusal {}
+    }
+  }
+}

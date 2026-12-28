@@ -169,6 +169,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
+| `shortcut-holds` | macOS | `device.global-shortcuts` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
@@ -234,6 +235,47 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+For push-to-talk on a Mac, run `exact module install shortcut-holds` and
+add `device.global-shortcuts` to `grants` in `app.json`. Put the bindings in
+one resource so the app receives the edges in order, even when another
+app has focus.
+
+```contract
+use ShortcutHold, shortcutHolds from "local/shortcut-holds"
+
+component App:
+  state listening = false
+  resource hold = shortcutHolds(keys=["Fn", "Control+Fn"], cancelOnEscape=true) when listening as shape ShortcutHold else empty()
+  action toggle:
+    listening = !listening
+  view:
+    column:
+      button (listening ? "Stop" : "Enable shortcut") press=toggle
+      if listening:
+        text hold.reason
+        text hold.keys
+        text hold.phase
+```
+
+Use either binding or both. `Globe` means `Fn` and `Fn+Control` means
+`Control+Fn`. After `ready`, each `pressed` names the binding in `keys`.
+Adding Control releases Fn before pressing Control+Fn. With Control
+already down, Fn starts Control+Fn directly. Lifting either key sends
+one `released`. Press Fn again to start another hold.
+
+Omit `cancelOnEscape` to listen only for modifier changes. With it set
+to true, the first Escape during a hold goes only to this app. Discard
+the take on `cancelled` or stream failure. Releasing the keys after
+cancellation sends no further event. Escape works normally outside the hold.
+
+For `unavailable` or a cancellation with a `reason`, stop the stream before
+retrying. For `input-monitoring` or `accessibility`, allow the app under
+System Settings → Privacy & Security → Input Monitoring or Accessibility,
+respectively. Exclusive cancellation needs Accessibility. For `secure-input`,
+leave the secure field or unlock the Mac. For `busy`, close the other
+subscription in this session. `unsupported` means the binding is unknown
+or macOS could not install or keep the required event tap.
 
 For dictation on a Mac, run `exact module install desktop-accessibility` and
 add `device.global-shortcuts` and `device.desktop-accessibility` to

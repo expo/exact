@@ -386,6 +386,10 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web. Muting on Android remains outside it.
 
+- **Shortcut holds on macOS** (LLP 1172.008.003 D1). The owner waiver of
+  2026-12-23 releases the installable `shortcut-holds` provider for Fn and
+  Control+Fn, including optional Escape cancellation during the hold.
+
 - **Focused text on macOS** (LLP 1172.008.003 D1). The owner waiver of
   2026-12-23 for requested improvements admits the installable
   `desktop-accessibility` provider for dictation. A shortcut press can
