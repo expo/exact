@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {clipboardPackage} from './fixtures.mjs';
 import {policyOf} from '../route-loading/publication-host.mjs';
 
 const source = `type Account = { state: string, subject: string, error: string }
@@ -184,6 +185,78 @@ export function sourceCases({site, channel, backend, install, openTab, pressed, 
         });
         await before(page);
       });
+    };
+
+    cases[`${mode} fences clipboard writes and their answers at sign-out`] = async (context, violations) => {
+      const contract = `use writeText, writeHtml from "${clipboardPackage}"
+app Reader uses [clipboard, writeText, writeHtml]
+type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+component Reader:
+  resource account = exactAccount() as shape Account
+  mutation copied as shape string
+  mutation change as shape Outcome
+  action plain:
+    copyText(account.subject)
+  action queued:
+    writeText(text=account.subject)
+  action rich:
+    send copied = writeHtml(html="<b>Setup</b>", text=account.subject)
+  action leave:
+    copyText("stale")
+    send change = exactSignOut()
+  action enter:
+    send change = exactSignIn()
+  view:
+    column:
+      text account.state testId="state"
+      text account.subject testId="subject"
+      text (match copied { case some(html) => html, case none => "" }) testId="result"
+      text (failure(copied)?.code ?? "") testId="error"
+      button "Plain" press=plain testId="plain"
+      button "Queued" press=queued testId="queued"
+      button "Rich" press=rich testId="rich"
+      button "Leave" press=leave testId="leave"
+      button "Enter" press=enter testId="enter"
+`;
+      const tab = await open(context, violations, page => page.addInitScript(() => {
+        window.writes = [];
+        Object.defineProperty(navigator, 'clipboard', {value: {
+          async writeText(text) {
+            writes.push(text);
+            if (!text) await new Promise(resolve => { window.resume = resolve; });
+          },
+          async write([item]) {
+            writes.push(await (await item.getType('text/plain')).text());
+            if (writes.length === 2) throw new DOMException('Blocked', 'NotAllowedError');
+            if (writes.length === 4) await new Promise(resolve => { window.finish = resolve; });
+          },
+        }});
+      }), 'clipboard', contract, {});
+      await until(tab, 'A', 'subject');
+      await pressed(tab, 'plain');
+      await pressed(tab, 'rich');
+      await until(tab, 'PERMISSION_DENIED', 'error');
+      await pressed(tab, 'rich');
+      await until(tab, '<b>Setup</b>', 'result');
+      await pressed(tab, 'rich');
+      await tab.waitForFunction(() => window.finish !== undefined);
+      await pressed(tab, 'queued');
+      await pressed(tab, 'leave');
+      await until(tab, 'signed-out');
+      await tab.evaluate(() => finish());
+      await pressed(tab, 'queued');
+      await tab.waitForFunction(() => writes.includes(''));
+      assert.deepEqual(await tab.evaluate(() => writes), ['A', 'A', 'A', 'A', '']);
+      assert.equal(await text(tab, 'result'), '');
+      assert.equal(await text(tab, 'error'), 'login-changed');
+
+      // The signed-out write is still waiting for the browser.
+      await pressed(tab, 'enter');
+      await until(tab, 'B', 'subject');
+      await pressed(tab, 'queued');
+      await tab.waitForFunction(() => writes.includes('B'));
+      await tab.evaluate(() => resume());
     };
 
     cases[`${mode} partitions drafts without TypeScript and closes storage at sign-out`] = async (context, violations) => {

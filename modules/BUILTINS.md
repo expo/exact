@@ -19,7 +19,7 @@ nothing.
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| `copyText` | Not with account operations | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Plain and module apps](#copy-text) | Yes |
+| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Plain and module apps](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
@@ -481,7 +481,11 @@ component App:
 completes. Add the `clipboard.write` grant to `app.json`. The app does not
 need to list `@exact/clipboard`.
 
-The web refuses `copyText` alongside account operations. iOS refuses it with
+On the web, a Copy button also works on a page with account sign-in.
+To show whether the browser allowed the copy, send [`writeHtml`](PACKAGES.md#exactclipboard)
+to a mutation and check `failed` on that mutation.
+
+iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item and
