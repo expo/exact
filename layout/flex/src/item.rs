@@ -289,10 +289,14 @@ impl Item {
     /// The height and ratio of a row's item give it one width, which its content can raise to
     /// its narrowest (CSS Sizing 4 §5.1).
     pub fn ratio_sizes(&self, s: &BoxStyle, sizes: MinMaxSizes) -> MinMaxSizes {
-        self.cross_size_suggestion
+        self.transferred_width(s)
             .filter(|_| !s.leaf_sizing.is_replaced())
-            .and_then(|height| self.metrics.ratio(s, 0, height))
             .map_or(sizes, |w| MinMaxSizes::fixed(w.max(sizes.min_content)))
+    }
+    /// The width that the ratio of a row's item gives its height.
+    fn transferred_width(&self, s: &BoxStyle) -> Option<U> {
+        let height = self.cross_size_suggestion.or_else(|| self.table_height(s));
+        self.metrics.ratio(s, 0, height?)
     }
 
     // Fit the cross size to the bounds supplied by the orthogonal item's
@@ -344,8 +348,16 @@ impl Item {
         let edges = self.metrics.edges[a];
         self.base.get_or_insert((max - edges).max(ZERO));
         if s.display == Display::Table {
-            // A specified size or maximum cannot shrink the table below its cells.
-            self.minimum = Some((min.max(self.metrics.min[a]) - edges).max(ZERO));
+            // As for other items, the automatic minimum keeps the width by the ratio, within the
+            // specified size and maximum. These cannot shrink the table below its cells.
+            let m = &self.metrics;
+            let floor = self
+                .transferred_width(s)
+                .filter(|_| a == 0 && s.automatic_content_minimum(0))
+                .map_or(ZERO, |w| {
+                    [m.size[0], m.max[0]].into_iter().flatten().fold(w, U::min)
+                });
+            self.minimum = Some((min.max(m.min[a]).max(floor) - edges).max(ZERO));
         } else if self.minimum.is_none() {
             let replaced = s.leaf_sizing.is_replaced();
             let cross = 1 - a;
@@ -808,11 +820,7 @@ impl Item {
         }
         let intrinsic = self.keywords.preferred(0).is_some() && m.size[1].is_none();
         if self.axis == 0 || intrinsic && !column {
-            let transferred = self
-                .cross_size_suggestion
-                .or_else(|| self.table_height(s))
-                .filter(|_| self.axis == 0)
-                .and_then(|cross| m.ratio(s, 0, cross));
+            let transferred = self.transferred_width(s).filter(|_| self.axis == 0);
             sizes = match transferred {
                 Some(size) => MinMaxSizes::fixed(size.max(m.edges[0])),
                 None => self.fit_to_ratio_limits(s, sizes, m),

@@ -25,6 +25,7 @@ mod layer_fault;
 #[cfg(target_os = "android")]
 pub(super) mod layer_memory;
 mod legacy_barriers;
+mod mesh_pipeline;
 #[cfg(target_os = "android")]
 pub(super) mod pacing;
 mod pipelines;
@@ -38,6 +39,7 @@ pub(crate) use pipelines::{Compiler, Dealt, Made};
 pub(crate) use present_draw::{PresentDrawer, PresentRotation, PresentTransient};
 #[cfg(test)]
 pub(crate) mod model;
+mod rate;
 mod render_pass;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
 mod reopen;
@@ -81,6 +83,8 @@ pub(super) type Result<T> = std::result::Result<T, vk::Result>;
 pub(super) type Diagnostics = Mutex<Vec<String>>;
 
 struct Instance {
+    rate_entry: Option<&'static str>,
+    program: Option<&'static crate::MeshProgram>,
     #[cfg(feature = "runtime-creation")]
     external: bool,
     api: u32,
@@ -296,6 +300,8 @@ impl Instance {
             !m.contains("BestPractices-vkCreateInstance-specialuse-extension-debugging")
         });
         let mut instance = Self {
+            rate_entry: None,
+            program: None,
             #[cfg(feature = "runtime-creation")]
             external: provider.is_some(),
             api,
@@ -363,7 +369,13 @@ pub(super) struct Context {
     fences: [vk::Fence; 3],
     memory: RefCell<Option<MemoryPools>>,
     extensions: Extensions,
+    counted: Option<khr::draw_indirect_count::Device>,
+    pub(crate) mesh_api: Option<ext::mesh_shader::Device>,
     pub profile: Profile,
+    rate_2x2: bool,
+    pub visibility: crate::VisibilityReduction,
+    pub sampled_indexing: bool,
+    pub extended_storage: bool,
     pub properties: vk::PhysicalDeviceProperties,
     pub max_buffer_size: u64,
     #[cfg(all(test, feature = "corpus"))]
@@ -552,7 +564,7 @@ impl Context {
         #[cfg(feature = "runtime-creation")] provider: Option<&dyn VulkanProvider>,
     ) -> std::result::Result<(Rc<Self>, Option<vk::Result>), String> {
         let platform = instance.platform;
-        let (raw, queue) = a.create::<M>(
+        let (raw, queue, mesh) = a.create::<M>(
             &instance,
             requested,
             #[cfg(feature = "runtime-creation")]
@@ -561,6 +573,10 @@ impl Context {
         let extensions = Extensions::load(a.profile, &instance.raw, &raw);
         let wsi = platform.map(|_| swapchain::Wsi::new(&instance, &raw, &a));
         let mut device = Self {
+            counted: requested
+                .has(exact_gpu_device::Capability::MultiDrawIndirectCount)
+                .then(|| khr::draw_indirect_count::Device::new(&instance.raw, &raw)),
+            mesh_api: mesh.then(|| ext::mesh_shader::Device::new(&instance.raw, &raw)),
             wsi,
             instance,
             queue,
@@ -569,6 +585,10 @@ impl Context {
             native_loss: Default::default(),
             physical: a.physical,
             profile: a.profile,
+            rate_2x2: a.rate_2x2,
+            visibility: a.visibility,
+            sampled_indexing: a.sampled_indexing,
+            extended_storage: a.extended_storage,
             properties: a.properties,
             max_buffer_size: a.max_buffer_size,
             #[cfg(all(test, feature = "corpus"))]
@@ -684,6 +704,7 @@ impl Context {
         &self,
         format: vk::Format,
         usage: vk::ImageUsageFlags,
+        ty: vk::ImageType,
     ) -> Result<vk::ImageFormatProperties> {
         // SAFETY: The physical device and format belong to this instance and match create_image.
         let limits = unsafe {
@@ -692,7 +713,7 @@ impl Context {
                 .get_physical_device_image_format_properties(
                     self.physical,
                     format,
-                    vk::ImageType::TYPE_2D,
+                    ty,
                     vk::ImageTiling::OPTIMAL,
                     usage,
                     vk::ImageCreateFlags::empty(),
@@ -718,6 +739,19 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
         artifacts: Vec<exact_gpu_manifest::vulkan::BakedVulkanShader>,
     ) -> std::result::Result<(), String> {
         self.register(artifacts)
+    }
+
+    /// Register a new key for the same modules with pipeline specialization values.
+    ///
+    /// # Safety
+    /// The shader must satisfy register_shaders and declare matching scalar
+    /// types for the supplied IDs. The specialized module must remain valid.
+    pub unsafe fn register_specialized(
+        &mut self,
+        artifact: exact_gpu_manifest::vulkan::BakedVulkanShader,
+        constants: &exact_gpu_manifest::PipelineConstants,
+    ) -> std::result::Result<(), String> {
+        self.specialize(artifact, constants)
     }
 
     /// Registers the validated artifact identified by an independent build-time pin.
