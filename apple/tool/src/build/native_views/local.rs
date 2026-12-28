@@ -1208,23 +1208,14 @@ impl Packages {
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];
-        // SwiftPM and Rust produce import paths that must outlive staging too.
         #[cfg(target_os = "macos")]
-        let editor = self.editor.as_deref();
+        let deps = &self.dependency_build(ctx);
         #[cfg(not(target_os = "macos"))]
-        let editor = None;
-        let dependencies = Build {
-            out: editor.unwrap_or(ctx.out),
-            ..*ctx
-        };
-        search.extend(
-            graph
-                .build(&dependencies, &self.lock, &mut libs)
-                .map_err(readable)?,
-        );
+        let deps = ctx;
+        search.extend(graph.build(deps, &self.lock, &mut libs).map_err(readable)?);
         for provider in &self.providers {
             if let Some(library) = &provider.library {
-                let built = library.build(&provider.module, &dependencies)?;
+                let built = library.build(&provider.module, deps)?;
                 search.extend(["-I".into(), built.interface.display().to_string()]);
                 libs.extend(built.link);
             }
@@ -1262,7 +1253,7 @@ impl Packages {
             inputs.push((provider, files));
         }
         #[cfg(target_os = "macos")]
-        if let Some(dir) = editor {
+        if let Some(dir) = self.editor.as_deref() {
             editor::export(dir, ctx, mode, &self.providers, &search)?;
         }
         let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
@@ -1283,9 +1274,7 @@ impl Packages {
             for ((provider, _), output) in group.iter().zip(outputs) {
                 let name = &provider.module;
                 #[cfg(target_os = "macos")]
-                if let Some(dir) = editor.filter(|_| !matches!(mode, Composition::Installed(_))) {
-                    editor::snapshot(dir, ctx.out, name)?;
-                }
+                self.snapshot_provider(ctx, mode, name)?;
                 if separate {
                     registry.push_str("internal ");
                 }

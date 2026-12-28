@@ -2,6 +2,29 @@
 use super::*;
 
 impl Packages {
+    // SwiftPM and Rust produce import paths that must outlive staging too.
+    pub(super) fn dependency_build<'a>(&'a self, ctx: &Build<'a>) -> Build<'a> {
+        Build {
+            out: self.editor.as_deref().unwrap_or(ctx.out),
+            ..*ctx
+        }
+    }
+
+    pub(super) fn snapshot_provider(
+        &self,
+        ctx: &Build<'_>,
+        mode: Composition<'_>,
+        name: &str,
+    ) -> Result<(), String> {
+        // Installed providers can import only their SDK.
+        if !matches!(mode, Composition::Installed(_)) {
+            if let Some(dir) = &self.editor {
+                snapshot(dir, ctx.out, name)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Only app builds opt in. Compiler work can be shared or discarded after linking.
     pub fn prepare_editor(&mut self, app: &Path, platform: Target) -> Result<(), String> {
         let dir = editor_path(app, platform);
@@ -113,7 +136,7 @@ pub(super) fn export(
     publish(out, &entries)
 }
 
-pub(super) fn snapshot(out: &Path, work: &Path, name: &str) -> Result<(), String> {
+fn snapshot(out: &Path, work: &Path, name: &str) -> Result<(), String> {
     let modules = out.join("Modules");
     let file = format!("{name}.swiftmodule");
     fs::create_dir_all(&modules)
