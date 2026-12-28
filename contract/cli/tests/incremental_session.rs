@@ -1345,12 +1345,12 @@ component App:
 "#;
     let mut session = CompileSession::new();
     let mut check = |host| session.check_path_source_for_target(&path, source, host);
-    for host in [Some("ios"), None] {
+    for host in [Some("ios"), Some("android"), None] {
         let report = check(host);
         assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
     }
     let web = check(Some("web"));
-    let reason = "Only iOS supports quiet_push_when_shown";
+    let reason = "Only iOS and Android support quiet_push_when_shown";
     assert!(
         !web.ok
             && web
