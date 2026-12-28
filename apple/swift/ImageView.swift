@@ -31,11 +31,11 @@ final class SceneImageView: UIImageView {
   var displayedImage: UIImage? {
     didSet { refreshBitmap() }
   }
-  #if CANONICAL
+  #if UNIFORM
     /// The renderer resamples the whole picture, whatever its fit is.
     private static let wholeFit: UInt32 = 4
     /// What the renderer draws in place of this view, by the name that the scene gives it.
-    var canonicalPicture: (source: String, image: CGImage)? {
+    var uniformPicture: (source: String, image: CGImage)? {
       guard kind != 2, authoredTint == nil, let image = displayedImage,
         image.renderingMode != .alwaysTemplate, let pixels = image.cgImage
       else { return nil }
@@ -49,8 +49,8 @@ final class SceneImageView: UIImageView {
       image = blur.render(original, bounds.size, contentMode) ?? original
     }
     if kind == 1, authoredTint != nil { image = image?.withRenderingMode(.alwaysTemplate) }
-    #if CANONICAL
-      if canonicalPicture != nil { image = nil }
+    #if UNIFORM
+      if uniformPicture != nil { image = nil }
     #endif
     if let backdrop { backdrop.1.image = image } else { super.image = image }
   }
@@ -102,7 +102,7 @@ final class SceneImageView: UIImageView {
     guard kind == 0, !lazyLoading, pixels != .zero, let url = URL(string: source),
       url.scheme == "https" || url.scheme == "http", url.host != nil
     else { return nil }
-    #if CANONICAL
+    #if UNIFORM
       let fit = Self.wholeFit
     #endif
     return (url, pixels, fit, window?.screen.scale ?? UIScreen.main.scale)
@@ -354,7 +354,7 @@ final class SceneImageView: UIImageView {
     deferredLazySize = deferLoad ? points : nil
     if deferLoad { return }
     let scale = window?.screen.scale ?? UIScreen.main.scale
-    #if CANONICAL
+    #if UNIFORM
       let (fit, size) = (Self.wholeFit, ImagePixels.whole)
     #else
       let size = CGSize(

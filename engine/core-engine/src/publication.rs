@@ -888,6 +888,20 @@ impl<const SELECT: u32> Sites<SELECT> {
             )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
+        #[cfg(exact_inset_clip)]
+        if matches!(kind, Kind::Text | Kind::Button | Kind::Pressable)
+            && site.declaration != exact_core_plan::lists::VIEW
+        {
+            let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+            if let Some(([t, r, b, l], percent)) =
+                exact_core_plan::inset::clip(&self.plan, &declaration)
+            {
+                side(
+                    sides,
+                    exact_scene::InsetClip::new(node, t, r, b, l, percent),
+                );
+            }
+        }
         #[cfg(exact_box_edges)]
         if kind == Kind::Box && carried_ref.is_some() {
             let extend = crate::carried::image_edges(row).map_err(fault)?;

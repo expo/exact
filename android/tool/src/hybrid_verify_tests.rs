@@ -3,8 +3,8 @@
 use crate::game::check_platform_needed;
 pub(crate) use crate::hybrid_fixture::{build_zip, compile_android_plan_bytes, minimal_plan_bytes};
 use crate::hybrid_verify::{
-    check_cleartext, no_naga_symbols, no_wgsl_payload, resolve_expectations, verify_hybrid_with,
-    HybridExpectation, HybridTools, HybridVerifyOptions,
+    check_cleartext, check_vulkan, no_naga_symbols, no_wgsl_payload, resolve_expectations,
+    verify_hybrid_with, HybridExpectation, HybridTools, HybridVerifyOptions,
 };
 use crate::native_views::library::is_library;
 use crate::tests::elf;
@@ -29,6 +29,13 @@ pub(crate) struct MockTools {
     pub(crate) shader_err: Option<String>,
 }
 
+/// The row by which a store offers an app only to devices with Vulkan 1.1.
+pub(crate) const VULKAN: &str = "      E: uses-feature (line=2)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"android.hardware.vulkan.version\" (Raw: \"android.hardware.vulkan.version\")
+        A: http://schemas.android.com/apk/res/android:required(0x0101028e)=true
+        A: http://schemas.android.com/apk/res/android:version(0x01010519)=0x00401000
+";
+
 impl MockTools {
     pub(crate) fn plain(package: &str, cleartext: bool) -> Self {
         Self::new(package, 29, cleartext, false)
@@ -40,7 +47,11 @@ impl MockTools {
     }
 
     pub(crate) fn world(package: &str, cleartext: bool) -> Self {
-        Self::new(package, 33, cleartext, false)
+        let mut tools = Self::new(package, 33, cleartext, false);
+        let application = "      E: application ";
+        let vulkan = format!("{VULKAN}{application}");
+        tools.tree = tools.tree.replacen(application, &vulkan, 1);
+        tools
     }
 
     fn new(package: &str, min_sdk: u32, cleartext: bool, debuggable: bool) -> Self {
@@ -304,6 +315,37 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
     .expect("valid 9-entry plant-life APK must pass");
     assert_eq!(sizes_w.surface_library, so.len() as u64);
     assert_eq!(sizes_w.shaders, (bundle.len() + PLANT_ASSETS.len()) as u64);
+
+    let mut silent = MockTools::world("org.exact3.plant_life", false);
+    silent.tree = silent.tree.replace(VULKAN, "");
+    let why = verify_hybrid_with(&world_apk, &opts_world, &exp_world, &silent).unwrap_err();
+    assert!(
+        why.contains("one uses-feature row for android.hardware.vulkan.version"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_app_that_draws_with_vulkan_says_whether_it_needs_it() {
+    let tree = MockTools::world("org.example.fog", false).tree;
+    let optional = tree.replace("required(0x0101028e)=true", "required(0x0101028e)=false");
+    check_vulkan(&tree, true).unwrap();
+    check_vulkan(&optional, false).unwrap();
+    let camera = VULKAN.replace("vulkan.version", "camera");
+    check_vulkan(&tree.replace(VULKAN, &format!("{camera}{VULKAN}")), true).unwrap();
+    for (tree, required) in [
+        (tree.clone(), false),
+        (optional, true),
+        (tree.replace("0x00401000", "0x00400003"), true),
+        (tree.replace(VULKAN, ""), true),
+        (tree.replace(VULKAN, &VULKAN.repeat(2)), true),
+    ] {
+        let why = check_vulkan(&tree, required).unwrap_err();
+        assert!(
+            why.contains(&format!("android:required=\"{required}\"")),
+            "{why}"
+        );
+    }
 }
 
 #[test]
@@ -798,7 +840,7 @@ fn seeded_check_cleartext_fails_closed_on_bool_ref_raw_aapt2_and_duplicate_appli
 
 #[path = "hybrid_verify_dynamic_tests.rs"]
 mod dynamic_colour_tests;
-#[path = "hybrid_verify_path_tests.rs"]
+#[path = "hybrid_verify/options_tests.rs"]
 mod project_path_tests;
 
 #[test]

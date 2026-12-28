@@ -6,15 +6,16 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" "$vulkan_optional" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, drawn, cleartext, minimum, icon, playback = sys.argv[1:]
+source, output, package, label, drawn, cleartext, minimum, icon, playback, optional = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if drawn:
-    xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
+    required = 'false' if optional else 'true'
+    xml = xml.replace('<application', f'<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="{required}" />\n    <application', 1)
 if playback == '1':
     permissions = ''.join(f'<uses-permission android:name="android.permission.{name}" />\n    '
                           for name in ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK'])

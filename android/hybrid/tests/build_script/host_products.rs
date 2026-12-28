@@ -148,7 +148,7 @@ fn only_a_text_surface_selects_both_halves_of_the_editor() {
 root=/project host_dir=/host drawn=1 has_quiet_push=0 rustflags=""
 printf '%s\n' min_sdk=30 single_line_inputs=0 keyboard=0 image_data=0 child_order=0 material_backdrop=0 \
     text_root=0 tap_positions=0 gestures=0 bound_shapes=0 bound_dashes=0 bound_outlines=0 vector_loops=0 \
-    field_length=0 viewport_scheme=0 shared_streams=0 "surface_keyboard=$1" > "$stage/providers.meta"
+    field_length=0 viewport_scheme=0 shared_streams=0 lossless_changes=0 "surface_keyboard=$1" > "$stage/providers.meta"
 set --
 {providers}
 {flags}
@@ -206,11 +206,11 @@ cat "$stage/java-sources.list"
     }
 }
 
-/// Every scene asks for its canonical page, and an app without that renderer has no such class.
+/// Every scene asks for its uniform page, and an app without that renderer has no such class.
 #[test]
 fn the_scene_calls_no_class_that_a_plain_app_leaves_out() {
     let omissions = include_str!("../../compile/compile-only.txt");
-    let stub = include_str!("../../app/src/main/java/exact/android/CanonicalStub.kt");
-    assert!(omissions.contains("CanonicalStubKt.class"));
-    assert!(stub.contains("inline fun canonicalPage()"));
+    let stub = include_str!("../../app/src/main/java/exact/android/UniformStub.kt");
+    assert!(omissions.contains("UniformStubKt.class"));
+    assert!(stub.contains("inline fun uniformPage()"));
 }

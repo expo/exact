@@ -6,6 +6,9 @@ typealias ButtonSubtitleShow = @MainActor (inout UIButton.Configuration, UIButto
 /// Makes a finished configuration draw its texts in the colours that the app wrote.
 typealias ButtonInkKeep = @MainActor (inout UIButton.Configuration) -> Void
 
+@inline(__always) private func buttonClipContains(_: some UIButton, _: CGPoint) -> Bool { true }
+@inline(__always) private func clearButtonClip(_: some UIButton) {}
+
 final class SceneButton: SceneButtonBase {
   weak var host: SessionView?
   var slop = UIEdgeInsets.zero
@@ -43,7 +46,7 @@ final class SceneButton: SceneButtonBase {
     }
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    bounds.inset(by: slop).contains(point)
+    bounds.inset(by: slop).contains(point) && buttonClipContains(self, point)
   }
 }
 
@@ -52,6 +55,7 @@ extension SessionView {
     guard let button = view as? SceneButton else { return }
     applyButtonRole(button, nil)
     button.slop = .zero
+    clearButtonClip(button)
     #if IMAGES
       button.symbolImage = nil
       button.symbolKey = nil

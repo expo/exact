@@ -3304,6 +3304,44 @@ component App:
 - In a test, one [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
   for either resource answers both.
 
+Give each lossless sample a sequence number. Two packets can carry the
+same bytes. A task keyed by the bytes would see only one change. For
+example, declare this stream in `modules/meter/module.contract`.
+
+```contract
+type Packet = { seq: int, hex: string }
+module:
+  stream samples: Packet lossless(32)
+```
+
+Key the task by sequence and gate it on `current(packet)` so that it runs
+only on a live reading. Each value gets its own turn. Its immediate
+`change` actions run before the next value or error, even at the same
+millisecond. The page can draw the result once for the burst. A delayed
+task still restarts when its key changes.
+
+```contract
+use samples, Packet from "local/meter"
+component App:
+  resource packet = samples() as shape Packet
+  state log = ""
+  task collect when current(packet) key=packet.seq:
+    change(record)
+  action record:
+    log = log + packet.hex
+  action reconnect:
+    refresh packet
+  view:
+    column:
+      text log testId="log"
+      text (failed(packet) ? "Disconnected" : "Receiving") testId="status"
+      button "Reconnect" testId="again" press=reconnect
+```
+
+Packets numbered 1, 2 and 3 with values `0048`, `0048` and `0049` leave
+`004800480049` in the log. A disconnect or overflow follows the values
+already accepted. A refresh retires the old call and its pending replies.
+
 ### Rebuild the Swift adapter with the app
 
 On iOS and macOS, a precompiled library can own the query and return
@@ -3812,6 +3850,118 @@ the widget out of the Tab order.
 
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
+
+**Let a short card bounce after reveal**
+
+In a standalone iOS app, a hatch can change the mounted scroll view inside a horizontal pager. Add `"hatches":{"card":["ios"]}` and `"data":["phase"]` to `app.json`. Keep the hatch on the inner view as the answer changes.
+
+```contract
+scroll hatch="card" data-phase=(revealed ? "always" : "fit"):
+  text question
+  if revealed:
+    text answer
+```
+
+In `modules/apple/Card.swift`, leave keyboard dismissal and pull to refresh in charge of bounce on views that use them. UIKit still scrolls long content in either state and the pager handles horizontal swipes.
+
+```swift
+import UIKit
+
+@MainActor let exactModule: ExactModule.Type = Card.self
+
+final class Card: ExactModule, ExactHatchProvider {
+  func updateHatch(_ name: String, view: UIView, data: [String: String]) {
+    guard name == "card", let scroll = view as? UIScrollView,
+      scroll.keyboardDismissMode == .none, scroll.refreshControl == nil
+    else { return }
+    scroll.alwaysBounceVertical = data["phase"] == "always"
+  }
+}
+```
+
+### Put the AirPlay button beside a player
+
+On iPhone, put an [AVRoutePickerView](https://developer.apple.com/documentation/avkit/avroutepickerview)
+beside the chapter controls. The system lists the outputs. Choosing one
+changes the route for every player using the app’s audio session. The
+picker needs no reference to the private player inside `audio`.
+
+In `app.json`, register the local module and set `audio_session` to
+`playback`. On the first audible play, the standalone iOS app selects
+[long-form audio for AirPlay](https://developer.apple.com/documentation/avfoundation/supporting-airplay-in-your-app).
+The [playback category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
+also lets the chapter play with the silent switch on. If a recording is
+under way, the chapter uses the recorder’s session settings. In an app
+with a `device.calls` provider, omit `audio_session` so the provider
+controls the session.
+
+```json
+{
+  "app": { "id": "org.example.reader", "name": "Reader" },
+  "packages": ["local/route-picker"],
+  "audio_session": "playback"
+}
+```
+
+Declare the view in `modules/route-picker/module.contract`.
+
+```text
+module:
+  view route-picker:
+```
+
+In `modules/route-picker/ios/RoutePicker.swift`, return the system button.
+Leave video devices at their normal priority.
+
+```swift
+import AVKit
+import ExactAppModules
+import UIKit
+
+final class RoutePickerModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Picker.tag: Picker.factory { _, events in Picker(events: events) }]
+  }
+}
+
+private final class Picker: LocalRoutePicker_RoutePicker {
+  private let picker = AVRoutePickerView()
+  override var view: UIView { picker }
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    picker.prioritizesVideoDevices = false
+  }
+}
+```
+
+In `app.contract`, replace the example URL with your chapter. The menu
+sets the speed on the same player whichever output you choose.
+
+```contract
+use route-picker from "local/route-picker"
+
+component App:
+  state paused = true
+  state speed = "1.25"
+  action toggle:
+    paused = !paused
+  action stopped:
+    paused = true
+  view:
+    row:
+      audio src="https://example.org/chapter.mp3" paused=paused playbackRate=(speed == "1.25" ? 1.25 : 1) pause=stopped ended=stopped
+      button (paused ? "Play" : "Pause") press=toggle
+      select bind=speed aria-label="Speed":
+        option "1×" value="1"
+        option "1.25×" value="1.25"
+      route-picker width=44 height=44
+```
+
+Run `exact check ios`. On an iPhone, start at 1.25×, choose a speaker
+and switch back to the phone. Dismissing the picker without a selection
+leaves the route and speed alone. If iOS pauses playback when an output
+disconnects, press Play to resume.
 
 ### Get the answer of a view command
 
@@ -4655,7 +4805,7 @@ WebKit lays out the first page. No navigation observer is needed.
 
 If two views compete, use `navigationScroll` to name a Contract scroller.
 That choice takes precedence. See
-[Duo Lab’s hosted page](../apps/duo-lab/modules/guide-list/ios/GuideList.swift).
+[Duo Lab’s hosted page](https://github.com/expo/exact/blob/main/apps/duo-lab/modules/guide-list/ios/GuideList.swift).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
@@ -5066,6 +5216,14 @@ Approve the permission by name in `android.permissions`. The limit also
 applies if another module requests the same permission without a limit.
 On newer Android versions, declare and request the media permissions you use.
 
+For a Swift provider that uses Private Cloud Compute on iOS, declare
+`requires device.private-cloud-compute` in the module and add
+`"device.private-cloud-compute"` to the app's grants. When the app links
+the provider, Exact requests the
+[Private Cloud Compute entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.private-cloud-compute).
+Request access from Apple
+and sign with a provisioning profile that includes the capability.
+
 For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
 in the provider's `module.contract` and add `"signin.apple"` to `grants`
 in `app.json`. When the app links that provider, Exact requests the
@@ -5457,7 +5615,9 @@ Leave both out of `host.ios.backgroundModes`. The transport already supplies
 both modes. Microphone access alone adds neither.
 
 Keep call handling in one provider. It owns microphone authorization, audio
-and call teardown. UIKit video, the `@exact/media` recorder and a separate
+and call teardown. If you use an `audio` element, omit `audio_session` from
+`app.json` so the call transport controls the session.
+UIKit video, the `@exact/media` recorder and a separate
 provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.

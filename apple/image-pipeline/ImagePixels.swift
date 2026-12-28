@@ -22,7 +22,7 @@ enum ImagePixels {
       data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
   }
 
-  /// The box of the canonical renderer, whose threads decode a picture for each size that they show.
+  /// The box of the uniform renderer, whose threads decode a picture for each size that they show.
   static let whole = CGSize(width: 1 << 16, height: 1 << 16)
 
   /// The picture as its file has it, or nil for one that its file turns.

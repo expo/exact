@@ -20,8 +20,8 @@ pub use surface::{
     linux_library, repairs as surface_repairs, swift_hooks as surface_swift_hooks,
     web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
-mod canonical;
-pub use canonical::canonical_archive;
+mod uniform;
+pub use uniform::uniform_archive;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;

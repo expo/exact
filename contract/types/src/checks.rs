@@ -725,6 +725,18 @@ pub(super) fn check_command(
     if name.starts_with("show") && name.ends_with("Picker") && name != "showPicker" {
         return picker_args(name, args, scope, shapes, span);
     }
+    if name == "flashScrollIndicators" {
+        if let [id] = args {
+            if infer(id, scope, shapes)?.is_string() {
+                return Ok(());
+            }
+        }
+        return err(
+            "type-argument",
+            r#"`flashScrollIndicators("details")` takes one scroll view id as a string"#,
+            span,
+        );
+    }
     if name == "scrollIntoView" {
         return into_view_args(args, scope, shapes, span);
     }

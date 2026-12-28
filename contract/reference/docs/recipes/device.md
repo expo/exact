@@ -3,7 +3,7 @@
 On **iOS, Android, macOS and the web**, add `@exact/device` to `packages`
 in `app.json`. No operation needs a grant. On Android, the operations below
 need `permissions["android.permission.ACCESS_NETWORK_STATE"]`, except
-`exitReasons`.
+`exitReasons` and `requestPinWidget`.
 
 - `getInfo()` returns `DeviceInfo` with `os`, an architecture name and a
   logical CPU count. On the web, `os` is `"web"`.
@@ -15,6 +15,9 @@ need `permissions["android.permission.ACCESS_NETWORK_STATE"]`, except
 - `exitReasons()` is a resource on Android only: how the system recorded the
   ends of the app's earlier processes, as `ExitReason[]`. See how to
   [read how the app ended before](../../../../modules/PACKAGES.md#read-how-the-app-ended-before).
+- `requestPinWidget(kind="forecast")` works in an action on Android only: the
+  launcher offers a widget of the app. See how to
+  [offer a widget](../../../../modules/PACKAGES.md#offer-a-widget-of-the-app).
 
 ```contract
 use networkChanges, NetworkState from "@exact/device"

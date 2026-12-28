@@ -369,9 +369,9 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     pointerGates(revision, snapshot, &gates)
-    #if CANONICAL
-      CanonicalPages.of(self)?.apply(revision, snapshot)
-      defer { CanonicalPages.of(self)?.show() }
+    #if UNIFORM
+      UniformPages.of(self)?.apply(revision, snapshot)
+      defer { UniformPages.of(self)?.show() }
     #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
     syncSharedElements(self, applying: true)
@@ -913,6 +913,11 @@ extension SessionView {
     #if SCROLL || NOTES
       joining(joins) { rests.restore(self, snapshot) }
     #endif
+    syncStatusBarPorts(
+      self,
+      whole || titleCoverageChanged || !touched.isEmpty || !movedChildren.isEmpty
+        || !revision.scroll_extents.isEmpty
+        || frameSet.contains { views[$0] is UIScrollView })
     writes.apply(to: self)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
@@ -1006,3 +1011,4 @@ private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func refreshSuggestions<T>(_: T) {}
+@inline(__always) private func syncStatusBarPorts(_: some UIView, _: @autoclosure () -> Bool) {}

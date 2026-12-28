@@ -279,6 +279,7 @@ impl Host {
             || commands.documents
             || commands.share
             || commands.open_url
+            || commands.flash
             || commands.player
             || commands.key_surface
             || owner.element_scroll
@@ -362,11 +363,15 @@ impl Host {
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
+        hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
+        hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
+        hooks.owner.status_bar_ports = swift_hooks::multiple_ports(plan);
         hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
@@ -389,6 +394,7 @@ impl Host {
             required_cfgs: [
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (
@@ -430,6 +436,8 @@ impl Host {
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(hooks.inset_clip, "clip/InsetClip");
+        files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
         files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
@@ -442,9 +450,7 @@ impl Host {
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
-        if hooks.text_size_limit {
-            super::text_size_limit::emit(false, header, swift);
-        }
+        super::text_size_limit::emit(hooks, false, header, swift);
 
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
