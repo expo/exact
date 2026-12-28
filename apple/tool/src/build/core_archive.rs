@@ -196,6 +196,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_root_settings",
         ),
         (plan.uikit.watch_state, "exact_watch_state"),
+        (plan.restoration_state, "exact_restoration_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
@@ -359,6 +360,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_access_options"),
         (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
+        (true, "exact_access_disabled"),
         (true, "exact_file_input"),
         (true, "exact_mac_file_drops"),
         (true, "exact_file_cancel"),
@@ -473,6 +475,7 @@ pub struct UIKitFeatures {
     pub(super) select_wheel: bool,
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
+    pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
     pub(super) show_picker: bool,
@@ -520,6 +523,7 @@ pub struct CoreArchivePlan {
     pub reader_lost: bool,
     pub reader_place: bool,
     pub mac_table: bool,
+    pub mac_access_sets: bool,
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
     pub mac_key_groups: bool,
@@ -637,6 +641,7 @@ pub struct CoreArchivePlan {
     pub text_language: bool,
     pub text_size_limit: bool,
     pub root_settings: bool,
+    pub restoration_state: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -740,6 +745,7 @@ impl CoreArchivePlan {
             self.uikit.app_intents,
             gaps,
         )?;
+        self.restoration_state = plan.has_restoration_state();
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
@@ -759,6 +765,7 @@ impl CoreArchivePlan {
             && !self.paint_order
             && !self.bundle_version
             && !self.root_settings
+            && !self.restoration_state
             && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
@@ -814,6 +821,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.access_options, "exact_access_options"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
+        (plan.uikit.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
             "exact_scroll_drags",
@@ -836,6 +844,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
+        (mac && plan.mac_access_sets, "exact_access_sets"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),

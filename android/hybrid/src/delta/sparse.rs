@@ -95,3 +95,22 @@ pub(super) fn line_inks(
 pub(super) fn line_inks(_: &Snapshot, _: u32, _: bool, _: &mut u8) -> Option<[u32; 2]> {
     None
 }
+
+/// The picture that an image shows until its own is ready, and the milliseconds of the fade.
+#[cfg(any(
+    exact_image_fade,
+    not(any(target_os = "android", exact_no_scene_colours))
+))]
+pub(super) fn push_stand_in(buf: &mut Vec<u8>, snapshot: &Snapshot, id: u32) {
+    if let Some((image, source)) = snapshot.row::<exact_scene::ImageStandIn>(id) {
+        buf.push(0x2e);
+        super::push_f32(buf, image.fade);
+        super::push_str(buf, source);
+    }
+}
+
+#[cfg(not(any(
+    exact_image_fade,
+    not(any(target_os = "android", exact_no_scene_colours))
+)))]
+pub(super) fn push_stand_in(_: &mut Vec<u8>, _: &Snapshot, _: u32) {}

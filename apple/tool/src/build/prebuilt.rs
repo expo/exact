@@ -207,6 +207,7 @@ impl Recipe {
                 "exact_accessibility_actions",
             ),
             (shared || app.access_focus, "exact_access_focus"),
+            (shared || app.access_disabled, "exact_access_disabled"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
@@ -766,7 +767,7 @@ pub(super) fn stamp_with<'a>(
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;
-    super::stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
+    super::stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
     publication::stage_font_stacks(&bundle, &plan)?;
     if kind.draws() {
         fs::write(

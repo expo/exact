@@ -439,7 +439,7 @@ internal class CanvasAccessibility(
                 val lostNode = scene.nodes[lost]
                 if (lostNode != null && lostNode.generation == lostGen && scene.isHiddenByCoverOrInert(lost)) {
                     val visit = scene.enclosingEntryVisit(lost)
-                    if (visit != 0L && scene.hasEntryVisit(visit)) {
+                    if (scene.hasEntryVisit(visit)) {
                         savedAxFocusByVisit[visit] = packTarget(lost, lostGen)
                     }
                 }

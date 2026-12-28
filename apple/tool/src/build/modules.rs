@@ -68,7 +68,7 @@ pub mod actor;
 
 mod drag_files;
 pub use drag_files::emit_drag_files;
-pub use exact_apple_stamp::drag_files::{drag_reads, stage_drag_reads};
+pub use exact_apple_stamp::drag_files::{drag_reads, stage_file_reads};
 mod http_links;
 pub use http_links::{
     app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,

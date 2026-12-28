@@ -752,27 +752,35 @@ fn an_own_spinbutton_needs_the_focus_and_the_arrow_keys() {
 }
 
 #[test]
-fn an_own_tree_or_a_grids_cell_is_refused_with_the_list_that_ios_presents() {
-    let admit = |group: &str, item: &str| {
+fn ios_presents_collection_items_but_keeps_menu_items_in_menus() {
+    for (group, item) in [
+        ("tree", "treeitem"),
+        ("grid", "gridcell"),
+        ("treegrid", "gridcell"),
+        ("listbox", "option"),
+        ("group", "menuitem"),
+    ] {
         let (dir, plan) = compile_ios_plan(&format!(
             r#"component App:
-  state day = 1
+  state picked = false
   action choose:
-    day = 2
+    picked = true
   view:
     column role="{group}" aria-label="Days":
-      row {item}:
-        button "Monday" aria-selected=(day == 2) press=choose
+      row role="{item}" press=choose:
+        text "Monday"
 "#
         ));
-        admit_ios_plan(&plan, dir.path(), false)
-    };
-    for (group, item) in [("tree", ""), ("grid", r#"role="gridcell""#)] {
-        let refused = admit(group, item).unwrap_err();
-        assert_eq!(refused.len(), 1, "{group}: {refused:?}");
-        assert_eq!(refused[0].guidance.as_deref(), Some(OWN_SET_REPAIR));
+        let result = admit_ios_plan(&plan, dir.path(), false);
+        if item == "menuitem" {
+            assert!(result
+                .unwrap_err()
+                .iter()
+                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-role.menuitem")));
+        } else {
+            result.unwrap();
+        }
     }
-    admit("list", r#"role="listitem""#).unwrap();
 }
 
 #[test]

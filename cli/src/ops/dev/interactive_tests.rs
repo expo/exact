@@ -947,3 +947,42 @@ fn dev_preview_respects_the_string_table_read_limit() {
         .unwrap();
     assert_eq!(errors[0].id, "strings-table", "{errors:?}");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "installs Hello on the Simulator named by EXACT_SIM"]
+fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
+    let sim = std::env::var("EXACT_SIM").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.livesave","name":"Live Save"}}"#,
+    )
+    .unwrap();
+    let hello = include_str!("../../../../apps/hello/app.contract");
+    fs::write(&entry, hello).unwrap();
+    let mut ios = IosRunner::new(dir.path().to_owned());
+    let host = ios.choose(Some(&sim), false, None).unwrap();
+    ios.stamp_and_launch(host).unwrap();
+    let pid = ios.launched_pid.unwrap();
+    let original = ios.running.clone().unwrap();
+    let changed = hello.replace("Hello world", "Hello again");
+    fs::write(&entry, &changed).unwrap();
+    ios.reload().unwrap();
+    assert_eq!(ios.launched_pid, Some(pid));
+    let saved = ios.running.clone().unwrap();
+    assert_ne!(original, saved);
+    fs::write(
+        &entry,
+        changed.replace("    text", "    column:\n      text"),
+    )
+    .unwrap();
+    assert!(ios.reload().unwrap_err().to_string().contains("rebuild"));
+    assert_eq!(ios.running.as_ref(), Some(&saved));
+    fs::write(&entry, hello).unwrap();
+    ios.reload().unwrap();
+    assert_eq!(ios.running.as_ref(), Some(&original));
+    assert_eq!(ios.launched_pid, Some(pid));
+    assert!(pid_alive(pid));
+}
