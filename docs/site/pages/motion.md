@@ -452,7 +452,7 @@ component App:
 - On Android the names can also be in the two arms of an `if` on one screen. iOS shows the new arm at once.
 - On Android the element moves above both screens while they [slide and fade](navigation.md#going-back). The element, its corners and its background change over 250 ms with the `ease` curve, and what is inside grows with it. An `-exact-layout-transition` on the element in the new place sets another time and curve. A new tap or Back turns it around from where it is. If the action that closes a screen also gives the thumbnail its shared name, the previous screen appears immediately behind the moving picture.
 - During a Back swipe on Android the element goes toward its other place as far as the finger moves the screen, which fades over the one beneath. Let go early and both return. A screen with a text field moves without fading.
-- An image shows the last picture of its name until its own is decoded.
+- An image shows the last picture of its name until its own is decoded. On the way it is cropped to the box that it has at that moment, so it is never stretched.
 - With [`navigationSource`](navigation.md#grow-a-screen-out-of-what-was-pressed) on the same screen, Android moves the element and iOS grows the screen out of its card.
 - On iOS and Android the element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
 
@@ -549,6 +549,52 @@ component App:
 - **iOS** does not play them yet, and `exact check ios` refuses them. Choose the class by host, as in `class=(page.platform == "ios" ? none : Fades)` with `page` from `exactPage()`.
 - **Sheets** belong to the system, so a `modal`, `popover` or `inspector` screen takes no block. A `fullscreen` screen does. A screen with `navigationSource` takes none either, because it grows out of that element.
 - **A shared element** that both screens have moves by itself, and the blocks move the rest.
+
+### Open a photo over its grid
+
+On Android, a picture can also grow from its thumbnail on the same screen. Put the grid and the large picture in the two arms of an `if`. Give both pictures the same `sharedElement` name and an `-exact-layout-transition`: the one that appears sets the time.
+
+```contract
+style Move:
+  -exact-layout-transition="300ms ease"
+
+type Photo = {
+  id: string,
+  title: string,
+  url: string,
+}
+
+fn photos() -> Photo[] = [
+  Photo(id="1", title="Dunes", url="https://picsum.photos/id/10/800/600"),
+  Photo(id="2", title="Lake", url="https://picsum.photos/id/11/800/600"),
+]
+
+component App:
+  state shown = ""
+  action show(id: string):
+    shown = id
+  action close:
+    shown = ""
+  view:
+    column height="100%":
+      if shown == "":
+        scroll flex=1:
+          row flex-wrap="wrap" gap=4:
+            for p in photos() key=p.id:
+              button press=show(p.id) aria-label=p.title:
+                image p.url aria-label="" sharedElement=p.id class=Move width=120 height=120 object-fit="cover" border-radius=8
+      else:
+        for p in photos().filter(x => x.id == shown).slice(0, 1) key=p.id:
+          button press=close aria-label="Close":
+            image p.url aria-label=p.title sharedElement=p.id class=Move width="100%" height=300 object-fit="contain"
+```
+
+- The box, its corners, its opacity and the crop of the picture change together. The two pictures can have different values of `object-fit`.
+- Pressing during the move turns the picture around from where it is.
+- The two URLs can differ. The thumbnail moves, and the large picture replaces it once it is decoded.
+- A picture whose thumbnail is scrolled away, or cut by the edge of the list, fades in at its new place instead. An `if` that shows the grid again starts it at the top.
+- With animations off in the settings of the device, the picture changes place at once.
+- For an app on iOS, macOS or the web, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`.
 
 ### Move a label between two layouts
 
@@ -1007,16 +1053,33 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 
 - **Web:** prints every CSS value. On an element with `gesture`, the page replaces your value with the one that the gesture needs. A `heightDragFor` or `transformDragFor` handle has a default value, and yours takes its place.
 - **iOS:** takes literal `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take. It refuses computed values and every other value, such as `manipulation`, `pinch-zoom` and `pan-left`, with `host.ios.node.N.style.touch_action`.
-- **Android:** `none`, `pan-x` and `pan-y` narrow the axes an enclosing scroll view can take from a finger, but not from a mouse wheel.
-- **macOS:** uses it to pick the axis of a `pan=` mouse drag.
+- **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `pinch-zoom` and `manipulation` do not narrow a scroll, except on a `canvas`, as said below.
+- **macOS:** uses `none`, `pan-x` and `pan-y` to pick the axis of a `pan=` mouse drag. On an element with `pan` and on a `canvas` it refuses a value that names one direction or adds `pinch-zoom` to one axis, and on a `canvas` also `pan-x pan-y`, with `host.macos.touch-action`.
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
 - **Windows:** refuses it.
 
-On iOS, macOS, Linux and the web, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
+On the web and Android, `pan-left`, `pan-right`, `pan-up` and `pan-down` allow one direction each. The name says where the page scrolls, so the finger moves the other way: `pan-left` allows a finger that moves right. The first movement decides for the whole touch, and right-to-left text changes nothing. This row takes the drag to the left and leaves the drag to the right to a pager around it:
+
+```contract
+component App:
+  state shift = 0
+  action drag(dx: number, dy: number):
+    shift = min(0, shift + dx)
+  action settle(vx: number, vy: number):
+    shift = 0
+  view:
+    row height=64 touch-action="pan-left pan-y" pan=drag panrelease=settle translate=`${shift}px 0px`:
+      text "Swipe me to the left"
+```
+
+On iOS, Android, macOS, Linux and the web, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
 
 - `touch-action="pan-y"` leaves scrolls up and down.
 - `touch-action="pan-x"` leaves scrolls to the sides.
 - `touch-action="auto"` leaves both.
+- On Android and the web, the values with one direction leave the scrolls that they name.
+
+On Android, a `canvas` with `pinch-zoom` or `manipulation` keeps every scroll.
 
 ## Haptic patterns on iOS
 
@@ -1062,5 +1125,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
+| `host.macos.touch-action` | macOS | A `touch-action` on an element with `pan` or on a `canvas` that macOS does not obey, such as `pan-left pan-y`. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "Linux turns a box about the z axis only. Remove the other axis from rotate".

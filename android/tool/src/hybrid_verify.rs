@@ -1293,7 +1293,12 @@ pub(crate) fn verify_hybrid_with(
         reject_if!(!dex_classes.contains(WORLD_SURFACE_CLASS) =>
             "{}: DEX is missing {WORLD_SURFACE_CLASS}", expected.package);
     }
-    jni::surfaces(expected.surfaces, &dex_classes, &android_dynsym)?;
+    jni::surfaces(
+        expected.surfaces,
+        &decoded_plan,
+        &dex_classes,
+        &android_dynsym,
+    )?;
     if let Some(source) = &expected.world {
         let world = &source.spec.stem;
         let package = &source.spec.package;

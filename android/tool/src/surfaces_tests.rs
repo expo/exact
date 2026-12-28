@@ -145,10 +145,12 @@ fn a_canvas_needs_its_type_in_app_json_and_only_a_surface_raises_errors() {
     let undrawn =
         "surface \"log\" has no drawer. Name its Rust type under \"surfaces\" in app.json.";
     let silent = "surface \"world\" raises no error. Remove error= from its canvas.";
+    let game = "surface \"world\" is a game, which takes no arguments. Write surface=world(), and send each value with postMessage(text, \"world\").";
     let world = json!({"worlds": {"world": "exact-game-plant-life"}});
     for (rest, canvas, why) in [
         (json!({"surfaces": {"meter": METER}}), "log()", undrawn),
-        (world, "world() error=failed", silent),
+        (world.clone(), "world() error=failed", silent),
+        (world, "world(seed=7)", game),
         (json!({}), "world() error=failed", silent),
     ] {
         let (dir, plan) = (app(rest), compile(canvas));
@@ -268,12 +270,16 @@ fn a_package_holds_the_view_and_the_calls_of_surfaces_or_none_of_them() {
         "exact.android.SurfaceNative",
     ];
     let calls = ["takeShown", "report"].map(|n| format!("Java_exact_android_SurfaceNative_{n}"));
+    let plan = contract::compile(
+        "component App:\n  view:\n    canvas surface=meter() aria-label=\"Meter\"\n",
+    )
+    .unwrap();
     let check = |required: bool, classes: &[&str], calls: &[String]| {
         let dex: HashSet<_> = classes.iter().map(|name| name.to_string()).collect();
         let symbols = calls
             .iter()
             .map(|name| format!("0000000000001000 T {name}\n"));
-        jni::surfaces(required, &dex, &symbols.collect::<String>())
+        jni::surfaces(required, &plan, &dex, &symbols.collect::<String>())
     };
     check(true, &classes, &calls).unwrap();
     check(false, &[], &[]).unwrap();
@@ -293,6 +299,34 @@ fn a_package_holds_the_view_and_the_calls_of_surfaces_or_none_of_them() {
         );
         let why = check(false, &[], &calls[kept..=kept]).unwrap_err();
         assert!(why.contains(&calls[kept]), "{why}");
+    }
+}
+
+#[test]
+fn only_an_app_surface_that_takes_text_has_both_editor_classes() {
+    let plan = contract::compile("component App:\n  view:\n    canvas surface=meter() inputmode=\"text\" aria-label=\"Meter\"\n").unwrap();
+    let symbols = "0000000000001000 T Java_exact_android_SurfaceNative_takeShown\n0000000000001000 T Java_exact_android_SurfaceNative_report\n";
+    let mut dex = [
+        "dev.exact.shell.ExactAppSurface",
+        "exact.android.SurfaceNative",
+        "dev.exact.shell.ExactSurfaceText",
+        "exact.android.SurfaceKeyboard",
+    ]
+    .map(String::from)
+    .into_iter()
+    .collect::<HashSet<_>>();
+    jni::surfaces(true, &plan, &dex, symbols).unwrap();
+    jni::surfaces(false, &plan, &HashSet::new(), "").unwrap();
+    for class in [
+        "dev.exact.shell.ExactSurfaceText",
+        "exact.android.SurfaceKeyboard",
+    ] {
+        dex.remove(class);
+        let why = jni::surfaces(true, &plan, &dex, symbols).unwrap_err();
+        assert!(why.contains(class) && why.starts_with("add"), "{why}");
+        dex.insert(class.to_owned());
+        let why = jni::surfaces(false, &plan, &HashSet::from([class.to_owned()]), "").unwrap_err();
+        assert!(why.contains(class) && why.starts_with("remove"), "{why}");
     }
 }
 

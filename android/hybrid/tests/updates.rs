@@ -359,7 +359,10 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| !path.parent().unwrap().ends_with("android/widget"));
     kt.push(Path::new(HOST).join("WidgetValuesStub.kt"));
     kt.retain(|path| {
-        !path.ends_with("world/ExactSurfaceHost.kt") && !path.ends_with("world/SurfaceNative.kt")
+        !path.ends_with("world/SurfaceKeyboard.kt")
+            && !path.ends_with("atoms/MarkdownLabels.kt")
+            && !path.ends_with("world/ExactSurfaceHost.kt")
+            && !path.ends_with("world/SurfaceNative.kt")
     });
     kt.extend(["ExactProtocolStub.kt", "ExactControlsStub.kt"].map(|n| Path::new(HOST).join(n)));
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));

@@ -1,4 +1,5 @@
 import ExactAppModules
+import GameController
 import UIKit
 
 final class UikitModule: ExactModule {
@@ -10,9 +11,22 @@ final class UikitModule: ExactModule {
 /// Tells what UIKit itself says about the page that holds this view, in window coordinates.
 final class Facts: LocalUikit_UikitFacts {
   private let anchor = ExactNativeView()
+  private lazy var controller: GCController = {
+    let pad = GCController.withExtendedGamepad()
+    NotificationCenter.default.post(name: .GCControllerDidConnect, object: pad)
+    return pad
+  }()
   override var view: ExactNativeView { anchor }
 
   override func perform(_ command: Command) throws {
+    if case .pad = command {
+      let pad = controller.extendedGamepad!
+      for button in [pad.buttonA, pad.buttonB] {
+        button.setValue(1)
+        button.setValue(0)
+      }
+      return
+    }
     guard #available(iOS 27.2, *) else { throw CancellationError() }
     var next: UIResponder? = anchor
     while let current = next, !(current is UIViewController) { next = current.next }
