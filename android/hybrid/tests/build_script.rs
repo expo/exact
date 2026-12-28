@@ -299,8 +299,8 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let cfgs = script.find("world_cfgs=").unwrap();
     let cfgs = &script[cfgs..cfgs + script[cfgs..].find('\n').unwrap()];
     let builds = script
-        .split("\n    (\n")
-        .filter_map(|block| block.split_once("\n    )"))
+        .split("\n        (\n")
+        .filter_map(|block| block.split_once("\n        )"))
         .filter(|(block, _)| block.contains("run_locked_cdylib_build "))
         .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
@@ -330,6 +330,7 @@ android_lock="$storage/android.lock"
 world_lock="$storage/world.lock"
 pkg=test
 clang=clang
+rust_target=aarch64-linux-android
 ar_bin=ar
 links=""
 cat >probe.py <<'PY'
@@ -507,6 +508,7 @@ printf x > "$stage/classes/A.class"
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 test -f "$stage/app-classes.jar"
 host_dex() {{ touch "$stage/attempted"; return 1; }}
+mkdir -p "$stage/lib/arm64-v8a"
 touch "$stage/dex-key" "$stage/dex/classes.dex" "$stage/lib/arm64-v8a/libexact_android.so"
 printf verified > "$stage/signed.apk"
 {publish}
@@ -1472,4 +1474,70 @@ set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
     assert_eq!(taken("0", "host-dev", "0"), "");
     assert_eq!(taken("1", "release", "0"), "");
     assert_eq!(taken("1", "host-dev", "1"), "has_tier2\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn apk_builds_one_library_per_abi_and_shares_the_dex() {
+    let script = include_str!("../build.sh");
+    let selection = &script[script.find("if [ -z \"${abis+x}").unwrap()
+        ..script.find(". \"$root/android/hybrid/delivery.sh").unwrap()];
+    let builds = &script[script.find("for abi in ").unwrap()..script.find("echo \"[3/6]").unwrap()];
+    let package = include_str!("../package-apk.sh");
+    let package = &package[package.find("    cp dex/classes").unwrap()
+        ..package
+            .find("\n)\n\nhost_tool exact-android-tool check-hybrid-entries")
+            .unwrap()];
+    let probe = format!(
+        r#"set -eu
+exec 3>/dev/null
+app_dir=$PWD root=$PWD installed=0 export_kit= play_input= all_features=0
+profile=host-dev rust_queries=0 android_lock= links= jni_map_file= cargo_feature_flags= rustflags=
+ndk=ndk ndk_host=host api_level=29 ar_bin=ar nv_stage=modules drawn= storage=$PWD compiled=compiled
+require_ndk() {{ :; }}
+run_locked_cdylib_build() {{
+    case "$*" in
+        *"--target aarch64-linux-android "*) test "$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" = ndk/toolchains/llvm/prebuilt/host/bin/aarch64-linux-android29-clang ;;
+        *"--target armv7-linux-androideabi "*) test "$CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER" = ndk/toolchains/llvm/prebuilt/host/bin/armv7a-linux-androideabi29-clang ;;
+        *) exit 1 ;;
+    esac
+    echo "$rust_target" > "$2"
+}}
+strip_library() {{ cp "$stage/unstripped/libexact_android.so" "$stage/lib/$abi/"; }}
+delivery_library() {{ :; }}
+sound_library() {{ :; }}
+widget_library() {{ :; }}
+build() (
+    stage=$PWD/$1
+    mkdir -p "$stage/unstripped" "$stage/dex"
+    touch "$stage/features" "$stage/dex/classes.dex"
+    {selection}
+    {builds}
+    cd "$stage"
+    {package}
+    unzip -Z1 unsigned.apk
+)
+test "$(build plain)" = "classes.dex
+lib/arm64-v8a/libexact_android.so"
+echo '{{"host":{{"android":{{"abis":["armeabi-v7a","arm64-v8a"]}}}}}}' > app.json
+test "$(build both | sort)" = "classes.dex
+lib/arm64-v8a/libexact_android.so
+lib/armeabi-v7a/libexact_android.so"
+test "$(cat both/lib/armeabi-v7a/libexact_android.so)" = armv7-linux-androideabi
+adb() {{ echo armeabi-v7a,armeabi; }}
+all_features=1
+test "$(build device)" = "classes.dex
+lib/armeabi-v7a/libexact_android.so"
+"#
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new("sh")
+        .args(["-c", &probe])
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env_remove("abis")
+        .current_dir(tmp.path())
+        .status()
+        .unwrap()
+        .success());
 }

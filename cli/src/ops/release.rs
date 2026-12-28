@@ -587,6 +587,21 @@ fn build_admitted(request: &Request) -> Outcome {
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
     }
+    if let Some(abis) = request.string("abis") {
+        if host_str != "android"
+            || cfg!(windows)
+            || request.string("host-pack").is_some()
+            || request.string("profile") == Some("play")
+        {
+            return usage("--abis requires a direct Android APK build from source.");
+        }
+        if !matches!(
+            abis,
+            "arm64-v8a" | "armeabi-v7a" | "arm64-v8a,armeabi-v7a" | "armeabi-v7a,arm64-v8a"
+        ) {
+            return usage(format!("Invalid Android ABIs '{abis}'. List arm64-v8a or armeabi-v7a once each, separated by commas."));
+        }
+    }
     if request.flag("link-resources")
         && (host_str != "android" || request.string("host-pack").is_none())
     {
@@ -1056,6 +1071,12 @@ fn build_android(
             .arg(&apk)
             .args(["--profile", flavor, "--core", "--steps"])
             .args(development.then_some("--all-features"))
+            .args(
+                request
+                    .string("abis")
+                    .into_iter()
+                    .flat_map(|names| ["--abis", names]),
+            )
             .envs(exact_android_tool::builder_java()?)
             .env("EXACT_ANDROID_TOOLS", exact)
             // Show the steps as they start. Standard output carries only the result.

@@ -854,3 +854,61 @@ mod playback_tests;
 mod television_tests;
 #[path = "hybrid_verify/widgets_tests.rs"]
 mod widgets_tests;
+
+#[test]
+fn hybrid_verify_arm_folders() {
+    let mut arm = vec![0; 84];
+    arm[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+    for (at, value) in [
+        (16, 3),
+        (18, 40),
+        (28, 52),
+        (42, 32),
+        (44, 1),
+        (52, 1),
+        (80, 4096u16),
+    ] {
+        arm[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    let so = elf(PAGE);
+    let exp = HybridExpectation {
+        manifest: None,
+        package: "com.exact.hello".into(),
+        world: None,
+        surfaces: false,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    let tools = MockTools::plain(&exp.package, false);
+    let verify = |name: &str, data: &[u8]| {
+        let apk = build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                (
+                    "classes.dex",
+                    &minimal_dex("Lexact/android/ExactActivity;"),
+                    0,
+                ),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+                (name, data, 0),
+            ],
+            true,
+        );
+        verify_hybrid_with(&apk, &Default::default(), &exp, &tools)
+    };
+    let path = "lib/armeabi-v7a/libexact_android.so";
+    assert_eq!(
+        verify(path, &arm).unwrap().android_library,
+        (arm.len() + so.len()) as u64
+    );
+    for (name, bytes, reason) in [
+        (path, &so, "ELF32"),
+        ("lib/armeabi-v7a/libother.so", &arm, "same libraries"),
+        ("lib/unknown/libexact_android.so", &arm, "unknown"),
+    ] {
+        let error = verify(name, bytes).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}

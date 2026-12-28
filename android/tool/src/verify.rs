@@ -334,40 +334,73 @@ pub(crate) fn library_entries(bytes: &[u8]) -> Result<std::collections::HashMap<
 
 /// Return the checked program header table for callers that also need ELF notes.
 pub(crate) fn elf(bytes: &[u8]) -> Result<&[u8]> {
-    let invalid = "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang";
-    if bytes.len() < 64
-        || !bytes.starts_with(b"\x7fELF\x02\x01\x01")
+    arm_elf(bytes, false)
+}
+
+pub(crate) fn arm_elf(bytes: &[u8], arm32: bool) -> Result<&[u8]> {
+    let (class, machine, header, stride, page, invalid) = if arm32 {
+        (
+            1,
+            40,
+            52,
+            32,
+            4096,
+            "armeabi-v7a requires an ELF32 ARM shared object",
+        )
+    } else {
+        (
+            2,
+            183,
+            64,
+            56,
+            PAGE,
+            "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang",
+        )
+    };
+    if bytes.len() < header
+        || !bytes.starts_with(b"\x7fELF")
+        || bytes[4..7] != [class, 1, 1]
         || half(bytes, 16) != 3
-        || half(bytes, 18) != 183
-        || half(bytes, 54) != 56
+        || half(bytes, 18) != machine
+        || half(bytes, header - 10) as usize != stride
     {
         return Err(invalid.into());
     }
-    let count = half(bytes, 56) as usize;
-    let offset = usize::try_from(wide(bytes, 32)).map_err(|_| invalid)?;
-    let end = offset.checked_add(count * 56).ok_or(invalid)?;
+    let count = half(bytes, header - 8) as usize;
+    let offset = if arm32 {
+        word(bytes, 28) as usize
+    } else {
+        usize::try_from(wide(bytes, 32)).map_err(|_| invalid)?
+    };
+    let end = offset.checked_add(count * stride).ok_or(invalid)?;
     let headers = bytes.get(offset..end).ok_or(invalid)?;
     let mut loads = 0;
-    for (index, header) in headers.chunks_exact(56).enumerate() {
+    for (index, header) in headers.chunks_exact(stride).enumerate() {
         if word(header, 0) != 1 {
             continue;
         }
         loads += 1;
-        let (offset, address, file, memory, alignment) = (
-            wide(header, 8),
-            wide(header, 16),
-            wide(header, 32),
-            wide(header, 40),
-            wide(header, 48),
-        );
-        if alignment < PAGE
+        let (offset, address, file, memory, alignment) = if arm32 {
+            let field = |at| u64::from(word(header, at));
+            (field(4), field(8), field(16), field(20), field(28))
+        } else {
+            (
+                wide(header, 8),
+                wide(header, 16),
+                wide(header, 32),
+                wide(header, 40),
+                wide(header, 48),
+            )
+        };
+        if alignment < page
             || !alignment.is_power_of_two()
             || offset % alignment != address % alignment
             || file > memory
             || offset.saturating_add(file) > bytes.len() as u64
         {
             bail!(
-                "PT_LOAD #{index} has invalid bounds or 16 KiB alignment; relink with -Wl,-z,max-page-size={PAGE}"
+                "PT_LOAD #{index} has invalid bounds or {} KiB alignment; relink with -Wl,-z,max-page-size={page}",
+                page / 1024
             );
         }
     }

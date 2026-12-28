@@ -65,9 +65,9 @@ delivery_assets() {
 
 strip_library() {
     if [ -x "$strip_bin" ]; then
-        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_$1.so" "$stage/unstripped/libexact_$1.so"
+        "$strip_bin" --strip-all -o "$stage/lib/${abi:-arm64-v8a}/libexact_$1.so" "$stage/unstripped/libexact_$1.so"
     else
-        cp "$stage/unstripped/libexact_$1.so" "$stage/lib/arm64-v8a/libexact_$1.so"
+        cp "$stage/unstripped/libexact_$1.so" "$stage/lib/${abi:-arm64-v8a}/libexact_$1.so"
     fi
 }
 
@@ -91,14 +91,11 @@ host_library() {
         export RUSTC_BOOTSTRAP=1
     fi
     (
-        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-            CC_aarch64_linux_android="$clang" \
-            AR_aarch64_linux_android="$ar_bin" \
-            RUSTFLAGS="$library_flags"
+        export RUSTFLAGS="$library_flags"
         run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_$library.so" "" "$library_map" \
             cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
             --config "profile.${profile}.strip=false" -p "exact-android-$library" \
-            --target aarch64-linux-android --message-format=json-render-diagnostics "$@"
+            --target "${rust_target:-aarch64-linux-android}" --message-format=json-render-diagnostics "$@"
     )
     unset RUSTC_BOOTSTRAP
     strip_library "$library"

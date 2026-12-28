@@ -21,7 +21,9 @@ pub fn select(
     };
     let sources = exact_core_plan::app_sources(plan).join(", ");
     if !standalone {
-        return Err(format!("rust.module.package `{package}` needs a standalone Android build for {sources}. Build from a checkout on macOS or Linux without a host pack or export the sources from app.ts."));
+        return Err(format!(
+            "rust.module.package `{package}` needs a standalone Android build for {sources}. Build from a checkout on macOS or Linux without a host pack or export the sources from app.ts."
+        ));
     }
     if !manifest.data_actor().is_empty() {
         return Err(format!(
@@ -125,7 +127,8 @@ exact_android::register_rust_sources!({names:?}, |wake| {{
             "--config",
             &format!("profile.{profile}.strip=false"),
             "--target",
-            "aarch64-linux-android",
+            &std::env::var("EXACT_ANDROID_QUERY_TARGET")
+                .unwrap_or_else(|_| "aarch64-linux-android".into()),
             "--message-format=json-render-diagnostics",
             "--target-dir",
         ])
