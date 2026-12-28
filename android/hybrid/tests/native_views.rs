@@ -1117,6 +1117,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/GestureTransform.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CornerRadii.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoAlphaStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoPartStub.kt"))

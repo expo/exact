@@ -32,6 +32,44 @@ pub enum ExternalHrefOutcome {
     NotExternal,
 }
 
+/// The revision of a frame that the host refused or no longer shows. It is ahead of every scene, so
+/// an input that names it reaches no control. Only the end of a press, a drag, a composition or
+/// another held state takes effect, on the mount that it names (LLP 1172.005 E11).
+/// It is not `u64::MAX`, which an input posted without a frame can name and still reach its control.
+#[cfg(any(exact_native, all(exact_canvas_draw, feature = "canvas-draw")))]
+pub const GONE: u64 = u64::MAX - 1;
+
+/// Whether this event ends something that an earlier event began. If it is lost, a press, a drag, a
+/// hover, a key or a composition stays held.
+#[cfg(exact_native)]
+pub(super) fn ends(kind: NativeEvent, _value: &str) -> bool {
+    use NativeEvent as E;
+    #[cfg(any(exact_host_appkit, exact_key_routes))]
+    if kind == E::Key {
+        return crate::carried::released_key(_value).is_some();
+    }
+    matches!(
+        kind,
+        E::PointerUp
+            | E::PointerCancel
+            | E::PanRelease
+            | E::PanCancel
+            | E::PinchRelease
+            | E::DragEnd
+            | E::LocalLeave
+            | E::HoverLeave
+            | E::ScrollDragEnd
+            | E::CompositionEnd
+    )
+}
+
+/// As `ends`, for an input that a companion posts. A previewed drop ends its preview.
+#[cfg(exact_native)]
+pub fn ends_held_state(input: &Event) -> bool {
+    matches!(input, Event::Native { kind, value, .. }
+        if *kind == NativeEvent::LocalDropPreviewed || ends(*kind, value))
+}
+
 type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
 
 /// Whether the host names the other element of a focus move. A host that never does links no code for it.
@@ -97,6 +135,13 @@ impl Receiver {
             composing: Default::default(),
         }
     }
+    /// Whether the host refused this revision or no longer shows it. A later one can show the same
+    /// mount again, but an input from the refused one names a control that the person never saw.
+    #[cfg(exact_native)]
+    pub fn refuses(&self, revision: u64) -> bool {
+        revision == GONE || self.refused.binary_search(&revision).is_ok()
+    }
+
     #[cfg(exact_native)]
     /// Compare tables while text is held and once more to release the last overlay.
     pub fn needs_text_comparison(&self) -> bool {
@@ -423,11 +468,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         size: Option<(f32, f32)>,
         baseline: Option<f32>,
     ) -> Verdict {
-        let refused = &self.receiver.refused;
         let Some(id) = self.displayed(target, |scene, t| {
             t.revision != 0
                 && t.revision == scene.header.revision
-                && refused.binary_search(&target.revision).is_err()
+                && !self.receiver.refuses(target.revision)
                 && scene.item(t.node).is_some_and(|item| {
                     item.node.generation == t.generation
                         && item.node.kind == Kind::NativeView as u32
@@ -920,7 +964,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         identity: ShownIdentity,
         target: exact_scene::Target,
         event: Event,
-        accepts: impl FnOnce(&Self, exact_scene::Target) -> bool,
+        accepts: impl Fn(&Self, exact_scene::Target) -> bool,
     ) -> Verdict {
         if let Err(v) = self.check_shown(identity) {
             return v;
@@ -928,7 +972,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.queue.is_empty() {
             return Verdict::OutOfOrder;
         }
-        match &event {
+        let posted = self.enqueue(event, false, true);
+        if posted != Verdict::Queued {
+            return posted;
+        }
+        let input = self.park_input().expect("posted above");
+        self.run_published_shown(identity, target, input, accepts)
+    }
+
+    /// As `dispatch_published_shown`, for an input that the companion parked. The due work before
+    /// the input can cover its target, so the target is judged after that work.
+    pub fn run_published_shown(
+        &mut self,
+        identity: ShownIdentity,
+        target: exact_scene::Target,
+        mut input: ParkedInput,
+        accepts: impl Fn(&Self, exact_scene::Target) -> bool,
+    ) -> Verdict {
+        if let Err(v) = self.check_shown(identity) {
+            return v;
+        }
+        match input.event() {
             Event::Shown { .. } => return Verdict::Dropped,
             Event::Press { node } | Event::Text { node, .. } if *node != target.node => {
                 return Verdict::Dropped
@@ -956,20 +1020,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             _ => {}
         }
-        let eligible = match event {
-            Event::Press { .. } | Event::Text { .. } => self
-                .displayed_by(target, accepts, exact_scene::Snapshot::accepts_target)
-                .is_some(),
-            _ => accepts(self, target),
-        };
-        if !eligible {
-            return Verdict::Dropped;
-        }
-        let posted = self.enqueue(event, false, true);
-        if posted != Verdict::Queued {
-            return posted;
-        }
-        self.run()
+        let mounted = matches!(input.event(), Event::Press { .. } | Event::Text { .. });
+        input.item.captured = true;
+        self.run_parked_if(
+            input,
+            Some(&|engine| {
+                if !mounted {
+                    return accepts(engine, target);
+                }
+                let published = |engine: &Self, target| accepts(engine, target);
+                engine
+                    .displayed_by(target, published, exact_scene::Snapshot::accepts_target)
+                    .is_some()
+            }),
+        )
     }
 
     pub(super) fn queue_shown(
@@ -1057,6 +1121,99 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if self.admitted(target, kind, true).is_some())
     }
 
+    /// Whether an input goes on although the host refused the frame that it names. The end of
+    /// something that has begun does: it ends the state and does nothing else. It then names `GONE`,
+    /// so that a replay of the turn treats it the same way. The answer to a request of the app names
+    /// the request and not a control, so the request judges it.
+    #[cfg(exact_native)]
+    pub(super) fn outlives_refusal(&mut self, event: &mut Event) -> bool {
+        use NativeEvent as E;
+        let revision = match event {
+            Event::Shown { revision, .. } => *revision,
+            Event::Submit { target } | Event::Native { target, .. } => target.revision,
+            Event::Observed { record, .. } => {
+                let record = *record;
+                return self.release_composition(&record);
+            }
+            _ => return true,
+        };
+        if !self.receiver.refuses(revision) {
+            return true;
+        }
+        let (shown, input) = match event {
+            Event::Shown {
+                revision: shown,
+                input,
+                ..
+            } => (Some(shown), &mut **input),
+            event => (None, event),
+        };
+        let Event::Native {
+            target,
+            kind,
+            value,
+            ..
+        } = input
+        else {
+            return false;
+        };
+        if target.revision != revision {
+            return false;
+        }
+        if matches!(kind, E::RevealEnd | E::RangeCommit | E::Capture) {
+            return true;
+        }
+        if *kind == E::LocalDropPreviewed {
+            *kind = E::LocalLeave;
+        }
+        target.revision = GONE;
+        if let Some(shown) = shown {
+            *shown = GONE;
+        }
+        ends(*kind, value)
+    }
+
+    /// Whether an observation goes on. The end of a composition releases the field's held text also
+    /// from a refused frame, or while the frame after one is still to come. Its text is not an edit.
+    #[cfg(exact_native)]
+    fn release_composition(&mut self, record: &Observation) -> bool {
+        use exact_scene::{Observed, Phase};
+        let here = record.session == self.view.scene.session()
+            && record.generation == self.view.generation;
+        let refused = self.receiver.refuses(record.revision);
+        if !here || !refused && !self.view.status.recovering() {
+            return true;
+        }
+        let ended = matches!(
+            Phase::of(record.phase),
+            Some(Phase::Completed | Phase::Cancelled)
+        );
+        if ended && Observed::of(record.kind) == Some(Observed::Composition) {
+            let held = self.receiver.composing.get(&record.node);
+            if held
+                .is_some_and(|(g, i, _)| (*g, *i) == (record.node_generation, record.interaction))
+            {
+                self.receiver.composing.remove(&record.node);
+                self.view.status.changed(true);
+            }
+        }
+        !refused
+    }
+
+    /// The mount that an ending event names, if no scene can judge it: the host refused its frame,
+    /// or refused a later one whose replacement is still to come.
+    #[cfg(exact_native)]
+    pub(super) fn unshown_end(&self, target: Target) -> Option<SlotId> {
+        let known = 1..=self.view.scene.snapshot().header.revision;
+        if target.revision != GONE
+            && !(self.view.status.recovering() && known.contains(&target.revision))
+        {
+            return None;
+        }
+        self.shown_node(target.node, target.generation)
+            .map(|(_, id)| id)
+    }
+
     pub(super) fn admit_shown_input(
         &mut self,
         event: Event,
@@ -1101,10 +1258,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if !self.view.sites.submit {
                     return Err(Verdict::AppRefused);
                 }
-                if revision != target.revision
-                    || generation != target.generation
-                    || self.receiver.refused.binary_search(&revision).is_ok()
-                {
+                if revision != target.revision || generation != target.generation {
                     return Err(Verdict::Dropped);
                 }
                 self.displayed(target, |scene, t| {

@@ -11,7 +11,10 @@ class KeyEvent(val action: Int, val keyCode: Int, val deviceId: Int = 1) {
 }
 
 class InputDevice {
-    companion object { const val SOURCE_CLASS_POINTER = 2 }
+    companion object {
+        const val SOURCE_CLASS_POINTER = 2
+        const val SOURCE_MOUSE = 8194
+    }
 }
 
 class ViewConfiguration {
@@ -43,7 +46,10 @@ class MotionEvent(val actionMasked: Int, vararg val points: Pair<Int, Float>) {
         const val ACTION_CANCEL = 3
         const val ACTION_POINTER_DOWN = 5
         const val ACTION_POINTER_UP = 6
+        const val ACTION_HOVER_MOVE = 7
         const val ACTION_SCROLL = 8
+        const val ACTION_HOVER_ENTER = 9
+        const val ACTION_HOVER_EXIT = 10
         const val AXIS_VSCROLL = 9
         const val AXIS_HSCROLL = 10
     }

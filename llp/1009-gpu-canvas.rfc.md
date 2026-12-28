@@ -117,7 +117,9 @@ combine window visibility with app suspension.
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
 `touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.
 
-On Android, a mounted canvas receives points through the same projection as a local tap. A page
+On Android, a mounted canvas receives points through the same projection as a local tap.
+The topmost canvas under the mouse receives `Hover`. Moving onto another element or out of
+the view sends `Leave` at the last local point. Hover leaves keyboard focus unchanged. A page
 scroll cancels its contacts on the first move the scroller takes. Until then the scroller alone
 watches the touch, and no element around the canvas is pressed. Back, a hidden window, and a page,
 dialog or sheet over the canvas cancel the contacts too. During a predictive back the surface takes
@@ -223,7 +225,7 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel and physical keys after a press. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). It has no text composition. An app has `surfaces` or `worlds`, not both. |
+| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse hover and physical keys after a press. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). It has no text composition. An app has `surfaces` or `worlds`, not both. |
 | Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. GDI draws glyphs from installed fonts. The accessibility tree uses the canvas label. |
 
 On Windows the build writes `surface.dll` beside the app and links its digest into the app's

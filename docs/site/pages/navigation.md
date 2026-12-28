@@ -255,7 +255,14 @@ An `option` with `disabled` stays visible and cannot be chosen, on macOS and in 
 
 From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
 
-On iOS, a solid `background-color` on the route's outer element continues behind the bar and the home indicator when that element covers the screen. The bar's title, the clock and the battery turn light or dark where the system's colour would be hard to read on it. Your own `status-bar-style` comes first. In a [sheet](#sheets), an `opaque` bar takes that colour too.
+On iOS, a solid `background-color` on the route's outer element continues behind the bar and the home indicator when that element covers the screen. The bar's title, the clock and the battery turn light or dark where the system's colour would be hard to read on it. For the clock and the battery, your own `status-bar-style` comes first. In a [sheet](#sheets), an `opaque` bar takes the page's colour too.
+
+The system's colour stays in these cases:
+
+- **Title, before iOS 26:** while the content scrolls under the bar, unless the bar is `clear`, or `opaque` in a sheet.
+- **Title on an `opaque` bar outside a sheet:** the bar keeps its own background, and its title keeps the system's colour. From iOS 26, a large title with no background behind it still changes.
+- **Clock and battery, before iOS 26:** when the app's content area reaches the top of the window, as with `viewport-fit="cover"` on the root element.
+- **Clock and battery, on iOS 26:** when the content area reaches the top of the window and the screen's bar is `opaque`.
 
 `clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
@@ -353,6 +360,8 @@ Back removes the top screen and does nothing on the first one. iOS adds the edge
 A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
+
+On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
 
 On Android, Back on the first screen of any tab leaves the app.
 
@@ -499,7 +508,7 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 settings "/settings" modal detents="medium,large" Settings
 ```
 
-On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode. [`color-scheme`](forma.md#light-and-dark) on the same element picks one of the two for the page, its bar and the buttons in it.
+On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode. [`color-scheme`](forma.md#light-and-dark) on the same element picks one of the two for the page, its bar and the buttons in it.
 
 The bar and the toolbar of a pushed screen follow the `color-scheme` of its outer element too. If such a screen has no `background-color` and its title could not be read on the app's background, the screen gets the background of the system.
 

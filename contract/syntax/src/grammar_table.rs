@@ -38,6 +38,7 @@ pub const KEYWORDS: &[&str] = &[
     "fn",
     "font",
     "for",
+    "forget",
     "fragment",
     "from",
     "if",

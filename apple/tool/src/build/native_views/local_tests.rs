@@ -803,7 +803,7 @@ extension ExactModuleContext {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "builds the macOS voice meter with Xcode and delays the recorder reply"]
+#[ignore = "builds the macOS voice meter and recording reader with Xcode"]
 fn macos_recording_level_rejects_a_late_start() {
     let media = root().join("modules/packages/media");
     let app = media.join("tests/meter");
@@ -812,7 +812,8 @@ fn macos_recording_level_rejects_a_late_start() {
     else {
         panic!("expected an ordinary app")
     };
-    let packages = macos(&plan, &app).unwrap();
+    let mut packages = macos(&plan, &app).unwrap();
+    packages.picked_files = true;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path();
     let sdk = crate::run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
@@ -849,6 +850,7 @@ fn macos_recording_level_rejects_a_late_start() {
             out.join("ExactMediaBindings.swift"),
             media.join("swift/ExactMedia.swift"),
             media.join("swift/Voice.swift"),
+            media.join("swift/RecordingProvider.swift"),
             media.join("swift/RecordingLevel.swift"),
             media.join("tests/ios/AudioInput.swift"),
             media.join("tests/macos/RecordingTest.swift"),

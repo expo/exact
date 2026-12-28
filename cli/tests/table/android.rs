@@ -953,6 +953,37 @@ fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
 }
 
 #[test]
+fn android_text_shadow_needs_a_label_with_visible_overflow() {
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let check = |node: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    {node} text-shadow="0 1px 3px #000000CC"
+"##
+            );
+            run(command, &[("app.contract", source.as_bytes())]).0
+        };
+        let out = check(r#"text "78" font-size=26"#);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        for (node, key) in [
+            ("column", "value.style.text_shadow"),
+            (r#"text "78" overflow="hidden""#, "value.style.shadow_clip"),
+        ] {
+            let out = check(node);
+            assert_eq!(finding_sites(&out, key), [("app.contract", 3)], "{out:?}");
+            assert!(finding(&out, key)
+                .unwrap()
+                .message
+                .contains("visible overflow"));
+        }
+    }
+}
+
+#[test]
 fn a_filter_is_one_blur_on_a_picture() {
     let check = |command: &str, node: &str| {
         let source =

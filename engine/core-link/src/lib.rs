@@ -67,7 +67,7 @@ pub use reach::{instruction, kinds, Reach};
 pub mod reader;
 mod style;
 mod style_entries;
-pub use style::{app_accent, font_stack, loaded_input, record_texts};
+pub use style::{app_accent, follows_view, font_stack, loaded_input, record_texts};
 use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
@@ -667,7 +667,7 @@ fn link_product<const EMIT: bool>(
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
     let canvas = host == AdmissionHost::AndroidCanvas;
-    if (canvas || host == AdmissionHost::UIKit) && plan::field_decorations(p) {
+    if plan::field_decorations(p) {
         own += &decorations::field(p, host)?;
     }
     if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))

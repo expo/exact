@@ -94,14 +94,9 @@ fn panes_that_the_system_cannot_arrange_are_told() {
     let split = r#"(open ? "split" : "css")"#;
     for (panes, line, part) in [
         (
-            "scroll flex=1:\n  text \"A\"\ncolumn:\n  text \"B\"",
-            "column:",
-            "this one is a `column`",
-        ),
-        (
-            "scroll flex=1:\n  text \"A\"\nNotes()",
-            "column flex=2:",
-            "this one is a `column`",
+            "scroll flex=1:\n  text \"A\"\ntext \"B\"",
+            "text",
+            "cannot use `text` directly",
         ),
         (
             "scroll flex=1:\n  text \"A\"",
@@ -141,9 +136,54 @@ fn panes_that_can_be_two_are_quiet() {
         );
     }
     // The other panes can belong to the app's own layout.
-    let own = "if open:\n  scroll flex=1:\n    text \"A\"\n  Words()\nelse:\n  Notes()";
+    let own = "if open:\n  scroll flex=1:\n    text \"A\"\n  Words()\nelse:\n  text \"Notes\"";
     for layout in [r#"(open ? "split" : "css")"#, r#"(words.at(0) ?? "css")"#] {
         assert_eq!(told(layout, own, Some("ios")), [], "{layout}");
     }
     assert_eq!(told(r#""split""#, own, Some("ios")).len(), 1);
+}
+
+#[test]
+fn only_fitted_layouts_need_a_scrolling_second_pane() {
+    for layout in [r#""automatic""#, r#""overlay""#, r#""horizontal""#] {
+        for panes in [
+            "Notes()\nWords()",
+            "Words()\nNotes()",
+            "view flex=1\nWords()",
+        ] {
+            assert_eq!(told(layout, panes, Some("ios")), []);
+        }
+    }
+    for layout in [r#""vertical-fit""#, r#""split fit""#] {
+        assert_eq!(told(layout, "Notes()\nWords()", Some("ios")), []);
+        let found = told(layout, "Words()\nNotes()", Some("ios"));
+        assert!(
+            matches!(found.as_slice(), [(line, message)] if line == "column flex=2:" && message.contains("second pane")),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn fixed_panes_require_a_box() {
+    for child in [
+        "text \"B\"",
+        r#"image alt="Sample""#,
+        r#"button "Draw" disabled=true"#,
+        "textarea aria-label=\"Notes\"",
+    ] {
+        let found = told(r#""split""#, &format!("Words()\n{child}"), Some("ios"));
+        assert!(
+            matches!(found.as_slice(), [(_, message)] if message.contains("a box or a `scroll`")),
+            "{child}: {found:?}"
+        );
+    }
+    assert_eq!(
+        told(
+            r#""vertical-fit""#,
+            "if open:\n  Words()\nNotes()",
+            Some("ios")
+        ),
+        []
+    );
 }
