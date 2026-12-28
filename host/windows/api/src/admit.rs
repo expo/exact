@@ -461,6 +461,7 @@ const STANDARD: &[&str] = &[
     "fitted frames",
     "links to the browser",
     "search tabs",
+    "a client header to loopback",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.

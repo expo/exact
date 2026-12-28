@@ -166,8 +166,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   sources on the [workers](../host/linux/src/reads.rs) of LLP 1231.000
   D7. The declared URL is the authority. Admit HTTPS and numeric
   loopback HTTP. Refuse a body, a header that D7 does not admit and
-  the serving origin before opening the window. The feature is optional because it links
-  a TLS client. A plan without a fetch starts no worker. A packaged
+  the serving origin before opening the window. The feature is optional
+  because it links a TLS client. A plan without a fetch starts no worker. A packaged
   window with the local service grant below keeps that narrower
   carrier. [Check](../host/windows/tests/feed.rs) a load at startup,
   its wake and the refused requests.

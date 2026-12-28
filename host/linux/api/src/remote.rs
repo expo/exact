@@ -20,6 +20,14 @@ pub fn loopback_client(url: &str, value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
+/// Whether a request names the app to a local service.
+pub fn names_client(plan: &Plan) -> bool {
+    plan.fetches.iter().any(|request| {
+        plan.fetch_parts(request.headers)
+            .any(|(name, _)| name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER))
+    })
+}
+
 /// Whether a desktop window can send each header that `request` declares: the client
 /// identifier, and the content type of a JSON body. The compiler refuses a repeated header.
 pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
@@ -172,43 +180,49 @@ mod tests {
         let app: App =
             serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
                 .unwrap();
-        let check = |url: &str, headers: &[(&str, &str)]| {
+        let check = |method: &str, url: &str, headers: &[(&str, &str)]| {
+            let calls = match method {
+                "GET" => "  resource subject = mailbox(\"inbox\") as shape string\n  view:\n    text subject\n",
+                _ => "  mutation subject as shape string\n  action file:\n    send subject = mailbox(\"inbox\")\n  view:\n    button \"File\" press=file\n",
+            };
             let headers: String = headers
                 .iter()
                 .map(|(name, value)| format!("  header \"{name}\" \"{value}\"\n"))
                 .collect();
-            let plan = contract::compile(&format!(
+            let mut plan = contract::compile(&format!(
                 r#"source mailbox(name: string) -> string:
   url "{url}"
+  method "{method}"
 {headers}
 component Inbox:
-  resource subject = mailbox("inbox") as shape string
-  view:
-    text subject
-"#
+{calls}"#
             ))
             .unwrap();
+            plan.app_id.clone_from(&app.id);
             network(&app, &plan)
         };
         let marker = (LOOPBACK_CLIENT_HEADER, "mail-reader");
-        for url in ["http://127.0.0.1:1/{name}", "http://[::1]:1/{name}"] {
-            assert_eq!(check(url, &[marker]), Ok(()));
-        }
         let local = "http://127.0.0.1:1/{name}";
         let long = "a".repeat(65);
-        for (url, headers) in [
-            ("https://example.test/{name}", &[marker][..]),
-            ("https://127.0.0.1:1/{name}", &[marker]),
-            (local, &[("Authorization", "mail-reader")]),
-            (local, &[("Content-Type", "application/json")]),
-            (local, &[marker, ("X-Key", "k")]),
-            (local, &[(LOOPBACK_CLIENT_HEADER, "two words")]),
-            (local, &[(LOOPBACK_CLIENT_HEADER, "")]),
-            (local, &[(LOOPBACK_CLIENT_HEADER, long.as_str())]),
-            (local, &[(LOOPBACK_CLIENT_HEADER, "{name}")]),
-        ] {
-            let refusal = check(url, headers).expect_err(&format!("{url} {headers:?}"));
-            assert!(refusal.contains(LOOPBACK_CLIENT_HEADER), "{refusal}");
+        for method in ["GET", "POST", "PATCH"] {
+            for url in [local, "http://[::1]:1/{name}"] {
+                assert_eq!(check(method, url, &[marker]), Ok(()), "{method}");
+            }
+            for (url, headers) in [
+                ("https://example.test/{name}", &[marker][..]),
+                ("https://127.0.0.1:1/{name}", &[marker]),
+                (local, &[("Authorization", "mail-reader")]),
+                (local, &[("Content-Type", "application/json")]),
+                (local, &[marker, ("X-Key", "k")]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, "two words")]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, "")]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, long.as_str())]),
+                (local, &[(LOOPBACK_CLIENT_HEADER, "{name}")]),
+            ] {
+                let refusal =
+                    check(method, url, headers).expect_err(&format!("{method} {url} {headers:?}"));
+                assert!(refusal.contains(LOOPBACK_CLIENT_HEADER), "{refusal}");
+            }
         }
     }
 }

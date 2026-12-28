@@ -962,7 +962,7 @@ fn seeded_only_json_writes_to_a_safe_address_are_accepted() {
 /// The carrier of LLP 1231.000 D7 sends one header, and only to this computer.
 #[test]
 fn seeded_only_a_loopback_request_may_name_its_client() {
-    for (method, reads) in [("GET", true), ("POST", false)] {
+    for (method, reads) in [("GET", true), ("POST", false), ("PATCH", false)] {
         let request = |url: &str, header: &str| {
             let app = match reads {
                 true => "  resource n = call() as shape number\n  view:\n    text n.toString()\n",

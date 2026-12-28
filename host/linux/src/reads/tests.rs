@@ -105,26 +105,24 @@ impl crate::record::Record for Memory {
 }
 
 /// A read, a JSON read and a write leave by three paths of the carrier (LLP 1231.000 D7).
+/// This window has not passed admission, so the carrier meets each header as written.
 #[cfg(feature = "web-writes")]
-#[test]
-fn each_request_to_a_loopback_service_names_its_client() {
-    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let at = server.local_addr().unwrap();
+fn requests(origin: &str, name: &str, value: &str) -> Host<(), crate::sends::Sends> {
     let plan = contract::compile(&format!(
         r#"source read() -> number:
-  url "http://{at}/read"
-  header "X-Exact-Loopback-Client" "reader"
+  url "{origin}/read"
+  header "{name}" "{value}"
 
 source ask(query: string) -> number:
-  url "http://{at}/ask"
+  url "{origin}/ask"
   method "POST"
-  header "X-Exact-Loopback-Client" "asker"
+  header "{name}" "{value}"
   body json
 
 source write() -> number:
-  url "http://{at}/write"
-  method "POST"
-  header "X-Exact-Loopback-Client" "writer"
+  url "{origin}/write"
+  method "PATCH"
+  header "{name}" "{value}"
 
 component App:
   resource count = read() as shape number
@@ -134,7 +132,9 @@ component App:
     send written = write()
   view:
     column:
-      text `${{count}} ${{asked}}`
+      text (match failure(count) {{ case some(f) => f.code, case none => "" }}) testId="read"
+      text (match failure(asked) {{ case some(f) => f.code, case none => "" }}) testId="ask"
+      text (match failure(written) {{ case some(f) => f.code, case none => "" }}) testId="write"
       button "Save" press=save testId="save"
 "#
     ))
@@ -145,17 +145,45 @@ component App:
         .unwrap();
     let mut host = Host::boot(plan, "/", (), carrier, (256, 144)).unwrap();
     host.frame().unwrap();
+    host
+}
+
+#[cfg(feature = "web-writes")]
+#[test]
+fn each_request_to_a_loopback_service_names_its_client() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let origin = format!("http://{}", server.local_addr().unwrap());
+    let mut host = requests(&origin, "X-Exact-Loopback-Client", "mail-reader");
     let named = || {
         let (path, client, mut stream) = receive_client(&server);
         stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1")
             .unwrap();
-        (path, client.unwrap_or_default())
+        assert_eq!(client.as_deref(), Some("mail-reader"), "{path}");
+        path
     };
     let mut loaded = [named(), named()];
     loaded.sort();
-    let pair = |path: &str, client: &str| (path.to_owned(), client.to_owned());
-    assert_eq!(loaded, [pair("/ask", "asker"), pair("/read", "reader")]);
+    assert_eq!(loaded, ["/ask", "/read"]);
     host.press(host.find("save").unwrap()).unwrap();
-    assert_eq!(named(), pair("/write", "writer"));
+    assert_eq!(named(), "/write");
+}
+
+#[cfg(feature = "web-writes")]
+#[test]
+fn the_carrier_refuses_a_header_that_admission_refuses() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let at = server.local_addr().unwrap();
+    for (scheme, name, value) in [
+        ("http", "X-Exact-Loopback-Client", "two words"),
+        ("https", "X-Exact-Loopback-Client", "mail-reader"),
+        ("http", "X-Key", "k"),
+    ] {
+        let mut host = requests(&format!("{scheme}://{at}"), name, value);
+        host.press(host.find("save").unwrap()).unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        let shown = ["read", "ask", "write"].map(|id| host.text(id).unwrap_or_default());
+        assert_eq!(shown, ["refused"; 3], "{scheme} {name}");
+    }
 }
