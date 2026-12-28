@@ -119,17 +119,30 @@ function select(host,watch,target){
   node.focus();
   node.select();
 }
-// The browser draws the list of a `select` outside the page, so the choice is made in the page.
+// The browser draws the list of a `select` and the picker of a date outside the page, so the choice
+// is made in the page.
 // Returns why it cannot be made, or `false` for another element.
 function choose(host,watch,{target,text}){
   const node=host.node(target);
+  const send=()=>['input','change'].forEach(type=>node.dispatchEvent(new Event(type,{bubbles:true})));
+  if(/^(date|time|datetime-local|range)$/.test(node.type)){
+    const before=node.value;
+    node.value=text;
+    if(node.value!==text||node.validity.rangeUnderflow||node.validity.rangeOverflow){
+      node.value=before;
+      return 'a `'+node.type+'` input takes a value that it offers, written as `expect text` reads it';
+    }
+    node.focus();
+    if(before!==text)send();
+    return;
+  }
   if(node.localName!=='select')return false;
   const at=[...node.options].findIndex(option=>option.value===text&&!option.matches(':disabled'));
   if(at<0)return 'a `select` takes the value of an enabled `option`';
   node.focus();
   if(node.selectedIndex!==at){
     node.selectedIndex=at;
-    for(const type of ['input','change'])node.dispatchEvent(new Event(type,{bubbles:true}));
+    send();
   }
 }
 // `true` once the row is mounted and in view.

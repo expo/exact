@@ -1,5 +1,5 @@
 //! A step scrolls to its control where a person can, and says why where a person cannot.
-use super::{gestures::check, MANIFEST};
+use super::{gestures::check, only_the_wrong_lines_fail, MANIFEST};
 
 #[test]
 #[ignore = "launches a browser"]
@@ -80,4 +80,48 @@ test "a point stays where the test left it":
         ],
         suite,
     );
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn seeded_a_picker_offers_what_a_hostless_test_accepts() {
+    let app = r#"component App:
+  state day = "2026-07-01"
+  state hour = "09:00"
+  state level = 5
+  state log = ""
+  action pick(value: string):
+    day = value
+    log = log + "input;"
+  action picked(value: string):
+    log = log + "change;"
+  action wake(value: string):
+    hour = value
+  action turn(value: number):
+    level = value
+  view:
+    column:
+      input type="date" value=day min="2026-01-01" input=pick change=picked aria-label="Day" testId="day"
+      input type="time" value=hour change=wake aria-label="Hour" testId="hour"
+      input type="range" value=level min=0 max=10 input=turn aria-label="Level" testId="level"
+"#;
+    let suite = r#"test "a day, an hour and a level":
+  type "day" "2026-06-30"
+  type "day" "2026-06-30"
+  expect state day == "2026-06-30"
+  expect text "day" == "2026-06-30"
+  expect state log == "input;change;"
+  type "hour" "21:15"
+  expect state hour == "21:15"
+  type "level" "8"
+  expect state level == 8
+test "no day":
+  type "day" ""
+  expect state day == ""
+test "a day that does not exist":
+  type "day" "2026-02-30" // wrong
+test "a day before the first":
+  type "day" "2025-12-31" // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
