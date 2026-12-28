@@ -48,6 +48,24 @@ extension ExactMacAppDelegate {
       let editor = field as? NSTextView ?? line.activeEditor!
       check(painted(editor, 3) && !painted(editor, 2), "focused range")
       let original = editor.string
+      // New ranges arrive during composition, with no old paint to mask a missed update.
+      if editor === area {
+        paintMacField(area, area, clear: true)
+      } else {
+        paintMacLine(line, clear: true)
+      }
+      check(!painted(editor, 4), "removed range")
+      editor.setMarkedText(
+        "s", selectedRange: NSRange(location: 1, length: 0),
+        replacementRange: NSRange(location: 4, length: 1))
+      check(editor.hasMarkedText(), "same candidate")
+      if editor === area { paintMacField(area, area) } else { paintMacLine(line) }
+      editor.unmarkText()
+      until("same candidate") {
+        !editor.hasMarkedText() && editor.string == original
+          && FieldPaintCompletion.observer(editor) == nil
+      }
+      check(painted(editor, 4), "same candidate paint \(id)")
       editor.setSelectedRange(NSRange(location: 7, length: 0))
       editor.insertText("7", replacementRange: editor.selectedRange())
       until("edit") { host.snapshot?.text(id) == original + "7" }
@@ -61,6 +79,22 @@ extension ExactMacAppDelegate {
       editor.unmarkText()
       until("commit") { host.snapshot?.text(id) == editor.string && !editor.hasMarkedText() }
       check(painted(editor, 4), "commit paint")
+    }
+    let plain = host.views[find("plainLine")!] as! SceneTextField
+    for reason in ["blur", "cover", "disable"] {
+      check(window.makeFirstResponder(line), "decorated focus")
+      let shared = line.activeEditor!
+      check(painted(shared, 3), "missing paint before \(reason)")
+      if reason == "cover" { line.saveInterruptedEdit() }
+      if reason == "disable" { line.isEnabled = false }
+      if reason != "blur" { check(!painted(shared, 3), "paint after \(reason)") }
+      check(window.makeFirstResponder(plain), "plain focus")
+      check(plain.activeEditor === shared && !painted(shared, 3), "shared paint after \(reason)")
+      check(
+        line.attributedStringValue.attribute(.foregroundColor, at: 3, effectiveRange: nil)
+          as? NSColor
+          == ink, "cell after \(reason)")
+      line.isEnabled = true
     }
     if !failures.isEmpty { fatalError(failures.joined(separator: "\n")) }
   }

@@ -382,12 +382,6 @@ pub(super) fn plan_refusals(
     out.extend(streams.map(|message| keyed("event_streams", message)));
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
-    }
-    if is_origin {
-        out.extend(
-            exact_apple_stamp::classify::unlinked_field_decorations(plan)
-                .map(|(key, message)| keyed(key, message)),
-        );
     } else if let Err(message) =
         exact_core_link::check_decorations(plan, exact_core_plan::AdmissionHost::AppKit)
     {
@@ -421,6 +415,12 @@ pub(super) fn plan_refusals(
     );
     out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
     for (required, key, missing, fix) in [
+        (
+            exact_core_plan::field_decorations(plan),
+            "prop.decorations",
+            "This macOS host has no field decoration reader",
+            "Omit `decorations` or build a standalone AppKit app without a world.",
+        ),
         (
             exact_core_plan::wakelock_required(plan),
             "prop.wakelock",

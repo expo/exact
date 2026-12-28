@@ -62,7 +62,13 @@ fn paint(plan: &Plan, name: &str, style: &StyleProps) -> Result<[u32; 5], String
 }
 
 /// The same reading of whichever plan is open, for a host built without the plan's own link.
-#[cfg(any(test, all(not(exact_core_product), exact_field_decorations)))]
+#[cfg(any(
+    test,
+    all(
+        any(not(exact_core_product), exact_core_dynamic),
+        exact_field_decorations
+    )
+))]
 pub(super) fn opened(plan: &Plan, table: &str, name: &str) -> Option<[u32; 5]> {
     let _profiles = style::bind_profiles(plan);
     let _theme = style::theme_batch::bind(plan);
@@ -157,6 +163,11 @@ component App:
         let table = binding.direct_text(&plan).unwrap();
         for name in ["mention", "strike"] {
             let paint = opened(&plan, table, name).unwrap();
+            #[cfg(all(exact_core_dynamic, exact_field_decorations))]
+            assert_eq!(
+                (crate::DYNAMIC.columns.unwrap().decoration)(&plan, table, name),
+                Some(paint)
+            );
             let row = format!("{name:?}) => Some({paint:?})");
             assert!(link.contains(&row), "{row}\n{link}");
         }

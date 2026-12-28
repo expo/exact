@@ -9,7 +9,7 @@ import UIKit
 class DecoratedTextArea: DecoratedTextAreaBase {
   private var spans: [ExactSceneFieldSpan] = []
   private var installed = false
-  private(set) var composition: CFRunLoopObserver?
+  var composition: CFRunLoopObserver? { FieldPaintCompletion.observer(self) }
   private var appliedWire = ""
   private var textChanged = false
 
@@ -28,13 +28,6 @@ class DecoratedTextArea: DecoratedTextAreaBase {
   override func layoutSubviews() {
     super.layoutSubviews()
     if !spans.isEmpty && markedTextRange != nil { applyDecorations() }
-  }
-
-  deinit { composition.map(CFRunLoopObserverInvalidate) }
-
-  func stopObservingComposition() {
-    composition.map(CFRunLoopObserverInvalidate)
-    composition = nil
   }
 
   override func textInputResetRecycled() {
@@ -61,15 +54,8 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     if markedTextRange != nil {
       guard !spans.isEmpty || !wire.isEmpty else { return }
       clearDecorations(layout)
-      // A same-text commit can skip both the edit and selection callbacks.
-      composition = CFRunLoopObserverCreateWithHandler(
-        nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
-      ) { [weak self] _, _ in
-        guard self?.markedTextRange == nil else { return }
-        self?.stopObservingComposition()
-        self?.applyDecorations()
-      }
-      CFRunLoopAddObserver(CFRunLoopGetMain(), composition, .commonModes)
+      FieldPaintCompletion.watch(
+        self, marked: { $0.markedTextRange != nil }, repaint: { $0.applyDecorations() })
       return
     }
     defer { textChanged = false }

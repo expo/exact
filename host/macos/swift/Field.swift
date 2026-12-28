@@ -438,6 +438,7 @@ extension MacSingleLine {
     composition.stop()
     let range = editor.selectedRange()
     validateEditing()
+    paintMacLine(self, clear: true)
     interruptedSelection = range
     forgetSecret()
   }
@@ -504,8 +505,8 @@ extension MacSingleLine {
     paintMacLine(self, clear: true)
     leavingFocus = true
     finishDraft(stringValue)
-    leavingFocus = false
     paintMacLine(self)
+    leavingFocus = false
     forgetSecret()
   }
 }

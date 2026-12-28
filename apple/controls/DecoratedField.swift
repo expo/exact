@@ -3,13 +3,19 @@ import UIKit
 extension UITextField {
   func applyDecorations() {
     guard let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
-      host.views[id] === self, markedTextRange == nil, !isSecureTextEntry,
-      let text, text.utf8.elementsEqual(scene.text(id).utf8)
+      host.views[id] === self, !isSecureTextEntry
     else { return }
     let wire = stringBytes {
       exact_snapshot_side_text(scene.raw, SceneTable.fielddecorations.rawValue, UInt64(id), $0)
     }
     guard !wire.isEmpty || attributedText?.containsFieldPaint == true else { return }
+    if markedTextRange != nil {
+      FieldPaintCompletion.watch(
+        self, marked: { $0.markedTextRange != nil }, repaint: { $0.applyDecorations() })
+      return
+    }
+    FieldPaintCompletion.cancel(self)
+    guard let text, text.utf8.elementsEqual(scene.text(id).utf8) else { return }
     guard let spans = fieldSpans(wire) else {
       host.refuse("Invalid field decoration spans")
       return
@@ -31,9 +37,12 @@ extension UITextField {
       // Assigning attributedText clears the undo history of an active field.
       let undo = undoManager
       undo?.disableUndoRegistration()
-      removeTarget(host, action: #selector(SessionView.edit(_:)), for: .editingChanged)
+      let listens = delegate === host && host.listensToFieldEdits()
+      if listens {
+        removeTarget(host, action: #selector(SessionView.edit(_:)), for: .editingChanged)
+      }
       replace(range, withAttributedText: painted)
-      addTarget(host, action: #selector(SessionView.edit(_:)), for: .editingChanged)
+      if listens { addTarget(host, action: #selector(SessionView.edit(_:)), for: .editingChanged) }
       undo?.enableUndoRegistration()
     } else {
       attributedText = painted

@@ -380,7 +380,10 @@ fn field_decorations_on_appkit() {
     super::exercise_list_fixture(
         false,
         "Decorations",
-        include_str!("../../../../apple/tool/tests/fields/decorations.contract"),
+        concat!(
+            include_str!("../../../../apple/tool/tests/fields/decorations.contract"),
+            "\n      input testId=\"plainLine\" value=plain input=editPlain aria-label=\"Plain line\"\n"
+        ),
         include_str!("DecorationsWindow.swift"),
     );
 }

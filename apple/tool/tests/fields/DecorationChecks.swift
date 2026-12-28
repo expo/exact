@@ -75,7 +75,7 @@ import UIKit
     }
     switch stage {
     case 0:
-      if lineStep < 4 {
+      if lineStep < 5 {
         checkLine(host)
         return
       }
@@ -164,13 +164,16 @@ import UIKit
   }
 
   private func checkLine(_ host: SessionView) {
-    guard let line = host.views.values.compactMap({ $0 as? UITextField }).first
+    guard
+      let line = host.views.values.compactMap({ $0 as? UITextField }).first(where: {
+        !($0 is UISearchTextField)
+      })
     else {
       failures.append("missing line or plain editor")
       finish()
       return
     }
-    let expected = ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @あam"][lineStep]
+    let expected = ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @sam", "🌊 @あam"][lineStep]
     let id = UInt32(line.tag)
     guard host.fieldValues[id] == expected, line.text == expected, host.dirtyFields[id] == nil
     else {
@@ -209,6 +212,17 @@ import UIKit
         failures.append("plain composition")
       }
       plain.unmarkText()
+      if let search = host.views.values.compactMap({ $0 as? UISearchTextField }).first {
+        search.becomeFirstResponder()
+        search.attributedText = NSAttributedString(string: expected)
+        search.applyDecorations()
+        if !search.isFirstResponder { failures.append("search focus") }
+        if search.actions(forTarget: host, forControlEvent: .editingChanged) != nil {
+          failures.append("search edit target")
+        }
+      } else {
+        failures.append("missing header search")
+      }
       line.becomeFirstResponder()
       line.selectedTextRange = line.textInputRange(NSRange(location: 7, length: 0))
       line.insertText("7")
@@ -227,6 +241,16 @@ import UIKit
       }
       line.undoManager?.undo()
     case 2:
+      // The first set of ranges arrives while the candidate is marked.
+      line.attributedText = NSAttributedString(string: expected)
+      line.selectedTextRange = line.textInputRange(NSRange(location: 4, length: 1))
+      line.setMarkedText("s", selectedRange: NSRange(location: 1, length: 0))
+      host.controlFace(id)
+      if line.markedTextRange == nil || FieldPaintCompletion.observer(line) == nil {
+        failures.append("same candidate lost or unobserved")
+      }
+      line.unmarkText()
+    case 3:
       line.selectedTextRange = line.textInputRange(NSRange(location: 4, length: 1))
       line.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
       host.controlFace(id)

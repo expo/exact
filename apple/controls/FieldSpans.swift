@@ -51,3 +51,35 @@ extension NSTextLayoutManager {
     }
   }
 }
+
+/// Confirming the same candidate can skip both edit and selection callbacks.
+@MainActor enum FieldPaintCompletion {
+  private static let key = unsafeBitCast(FieldPaintCompletion.self, to: UnsafeRawPointer.self)
+
+  static func observer(_ editor: AnyObject) -> CFRunLoopObserver? {
+    objc_getAssociatedObject(editor, key).map { $0 as! CFRunLoopObserver }
+  }
+
+  static func cancel(_ editor: AnyObject) {
+    if let previous = observer(editor) {
+      CFRunLoopObserverInvalidate(previous)
+      objc_setAssociatedObject(editor, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+  }
+
+  static func watch<Editor: AnyObject>(
+    _ editor: Editor, marked: @escaping (Editor) -> Bool, repaint: @escaping (Editor) -> Void
+  ) {
+    guard objc_getAssociatedObject(editor, key) == nil else { return }
+    let observer = CFRunLoopObserverCreateWithHandler(
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+    ) { [weak editor] observer, _ in
+      guard let editor else { return CFRunLoopObserverInvalidate(observer) }
+      guard !marked(editor) else { return }
+      cancel(editor)
+      repaint(editor)
+    }
+    objc_setAssociatedObject(editor, key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+}

@@ -1040,7 +1040,7 @@ struct HistoryPop {
                 self.line_field().0
             );
             out.when(!self.padded_fields, "  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
-            out.when(self.field_decorations && self.textarea, "  func retireDecorations(_ input: TextInputView) { (input as? DecoratedTextArea)?.stopObservingComposition() }\n");
+            out.when(self.field_decorations, "  func retireDecorations(_ input: TextInputView) { FieldPaintCompletion.cancel(input) }\n");
             let listens = self.field_input
                 || self.development
                 || self.navigation_acceptance
