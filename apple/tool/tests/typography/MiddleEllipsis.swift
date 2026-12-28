@@ -19,6 +19,37 @@ extension MultilineLineHeightMain {
         label.drawText(in: label.bounds)
       }
     }
+    // A centred label keeps the start of the line when the tail is cut.
+    func firstInk(_ text: String, _ width: CGFloat, _ alignment: NSTextAlignment) -> CGFloat {
+      label.textAlignment = alignment
+      label.font = UIFont(name: "ArialMT", size: 20)!
+      view.snapshot!.style.overflow = SceneKernelTextOverflow.ellipsis.rawValue
+      view.applyTypography(label, 1, text: text)
+      label.bounds = CGRect(x: 0, y: 0, width: width, height: 30)
+      format.preferredRange = .standard
+      let image = UIGraphicsImageRenderer(size: label.bounds.size, format: format).image { _ in
+        label.drawText(in: label.bounds)
+      }.cgImage!
+      let data = image.dataProvider!.data!
+      let bytes = CFDataGetBytePtr(data)!
+      for x in 0..<image.width {
+        for y in 0..<image.height where bytes[y * image.bytesPerRow + x * 4 + 3] >= 128 {
+          return CGFloat(x)
+        }
+      }
+      return -1
+    }
+    for width: CGFloat in [112, 115] {
+      let leading = firstInk("HHHHHHHH", width, .left)
+      let cut = firstInk("HHHHHHHH", width, .center)
+      let short = firstInk("HH", width, .center)
+      check(
+        leading >= 0 && abs(cut - leading) <= 1,
+        "cut line at \(width) starts at \(cut) instead of \(leading)")
+      check(
+        abs(short - leading - (width - 29) / 2) <= 1, "short line at \(width) starts at \(short)")
+    }
+    label.textAlignment = .natural
     // The two of each pair differ at their ends only. One label draws them all.
     let address = "https://example.org/courses/2026/autumn/materials/lesson-0"
     for (first, second) in [

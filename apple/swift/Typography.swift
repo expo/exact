@@ -163,6 +163,17 @@ extension SessionView {
   let scale = label.traitCollection.displayScale
   guard scale > 0, content.width > 0 else { return nil }
   let paragraph = firstParagraph(label)
+  // UIKit centres the shortened string. Keep the original line’s leading edge.
+  if label.numberOfLines == 1, label.lineBreakMode == .byTruncatingTail,
+    label.textAlignment == .center, label.intrinsicContentSize.width > content.width
+  {
+    let shown = label.textRect(forBounds: content, limitedToNumberOfLines: 1)
+    let direction = paragraph?.baseWritingDirection ?? .natural
+    let rtl =
+      direction == .rightToLeft
+      || (direction == .natural && label.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+    content.origin.x += rtl ? content.maxX - shown.maxX : content.minX - shown.minX
+  }
   let line = paragraph?.maximumLineHeight ?? 0
   let gap = paragraph.map { lineRoom($0) } ?? 0
   let tolerance = 1 / scale + 1.0 / 64
