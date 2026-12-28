@@ -715,6 +715,7 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
             app_upload,

@@ -810,15 +810,27 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
             "the column ignores the list bottom",
         ),
         (
+            "column-outside",
+            ", !page.isDescendant(of: outer)",
+            "",
+            "the bar resized a view beside the page",
+        ),
+        (
+            "column-ambiguous",
+            "return hosts.count == 1 ? hosts[0] : nil",
+            "return hosts.first",
+            "the bar resized one of two possible columns",
+        ),
+        (
+            "column-empty",
+            "return hosts.count == 1 ? hosts[0] : nil",
+            "return nil",
+            "the first layout leaves an empty column under the list",
+        ),
+        (
             "column-restore",
             "column.frame = parent.bounds",
             "_ = parent.bounds",
-            "the column ignores the list bottom",
-        ),
-        (
-            "column-last-only",
-            "for tab in tabs.reversed()",
-            "for tab in tabs.suffix(1)",
             "the column ignores the list bottom",
         ),
         (

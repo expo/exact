@@ -136,7 +136,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
 }
 
 #[test]
-fn a_presenter_that_reports_no_failed_import_is_refused() {
+fn a_presenter_that_lacks_an_event_is_refused() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();
     let cli = root.join("exact");
@@ -170,13 +170,15 @@ fn a_presenter_that_reports_no_failed_import_is_refused() {
     };
     let (built, reply) = build(&current);
     assert!(built, "{reply}");
-    // `gtk4-v17` is the last word of the presenters without the event.
-    let (built, reply) = build(&current.replace(word, "gtk4-v17"));
-    assert!(!built, "{reply}");
-    assert!(
-        reply.contains("install the matching Linux toolchain"),
-        "{reply}"
-    );
+    // The last presenters without a failed import and without `beforeunload`.
+    for old in ["gtk4-v17", "gtk4-v20"] {
+        let (built, reply) = build(&current.replace(word, old));
+        assert!(!built, "{old}: {reply}");
+        assert!(
+            reply.contains("install the matching Linux toolchain"),
+            "{old}: {reply}"
+        );
+    }
 }
 
 #[test]

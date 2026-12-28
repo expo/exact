@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "local-auth.swift",
         support: &["IdentitySupport.swift"],
         rust_core: None,
-        checks: 16,
+        checks: 19,
     },
 ];
 

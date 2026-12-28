@@ -226,7 +226,7 @@ fn render(buffer: &TextBuffer, selection: Option<(i32, i32)>) -> Option<(i32, i3
         start: offsets[a as usize],
         end: offsets[b as usize],
     });
-    let styled = md::style(&source, reveal);
+    let styled = md::style_with_block_markers(&source, reveal);
     let offset = |i| offsets.partition_point(|&v| v < i) as i32;
     let at = |i| buffer.iter_at_offset(offset(i));
     let tags = buffer.tag_table();
@@ -266,6 +266,7 @@ fn render(buffer: &TextBuffer, selection: Option<(i32, i32)>) -> Option<(i32, i3
             });
         }
     }
+    let marker = |tag: gtk4::builders::TextTagBuilder| tag.foreground("#777777").build();
     for s in styled.spans {
         if s.style & md::BOLD != 0 {
             apply(s.range, "bold", &|tag| tag.weight(700).build());
@@ -287,8 +288,12 @@ fn render(buffer: &TextBuffer, selection: Option<(i32, i32)>) -> Option<(i32, i3
             });
         }
         if s.style & md::MARKER != 0 {
-            apply(s.range, "marker", &|tag| tag.foreground("#777777").build());
+            apply(s.range, "marker", &marker);
         }
+    }
+    // GTK has no glyph for these, so their source stays.
+    for r in styled.replaced {
+        apply(r.range, "marker", &marker);
     }
     for range in styled.hidden {
         // GTK drops invisible text from clipboard and accessibility reads.
@@ -335,19 +340,19 @@ fn seeded_markdown_keeps_tags_within_the_revealed_paragraph() {
         while context.iteration(false) {}
         applied.replace(0)
     };
-    let source = "# 🌎\n**Train**";
+    let source = "*🌎*\n# **Train**";
     editor.show(&view, true, source);
     assert!(move_to(2, 2) > 0);
     let hidden = buffer.tag_table().lookup("hidden").unwrap();
-    assert!(at(4).has_tag(&hidden));
+    assert!(at(6).has_tag(&hidden));
     assert_eq!(move_to(3, 1), 0);
     assert_eq!(move_to(3, 3), 0);
     assert!(move_to(1, 6) > 0);
-    assert!(!at(4).has_tag(&hidden));
+    assert!(!at(6).has_tag(&hidden));
     assert!(move_to(3, 3) > 0);
-    // The heading ends at character 3, UTF-16 offset 4.
+    // The first line ends at character 3, UTF-16 offset 4.
     assert!(move_to(4, 4) > 0);
-    assert!(!at(4).has_tag(&hidden));
+    assert!(!at(6).has_tag(&hidden));
     assert!(at(0).has_tag(&hidden));
     assert!(move_to(1, 6) > 0);
     assert!(!at(0).has_tag(&hidden));
@@ -355,10 +360,10 @@ fn seeded_markdown_keeps_tags_within_the_revealed_paragraph() {
     assert!(at(0).has_tag(&hidden));
     gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&gtk4::Widget>);
     while context.iteration(false) {}
-    assert!(at(4).has_tag(&hidden));
+    assert!(at(6).has_tag(&hidden));
     view.grab_focus();
     assert!(move_to(5, 6) > 0);
-    assert!(!at(4).has_tag(&hidden));
+    assert!(!at(6).has_tag(&hidden));
     buffer.place_cursor(&at(6));
     buffer.set_text(source);
     assert!(move_to(6, 6) > 0);
@@ -394,7 +399,7 @@ fn seeded_markdown_reveals_the_selected_paragraph_without_changing_the_source() 
             .collect::<String>()
     };
     render(&buffer, None);
-    assert_eq!(visible(), "🌎 Trip\nTrain and ferry");
+    assert_eq!(visible(), "# 🌎 Trip\nTrain and ferry");
     // At the line break a one-unit shift would reveal the next paragraph.
     render(&buffer, Some((8, 8)));
     assert_eq!(visible(), "# 🌎 Trip\nTrain and ferry");
@@ -402,7 +407,7 @@ fn seeded_markdown_reveals_the_selected_paragraph_without_changing_the_source() 
     assert!(train.tags().iter().any(|tag| tag.weight() >= 700));
     buffer.place_cursor(&train);
     render(&buffer, Some((12, 12)));
-    assert_eq!(visible(), "🌎 Trip\n**Train** and `ferry`");
+    assert_eq!(visible(), "# 🌎 Trip\n**Train** and `ferry`");
     assert_eq!(buffer.cursor_position(), 12);
     assert_eq!(
         buffer.text(&buffer.start_iter(), &buffer.end_iter(), true),
@@ -424,4 +429,47 @@ fn seeded_markdown_reveals_the_selected_paragraph_without_changing_the_source() 
         .tags()
         .iter()
         .any(|tag| tag.weight() >= 700));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_markdown_keeps_block_markers_visible_away_from_the_caret() {
+    let buffer = TextBuffer::default();
+    let quote = "> > Quoted **line**.\n> > Next line.";
+    let blocks = [
+        "# 🌎 Trip",
+        quote,
+        "- [x] Pack",
+        "1. Go",
+        "***",
+        "```",
+        "a",
+        "```",
+        "[^1]: Note",
+    ];
+    let source = format!("Reply above the quote.\n\n{}", blocks.join("\n\n"));
+    buffer.set_text(&source);
+    let has = |at: usize, name: &str| {
+        let at = source[..at].chars().count() as i32;
+        let tag = buffer.tag_table().lookup(name);
+        tag.is_some_and(|tag| buffer.iter_at_offset(at).has_tag(&tag))
+    };
+    for selection in [None, Some((0, 0))] {
+        render(&buffer, selection);
+        let mut from = 0;
+        for marker in [
+            "# ", "> > ", "> > ", "- [x] ", "1. ", "***", "```", "```", "[^1]:",
+        ] {
+            let at = from + source[from..].find(&format!("\n{marker}")).unwrap() + 1;
+            from = at + marker.len();
+            for at in at..at + marker.trim_end().len() {
+                assert!(!has(at, "hidden"), "{marker} at {at} is collapsed");
+                assert!(has(at, "marker"), "{marker} at {at} is not dimmed");
+            }
+        }
+        // The marks inside a line still collapse away from the caret.
+        let bold = source.find("**line").unwrap();
+        assert!(has(bold, "hidden") && has(bold + 2, "bold"));
+        assert!(!has(source.find("Quoted").unwrap(), "marker"));
+    }
 }
