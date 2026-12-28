@@ -1098,6 +1098,11 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             return self.preview(root, meta)
 
         self.assertIn("archive-layout", plan()["checked"])
+        incoming = grants + ["app.launch", "device.calls-push"]
+        self.assertIn("archive-layout", plan(incoming, incoming)["checked"])
+        for approved, selected in [(grants, incoming), (incoming, grants)]:
+            with self.assertRaisesRegex(ValueError, "device.calls-push"):
+                plan(approved, selected)
         for wrong in ([], ["audio"], modes + ["fetch"], modes + ["voip"]):
             with self.subTest(modes=wrong), self.assertRaisesRegex(ValueError, "UIBackgroundModes"):
                 plan(UIBackgroundModes=wrong)

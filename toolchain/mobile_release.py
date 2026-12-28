@@ -1132,6 +1132,11 @@ def approve(app, root, approval, platform, version, build):
             meta["associated_domains"] = domains if own in domains else [*domains, own]
         if meta["product"] == "ios":
             grants = config.get("grants", [])
+            if "device.calls-push" in selected or "device.calls-push" in grants:
+                for name in ("device.calls-push", "app.launch", "device.calls"):
+                    check(name in selected and name in grants,
+                          f"Select @exact/calls and a call transport and approve {name}.")
+                meta["push"] = True
             if "notifications.push" in grants:
                 meta["push"] = True
             for name, flag in (("signin.apple", "apple_sign_in"),
