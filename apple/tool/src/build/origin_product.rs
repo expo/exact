@@ -261,6 +261,8 @@ pub(super) fn command(
     let needs_native = selected.list_selection
         || selected.slider_limits
         || selected.suggestions
+        || hooks.gestures
+        || hooks.select_control
         || hooks.apple_backdrop
         || hooks.press_detail
         || hooks.context_events
@@ -280,77 +282,78 @@ pub(super) fn command(
         (selected.collection, hooks.clock),
     );
     directory.as_mut_os_string().push(selected.colour_suffix());
-    if hooks.press_detail {
-        directory.as_mut_os_string().push("-press-detail");
-    }
-    if hooks.apple_backdrop {
-        directory.as_mut_os_string().push("-apple-backdrop");
-    }
-    if hooks.popover_side {
-        directory.as_mut_os_string().push("-popover-side");
-    }
-    if hooks.popover_anchor {
-        directory.as_mut_os_string().push("-popover-anchor");
-    }
-    if hooks.background_layers {
-        directory.as_mut_os_string().push("-background-layers");
-    }
-    if hooks.pointer_events {
-        directory.as_mut_os_string().push("-pointer");
-    }
-    if hooks.pointer_samples {
-        directory.as_mut_os_string().push("-samples");
-    }
-    if hooks.context_events {
-        directory.as_mut_os_string().push("-context");
-    }
-    if hooks.button_hints {
-        directory.as_mut_os_string().push("-advisory");
-    }
-    if hooks.access_options {
-        directory.as_mut_os_string().push("-access");
-    }
-    if hooks.access_focus {
-        directory.as_mut_os_string().push("-access-focus");
-    }
     if images {
         directory.as_mut_os_string().push("-img");
     }
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
     }
-    if selected.list_selection {
-        directory.as_mut_os_string().push("-list-selection");
+    if hooks.gestures {
+        directory.as_mut_os_string().push("-gestures");
     }
-    if selected.root_settings {
-        directory.as_mut_os_string().push("-settings");
-    }
-    if selected.localized {
-        directory.as_mut_os_string().push("-localized");
-    }
-    if selected.conditional_pan || development {
-        directory.as_mut_os_string().push("-conditional-pan");
-    }
-    if selected.slider_limits {
-        directory.as_mut_os_string().push("-slider-limits");
-    }
-    if selected.suggestions {
-        directory.as_mut_os_string().push("-suggestions");
-    }
-    if selected.box_edges {
-        directory.as_mut_os_string().push("-box-edges");
-    }
-    if selected.text_language {
-        directory.as_mut_os_string().push("-language");
-    }
-    if selected.text_size_limit {
-        directory.as_mut_os_string().push("-text-size");
-    }
-    if selected.bundle_version {
-        directory.as_mut_os_string().push("-version");
+    for (needed, suffix, flag) in [
+        (development, "-development", IOS_DEVELOPMENT),
+        (hooks.select_control, "-select", "exact_select_control"),
+        (hooks.live_options, "-live-options", "exact_live_options"),
+        (hooks.press_detail, "-press-detail", "exact_press_detail"),
+        (
+            hooks.apple_backdrop,
+            "-apple-backdrop",
+            "exact_apple_backdrop",
+        ),
+        (hooks.popover_side, "-popover-side", "exact_popover_side"),
+        (
+            hooks.popover_anchor,
+            "-popover-anchor",
+            "exact_popover_anchor",
+        ),
+        (
+            hooks.background_layers,
+            "-background-layers",
+            "exact_background_layers",
+        ),
+        (hooks.pointer_events, "-pointer", "exact_pointer_events"),
+        (hooks.pointer_samples, "-samples", "exact_pointer_samples"),
+        (hooks.context_events, "-context", "exact_context_events"),
+        (hooks.button_hints, "-advisory", "exact_advisory"),
+        (hooks.access_options, "-access", "exact_access_options"),
+        (hooks.access_focus, "-access-focus", "exact_access_focus"),
+        (selected.root_settings, "-settings", "exact_root_settings"),
+        (selected.localized, "-localized", "exact_localized"),
+        (selected.text_language, "-language", "exact_text_language"),
+        (selected.box_edges, "-box-edges", "exact_box_edges"),
+        (
+            selected.text_size_limit,
+            "-text-size",
+            "exact_text_size_limit",
+        ),
+        (
+            selected.conditional_pan || development,
+            "-conditional-pan",
+            "exact_layout_pan",
+        ),
+        (
+            selected.slider_limits,
+            "-slider-limits",
+            "exact_slider_limits",
+        ),
+        (selected.suggestions, "-suggestions", "exact_suggestions"),
+        (selected.bundle_version, "-version", "exact_bundle_version"),
+        (
+            selected.list_selection,
+            "-list-selection",
+            "exact_list_selection",
+        ),
+    ] {
+        if needed {
+            directory.as_mut_os_string().push(suffix);
+            flags.extend(["--cfg", flag]);
+        }
     }
     if selected.system_spacing {
         directory.as_mut_os_string().push("-spacing");
+    } else {
+        flags.extend(["--cfg", NO_SYSTEM_SPACING]);
     }
     let directory = directory
         .to_str()
@@ -363,30 +366,10 @@ pub(super) fn command(
     if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }
-    flags.extend(cfgs([
-        (hooks.press_detail, "exact_press_detail"),
-        (hooks.apple_backdrop, "exact_apple_backdrop"),
-        (hooks.popover_side, "exact_popover_side"),
-        (hooks.popover_anchor, "exact_popover_anchor"),
-        (hooks.background_layers, "exact_background_layers"),
-        (hooks.pointer_events, "exact_pointer_events"),
-        (hooks.pointer_samples, "exact_pointer_samples"),
-        (hooks.context_events, "exact_context_events"),
-        (hooks.button_hints, "exact_advisory"),
-        (hooks.access_options, "exact_access_options"),
-        (hooks.access_focus, "exact_access_focus"),
-        (selected.root_settings, "exact_root_settings"),
-        (selected.localized, "exact_localized"),
-        (selected.text_language, "exact_text_language"),
-        (selected.box_edges, "exact_box_edges"),
-        (selected.text_size_limit, "exact_text_size_limit"),
-        (selected.conditional_pan || development, "exact_layout_pan"),
-        (selected.slider_limits, "exact_slider_limits"),
-        (selected.suggestions, "exact_suggestions"),
-        (selected.bundle_version, "exact_bundle_version"),
-        (!selected.system_spacing, super::NO_SYSTEM_SPACING),
-        (selected.list_selection, "exact_list_selection"),
-    ]));
+    if hooks.gestures {
+        args.extend(strings(&["--features", "exact-apple-session/gestures"]));
+    }
+    flags.extend_from_slice(release_size_flags(target, development));
     push_rustflags(&mut args, &flags);
     push_own_std(&mut args, target, development);
     args.push("--message-format=json-render-diagnostics".into());

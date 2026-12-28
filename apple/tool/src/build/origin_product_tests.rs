@@ -72,6 +72,53 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 
 #[cfg(unix)]
 #[test]
+fn local_origin_separates_development_and_optional_controls() -> Result<()> {
+    let out = tempfile::tempdir()?;
+    let source = root().join("apps/notes/fixtures/local/app.contract");
+    let app = contract::compile_path_collection_mapped(&source).unwrap();
+    let mut archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
+    archive.conditional_pan = true;
+    for development in [false, true] {
+        for (gestures, select_control, live_options) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, true, true),
+        ] {
+            let hooks = swift_hooks::SwiftHooks {
+                gestures,
+                select_control,
+                live_options,
+                ..Default::default()
+            };
+            let (_, args) = origin_product::command(
+                out.path(),
+                (catalogue::target(true), development),
+                ("rust-native", "shown"),
+                (false, archive, &hooks),
+            )?;
+            let directory = &args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1];
+            let name = Path::new(directory).file_name().unwrap().to_str().unwrap();
+            for (enabled, suffix, cfg) in [
+                (development, "-development", "exact_ios_development"),
+                (gestures, "-gestures", "exact-apple-session/gestures"),
+                (select_control, "-select", "exact_select_control"),
+                (live_options, "-live-options", "exact_live_options"),
+            ] {
+                assert_eq!(
+                    args.iter().any(|a| a.contains(cfg)),
+                    enabled,
+                    "{cfg}: {args:?}"
+                );
+                assert_eq!(name.contains(suffix), enabled, "{name}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn origin_archive_matches_the_swift_readers() {
     let out = tempfile::tempdir().unwrap();
     for (press_detail, context_events, access_focus, background_layers, popover, apple_backdrop) in [

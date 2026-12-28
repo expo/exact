@@ -269,14 +269,14 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
         "  view:",
         "  action show:\n    showModal(\"review\")\n  view:",
     );
-    let guard = ORIGIN
-        .replace(
-            "component App:",
-            "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:",
-        )
-        .replace("    column:", "    column navigationBack=\"back\":");
+    let routed = ORIGIN.replace(
+        "component App:",
+        "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:",
+    );
+    let guard = routed.replace("    column:", "    column navigationBack=\"back\":");
     let dialogs = "alerts, dialogs or Back guards";
     for (name, text, lacks) in [
+        ("routes", routed, "`routes`"),
         (
             "dialog",
             child(r#"dialog id="review" aria-label="Review""#),
@@ -326,12 +326,11 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
     ] {
         let app = App::new(name, &text);
         let source = app.source();
-        refuse_publication(
-            &source,
-            &source,
-            (5, 1),
-            &format!("A local iOS collection does not support {lacks}. Remove the unsupported feature or build without the collection."),
-        );
+        let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+        let error = origin::admit_ios_collection(&source, compiled).err().expect(name);
+        let expected = format!("A local iOS collection does not support {lacks}. Remove the unsupported feature or build without the collection.");
+        refuse(error, &source, (5, 1), &expected);
+        refuse_publication(&source, &source, (5, 1), &expected);
     }
 }
 

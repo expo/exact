@@ -166,6 +166,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         } catch {
           exact_session_free(session)
           dropStart()
+          closeOriginDelivery(self)
           show(String(describing: error), retry: ExactOriginNever)
           return
         }
