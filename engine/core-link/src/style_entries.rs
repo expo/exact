@@ -18,8 +18,12 @@ pub(super) fn colour_role(declaration: &Declaration) -> Option<u8> {
 }
 
 /// What a product answers for a kept role: its pair outside every `accent-color`, and how it follows one.
-fn accent_arm(p: &Plan, role: u8) -> Option<String> {
-    let (pair, how) = style::accent_pair(p, role)?;
+fn accent_arm(p: &Plan, role: u8, host: AdmissionHost) -> Option<String> {
+    let (pair, how) = if host == AdmissionHost::AppKit {
+        style::appkit_pair(p, role)?
+    } else {
+        style::accent_pair(p, role)?
+    };
     Some(format!(
         "{role} => Some(({pair:?}, exact_core_plan::paint::AccentUse::{how:?})),"
     ))
@@ -86,7 +90,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let follows = |role: &u8| {
         accented
             && (!terminal_surface || style::terminal_pair(p, *role).is_some())
-            && (host != AdmissionHost::AppKit || style::accent_pair(p, *role).is_some())
+            && (host != AdmissionHost::AppKit || style::appkit_pair(p, *role).is_some())
     };
     let mut theme_inputs = false;
     let mut metric_inputs = false;
@@ -218,7 +222,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let mut render_one = |d: Declaration| -> Option<String> {
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
             if let Some(role) = colour_role(&d).filter(follows) {
-                accents.insert(accent_arm(p, role)?);
+                accents.insert(accent_arm(p, role, host)?);
             }
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
@@ -730,7 +734,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         for text in slices(p, row) {
             let declared = parse_fn(p, &INK, &Value::str(text))?;
             if let Some(role) = colour_role(&declared).filter(follows) {
-                accents.insert(accent_arm(p, role)?);
+                accents.insert(accent_arm(p, role, host)?);
             }
             let value = match declared {
                 Declaration::Set(value) => format!("Set({value:?})"),

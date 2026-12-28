@@ -472,7 +472,8 @@ fn a_role_waits_for_its_accent_only_in_a_plan_that_sets_one() {
         ios.contains("AccentUse::Share(255)") && !reads(&mac),
         "{ios}\n{mac}"
     );
-    let (ios, _) = emit(scope, r#"background-color="Highlight""#, false);
+    let (ios, mac) = emit(scope, r#"background-color="Highlight""#, false);
+    assert!(!reads(&mac), "{mac}");
     assert!(ios.contains("AccentUse::Share(51)"), "{ios}");
     let (ios, _) = emit(scope, r#"color="AccentColorText""#, false);
     assert!(ios.contains("AccentUse::Ink"), "{ios}");

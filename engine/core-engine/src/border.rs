@@ -214,6 +214,21 @@ pub(super) fn paint<const BORDERS: bool>(
     )))
 }
 
+#[cfg(exact_host_appkit)]
+pub(super) fn apple_pair(role: u8) -> [u32; 2] {
+    const PAIRS: [[u32; 2]; exact_schema::COLOR_ROLES.len()] = {
+        let mut pairs = [[0; 2]; exact_schema::COLOR_ROLES.len()];
+        let mut i = 0;
+        while i < pairs.len() {
+            let row = &exact_schema::COLOR_ROLES[i];
+            pairs[i] = [row.light, row.dark];
+            i += 1;
+        }
+        pairs
+    };
+    PAIRS[usize::from(role - 1)]
+}
+
 // Both alphas zero leave the RGB bits free for the one-based role (LLP 1172.023.000).
 #[cfg(any(exact_host_appkit, test))]
 fn appkit_background(role: u8, pair: [u32; 2]) -> [u32; 2] {
@@ -292,7 +307,7 @@ pub(super) fn resolve_vector_paint(
             VectorColor::Current => Ok(current),
             VectorColor::Pair([l, d]) => Ok((1, l, d)),
             VectorColor::Role(r) if is_label(r - 1) => Ok((0, 0, 0)),
-            VectorColor::Role(r) if cfg!(feature = "vector-roles") => {
+            VectorColor::Role(r) if cfg!(any(feature = "vector-roles",exact_host_appkit)) => {
                 Ok((2, r.into(), r.into()))
             }
             VectorColor::Role(_) => Err(

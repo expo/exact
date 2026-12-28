@@ -338,6 +338,15 @@ pub(super) fn accent_pair(plan: &Plan, role: u8) -> Option<([u32; 2], AccentUse)
     Some((resolve_role_pair(plan, id)?, how))
 }
 
+pub(super) fn appkit_pair(plan: &Plan, role: u8) -> Option<([u32; 2], AccentUse)> {
+    let id = role.checked_sub(1)?;
+    let mut how = accent_use(id, true)?;
+    if how == AccentUse::Accent && app_accent(plan).is_none() {
+        how = AccentUse::SystemAccent;
+    }
+    Some((resolve_role_pair(plan, id)?, how))
+}
+
 /// A terminal draws only these in an accent that follows a dial. Its own colours show for the rest.
 fn terminal_accent(id: u8) -> bool {
     let role = roles::role_of(id).map(|role| role.name);

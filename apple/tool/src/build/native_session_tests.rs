@@ -1255,3 +1255,24 @@ fn embedded_colours() {
         }
     }
 }
+
+#[test]
+fn embedded_drawings_link_motion_without_window_colour_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.forma"), "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  AccentColor = oklch(0.54 0.15 hue)\n").unwrap();
+    let plan = contract::compile_path_source(&dir.path().join("app.contract"),r#"component App:
+  state n = 20
+  view:
+    svg width=100 height=100:
+      circle cx=50 cy=50 r=40 fill="none" stroke="red" stroke-width=8 stroke-dasharray="252" stroke-dashoffset=(252 - n)
+"#).unwrap();
+    assert!(exact_core_link::accent_follows_dial(&plan));
+    let bindings = host_without("").emit(&plan).unwrap();
+    for flag in ["VECTOR_MOTION", "VECTOR_DASHES"] {
+        assert!(bindings.required_flags.iter().any(|s| s == flag), "{flag}");
+    }
+    assert!(!bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("WindowAccent.swift")));
+}

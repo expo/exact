@@ -309,6 +309,9 @@ extension MacBorderSurface {
     curve: CALayerCornerCurve = .continuous
   ) {
     guard let layer else { return }
+    #if MAC_SYSTEM_BACKGROUNDS
+      watchBackground(self, paint)
+    #endif
     let border = paint.map { MacBoxBorder(p: $0, dark: dark) }
     let uniform = border?.uniform ?? true
     var radius = border.map { $0.sameRadius ? $0.maxRadius : 0 } ?? 0
@@ -348,3 +351,33 @@ extension MacBorderSurface {
   guard rgba & 255 != 0 else { return nil }
   return macCGColorMatchesRGBA(existing, rgba) ? existing : packedCGColor(rgba)
 }
+
+#if MAC_SYSTEM_BACKGROUNDS
+  // AppKit can coalesce a contrast-only change of appearance with the current scheme.
+  // Watch explicit changes too. The layer owns the observations only while it paints a role.
+  @MainActor func watchBackground(_ view: NSView, _ paint: ExactScenePaint?) {
+    let key = "exactBackgroundRole"
+    guard let layer = view.layer else { return }
+    guard let paint, paint.background_dark == 0, paint.background_light & 255 == 0,
+      let colour = systemColour(paint.background_light >> 8)
+    else {
+      if layer.value(forKey: key) != nil { layer.setValue(nil, forKey: key) }
+      return
+    }
+    let refresh: @MainActor (NSView) -> Void = { view in
+      if let box = view as? SceneBoxView {
+        box.invalidateLayer()
+        box.needsDisplay = true
+      } else {
+        macViewAppearance(view).performAsCurrentDrawingAppearance {
+          view.layer?.backgroundColor = colour.cgColor
+        }
+      }
+    }
+    let observations = [
+      view.observe(\.effectiveAppearance) { view, _ in MainActor.assumeIsolated { refresh(view) } },
+      view.observe(\.appearance) { view, _ in MainActor.assumeIsolated { refresh(view) } },
+    ]
+    layer.setValue(observations, forKey: key)
+  }
+#endif

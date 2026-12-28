@@ -341,6 +341,37 @@ impl<const SELECT: u32> Sites<SELECT> {
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
         let row = accented.as_ref().map_or(row, accents::Accented::row);
+        // Style expressions can be shared by a drawing and a label. Only drawings carry role ink.
+        #[cfg(exact_host_appkit)]
+        let paired_text = row
+            .layout
+            .filter(|l| l.text.role_ink() && !matches!(kind, Kind::Svg | Kind::SvgPart))
+            .map(|mut l| {
+                let mut row = row.clone();
+                [l.color, l.dark] = crate::border::apple_pair(l.color as u8);
+                l.text = l.text.with_pair();
+                row.layout = Some(l);
+                row
+            });
+        #[cfg(exact_host_appkit)]
+        let row = paired_text.as_ref().unwrap_or(row);
+        #[cfg(exact_host_appkit)]
+        if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
+            let run = kind == Kind::Text
+                && row
+                    .layout
+                    .and_then(|l| l.parent)
+                    .and_then(|id| self.site(core, id))
+                    .is_some_and(|(parent, _)| parent == Kind::Text);
+            if cfg!(feature = "uniform")
+                || kind == Kind::Scroll
+                || run
+                || helpers::header_flags::<SELECT>(&self.plan, site, row) != 0
+            {
+                paint.background = crate::border::apple_pair(paint.roles[0]);
+                paint.roles[0] = 0;
+            }
+        }
         #[cfg(exact_native)]
         {
             let linked = self.native.copied();

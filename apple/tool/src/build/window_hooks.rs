@@ -1445,6 +1445,8 @@ pub(crate) fn attach_effect_hosts(
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
+    let moves = enabled(exact_core_link::accent_follows_dial);
+    sources.swift(moves, "accent/WindowAccent");
     attach_colours(hooks, plan, canvas, reloadable, sources);
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
     hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
@@ -1492,6 +1494,4 @@ pub(crate) fn attach_colours(
     sources.swift(background, "accent/SystemBackground");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
-    let moves = enabled(exact_core_link::accent_follows_dial);
-    sources.swift(moves, "accent/WindowAccent");
 }
