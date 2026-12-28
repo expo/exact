@@ -38,11 +38,12 @@ import UIKit
     linkView.superview === row, let parent = UInt32(exactly: scene.parent(id)),
     let card = row.superview, let window = row.window, !row.bounds.isEmpty, !row.isHidden
   else { return nil }
-  let site: ExactSceneSite? = scene.row(id, .site)
   let wrapper: ExactSceneSite? = scene.row(parent, .site)
   let swipe = (wrapper?.grouped_edges ?? 0) & (16 | 256) != 0
+  let site: ExactSceneSite? = swipe ? wrapper : scene.row(id, .site)
   let grouped = (site?.grouped_edges ?? 0) & 1 != 0
-  guard grouped || swipe || scene.role(parent) == .list else { return nil }
+  let container = swipe ? UInt32(exactly: scene.parent(parent)) : parent
+  guard grouped || container.map(scene.role) == .list else { return nil }
   let middle = CGPoint(x: row.bounds.midX, y: row.bounds.midY)
   var axes = basis(row, window, middle)
   let center = CGPoint(x: axes.tx, y: axes.ty)
@@ -53,7 +54,7 @@ import UIKit
   let target = UIPreviewTarget(container: window, center: center, transform: axes)
   let parameters = UIPreviewParameters()
   parameters.backgroundColor = .clear
-  if grouped || swipe, let owner = swipe ? card.superview : card,
+  if grouped, let owner = swipe ? card.superview : card,
     let outline = cardOutline(owner, row)
   {
     let bounds = CGPath(rect: row.bounds, transform: nil)

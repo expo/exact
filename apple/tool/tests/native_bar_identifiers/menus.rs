@@ -142,8 +142,9 @@ final class Snapshot {
       if id == 5, let dialog { return ExactSceneInvocation(target: dialog, command: 1) as? T }
       return nil
     case .site:
+      if id == 15 { return ExactSceneSite(grouped_edges: (parents[id] == 12 ? 1 : 0) | swipe) as? T }
       guard parents[id] == 12 else { return nil }
-      return ExactSceneSite(grouped_edges: id == 15 ? 1 | swipe : 3) as? T
+      return ExactSceneSite(grouped_edges: 3) as? T
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
     // Each context menu here belongs to a link.
     case .href: return ExactSceneHref() as? T
@@ -917,6 +918,11 @@ extension SessionView {
               "the swipe row lost the card mask")
       }
     }
+    scene.parents[15] = 14
+    check(highlight(next)?.view === row, "a plain list lost its swipe row")
+    scene.parents[15] = 13
+    check(highlight(next)?.view === card, "a swipe outside the list lifted the whole card")
+    scene.parents[15] = 12
     scene.swipe = 0
     check(highlight(next)?.view === card, "an ordinary wrapper lifted its content as a swipe row")
     section.addSubview(row)
@@ -1038,8 +1044,8 @@ extension SessionView {
             },
             Mutation {
                 file: "RowPreview.swift",
-                anchor: "guard grouped || swipe",
-                replacement: "guard !$active && grouped || swipe",
+                anchor: "guard grouped ||",
+                replacement: "guard !$active && grouped ||",
                 failure: "the link lifted without its neighbouring button",
             },
             Mutation {
@@ -1086,14 +1092,20 @@ extension SessionView {
             },
             Mutation {
                 file: "RowPreview.swift",
-                anchor: "scene.role(parent) == .list",
-                replacement: "($active && wrapper == nil || scene.role(parent) == .list)",
+                anchor: "container.map(scene.role) == .list",
+                replacement: "($active && wrapper == nil || container.map(scene.role) == .list)",
                 failure: "a link that fills a row lifted the shared card",
             },
             Mutation {
                 file: "RowPreview.swift",
+                anchor: "let grouped =",
+                replacement: "let grouped = $active && swipe ||",
+                failure: "a swipe outside the list lifted the whole card",
+            },
+            Mutation {
+                file: "RowPreview.swift",
                 anchor: "(16 | 256)",
-                replacement: "($active ? 1 : (16 | 256))",
+                replacement: "($active ? 1 | 16 | 256 : (16 | 256))",
                 failure: "an ordinary wrapper lifted its content as a swipe row",
             },
             Mutation {
