@@ -643,6 +643,7 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
     fs::write(dir.join("app.contract"), source).unwrap();
     let commands = [
         "check ios",
+        "check ios --release",
         "build ios --sdk simulator --plan",
         "build ios --release --unsigned --plan",
     ];
@@ -670,6 +671,10 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
         for command in commands {
             let out = mobile(dir, command, false);
             let message = out["findings"][0]["message"].as_str().unwrap_or_default();
+            if reason.is_some() && command.contains("--release") {
+                assert!(message.contains("app.ibc"), "{command}: {out}");
+                assert!(out["findings"][0]["range"].is_null(), "{command}: {out}");
+            }
             match reason {
                 None => assert_eq!(out["exit_code"], 0, "{command}: {out}"),
                 Some(reason) => assert!(

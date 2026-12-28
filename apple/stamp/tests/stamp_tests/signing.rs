@@ -157,7 +157,9 @@ component App:
     let plain = run().unwrap();
     assert!(!plain.classification.entitlements.contains("applesignin"));
     let key = "com.apple.developer.healthkit";
+    let cloud = "com.apple.developer.private-cloud-compute";
     manifest["grants"] = serde_json::json!([
+        "device.private-cloud-compute",
         "device.health-read",
         "device.health-write",
         "device.health-background",
@@ -180,6 +182,7 @@ component App:
             true,
         ),
         ("device.photos-add", false),
+        ("device.private-cloud-compute", false),
     ] {
         fs::write(
             module.join("module.contract"),
@@ -203,6 +206,16 @@ component App:
             xml.contains(&format!("<key>{key}.background-delivery</key><true/>")),
             required.ends_with("background"),
             "{required}"
+        );
+        let requests_cloud = required == "device.private-cloud-compute";
+        assert_eq!(
+            xml.contains(&format!("<key>{cloud}</key><true/>")),
+            requests_cloud,
+            "{required}"
+        );
+        assert_eq!(
+            product["signing_inputs"]["entitlements"].get(cloud),
+            requests_cloud.then_some(&serde_json::Value::Bool(true))
         );
     }
     manifest["grants"] = serde_json::json!(["device.cloudkit iCloud.org.example.shared"]);

@@ -452,7 +452,11 @@ pub(crate) fn content_width_over(
     }
     let empty = info.children.is_empty();
     let bounded = s.has_intrinsic_bounds(0);
-    if widest || empty {
+    // The width of the content alone answers for a container of automatic width.
+    let plain = |l: LengthValue| matches!(l, LengthValue::Auto | LengthValue::Px(_));
+    let by_content = s.size[0].is_auto()
+        && [s.min_size[0], s.max_size[0], s.padding[0], s.padding[2]].map(plain) == [true; 4];
+    if empty || widest && !by_content {
         let calc = tree.calc_table();
         let [edges, min, max] = inline_box(s, None, calc)?;
         let clamp = |v: U| v.min(max).max(min);

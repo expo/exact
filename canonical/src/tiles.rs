@@ -72,6 +72,28 @@ pub enum Shows {
     Drawn(Handle<TextureView>),
 }
 
+/// A host's textures. A host that never lets the system take their memory can give a function in
+/// place of this, which does what [`Self::target`] does.
+pub trait Memory {
+    /// A texture of a size in device pixels to draw into, of the renderer's format.
+    fn target(&mut self, size: [u32; 2]) -> Handle<TextureView>;
+
+    /// No layer of a plan shows this one from now on. The system may take its memory until
+    /// [`Self::back`] is called, once the layers of the plan before are no longer read.
+    fn aside(&mut self, _: Handle<TextureView>) {}
+
+    /// Keeps the memory of one that is to be shown again. Whether it still has its pixels.
+    fn back(&mut self, _: Handle<TextureView>) -> bool {
+        true
+    }
+}
+
+impl<F: FnMut([u32; 2]) -> Handle<TextureView>> Memory for F {
+    fn target(&mut self, size: [u32; 2]) -> Handle<TextureView> {
+        self(size)
+    }
+}
+
 /// What a host does for one refresh.
 #[derive(Debug, Default)]
 pub struct Plan {
@@ -82,8 +104,8 @@ pub struct Plan {
     pub urgent: bool,
     /// To be shown now, the lowest first, over the page's background.
     pub layers: Vec<Layer>,
-    /// Textures that no layer shows any longer. One may be drawn into again when the window
-    /// system no longer reads it.
+    /// Textures whose pixels nothing needs. One may be drawn into again when the window system no
+    /// longer reads it.
     pub free: Vec<Handle<TextureView>>,
     /// Pictures that a tile waits for, the nearest first. The host answers each with
     /// [`Tiles::give`], from any thread it likes.
@@ -221,8 +243,14 @@ pub struct Tiles {
     kept: HashMap<(LayerKey, [i32; 2]), Kept>,
     /// Tiles without a place, by the hash of what they show.
     left: HashMap<u64, Left>,
+    /// The numbers of the textures whose memory the system may take.
+    aside: HashSet<u32>,
     /// How many plans were made.
     plans: u64,
+    /// Where the page's groups were in the last plan, and whether it left nothing to do and nothing
+    /// has been shown or given since.
+    window: Vec<Placed>,
+    rests: bool,
     moved: HashMap<LayerKey, Moved>,
     /// The number of the last frame planned, and of the last that the GPU has done.
     planned: u64,
@@ -275,7 +303,10 @@ impl Tiles {
             read: 0,
             kept: HashMap::new(),
             left: HashMap::new(),
+            aside: HashSet::new(),
             plans: 0,
+            window: vec![],
+            rests: false,
             moved: HashMap::new(),
             planned: 0,
             done: 0,
@@ -288,12 +319,14 @@ impl Tiles {
     /// Fails as [`Renderer::show`] does.
     pub fn show(&mut self, page: &Page) -> Result<(), String> {
         self.placed.clear();
+        self.rests = false;
         self.apart.clone_from(&page.apart);
         self.renderer.show(page)
     }
 
     /// The pixels of a picture, as [`RasterKey::resample`] makes them.
     pub fn give(&mut self, key: RasterKey, pixels: Vec<u8>) {
+        self.rests = false;
         self.renderer.give(key, pixels);
     }
 
@@ -301,6 +334,7 @@ impl Tiles {
     pub fn clear(&mut self) -> Vec<Handle<TextureView>> {
         (self.planes, self.apart) = (vec![], vec![]);
         self.placed.clear();
+        self.rests = false;
         for (_, kept) in self.kept.drain() {
             if let Some((_, Shows::Drawn(view))) = kept.shown {
                 self.free.push(view);
@@ -310,6 +344,14 @@ impl Tiles {
         }
         self.free
             .extend(self.left.drain().map(|(_, left)| left.view));
+        self.freed()
+    }
+
+    /// Gives the textures whose pixels nothing needs any longer.
+    fn freed(&mut self) -> Vec<Handle<TextureView>> {
+        for view in &self.free {
+            self.aside.remove(&view.index);
+        }
         std::mem::take(&mut self.free)
     }
 
@@ -324,15 +366,13 @@ impl Tiles {
     }
 
     /// What to draw and show for this refresh, over `background` or over what is behind the page.
-    /// `scrolled` gives how far, in device pixels, a
-    /// node's content has moved right and down. `target` gives a texture of a size to draw into,
-    /// of the renderer's format.
+    /// `scrolled` gives how far, in device pixels, a node's content has moved right and down.
     pub fn plan(
         &mut self,
         size: Size,
         background: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
-        mut target: impl FnMut([u32; 2]) -> Handle<TextureView>,
+        memory: &mut impl Memory,
     ) -> Plan {
         self.settle();
         let window = placed(&self.renderer.groups, &scrolled);
@@ -342,7 +382,7 @@ impl Tiles {
             .map(|plane| self.look(plane, &window, &mut cells))
             .collect();
         cells.sort_by_key(|cell| cell.away);
-        self.evict(&cells);
+        self.evict(&cells, memory);
 
         let mut plan = Plan::default();
         let mut passes = vec![];
@@ -355,7 +395,7 @@ impl Tiles {
             let latest = kept.and_then(Kept::latest);
             let wants = kept.map_or(0, |kept| kept.wants);
             let same = latest.is_some_and(|look| look.hash == wants);
-            if same && latest.is_some_and(|look| look.whole) || self.take(cell.key, wants) {
+            if same && latest.is_some_and(|look| look.whole) || self.take(cell.key, wants, memory) {
                 continue;
             }
             let pictures = self.pictures(cell);
@@ -406,7 +446,7 @@ impl Tiles {
                 self.leave(before, self.plans, true);
                 continue;
             }
-            let view = target(sides);
+            let view = memory.target(sides);
             plan.urgent |= shows;
             kept.drawing = Some((self.planned + 1, look, view));
             passes.push((view, sides, within, pass));
@@ -446,8 +486,25 @@ impl Tiles {
         }
         plan.layers = layers;
         plan.parts = self.parts(&window);
-        plan.free = std::mem::take(&mut self.free);
+        plan.free = self.freed();
+        self.window = window;
+        self.rests = plan.frame.is_none()
+            && plan.wanted.is_empty()
+            && !(plan.busy || plan.late)
+            && self.leaving.is_empty();
         plan
+    }
+
+    /// Whether a plan would be the last one again, and that one left nothing to do.
+    pub fn rests(
+        &self,
+        size: Size,
+        background: Option<[u8; 3]>,
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> bool {
+        self.rests
+            && (self.size, self.background) == (size, background)
+            && placed(&self.renderer.groups, scrolled) == self.window
     }
 
     /// The edges of all that the page shows when nothing in it is scrolled.
@@ -466,6 +523,7 @@ impl Tiles {
         if self.corner != corner {
             self.corner = corner;
             self.placed.clear();
+            self.rests = false;
         }
     }
 
@@ -497,13 +555,17 @@ impl Tiles {
     }
 
     /// Shows a tile that was drawn before in this place, if it shows what the place wants.
-    fn take(&mut self, key: (LayerKey, [i32; 2]), wants: u64) -> bool {
+    fn take(&mut self, key: (LayerKey, [i32; 2]), wants: u64, memory: &mut impl Memory) -> bool {
         let Some(kept) = self.kept.get_mut(&key) else {
             return false;
         };
         let Some(Left { look, view, .. }) = self.left.remove(&wants) else {
             return false;
         };
+        if self.aside.remove(&view.index) && !memory.back(view) {
+            self.free.push(view);
+            return false;
+        }
         let before = kept.shown.replace((look, Shows::Drawn(view)));
         let drawing = kept.drawing.take();
         self.leaving
@@ -761,8 +823,9 @@ impl Tiles {
         layer
     }
 
-    /// Lets go of the tiles that are not near what shows, but for the spare ones.
-    fn evict(&mut self, cells: &[Cell]) {
+    /// Lets go of the tiles that are not near what shows, but for the spare ones, which it sets
+    /// aside.
+    fn evict(&mut self, cells: &[Cell], memory: &mut impl Memory) {
         let near: HashSet<_> = cells
             .iter()
             .filter(|cell| cell.near)
@@ -786,6 +849,13 @@ impl Tiles {
         for (key, kept) in &mut self.kept {
             if near.contains(key) {
                 kept.near = self.plans;
+                if let Some((_, Shows::Drawn(view))) = kept.shown
+                    && self.aside.remove(&view.index)
+                    && !memory.back(view)
+                {
+                    kept.shown = None;
+                    self.free.push(view);
+                }
             } else if let Some(pixels) = kept.settled() {
                 away.push((kept.near, key.1, Ok(*key), pixels, false));
             }
@@ -812,6 +882,11 @@ impl Tiles {
                 }
                 self.leaving
                     .extend(kept.drawing.map(|(frame, _, view)| (frame, view)));
+            } else if let Some((_, Shows::Drawn(view))) = kept.shown
+                && !near.contains(key)
+                && self.aside.insert(view.index)
+            {
+                memory.aside(view);
             }
             stays
         });
@@ -819,6 +894,8 @@ impl Tiles {
             let stays = spare.contains(&Err(*hash));
             if !stays {
                 self.free.push(left.view);
+            } else if self.aside.insert(left.view.index) {
+                memory.aside(left.view);
             }
             stays
         });

@@ -38,7 +38,7 @@ fn platform(simulator: bool) -> Platform {
     }
 }
 
-fn info(phone: &PlistOptions, platform: &Platform) -> Value {
+fn info(phone: &PlistOptions, platform: &Platform, independent: bool) -> Value {
     let mut info = json!({
         "CFBundleIdentifier": format!("{}.watchkitapp", phone.bundle_id),
         "CFBundleName": phone.bundle_name,
@@ -53,7 +53,7 @@ fn info(phone: &PlistOptions, platform: &Platform) -> Value {
         "UIDeviceFamily": [4],
         "WKApplication": true,
         "WKCompanionAppBundleIdentifier": phone.bundle_id,
-        "WKRunsIndependentlyOfCompanionApp": true,
+        "WKRunsIndependentlyOfCompanionApp": independent,
     });
     publication::declare_languages(&mut info, phone);
     info
@@ -92,11 +92,6 @@ pub(crate) fn given(phone: &Path) -> Result<PlistOptions> {
     given.short_version = need("CFBundleShortVersionString")?;
     given.build_version = need("CFBundleVersion")?;
     Ok(given)
-}
-
-/// The Info.plist of the watch app of an iPhone app on a simulator.
-pub(crate) fn simulator_info(phone: &PlistOptions) -> Value {
-    info(phone, &platform(true))
 }
 
 /// Refuse before the phone's link, which takes minutes.
@@ -184,6 +179,7 @@ pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOption
 }
 
 pub struct Product {
+    independent: bool,
     modules: modules::Modules,
     pub(crate) plan: exact_plan::Plan,
     pub(crate) queries: Option<queries::Selection>,
@@ -199,7 +195,11 @@ impl Product {
     }
 
     pub(crate) fn simulator_info(&self, phone: &PlistOptions) -> Value {
-        let mut properties = simulator_info(phone);
+        self.properties(phone, &platform(true))
+    }
+
+    fn properties(&self, phone: &PlistOptions, platform: &Platform) -> Value {
+        let mut properties = info(phone, platform, self.independent);
         self.modules.properties(&mut properties);
         properties
     }
@@ -237,6 +237,7 @@ pub fn compile(
         |plan, id| modules.select(app, plan, id),
     )
     .map(|(plan, queries)| Product {
+        independent: entry.independent,
         plan,
         queries,
         modules,
@@ -299,13 +300,13 @@ impl Watch<'_> {
             plan,
             queries,
             modules,
+            ..
         } = product;
         let archive = match archive {
             Some(path) => path,
             None => session(&platform, product)?,
         };
-        let mut properties = info(phone, &platform);
-        modules.properties(&mut properties);
+        let mut properties = product.properties(phone, &platform);
         if entry.syncs() {
             properties["ExactSend"] = json!(entry.watch_state);
             properties["ExactReceive"] = json!(entry.sync);

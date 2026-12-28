@@ -130,6 +130,24 @@ pub(in super::super) fn present<const SELECT: u32>(
             side(sides, exact_scene::ScrollPosition::new(node, request, x, y));
         }
     }
+    // What controls of the app cover of a document.
+    if cfg!(exact_reader_edges) && kind == Kind::WebView {
+        let edges = exact_core_plan::native_tables::scroll_edges(core, row.id, false);
+        if edges != [0; 4] {
+            let [top, right, bottom, left] = edges.map(|units| units as f32 / 64.);
+            side(
+                sides,
+                exact_scene::ScrollPolicy {
+                    node,
+                    content_top: top,
+                    content_right: right,
+                    content_bottom: bottom,
+                    content_left: left,
+                    ..Default::default()
+                },
+            );
+        }
+    }
     // A symbol-only button has no text run to carry its own foreground.
     if kind == Kind::Button {
         if let Some(l) = row.layout.filter(|l| l.text.colour()) {

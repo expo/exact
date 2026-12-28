@@ -181,6 +181,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.app_modules && !(plan.shared_streams || plan.development),
             "exact_no_shared_streams",
         ),
+        (
+            plan.app_modules && !(plan.lossless_changes || plan.development),
+            "exact_no_lossless_changes",
+        ),
         (plan.date_picker, "exact_date_input"),
         (plan.uikit.multiple_dates, "exact_multiple_dates"),
         (plan.color_well, "exact_color_input"),
@@ -508,6 +512,10 @@ pub struct CoreArchivePlan {
     /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
     pub reader: bool,
     pub reader_links: bool,
+    /// Controls of the app cover an edge of an `iframe`.
+    pub reader_edges: bool,
+    /// An `iframe` tells the app that its document lost its process.
+    pub reader_lost: bool,
     pub reader_place: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
@@ -564,6 +572,7 @@ pub struct CoreArchivePlan {
     pub app_modules: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,
+    pub lossless_changes: bool,
     pub app_module_views: bool,
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
@@ -880,6 +889,8 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (mac && plan.mac_reader, "exact_mac_reader"),
         (!mac && plan.reader, "exact_reader"),
         (plan.reader_links, "exact_reader_links"),
+        (plan.reader_edges, "exact_reader_edges"),
+        (plan.reader_lost, "exact_reader_lost"),
         (plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (

@@ -12,6 +12,7 @@ class SurfaceHostTest {
     private val page = ExactCanvasView()
     private val host = ExactWorldHost()
     private val queue = ExactWorldPostQueue()
+    private val records = ArrayList<String>()
 
     init {
         ExactAppSurface.opened.clear()
@@ -19,7 +20,7 @@ class SurfaceHostTest {
         SurfaceNative.heard.clear()
         SurfaceNative.shown = emptyList()
         SurfaceNative.scene = emptyList()
-        host.attach(activity, root, page, { _, _ -> })
+        host.attach(activity, root, page, { name, json -> records.add("$name $json") })
         host.onStart()
         host.onResume()
         host.onWindowFocusChanged(true)
@@ -737,6 +738,145 @@ class SurfaceHostTest {
         expect(tap + listOf("wheel 10.0 -40.0", "key 0 29"), log)
     }
 
+    /** A shader canvas whose own arguments are `args`, in the encoding of the engine. */
+    private fun shader(node: Int, vararg args: Pair<String, Any>, generation: Int = 1): ShownSurface {
+        val out = java.io.ByteArrayOutputStream()
+        fun field(bytes: ByteArray) {
+            val length = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(bytes.size)
+            out.write(length.array())
+            out.write(bytes)
+        }
+        for ((name, value) in args) {
+            field(name.toByteArray())
+            field((if (value is Double) "number" else "string").toByteArray())
+            field(
+                if (value is Double) {
+                    java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putDouble(value).array()
+                } else {
+                    value.toString().toByteArray()
+                },
+            )
+        }
+        return ShownSurface(node, generation, "@exact/shader:fog", out.toByteArray())
+    }
+
+    /** What the host asked of the shader since the last look, without its arguments. */
+    private fun asked(shader: ExactAppSurface = mounted()) =
+        shader.calls.filter { !it.startsWith("args") }.also { shader.calls.clear() }
+
+    /** A frame of the page, which shows the canvas or has it scrolled away. */
+    private fun frame(shown: Boolean) {
+        page.paint = { if (shown) page.drawSurface(SceneNode(4, 1), it, 120f, 80f, null) }
+        page.draw(android.graphics.Canvas())
+    }
+
+    fun aShaderDrawsOnlyWhileThePageShowsIt() {
+        shows(shader(4))
+        expect(listOf("start", "resume", "focus true"), asked())
+        frame(shown = false)
+        frame(shown = false)
+        expect(listOf("stop"), asked())
+        frame(shown = true)
+        frame(shown = true)
+        expect(listOf("start"), asked())
+        host.onStop()
+        frame(shown = true)
+        expect(listOf("stop"), asked())
+        host.onStart()
+        expect(listOf("start"), asked())
+        frame(shown = false)
+        host.onStop()
+        host.onStart()
+        expect(listOf("stop"), asked())
+        shows(row(4, "meter", "", generation = 2))
+        asked()
+        frame(shown = false)
+        expect(emptyList<String>(), asked())
+    }
+
+    fun aShaderSaysHowItsViewDraws() {
+        shows(shader(4, "renderScale" to 0.5, "alphaMode" to "premultiplied"))
+        expect(false, page.surfaces.single().texture.isOpaque)
+        expect("scale 0.5", asked().first())
+        for (refused in listOf(0.0, 1.5, 1.00000001, Double.NaN, "aaaaaa@?")) shows(shader(4, "renderScale" to refused))
+        expect(emptyList<String>(), asked())
+        shows(shader(4, "renderScale" to 1.0))
+        expect(listOf("scale 1.0"), asked())
+        shows(shader(4, "renderScale" to 1e-60))
+        expect(listOf("scale ${1f / 8192}"), asked())
+        shows(shader(4, "alphaMode" to "opaque", generation = 2))
+        expect(true, page.surfaces.single().texture.isOpaque)
+    }
+
+    fun aShaderHoldsItsTimeWithoutAnimations() {
+        val motion = android.animation.ValueAnimator
+        shows(shader(4))
+        asked()
+        motion.enable(false)
+        motion.enable(false)
+        expect(listOf("post hold"), asked())
+        shows(shader(4, generation = 2))
+        expect("post hold", asked().first())
+        host.onStop()
+        motion.enable(true, tell = false)
+        asked()
+        host.onStart()
+        expect(listOf("post run"), asked())
+        shows(row(4, "meter", "", generation = 3))
+        asked()
+        motion.enable(false)
+        expect(emptyList<String>(), asked())
+        val watchers = motion.watchers
+        host.onDestroy()
+        expect(watchers - 1, motion.watchers)
+        motion.enable(true)
+    }
+
+    fun aShaderTakesNoInputAndSaysWhyItStopped() {
+        shows(shader(4))
+        check(!touch(0, 8 to 40f) && !touch(1, 8 to 40f))
+        check(!page.dispatchGenericMotionEvent(android.view.MotionEvent(8, 0 to 40f)))
+        check(!page.dispatchGenericMotionEvent(android.view.MotionEvent(7, 0 to 40f)))
+        expect(emptyList<String>(), mounted().events)
+        expect(emptyList<ShownSurface>(), page.scene.shownSurfaces)
+        mounted().listener.onRecord("{ready=true, error=}")
+        activity.settle()
+        expect(emptyList<String>(), records)
+        mounted().listener.onReady()
+        // The frame thread can publish a state that the main thread hears after the failure.
+        mounted().listener.onRecord("{ready=true, error=late}")
+        mounted().listener.onFailure("no Vulkan 1.1")
+        activity.settle()
+        val name = "@exact/shader:fog"
+        expect(listOf("$name {ready=true, error=}", "$name {ready=false, error=no Vulkan 1.1}"), records)
+        expect(0, root.children.size)
+        records.clear()
+        shows(*four.drop(1).toTypedArray(), fifth, shader(9))
+        check(records.single().startsWith("$name {ready=false, error=At most 4"))
+    }
+
+    fun aLatePictureLeavesTheFailure() {
+        shows(shader(4))
+        mounted().listener.onRecord("early")
+        activity.settle()
+        mounted().listener.onFailure("lost")
+        mounted().listener.onReady()
+        expect(false, page.surfaces.single().ready)
+        activity.settle()
+        expect(listOf("@exact/shader:fog {ready=false, error=lost}"), records)
+    }
+
+    fun aShadersStateReachesThePageFromTheMainThread() {
+        shows(shader(4))
+        val name = "@exact/shader:fog"
+        mounted().listener.onRecord("first")
+        mounted().listener.onReady()
+        mounted().listener.onRecord("second")
+        expect(emptyList<String>(), records)
+        activity.settle()
+        expect(listOf("$name first", "$name second"), records)
+    }
+
     private fun touch(action: Int, vararg points: Pair<Int, Float>) =
         page.listener!!.onTouch(page, android.view.MotionEvent(action, *points))
 
@@ -777,5 +917,11 @@ fun main() {
     SurfaceHostTest().theSurfaceFollowsTheActivity()
     SurfaceHostTest().onlyTheCurrentPictureCanBecomeReady()
     SurfaceHostTest().aPageThatStartsBeforeTheViewsShowsItsSurface()
+    SurfaceHostTest().aShaderDrawsOnlyWhileThePageShowsIt()
+    SurfaceHostTest().aShaderSaysHowItsViewDraws()
+    SurfaceHostTest().aShaderHoldsItsTimeWithoutAnimations()
+    SurfaceHostTest().aShaderTakesNoInputAndSaysWhyItStopped()
+    SurfaceHostTest().aLatePictureLeavesTheFailure()
+    SurfaceHostTest().aShadersStateReachesThePageFromTheMainThread()
     println("SurfaceHostTest passed")
 }
