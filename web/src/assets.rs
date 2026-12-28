@@ -664,21 +664,72 @@ fn analyze_flow_range(
     returned
 }
 
+#[derive(Default)]
+pub(crate) struct SourceIndex {
+    writers: BTreeMap<Output, Vec<u32>>,
+    handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
+    slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
+    uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
+}
+
+impl SourceIndex {
+    fn new(plan: &Plan) -> Self {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.asset_indexes);
+        let mut index = Self::default();
+        for (aid, action) in plan.actions.iter().enumerate() {
+            let mut record = |output| index.writers.entry(output).or_default().push(aid as u32);
+            for w in action.writes.iter() {
+                record(Output::Slot(plan.writes[w.0 as usize].slot.0));
+            }
+            let code = plan.code(action.body);
+            let implicit = action.writes.is_empty();
+            if !implicit
+                && (plan.component_use_actions.is_empty()
+                    || !code.contains(&(Opcode::CallActionProp as u8)))
+            {
+                continue;
+            }
+            for ins in instructions(code).flatten() {
+                let id = ins.args[0] as u32;
+                if ins.op == Opcode::StoreSlot && implicit {
+                    record(Output::Slot(id));
+                } else if ins.op == Opcode::CallActionProp {
+                    for arg in 0..ins.args[1] as u16 {
+                        record(Output::Argument(ActionsId(id), arg));
+                    }
+                }
+            }
+        }
+        for (site, node) in plan.view_nodes() {
+            for hid in node.handlers.iter() {
+                let entry = index.handlers.entry(plan.handler(hid).action);
+                entry.or_default().push((NodesId(site as u32), hid));
+            }
+        }
+        for uf in &plan.component_use_frames {
+            for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
+                let action = plan.component_use_action(act_id).target;
+                let entry = index.slots.entry(action);
+                entry.or_default().push((uf.use_id, slot_idx, act_id));
+            }
+        }
+        for (idx, u) in plan.component_uses.iter().enumerate() {
+            let uses = index.uses.entry(u.def).or_default();
+            uses.push(ComponentUsesId(idx as u32));
+        }
+        index
+    }
+}
+
+type Visit<T> = (T, Option<ArmsId>, Option<ComponentUsesId>, Projection);
+
 struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
-    writers: BTreeMap<Output, Vec<u32>>,
-    action_handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
-    action_slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
-    def_uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
+    sources: &'a SourceIndex,
     action_flows: BTreeMap<u32, Option<BodyFlow>>,
     out: Vec<String>,
-    seen_code: BTreeSet<(
-        u32,
-        u32,
-        Option<ArmsId>,
-        Option<ComponentUsesId>,
-        Projection,
-    )>,
+    seen_code: BTreeSet<Visit<(u32, u32)>>,
     seen_slots: BTreeSet<(u32, Projection)>,
     seen_derives: BTreeSet<(u32, Option<ComponentUsesId>, Projection)>,
     seen_resources: BTreeSet<(u32, Projection)>,
@@ -686,64 +737,15 @@ struct AssetWalker<'a, 'b> {
     seen_action_params: BTreeSet<(u32, u16, Option<ComponentUsesId>, Projection)>,
     #[cfg(test)]
     visits: tests::Visits,
-    queue: Vec<(Code, Option<ArmsId>, Option<ComponentUsesId>, Projection)>,
+    queue: Vec<Visit<Code>>,
 }
 
 impl<'a, 'b> AssetWalker<'a, 'b> {
     fn new(plan: &'a Plan<'b>, seeds: &[(Code, Option<ArmsId>)]) -> Self {
-        let mut writers: BTreeMap<Output, Vec<u32>> = BTreeMap::new();
-        for (aid, action) in plan.actions.iter().enumerate() {
-            let mut record = |output| writers.entry(output).or_default().push(aid as u32);
-            for w in action.writes.iter() {
-                record(Output::Slot(plan.writes[w.0 as usize].slot.0));
-            }
-            if !action.writes.is_empty() && plan.component_use_actions.is_empty() {
-                continue;
-            }
-            let code = plan.code(action.body);
-            if action.writes.is_empty()
-                || (!plan.component_use_actions.is_empty()
-                    && code.contains(&(Opcode::CallActionProp as u8)))
-            {
-                for ins in instructions(code).flatten() {
-                    let id = ins.args[0] as u32;
-                    if ins.op == Opcode::StoreSlot && action.writes.is_empty() {
-                        record(Output::Slot(id));
-                    } else if ins.op == Opcode::CallActionProp {
-                        for arg in 0..ins.args[1] as u16 {
-                            record(Output::Argument(ActionsId(id), arg));
-                        }
-                    }
-                }
-            }
-        }
-        let mut action_handlers: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (site, node) in plan.view_nodes() {
-            for hid in node.handlers.iter() {
-                let entry = action_handlers.entry(plan.handler(hid).action);
-                entry.or_default().push((NodesId(site as u32), hid));
-            }
-        }
-        let mut action_slots: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for uf in &plan.component_use_frames {
-            for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
-                let entry = action_slots.entry(plan.component_use_action(act_id).target);
-                entry.or_default().push((uf.use_id, slot_idx, act_id));
-            }
-        }
-        let mut def_uses: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (idx, u) in plan.component_uses.iter().enumerate() {
-            def_uses
-                .entry(u.def)
-                .or_default()
-                .push(ComponentUsesId(idx as u32));
-        }
+        let sources = &plan.facts.view.asset_sources;
         Self {
             plan,
-            writers,
-            action_handlers,
-            action_slots,
-            def_uses,
+            sources: sources.get_or_init(|| SourceIndex::new(plan)),
             action_flows: BTreeMap::new(),
             out: Vec::new(),
             seen_code: BTreeSet::new(),
@@ -776,12 +778,11 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         projection: &Projection,
         flows: &mut Vec<(AssetFlow, Option<ArmsId>, Option<ComponentUsesId>)>,
     ) {
+        let sources = self.sources;
         let mut pending = vec![(action_id, param_idx, None, projection.clone())];
         while let Some((aid, pidx, active_use, projection)) = pending.pop() {
-            if !self
-                .seen_action_params
-                .insert((aid.0, pidx, active_use, projection.clone()))
-            {
+            let key = (aid.0, pidx, active_use, projection.clone());
+            if !self.seen_action_params.insert(key) {
                 continue;
             }
             for (caller, flow) in self.outputs(Output::Argument(aid, pidx), &projection) {
@@ -792,7 +793,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 }
                 flows.push((flow, None, active_use));
             }
-            for &(site, hid) in self.action_handlers.get(&aid).into_iter().flatten() {
+            for &(site, hid) in sources.handlers.get(&aid).into_iter().flatten() {
                 #[cfg(test)]
                 {
                     self.visits.handlers += 1;
@@ -806,7 +807,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                     ));
                 }
             }
-            for &(use_id, slot_idx, act_id) in self.action_slots.get(&aid).into_iter().flatten() {
+            for &(use_id, slot_idx, act_id) in sources.slots.get(&aid).into_iter().flatten() {
                 #[cfg(test)]
                 {
                     self.visits.action_slots += 1;
@@ -848,7 +849,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         if let Some((def, index)) = prop {
             let uses = match &context {
                 Some(uid) => std::slice::from_ref(uid),
-                None => self.def_uses.get(&def).map_or(&[][..], Vec::as_slice),
+                None => self.sources.uses.get(&def).map_or(&[][..], Vec::as_slice),
             };
             for &uid in uses {
                 #[cfg(test)]
@@ -888,7 +889,8 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 
     fn outputs(&mut self, output: Output, projection: &Projection) -> Vec<(ActionsId, AssetFlow)> {
         let plan = self.plan;
-        self.writers
+        self.sources
+            .writers
             .get(&output)
             .into_iter()
             .flatten()
@@ -958,7 +960,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 
     fn run(&mut self) -> Vec<String> {
         while let Some((code, arm, context, projection)) = self.queue.pop() {
-            let key = (code.offset, code.len, arm, context, projection.clone());
+            let key = ((code.offset, code.len), arm, context, projection.clone());
             if code.len != 0 && self.seen_code.insert(key) {
                 if let Some(body) = analyze_flow(self.plan, code) {
                     self.follow(body.returned.project(&projection), arm, context);
