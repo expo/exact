@@ -414,24 +414,13 @@ fn apple_sign_in_links_only_apple_and_requires_the_bundle_identifier() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let entry = app.join("app.contract");
-    fs::write(
-        &entry,
-        r#"use signInWithApple, SignInCredential from "@exact/sign-in"
-component App:
-  mutation cred as shape SignInCredential
-  action start:
-    send cred = signInWithApple(nonce="0123456789abcdef0123456789abcdef")
-  view:
-    button "Continue" press=start
-"#,
-    )
-    .unwrap();
-    let manifest = r#"{"app":{"id":"dev.example.preview","name":"Preview"},
-      "packages":["@exact/sign-in"],"grants":["signin.apple"],
-      "config":{"@exact/sign-in":{"apple.clientId":"dev.example.preview"}}}"#;
+    let example = root().join("modules/packages/sign-in/tests/apple");
+    fs::copy(example.join("app.contract"), &entry).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(example.join("app.json")).unwrap()).unwrap();
     let unused = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     for host in ["ios", "macos"] {
-        fs::write(app.join("app.json"), manifest).unwrap();
+        fs::copy(example.join("app.json"), app.join("app.json")).unwrap();
         let select = if host == "ios" { ios } else { macos };
         let plain = select(&unused, app).unwrap();
         assert!(!plain.apple_sign_in && !plain.has_module("ExactSignIn"));
@@ -444,19 +433,23 @@ component App:
             .iter()
             .any(|s| s.ends_with("ExactSignIn.swift")));
         assert!(!provider.bindings.contains("signInWithGoogle"));
-        compile(host, &pkg);
         let contract::PortCompiled::Ordinary(plan, _) =
             contract::compile_path_ported_for_target(&entry, host).unwrap()
         else {
             panic!()
         };
-        fs::write(
-            app.join("app.json"),
-            manifest.replace("clientId\":\"dev", "clientId\":\"other"),
-        )
-        .unwrap();
+        manifest["config"][exact_pkg_sign_in::PACKAGE_ID]["apple.clientId"] =
+            "other.example".into();
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         assert!(select(&plan, app).err().unwrap().contains("apple.clientId"));
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the Swift sign-in provider"]
+fn builds_the_apple_sign_in_provider_for_both_apple_hosts() {
+    compile_example("sign-in/tests/apple");
 }
 
 #[cfg(target_os = "macos")]
