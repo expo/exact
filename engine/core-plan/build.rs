@@ -530,6 +530,9 @@ fn main() {
     if !selected.dials {
         tables.retain(|t| t["name"] != "dials");
     }
+    if !selected.surface_colors {
+        tables.retain(|t| t["name"] != "surface_colors");
+    }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
     }

@@ -11,6 +11,7 @@ enum Kind {
     Number,
     String,
     Boolean,
+    Color,
 }
 impl Arg {
     pub const fn number(name: &'static str) -> Self {
@@ -31,11 +32,19 @@ impl Arg {
             kind: Kind::Boolean,
         }
     }
+    /// A colour that the page names with `color("…")`.
+    pub const fn color(name: &'static str) -> Self {
+        Self {
+            name,
+            kind: Kind::Color,
+        }
+    }
     fn kind(&self) -> &'static str {
         match self.kind {
             Kind::Number => "number",
             Kind::String => "string",
             Kind::Boolean => "boolean",
+            Kind::Color => "color",
         }
     }
 }
@@ -50,6 +59,7 @@ enum Value {
     Number(f64),
     String(String),
     Boolean(bool),
+    Color([u8; 4]),
 }
 impl Args {
     pub fn with_boolean(mut self, name: &'static str, value: bool) -> Self {
@@ -60,6 +70,19 @@ impl Args {
         match self.values.iter().find(|(n, _)| *n == name) {
             Some((_, Value::Boolean(value))) => Ok(*value),
             _ => Err(missing(name, "boolean")),
+        }
+    }
+    pub fn with_color(mut self, name: &'static str, rgba: [u8; 4]) -> Self {
+        self.values.push((name, Value::Color(rgba)));
+        self
+    }
+    /// Red, green, blue and alpha in sRGB, as they show at the canvas's place: under its
+    /// `color-scheme`, and under the scheme that the app or the system has now. The channels are
+    /// not multiplied by alpha.
+    pub fn color(&self, name: &str) -> Result<[u8; 4], Refusal> {
+        match self.values.iter().find(|(n, _)| *n == name) {
+            Some((_, Value::Color(rgba))) => Ok(*rgba),
+            _ => Err(missing(name, "color")),
         }
     }
     pub fn with_number(mut self, name: &'static str, value: f64) -> Self {
@@ -84,7 +107,7 @@ impl Args {
     }
     /// Reads what a host's engine wrote: the name, the type and the value of each argument,
     /// each a little-endian `u32` length and that many bytes. A number's value is its `f64`.
-    /// A boolean is one byte, 0 for false or 1 for true.
+    /// A boolean is one byte, 0 for false or 1 for true. A color is its four bytes.
     #[doc(hidden)]
     pub fn read(surface: &str, declared: &[Arg], mut bytes: &[u8]) -> Result<Self, Refusal> {
         let mut fields = Vec::new();
@@ -112,6 +135,10 @@ impl Args {
                     args.with_number(arg.name, f64::from_le_bytes(bytes))
                 }
                 Kind::String => args.with_string(arg.name, text(value)),
+                Kind::Color => {
+                    let rgba = value.try_into().map_err(|_| missing(arg.name, "color"))?;
+                    args.with_color(arg.name, rgba)
+                }
                 Kind::Boolean => match value {
                     [0] => args.with_boolean(arg.name, false),
                     [1] => args.with_boolean(arg.name, true),
