@@ -593,6 +593,10 @@ A route line takes these fields:
 
 `detents`, `sizing` and the sheet options need `modal` or `modal-on-compact`. An `inspector` route also takes `detents`, and needs a parent route. See [Routes and overlays](contract.md#routes-and-overlays).
 
+Use `lookup "/lookup" modal detents="medium large" -exact-sheet-placement="trailing"` to keep the leading side visible when space allows. Choose `leading`, `center`, `trailing` or `automatic`. The edges follow the writing direction. iOS 27 and later decide where the sheet fits. Earlier versions keep automatic placement. The web applies the preference from 840 pixels wide. Omit it on other hosts.
+
+On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The action `action recordStop(stop: string):` receives the declared word when the sheet opens and whenever the selected stop changes. Dragging leaves `navigationSelectedDetent` unchanged.
+
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
 ### component
@@ -1557,6 +1561,20 @@ State can change these values of a shape. A choice is one between literals, as i
 | `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes |
 | `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes |
 
+Only the web takes a `viewBox` or a `preserveAspectRatio` that follows state. For a drawing that pans or zooms on the other hosts, write the `viewBox` as a literal and compute the points in its units:
+
+```contract
+component App:
+  state x = 0
+  action pan:
+    x = x + 20
+  view:
+    column gap=8:
+      svg width=200 height=100 viewBox="0 0 200 100" aria-label="Map":
+        path d=`M${10 - x} 10L${100 - x} 90` stroke="#245c43" stroke-width=2 fill="none"
+      button "Pan" press=pan
+```
+
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
 Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
@@ -1564,7 +1582,8 @@ Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 das
 Where an `svg` takes an `if` or a `for` depends on the host. The web has none of the limits below.
 
 - **`if` on iOS, macOS, Android, Linux and Windows:** an `svg` takes one `if` that follows state, with its `elif` and `else`. Put it directly in the `svg`, with only plain shapes and groups in it and beside it. Put the `svg` in a container such as a `column`.
-- **A second `if` beside the first, or one in a `g` or a `for`:** on those hosts, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
+- **Inside a `g` or a keyed `for` on iOS and macOS**, an `if` can show and hide shapes for each item. On iOS, a loop or branch can also define a static `clipPath`, `mask` or gradient. A reference uses the nearest enclosing branch or loop that defines the id, then the enclosing `svg`.
+- **For a second `if` directly in the `svg`, or a nested condition on Android, Linux and Windows**, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
 - **`for` on iOS, macOS, Android, Linux and Windows:** it works directly in the `svg` or in a `g`. On iOS, `exact check` refuses it in a `clipPath`, `mask` or gradient.
 
 Items that share one style can also be one shape, which is less for a host to draw. This drawing follows a list and a state without a `for` or an `if`:
@@ -2379,7 +2398,7 @@ The fields of each record, in order, with each field's Contract type.
 | `KeyboardGeometryEvent` | `height: number` |
 | `DragEvent` | `offsetX: number`, `offsetY: number`, `files: Picked[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]`, `dropEffect: string` (`"none"`, `"copy"` or `"move"`) |
 | `DragDataItem` | `index: number`, `type: string`, `data: string` |
-| `ReorderEvent` | `from: string`, `to: string` |
+| `ReorderEvent` | `from: string`, `to: string`, `dropEffect: string` (`"move"`, or `"copy"` on macOS when a person holds Option as they drop a [grip with `effectAllowed="copyMove"`](interactions.md#drag-and-drop)) |
 | `ListActionEvent` | `keys: string[]` |
 | `ClipboardEvent` | `text: string`, `files: Picked[]`, `html: string?` |
 | `ToggleEvent` | `oldState: string`, `newState: string` |
@@ -2640,7 +2659,8 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
-| `openURL(url, id)` | The same, with an ID for the reply. | None yet |
+| `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS |
+| `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if iOS accepted the handoff or `"failed"` otherwise. | Standalone iOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `showFile(path, title=)` | Shows a file of the app in another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |

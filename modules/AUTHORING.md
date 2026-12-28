@@ -572,6 +572,8 @@ or capture is suspended. A still picture leaves the count alone.
 When capture ends, `reason` is `cancelled`, `window-closed`,
 `stopped`, `invalid-selection`, `failed` or `unsupported`. Another start while
 the picker or capture is open ends with `busy`.
+If you [include app audio on Windows](#include-app-audio-on-windows),
+the stream can also end with `audio-unavailable`.
 
 Replace `FrameProbe` with your own `WindowFrameConsumer` in the installed
 module. One worker calls `consume` serially off the UI thread. It lends
@@ -618,6 +620,42 @@ The texture follows the window after its size stays the same for 100 ms.
 Finish reading before `consume` returns or hold a `KeptWindowFrame` until
 the GPU or encoder finishes, even across a resize or stop. Each session
 can keep two frames. Releasing a kept frame frees its slot.
+
+### Include app audio on Windows
+
+In the installed `rust/Cargo.toml`, set `default = ["audio"]` under
+`[features]`, or `default = ["audio", "hevc"]` to also use the encoder.
+In `module.contract`, put
+`enum WindowAudioScope = "application" | "process-tree"` above `module:`
+and `read windowAudioScope() -> WindowAudioScope` under it. If the module
+also targets macOS, implement `windowAudioScope()` in `macos/Provider.swift`
+too. The declaration applies to both providers.
+
+Read `windowAudioScope()` before opening the picker so you can explain
+what the person will share. Windows returns `"process-tree"`. Sound can
+come from any window of the selected process and from its children.
+The other scope, `"application"`, covers all windows of the selected app.
+
+The installed probe reports the first audio packet. In `rust/session.rs`,
+replace `audio::probe()` with `receive_audio` and define
+`fn receive_audio(sample: audio::Sample<'_>)`. A separate worker calls it
+serially. Return promptly. Copy any samples you need after the call.
+
+- `audio::Frames::Pcm(frames)` borrows stereo pairs of signed 16-bit
+  samples at 48 kHz. `audio::Frames::Silence(n)` represents `n` silent pairs.
+- Compare `sample.capture_time` with `frame.capture_time.Duration`. Both
+  count 100 ns ticks from the system performance counter. The audio time
+  is for the first pair. Resizing keeps the clock and sound continues
+  when the picture is `paused`.
+- `sample.discontinuity` marks a gap. The worker skips packets with
+  unreliable timestamps and marks the next one. The app handles gaps,
+  mixing, encoding and files.
+
+Closing the `windowCapture` stream stops both workers. Closing the
+selected window ends the stream with `window-closed`, even while audio
+starts. Any error starting or capturing [process tree audio](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)
+ends the stream with `audio-unavailable`. A quiet source is valid. The
+worker never opens a system-wide loopback stream or a microphone.
 
 ### Encode the window on macOS
 
@@ -6261,13 +6299,23 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+new binary.
+
+On macOS, a Swift module can use the same grant and `launch()` method to
+start a crash reporter before the first window opens. The method runs once
+per process, after any launch parts listed in the manifest. The first window
+uses that instance. Other windows get their own instances without another
+call to `launch()`. Wait for a page call before using the window.
+A shared app manifest can keep the grant for iOS or Android. The Mac app
+links the hook only when it uses a module that requires the grant.
+
+Android has the same hook, [described below](#run-a-module-at-launch-on-android).
 `exact check` refuses a module that requires the grant on other hosts.
 
-The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
-`exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
-without a host pack, which links a standalone app. [Sign a device
-build](#sign-externally) separately.
+Run `exact build ios --sdk simulator --plan --json` to check the module SDK.
+A pack with `module_launch` can link the callback. If the pack lacks the hook
+or the app also declares background tasks, build from an Exact checkout
+without a host pack. [Sign a device build](#sign-externally) separately.
 
 ### Run a module at launch on Android
 
@@ -6449,12 +6497,22 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
-For **Spotlight results** in a standalone iOS or macOS app, let one
-Swift provider map the selected item to a route. Add
-`requires app.spotlight` to its `module.contract` and include
-`"app.spotlight"` in the app's `grants`. Use the module in Contract as
-you would for indexing. On the module class, implement the following
-method for an app with routes `/` and `/article/:id`.
+For **Spotlight results** in a standalone iOS or macOS app without
+collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
+or `worlds`), let one Swift provider map the selected item to a route.
+Add `requires app.spotlight` to its `module.contract` and include
+`"app.spotlight"` in the app's `grants`. Only one module in the app can
+require this grant.
+
+Other hosts refuse a module that requires `app.spotlight`. In an app
+that also runs there, call it under
+`if page.platform == "ios" || page.platform == "macos":` with `page`
+from [`exactPage()`](BUILTINS.md).
+
+Use the module in Contract, for example by calling an operation that
+indexes an article. On iOS and macOS, `exact check` refuses the grant
+if the app does not use the module. Then implement the following method
+on the module class, here for an app with routes `/` and `/article/:id`.
 
 ```swift
 static func spotlightRoute(for identifier: String) -> String {

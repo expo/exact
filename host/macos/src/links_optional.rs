@@ -581,6 +581,11 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
     );
     swift_sources! { swift;
+        selected.module_launch => [r#"  if host.isPrimaryWindow, let app = NSApp.delegate {
+    AppModuleHost.move(from: app, to: host)
+    AppModuleHost.attached(to: host)?.forEachModule { $0.context.displayView = host }
+  }
+"#];
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
         selected.has_menu_host() && selected.pad_buttons => ["  hearPads(mh)\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
