@@ -657,11 +657,12 @@ fn a_press_or_key_opens_one_picker_and_only_its_mount_gets_the_result() {
 
 #[cfg(any(exact_show_picker, not(exact_core_product)))]
 #[test]
-fn one_press_opens_one_picker_when_its_action_also_mounts_an_input() {
+fn a_command_waits_for_the_projection_of_its_action() {
     use exact_core_engine::HostCommand::ShowPicker;
-    for (commands, before, after) in [
-        (["late", "gone"], None, Some("late")),
-        (["late", "file"], Some("file"), None),
+    for (commands, opens) in [
+        (["late", "gone"], "late"),
+        (["late", "file"], "late"),
+        (["once", "file"], "file"),
     ] {
         let [first, second] = commands;
         let plan = contract::compile(&format!(
@@ -675,6 +676,7 @@ fn one_press_opens_one_picker_when_its_action_also_mounts_an_input() {
     column:
       button "Choose" press=choose("") testId="choose"
       input type="file" id="file" display="none" aria-label="File" testId="file"
+      input type="file" id="once" disabled=shown display="none" aria-label="Once" testId="once"
       if shown:
         input type="file" id="late" display="none" aria-label="Late" testId="late"
 "#
@@ -686,20 +688,7 @@ fn one_press_opens_one_picker_when_its_action_also_mounts_an_input() {
             Verdict::Queued
         );
         assert_eq!(engine.run(), Verdict::Accepted);
-        let opened = |commands: Vec<_>| match commands[..] {
-            [] => None,
-            [ShowPicker { id, .. }] => Some(id),
-            _ => panic!("{commands:?}"),
-        };
-        let find = |engine: &mut CoreEngine, name: &str| {
-            let test_id = name.into();
-            match engine.sync(Question::Find { test_id }).unwrap() {
-                Answered::Node(Some(id)) => id,
-                _ => panic!("missing {name}"),
-            }
-        };
-        let before = before.map(|name| find(&mut engine, name));
-        assert_eq!(opened(engine.take_host_commands()), before, "{commands:?}");
+        assert_eq!(engine.take_host_commands(), [], "{commands:?}");
         let revision = engine.take_revision().unwrap().unwrap();
         scene.apply(&revision).unwrap();
         let shown = Acknowledgement {
@@ -708,9 +697,15 @@ fn one_press_opens_one_picker_when_its_action_also_mounts_an_input() {
             revision: revision.header.revision,
         };
         assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
-        let after = after.map(|name| find(&mut engine, name));
-        let commands_after = engine.take_acknowledged_host_commands(shown);
-        assert_eq!(opened(commands_after), after, "{commands:?}");
+        let test_id = opens.into();
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id }) else {
+            panic!("missing {opens}")
+        };
+        let opened = engine.take_acknowledged_host_commands(shown);
+        assert!(
+            matches!(opened[..], [ShowPicker { id, .. }] if id == node),
+            "{commands:?}: {opened:?}"
+        );
     }
 }
 

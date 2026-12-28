@@ -790,6 +790,9 @@ const IMPORT: &str = r#"component App:
   state there = true
   state marks = 0
   state waits = false
+  state tag = ""
+  state late = false
+  state asked = 0
   task later when waits:
     after(20, choose)
   action choose:
@@ -803,31 +806,65 @@ const IMPORT: &str = r#"component App:
   action restore:
     there = true
     showPicker("docs")
-  action attach:
-    showPicker("shown")
-  action choices:
-    showPicker("kind")
+  action open(id: string):
+    asked = asked + 1
+    showPicker(id)
+  action renew:
+    tag = "new"
+    showPicker("docs")
+  action order:
+    late = true
+    showPicker("late")
+    showPicker("docs")
+  action skip:
+    late = false
+    showPicker("other")
+    showPicker("docs")
+  action cover:
+    showModal("card")
+  action uncover:
+    close("card")
   action wait:
     waits = true
   action mark:
     marks = marks + 1
   view:
-    column width=400 height=300 align-items="flex-start":
+    column width=400 height=600 align-items="flex-start":
       button "Import" press=choose
       button "Remove" press=remove
       button "Restore" press=restore
-      button "Attach" press=attach
-      button "Kinds" press=choices
+      button "Attach" press=open("shown")
+      button "Kinds" press=open("kind")
+      button "Day" press=open("day")
+      button "Hour" press=open("hour")
+      button "Tint" press=open("tint")
+      button "Renew" press=renew
+      button "Order" press=order
+      button "Skip" press=skip
+      button "Cover" press=cover
       button "Mark" press=mark
       button "Later" press=wait
       if there:
-        input id="docs" type="file" accept=".txt" multiple change=receive cancel=stopped display="none" aria-label="Import document"
+        input id="docs" type="file" value=tag accept=".txt" multiple change=receive cancel=stopped display="none" aria-label="Import document"
+      if late:
+        input id="late" type="file" display="none" aria-label="Late document"
+      input id="other" type="file" disabled=!late display="none" aria-label="Other document"
+      input id="day" type="date" aria-label="Day"
+      input id="hour" type="time" aria-label="Hour"
+      input id="tint" type="color" aria-label="Tint"
       input id="shown" type="file" cancel=stopped aria-label="Shown document"
       select id="kind" value="tea" aria-label="Kind":
         option "Tea" value="tea"
         option "Rice" value="rice"
       text `Heard${log}`
       text `Marks ${marks}`
+      dialog id="card" aria-label="Card":
+        button "Kinds behind" press=open("kind")
+        button "Sizes" press=open("size")
+        select id="size" value="s" aria-label="Size":
+          option "Small" value="s"
+          option "Large" value="l"
+        button "Uncover" press=uncover
 "#;
 
 #[allow(deprecated)]
@@ -937,6 +974,73 @@ async fn use_hidden_file_input() {
     hand.shows("Heard one.txt cancel cancel cancel cancel")
         .await;
     closed().await;
+
+    for (name, title) in [
+        ("Day", Some("Choose date")),
+        ("Hour", Some("Choose time")),
+        ("Tint", None),
+    ] {
+        let others = || {
+            let all = Window::list_toplevels().into_iter();
+            let all = all.filter_map(|w| w.downcast::<Window>().ok());
+            // GTK reports a folder that it was still reading when a file dialog closed.
+            all.filter(|w| *w != hand.0 && w.is_visible() && !w.is::<gtk4::MessageDialog>())
+                .collect::<Vec<_>>()
+        };
+        press(name);
+        until("the picker opens", || others().len() == 1).await;
+        let picker = others().remove(0);
+        assert!(title.is_none_or(|title| picker.title().unwrap() == title));
+        picker.close();
+        until("the picker closes", || others().is_empty()).await;
+    }
+
+    // The input takes another value while its dialog is open, so a new dialog replaces the old one.
+    press("Import");
+    let old = opened("Import document").await;
+    press("Renew");
+    until("the old dialog closes", || !old.is_visible()).await;
+    opened("Import document")
+        .await
+        .response(ResponseType::Cancel);
+    hand.shows("Heard one.txt cancel cancel cancel cancel cancel")
+        .await;
+    closed().await;
+
+    // The first command opens the input that its own action mounts.
+    press("Order");
+    opened("Late document").await.response(ResponseType::Cancel);
+    closed().await;
+    // An input that the action disables leaves the press to the next command.
+    press("Skip");
+    opened("Import document")
+        .await
+        .response(ResponseType::Cancel);
+    closed().await;
+
+    // A command cannot open the list of a select behind a dialog.
+    let select = first::<gtk4::DropDown>(hand.0.upcast_ref()).unwrap();
+    let list = part(select.upcast_ref(), "popover").unwrap();
+    let list = list.downcast::<gtk4::Popover>().unwrap();
+    list.popdown();
+    press("Cover");
+    hand.shows("Kinds behind").await;
+    let opens = Rc::new(Cell::new(false));
+    let seen = opens.clone();
+    list.connect_map(move |_| seen.set(true));
+    press("Kinds behind");
+    // GTK shows a list some time after the command. This one comes later and shows.
+    press("Sizes");
+    let size = labelled(hand.0.upcast_ref(), "Small").unwrap();
+    let size = size.ancestor(gtk4::DropDown::static_type()).unwrap();
+    let sizes = part(&size, "popover").unwrap();
+    until("the list in the dialog opens", || sizes.is_mapped()).await;
+    assert!(!opens.get());
+    press("Uncover");
+    until("the card closes", || {
+        labelled(hand.0.upcast_ref(), "Uncover").is_none()
+    })
+    .await;
 
     // The window closes with the dialog open.
     press("Import");

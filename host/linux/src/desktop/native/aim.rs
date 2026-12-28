@@ -24,6 +24,11 @@ pub(in crate::desktop) fn bind(
                     return None;
                 }
             }
+            #[cfg(feature = "commands")]
+            if matches!(action, Aimed::Picker) {
+                // GTK opens the list of a `select` behind a dialog too.
+                c.filter(|c| c.modal == _modal && c.enabled && !c.hidden)?;
+            }
             Some((c?.target, action))
         })
         .collect()

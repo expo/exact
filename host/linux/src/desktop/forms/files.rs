@@ -748,7 +748,7 @@ pub(in crate::desktop) struct Unshown {
 
 /// The one dialog that a window opens for its unshown inputs.
 #[derive(Default)]
-pub(in crate::desktop) struct UnshownDialog(Option<Box<(Rc<Chooser>, Target)>>);
+pub(in crate::desktop) struct UnshownDialog(Option<Box<(Rc<Chooser>, Arc<Picker>)>>);
 
 impl UnshownDialog {
     /// `inputs` are those that can still take files. The dialog of another one closes.
@@ -758,15 +758,15 @@ impl UnshownDialog {
         inputs: Vec<Unshown>,
         tx: &Sender<Action>,
     ) {
-        if let Some((chooser, target)) = self.0.as_deref() {
-            if !inputs.iter().any(|input| input.target == *target) {
+        if let Some((chooser, field)) = self.0.as_deref() {
+            if !inputs.iter().any(|input| Arc::ptr_eq(&input.field, field)) {
                 chooser.cancel();
             }
         }
         let Some(input) = inputs.into_iter().find(|input| input.opens) else {
             return;
         };
-        let (chooser, target) = &mut **self.0.get_or_insert_with(|| {
+        let (chooser, field) = &mut **self.0.get_or_insert_with(|| {
             let chooser = Rc::<Chooser>::default();
             let owner = Rc::downgrade(&chooser);
             parent.connect_unmap(move |_| {
@@ -774,12 +774,12 @@ impl UnshownDialog {
                     chooser.cancel();
                 }
             });
-            Box::new((chooser, input.target))
+            Box::new((chooser, input.field.clone()))
         });
         if chooser.busy() || !parent.is_mapped() {
             return;
         }
-        *target = input.target;
+        *field = input.field.clone();
         chooser.update(&input.name, &input.options);
         chooser.open(parent, input.field, input.target, tx.clone());
     }

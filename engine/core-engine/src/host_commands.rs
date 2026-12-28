@@ -1131,6 +1131,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
         let mut opened_picker = false;
         for cmd in pending {
+            // The next projection can mount or disable a control, and one press opens one picker.
+            #[cfg(any(exact_show_picker, not(exact_core_product)))]
+            if matches!(cmd, ShowPicker { .. }) && self.view.status.dirty() {
+                self.window.pending_host_commands.push(cmd);
+                continue;
+            }
             let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
@@ -1183,15 +1189,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 .iter()
                                 .any(|k| kind == *k as u32)
                     });
-                    // The next projection can mount the control or enable it.
-                    if found.is_none() && self.view.status.dirty() {
-                        self.window.pending_host_commands.push(ShowPicker {
-                            id,
-                            opener,
-                            file_only,
-                        });
-                        continue;
-                    }
                     #[cfg(any(
                         exact_ios_development,
                         all(target_vendor = "apple", exact_core_dynamic)
@@ -1202,10 +1199,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     // A computed id can miss. Spend the activation only after projection.
                     let Some(id) = found else { continue };
                     opened_picker = true;
-                    // The activation is spent, so a command that waits opens nothing.
-                    self.window
-                        .pending_host_commands
-                        .retain(|waits| !matches!(waits, ShowPicker { .. }));
                     #[cfg(any(
                         exact_show_picker,
                         all(not(exact_core_product), any(test, target_os = "ios"))
