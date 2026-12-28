@@ -6038,20 +6038,26 @@ component App:
 ### `lower-alertdialog`
 
 ```text
+A closing button without `press` is already Cancel. Leave off `-exact-button-role` or add a `press` action.
 An action sheet cannot take `-exact-return-presses="default"`. Remove it or use an alert with text, one cancel and at most three buttons
+An alert has only one Cancel button. Remove the second cancel role.
 An alert has room for one `image`, outside `for`. Remove this one, or use a plain `dialog`.
 An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.
+An alert's Cancel must always be available. Remove `disabled`, `inert` and `destructive` from this button.
+Give the alert a literal `id` and its Cancel button the same `commandfor` and `command="close"`.
 Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button
+The Cancel button also runs `…` on Escape or Back, which supply no press event. Give the button an action that takes no parameter.
+The Cancel button supplies the alert's `cancel=` action. Remove `cancel=` from the dialog or leave the button without a role and `press`.
 Use a labelled, bound checkbox without `switch`, as in `input type="checkbox" bind=suppress aria-label="Do not ask again"`.
 `…` cannot show a checkbox in a native alert. …
 alertdialog `dialog` `…` cannot take `closedby="…"`: …
-alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (`contract vocab navigation-stack`). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (`contract vocab navigation-stack`). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
 alertdialog `…` has no action: give it a `button` with `press` and …, or make it an alert that tells, with explanatory `text` and its one closing `button`
 alertdialog has a second text field; a prompt asks one thing (one `input`, or one on each arm of an `if` or `match`)
 alertdialog has a text field inside `for`, which can repeat, and a prompt has one
@@ -11214,6 +11220,12 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 `…` cannot answer `send … = share(…)` yet. Only the web says how a share ended. ….
+```
+
+### `share-preview-target`
+
+```text
+`…` cannot show another picture in the share sheet. Remove `preview=`, or call this `share` only where the `platform` field of `exactPage()` is `"ios"` or `"macos"`.
 ```
 
 ### `style-undrawn`

@@ -224,7 +224,7 @@ class PlainTypographyLabel: UILabel {
 }
 class TypographyLabel: PlainTypographyLabel {
   fileprivate var hadTracking = false, suppressedDraw = false, skipKernScan = false
-  fileprivate var wrapHints = false {
+  var wrapHints = false {
     didSet { if wrapHints != oldValue { setNeedsDisplay() } }
   }
   func layoutText(_ source: NSAttributedString, insertedAt: (Int) -> Void) -> NSAttributedString {

@@ -6,9 +6,9 @@ use contract::Manifest;
 
 pub(crate) const LIB: &str = "lib/arm64-v8a/libexact_canonical.so";
 pub(crate) const CLASS: &str = "CanonicalNative";
-pub(crate) const METHODS: [&str; 12] = [
+pub(crate) const METHODS: [&str; 13] = [
     "apply", "close", "drawings", "end", "letter", "open", "picture", "pixels", "refresh",
-    "scroll", "shown", "wanted",
+    "scroll", "shown", "still", "wanted",
 ];
 
 /// Whether app.json names the renderer.

@@ -123,6 +123,7 @@ pub(super) fn select(
         share,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_html: captured || exact_core_plan::share_html_required(plan),
+        share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         selection_results,
         text_ranges,
@@ -205,6 +206,7 @@ pub(super) struct Commands {
     pub share: bool,
     pub copy_image: bool,
     pub share_html: bool,
+    pub share_preview: bool,
     pub reveal: bool,
     pub reveal_results: bool,
     pub selection_results: bool,
@@ -280,6 +282,8 @@ pub(super) fn emit(
         sources.swift(commands.share_html, "excerpt/Excerpt");
         sources.swift(commands.share_html, "excerpt/Sheet");
         sources.swift(!commands.share_html, "excerpt/Plain");
+        sources.swift(commands.share_preview, "share-preview/Preview");
+        sources.swift(!commands.share_preview, "share-preview/None");
     }
     sources.swift(commands.reveal, "swift/Reveal");
     sources.swift(commands.reveal, "reveal/RevealOffset");

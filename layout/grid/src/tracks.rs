@@ -34,6 +34,11 @@ impl FrRemainder {
         self.0 = pending - raw as f32;
         unit(raw)
     }
+
+    /// Whether the shares add up to the space given out.
+    pub fn is_spent(&self) -> bool {
+        self.0 == 0.
+    }
 }
 
 pub(crate) fn share(total: i64, weight: i128, denominator: i128) -> i64 {

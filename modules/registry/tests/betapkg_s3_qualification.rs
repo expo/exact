@@ -1359,6 +1359,7 @@ fn swift6_slice3_adapters_typecheck_against_live_generated_protocols_with_warnin
         ])
         .arg(tmp.join("ExactModules.swiftmodule"))
         .arg(&runtime_swift)
+        .arg(runtime_swift.with_file_name("ExactAudioHold.swift"))
         .output()
         .unwrap();
     assert!(

@@ -488,6 +488,52 @@ fn told(display: &Display<Standard>, open: bool, target: &str, closes: &str, lef
 }
 
 #[test]
+fn seeded_only_a_cancel_button_or_escape_runs_the_cancel_action() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action save:
+    log = `${log}S`
+  action leave:
+    log = `${log}C`
+  action finish:
+    close("edit")
+  view:
+    column:
+      text log testId="log"
+      button "Open" commandfor="edit" command="show-modal" testId="open"
+      dialog id="edit" role="alertdialog" aria-label="Rename":
+        input aria-label="Name" submit=finish autofocus
+        button "Save" press=save commandfor="edit" command="close" testId="save"
+        button "Keep name" press=leave -exact-button-role="cancel" commandfor="edit" command="close" testId="keep"
+"#,
+    );
+    for (action, expected) in [
+        ("keep", "C"),
+        ("Escape", "CC"),
+        ("save", "CCS"),
+        ("submit", "CCS"),
+    ] {
+        click(&mut display, "open");
+        match action {
+            "Escape" => key(&mut display, action),
+            "submit" => {
+                let field = display.forms().active.unwrap().face.field;
+                display.host.submit(field.node).unwrap();
+                show(&mut display);
+            }
+            _ => click(&mut display, action),
+        }
+        assert_eq!(
+            display.host.text("log").as_deref(),
+            Some(expected),
+            "{action}"
+        );
+        assert_eq!(display.host.focus(), display.host.find("open"), "{action}");
+    }
+}
+
+#[test]
 fn seeded_an_item_opens_its_dialog_and_every_close_clears_it_once() {
     let mut display = open(ORDERS);
     click(&mut display, "ask-A12");

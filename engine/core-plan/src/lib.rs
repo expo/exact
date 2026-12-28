@@ -176,9 +176,10 @@ pub use queries::{
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
-    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    secret_header_names, share_html_required, share_preview_required, share_required,
+    shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
+    uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -853,11 +854,6 @@ pub fn activation_point(plan: &Plan) -> bool {
 /// Whether a `scroll` draws its content past the edges beside its axis.
 pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
-}
-
-/// Whether a page asks its sheet to reach the top of the screen.
-pub fn full_size_content(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::NavigationFullSizeContent)
 }
 
 /// Whether a `scroll` lets a person zoom its child.
