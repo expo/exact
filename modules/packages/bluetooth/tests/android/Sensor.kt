@@ -8,15 +8,18 @@ private class Sensor : Radio {
     val scans = mutableListOf<Set<UUID>>()
     val connections = mutableListOf<LinkEvents>()
     val sent = mutableListOf<Command>()
+    val devices = mutableListOf<Any>()
+    var status = "on"
     var closed = 0
     lateinit var events: RadioEvents
-    override fun refresh() {}
+    override fun refresh() = events.state(status)
     override fun start(events: RadioEvents) {
         this.events = events
-        events.state("on")
+        refresh()
     }
     override fun scan(services: Set<UUID>) { scans.add(services) }
-    override fun connect(id: String, events: LinkEvents): Connection {
+    override fun connect(device: Any, events: LinkEvents): Connection {
+        devices.add(device)
         connections.add(events)
         return object : Connection {
             override fun send(command: Command) { sent.add(command) }
@@ -50,13 +53,14 @@ fun main() {
     val scan = central.scan(listOf("180D"))
     check(sensor.scans.last() == setOf(key.service))
     sensor.events.found("strap", "Band", -51, setOf(key.service))
-    check(Answer { scan.next() }.result!!.getOrThrow().devices.single().id == "strap")
+    val id = Answer { scan.next() }.result!!.getOrThrow().devices.single().id
     scan.close()
     check(sensor.scans.last().isEmpty())
-    fun read() = central.notifications("strap", "180D", "2A37")
+    fun read() = central.notifications(id, "180D", "2A37")
     val a = read()
     val b = read()
     val first = sensor.connections.single()
+    check(sensor.devices.single() == "strap")
     check(sensor.sent.single() == Command.Notify(key, true))
     first.done()
     for (n in listOf(72, 72, 73)) first.packet(key, byteArrayOf(0, n.toByte()))
@@ -80,7 +84,7 @@ fun main() {
     Answer { live.next() }.failed("PermissionDenied")
     check(Answer { states.next() }.result!!.getOrThrow().status == "unauthorized")
     sensor.events.state("on")
-    fun write(value: String) = Answer { central.write("strap", "180D", "2A39", value) }
+    fun write(value: String) = Answer { central.write(id, "180D", "2A39", value) }
     val one = write("01")
     val two = write("02")
     check(one.result == null && two.result == null)
@@ -103,5 +107,30 @@ fun main() {
     check(sensor.sent.last() == Command.Notify(key, false))
     sensor.connections.last().done()
     check(sensor.closed == before + 1)
+
+    // A crowd past the 128 listed devices leaves the listed and the used IDs valid.
+    val busy = central.scan(listOf("180D"))
+    repeat(300) { sensor.events.found(it, "", -70, setOf(key.service)) }
+    val listed = Answer { busy.next() }.result!!.getOrThrow().devices
+    check(listed.size == 128)
+    for ((name, device) in listOf(listed.first().id to 0, listed.last().id to 127, id to "strap")) {
+        val reader = central.notifications(name, "180D", "2A37")
+        check(sensor.devices.last() == device)
+        sensor.connections.last().failed("Disconnected")
+        Answer { reader.next() }.failed("Disconnected")
+    }
+
+    var asked = 0
+    fun request(grant: Boolean) = Answer {
+        central.request {
+            asked++
+            if (grant) sensor.status = "on"
+        }
+    }.result!!.getOrThrow()
+    sensor.status = "unsupported"
+    check(!request(true) && asked == 0)
+    sensor.status = "unauthorized"
+    check(!request(false) && request(true) && asked == 2)
+    check(request(true) && asked == 2)
     central.close()
 }

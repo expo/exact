@@ -85,7 +85,6 @@ private final class CoreRadio: NSObject, Radio, CBCentralManagerDelegate, @unche
   private var report: ((RadioEvent) -> Void)?
   private var waiting = [CheckedContinuation<Bool, Never>]()
   private var hidden = false
-  private var known = [UUID: String]()
 
   init(_ queue: DispatchQueue) { self.queue = queue }
 
@@ -164,16 +163,10 @@ private final class CoreRadio: NSObject, Radio, CBCentralManagerDelegate, @unche
     let services = [CBAdvertisementDataServiceUUIDsKey, CBAdvertisementDataOverflowServiceUUIDsKey]
       .flatMap { ad[$0] as? [CBUUID] ?? [] }.compactMap { try? uuid($0.uuidString) }
     let name = ad[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? ""
-    let id = known[peripheral.identifier] ?? UUID().uuidString
-    if known.count == 128, known[peripheral.identifier] == nil, let first = known.keys.first {
-      known[first] = nil
-    }
-    known[peripheral.identifier] = id
-    report?(.found(id, name, rssi.int64Value, Set(services)))
+    report?(.found(peripheral.identifier, name, rssi.int64Value, Set(services)))
   }
 
-  func connect(_ id: String, _ report: @escaping (LinkEvent) -> Void) -> Connection? {
-    guard let device = known.first(where: { $0.value == id })?.key else { return nil }
+  func connect(_ device: UUID, _ report: @escaping (LinkEvent) -> Void) -> Connection {
     let link = Gatt(device, queue, report)
     return Connection(send: link.send, close: link.close)
   }

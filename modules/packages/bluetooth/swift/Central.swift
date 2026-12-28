@@ -40,7 +40,7 @@ enum Command: Equatable {
 
 enum RadioEvent {
   case state(String)
-  case found(String, String, Int64, Set<UUID>)
+  case found(UUID, String, Int64, Set<UUID>)
 }
 
 enum LinkEvent {
@@ -57,7 +57,7 @@ struct Connection {
 protocol Radio {
   func start(_ report: @escaping (RadioEvent) -> Void)
   func scan(_ services: Set<UUID>)
-  func connect(_ id: String, _ report: @escaping (LinkEvent) -> Void) -> Connection?
+  func connect(_ device: UUID, _ report: @escaping (LinkEvent) -> Void) -> Connection
   func stop()
 }
 
@@ -94,6 +94,12 @@ private final class Link {
   init(_ device: String) { self.device = device }
 }
 
+private struct Known {
+  let device: UUID
+  let id = UUID().uuidString
+  var chosen = false
+}
+
 // All mutable state, including radio callbacks and reader retirement, belongs to queue.
 final class Central: @unchecked Sendable {
   let queue: DispatchQueue
@@ -103,6 +109,7 @@ final class Central: @unchecked Sendable {
   private var searches = [UUID: Search]()
   private var filters = Set<UUID>()
   private var links = [String: Link]()
+  private var known = [Known]()
   private var closed = false
   private let timeout: DispatchTimeInterval
 
@@ -133,20 +140,35 @@ final class Central: @unchecked Sendable {
         update()
         for link in links.values { end(link, reason) }
       }
-    case .found(let id, let name, let rssi, let services):
-      let peripheral = Peripheral(id: id, name: name, rssi: rssi)
+    case .found(let device, let name, let rssi, let services):
+      var id = known.first { $0.device == device }?.id
       for search in searches.values where !search.services.isDisjoint(with: services) {
-        if let index = search.devices.firstIndex(where: { $0.id == id }) {
+        let index = search.devices.firstIndex { $0.id == id }
+        if index == nil && search.devices.count == 128 { continue }
+        let peripheral = Peripheral(id: id ?? remember(device), name: name, rssi: rssi)
+        id = peripheral.id
+        if let index {
           guard search.devices[index] != peripheral else { continue }
           search.devices[index] = peripheral
-        } else if search.devices.count < 128 {
-          search.devices.append(peripheral)
         } else {
-          continue
+          search.devices.append(peripheral)
         }
         search.output.yield(ScanResult(devices: search.devices))
       }
     }
+  }
+
+  // Past 128 devices, forget the oldest that no scan lists and no reader or write has used.
+  private func remember(_ device: UUID) -> String {
+    let listed = searches.values.flatMap(\.devices).map(\.id)
+    if known.count >= 128,
+      let old = known.firstIndex(where: { !$0.chosen && !listed.contains($0.id) })
+    {
+      known.remove(at: old)
+    }
+    let entry = Known(device: device)
+    known.append(entry)
+    return entry.id
   }
 
   private func read<T: Sendable>(
@@ -249,15 +271,15 @@ final class Central: @unchecked Sendable {
   private func link(_ device: String) throws -> Link {
     guard !closed, status == "on" else { throw failure(reason) }
     if let link = links[device] { return link }
+    guard let index = known.firstIndex(where: { $0.id == device }) else {
+      throw failure("Disconnected")
+    }
+    known[index].chosen = true
     let link = Link(device)
     links[device] = link
-    link.connection = radio.connect(device) { [weak self, weak link] event in
+    link.connection = radio.connect(known[index].device) { [weak self, weak link] event in
       guard let self, let link, self.links[device] === link else { return }
       self.receive(link, event)
-    }
-    guard link.connection != nil else {
-      links[device] = nil
-      throw failure("Disconnected")
     }
     return link
   }

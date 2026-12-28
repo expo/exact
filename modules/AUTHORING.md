@@ -792,8 +792,9 @@ for discovery.
 
 In `app.contract`, ask for permission from a press. The radio reports `on`,
 `off`, `unauthorized` or `unsupported`. The scan shows up to 128 matching
-devices with a session ID, advertised name (possibly empty) and signal
-strength in dBm. Selecting one stops the scan. Stop releases the reader.
+devices with a session ID, name (possibly empty) and signal strength in dBm.
+The ID of a device you have connected to stays valid for the session.
+Selecting a strap stops the scan. Stop releases the reader.
 
 ```contract
 use state as bluetoothState, requestBluetooth, scan, notifications, BluetoothState, ScanResult, Packet from "@exact/bluetooth"

@@ -39,12 +39,12 @@ internal interface Radio : AutoCloseable {
     fun start(events: RadioEvents)
     fun refresh()
     fun scan(services: Set<UUID>)
-    fun connect(id: String, events: LinkEvents): Connection?
+    fun connect(device: Any, events: LinkEvents): Connection
 }
 
 internal interface RadioEvents {
     fun state(status: String)
-    fun found(id: String, name: String, rssi: Long, services: Set<UUID>)
+    fun found(device: Any, name: String, rssi: Long, services: Set<UUID>)
     fun scanFailed(code: String)
 }
 
@@ -104,13 +104,25 @@ internal class Central(
     private class Search(val services: Set<UUID>) {
         val devices = linkedMapOf<String, Peripheral>()
     }
+    private class Known(val device: Any) {
+        val id = UUID.randomUUID().toString()
+        var chosen = false
+    }
+    private val known = mutableListOf<Known>()
     private val scans = mutableMapOf<Reader<ScanResult>, Search>()
     private var filters = emptySet<UUID>()
     private var status = "unsupported"
 
     init { radio.start(this) }
 
-    fun refresh() = radio.refresh()
+    suspend fun request(ask: suspend () -> Unit): Boolean {
+        radio.refresh()
+        if (status == "unauthorized") {
+            ask()
+            radio.refresh()
+        }
+        return status != "unsupported" && status != "unauthorized"
+    }
 
     fun state() = Reader<BluetoothState> { states.remove(it) }.also {
         states.add(it)
@@ -153,13 +165,23 @@ internal class Central(
 
     override fun scanFailed(code: String) = scans.keys.toList().forEach { it.finish(code) }
 
-    override fun found(id: String, name: String, rssi: Long, services: Set<UUID>) {
+    // Past 128 devices, forget the oldest that no scan lists and no reader or write has used.
+    private fun remember(device: Any): String {
+        if (known.size >= 128) {
+            known.firstOrNull { old -> !old.chosen && scans.values.none { old.id in it.devices } }?.let(known::remove)
+        }
+        return Known(device).also(known::add).id
+    }
+
+    override fun found(device: Any, name: String, rssi: Long, services: Set<UUID>) {
+        var id = known.firstOrNull { it.device == device }?.id
         for ((reader, search) in scans.toMap()) {
             if (!services.any { it in search.services }) continue
             val devices = search.devices
             if (devices.size == 128 && id !in devices) continue
-            val device = Peripheral(id = id, name = name, rssi = rssi)
-            if (devices.put(id, device) != device) reader.offer(ScanResult(devices.values.toList()))
+            val key = id ?: remember(device).also { id = it }
+            val peripheral = Peripheral(id = key, name = name, rssi = rssi)
+            if (devices.put(key, peripheral) != peripheral) reader.offer(ScanResult(devices.values.toList()))
         }
     }
 
@@ -213,7 +235,10 @@ internal class Central(
                 return
             }
             try {
-                if (connection == null) connection = radio.connect(id, this)
+                if (connection == null) known.firstOrNull { it.id == id }?.let {
+                    it.chosen = true
+                    connection = radio.connect(it.device, this)
+                }
                 connection?.send(command) ?: failed("Disconnected")
             } catch (_: SecurityException) {
                 state("unauthorized")

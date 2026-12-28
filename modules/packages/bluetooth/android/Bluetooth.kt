@@ -41,12 +41,8 @@ private suspend fun ExactModuleContext.central(): Central {
     }
 }
 
-internal suspend fun requestBluetooth(context: ExactModuleContext): Boolean {
-    val owner = checkNotNull(context.androidContext)
-    if (!owner.allowed()) context.requestPermissions(permissions())
-    context.central().refresh()
-    return owner.allowed()
-}
+internal suspend fun requestBluetooth(context: ExactModuleContext): Boolean =
+    context.central().request { context.requestPermissions(permissions()) }
 
 private suspend fun <T> ExactModuleContext.observe(emit: suspend (T) -> Unit, open: Central.() -> Reader<T>): T {
     val reader = central().open()
@@ -80,7 +76,6 @@ internal suspend fun write(
 private class AndroidRadio(private val owner: Activity) : BroadcastReceiver(), Radio, Application.ActivityLifecycleCallbacks {
     val main = Handler(Looper.getMainLooper())
     private val adapter = owner.getSystemService(BluetoothManager::class.java)?.adapter
-    private val devices = mutableMapOf<BluetoothDevice, String>()
     private var scanner: BluetoothLeScanner? = null
     private var callback: ScanCallback? = null
     private lateinit var events: RadioEvents
@@ -128,11 +123,8 @@ private class AndroidRadio(private val owner: Activity) : BroadcastReceiver(), R
                 if (callback !== this) return
                 if (!owner.allowed()) return refresh()
                 val record = result.scanRecord ?: return
-                val id = devices[result.device] ?: run {
-                    if (devices.size == 128) devices.remove(devices.keys.first())
-                    UUID.randomUUID().toString().also { devices[result.device] = it }
-                }
-                events.found(id, record.deviceName.orEmpty(), result.rssi.toLong(), record.serviceUuids.orEmpty().map { it.uuid }.toSet())
+                val name = record.deviceName ?: result.device.name.orEmpty()
+                events.found(result.device, name, result.rssi.toLong(), record.serviceUuids.orEmpty().map { it.uuid }.toSet())
             }
             override fun onScanFailed(errorCode: Int) {
                 if (callback === this) events.scanFailed("ScanFailed")
@@ -151,10 +143,8 @@ private class AndroidRadio(private val owner: Activity) : BroadcastReceiver(), R
         }
     }
 
-    override fun connect(id: String, events: LinkEvents): Connection? {
-        val device = devices.entries.firstOrNull { it.value == id }?.key ?: return null
-        return Gatt(owner, main, device, events) { this.events.state("unauthorized") }
-    }
+    override fun connect(device: Any, events: LinkEvents): Connection =
+        Gatt(owner, main, device as BluetoothDevice, events) { this.events.state("unauthorized") }
 
     override fun close() {
         owner.unregisterActivityLifecycleCallbacks(this)

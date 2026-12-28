@@ -6,6 +6,7 @@ private final class Sensor: Radio {
   var callbacks = [(LinkEvent) -> Void]()
   var scans = [Set<UUID>]()
   var commands = [Command]()
+  var devices = [UUID]()
   var closed = 0
 
   func start(_ report: @escaping (RadioEvent) -> Void) {
@@ -15,7 +16,8 @@ private final class Sensor: Radio {
 
   func scan(_ services: Set<UUID>) { scans.append(services) }
 
-  func connect(_ id: String, _ reply: @escaping (LinkEvent) -> Void) -> Connection? {
+  func connect(_ device: UUID, _ reply: @escaping (LinkEvent) -> Void) -> Connection {
+    devices.append(device)
     callbacks.append(reply)
     return Connection(send: { self.commands.append($0) }, close: { self.closed += 1 })
   }
@@ -26,7 +28,8 @@ private final class Sensor: Radio {
   static func main() async throws {
     let sensor = Sensor()
     let central = Central(radio: sensor)
-    let id = "strap"
+    let strap = UUID()
+    var id = ""
     let key = try Attribute("180D", "2A37")
     let long = try Attribute("0000180d-0000-1000-8000-00805f9b34fb", "2a37")
     precondition(key == long)
@@ -50,10 +53,10 @@ private final class Sensor: Radio {
     let scan = central.scan(["180D"])
     queue.sync {
       precondition(sensor.scans.last == [key.service])
-      sensor.report?(.found(id, "Band", -51, [key.service]))
+      sensor.report?(.found(strap, "Band", -51, [key.service]))
     }
     for try await result in scan where !result.devices.isEmpty {
-      precondition(result.devices.first?.id == id)
+      id = result.devices[0].id
       break
     }
     await retire(scan)
@@ -61,7 +64,7 @@ private final class Sensor: Radio {
     let first = central.notifications(id, "180d", "2a37")
     let second = central.notifications(id, "180D", "2A37")
     queue.sync {
-      precondition(sensor.callbacks.count == 1)
+      precondition(sensor.callbacks.count == 1 && sensor.devices == [strap])
       precondition(sensor.commands == [.notify(key, true)])
       let event = sensor.callbacks[0]
       event(.done)
@@ -117,12 +120,41 @@ private final class Sensor: Radio {
       sensor.callbacks.last?(.done)
       precondition(sensor.closed == before + 1)
     }
+
+    // A crowd past the 128 listed devices leaves the listed and the used IDs valid.
+    let crowd = (0..<300).map { _ in UUID() }
+    let busy = central.scan(["180D"])
+    queue.sync {
+      for device in crowd { sensor.report?(.found(device, "", -70, [key.service])) }
+    }
+    var listed = [Peripheral]()
+    for try await result in busy where !result.devices.isEmpty {
+      listed = result.devices
+      break
+    }
+    precondition(listed.count == 128)
+    for (name, device) in [(listed[0].id, crowd[0]), (listed[127].id, crowd[127]), (id, strap)] {
+      let reader = central.notifications(name, "180D", "2A37")
+      queue.sync {
+        precondition(sensor.devices.last == device)
+        sensor.callbacks.last?(.failed("Disconnected"))
+      }
+      _ = try await expectFailure("Disconnected", reader)
+    }
     central.close()
 
-    let slow = Central(radio: Sensor(), timeout: .nanoseconds(0))
+    let quiet = Sensor()
+    let slow = Central(radio: quiet, timeout: .nanoseconds(0))
+    let one = slow.scan(["180D"])
+    slow.queue.sync { quiet.report?(.found(strap, "Band", -51, [key.service])) }
+    for try await result in one where !result.devices.isEmpty {
+      id = result.devices[0].id
+      break
+    }
+    let target = id
     let code = await withCheckedContinuation { reply in
       slow.queue.async {
-        slow.enqueue(id, "180D", "2A39", "03") { reply.resume(returning: $0) }
+        slow.enqueue(target, "180D", "2A39", "03") { reply.resume(returning: $0) }
       }
     }
     precondition(code == "Timeout")
