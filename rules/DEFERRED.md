@@ -168,6 +168,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
+- **The Car App Library service of an Android app** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). A charging app can name a Kotlin service of its module in `host.android.carAppService`, and the host checks who binds it. Car screens written in Contract and CarPlay stay out.
+
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. The owner released clustered GeoJSON points on all four hosts. The owner released `map-user` on all four hosts for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
@@ -365,7 +367,9 @@ than the beta still needs that reason answered.
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
   iOS and macOS providers that borrow a read-only URL for one async
   operation and release a picked file passed to the call. This includes
-  Finder drops on macOS. General temporary writes stay unavailable on macOS.
+  Finder drops on macOS. A macOS provider can also read a finished voice
+  note again until the session ends. General temporary writes stay
+  unavailable on macOS.
 
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an

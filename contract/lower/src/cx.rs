@@ -359,6 +359,9 @@ impl StyleValidationCache {
             StyleValue::Number(n) => {
                 let key = (row, n.to_bits());
                 if !self.numbers.contains(&key) {
+                    #[cfg(test)]
+                    STYLE_PROBES.set(STYLE_PROBES.get() + 1);
+
                     probe.set_dynamic(row, value)?;
                     check_extent(row, &n.to_string())?;
                     self.numbers.insert(key);
@@ -376,4 +379,9 @@ impl StyleValidationCache {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static STYLE_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

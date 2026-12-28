@@ -264,6 +264,20 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
     }
 }
 
+/// A manifest reference must resolve to this file in every configuration.
+pub(crate) fn xml_file(table: &str, id: &str, file: &str) -> bool {
+    let Some(id) = id.strip_prefix("@0x") else {
+        return false;
+    };
+    let resource = file.trim_start_matches("res/").trim_end_matches(".xml");
+    let mut lines = table.lines().map(str::trim_end);
+    let entry = format!("    resource 0x{id} {resource}");
+    let path = format!("      () (file) {file} type=XML");
+    lines.any(|line| line == entry)
+        && lines.next() == Some(path.as_str())
+        && !lines.next().is_some_and(|line| line.starts_with("      ("))
+}
+
 pub(super) fn check_languages(
     plan: &exact_plan::Plan,
     tree: &str,
@@ -274,14 +288,9 @@ pub(super) fn check_languages(
     let config = verify::attribute(tree, "      E: application ", "localeConfig(0x0101065b)");
     let valid = match config.as_deref() {
         Some([]) => !expected,
-        Some([id]) if expected && id.starts_with("@0x") => {
+        Some([id]) if expected => {
             let table = tools.resource_table()?;
-            let mut lines = table.lines().map(str::trim_end);
-            let entry = format!("    resource {} xml/exact_locales", &id[1..]);
-            let path = format!("      () (file) {} type=XML", crate::activity::LOCALES);
-            lines.any(|line| line == entry)
-                && lines.next() == Some(path.as_str())
-                && !lines.next().is_some_and(|line| line.starts_with("      ("))
+            xml_file(&table, id, crate::activity::LOCALES)
         }
         _ => false,
     };
