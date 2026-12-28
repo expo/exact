@@ -442,6 +442,8 @@ pub struct MacosProduct {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entitlements_path: Option<PathBuf>,
     pub dsym_archive: Option<PathBuf>,
+    /// Where the build compiled, which `--out` does not choose.
+    pub compiler_work: PathBuf,
     pub executable_bytes: u64,
     pub bundle_bytes: u64,
     pub plan_digest: String,

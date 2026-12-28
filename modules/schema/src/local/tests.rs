@@ -758,6 +758,7 @@ fn installed_web_providers_follow_their_inputs() {
             "./src/local/install/audio/transport.test.mjs",
             "./src/local/install/midi/input.test.mjs",
             "./src/local/install/microphone/tap.test.mjs",
+            "./src/local/install/camera/preview.test.mjs",
         ])
         .arg(gamepad)
         .output()

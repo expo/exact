@@ -157,10 +157,15 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         "camera" => {
             let mut files = apple!("camera");
-            files.push((
-                "web/index.mjs".into(),
-                include_str!("install/camera/index.mjs").into(),
-            ));
+            files.extend([
+                ("apple/Preview.swift".into(), include_str!("install/camera/Preview.swift").into()),
+                ("apple/Capture.swift".into(), include_str!("install/camera/Capture.swift").into()),
+                ("android/Camera.kt".into(), include_str!("install/camera/Camera.kt").into()),
+                ("android/Preview.kt".into(), include_str!("install/camera/Preview.kt").into()),
+                ("android/Capture.kt".into(), include_str!("install/camera/Capture.kt").into()),
+                ("android/AndroidManifest.xml".into(), include_str!("install/camera/AndroidManifest.xml").into()),
+                ("web/index.mjs".into(), include_str!("install/camera/index.mjs").into()),
+            ]);
             files
         }
         "window-capture" => vec![
