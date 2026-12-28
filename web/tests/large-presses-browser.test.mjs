@@ -426,7 +426,13 @@ const slides = moves + `    main:
             button "Return" press=back testId="back"
       text top(nav).name testId="at"
 `;
-const slide = moves + `    column:
+const slide = moves.replace('  state n = 0\n', `  state n = 0
+  state draft = ""
+  action edit(value: string):
+    draft = value
+    n = n + 5
+`) + `    column:
+      input value=draft input=edit disabled=(top(nav).name == "detail") testId="draft" aria-label="Draft"
       button "Add" press=add testId="add"
       button "Open" press=open("/detail") testId="open"
       button "Another" press=open("/") testId="another"
@@ -765,6 +771,11 @@ for (const engine of engines) test(`${engine}: a slide ends before the next earl
   expect(await run('slide', ['open', 'back'])).toEqual(['home 0', 1]);
   const pending = script => once(script, 'of log){slideFlush();', 'of log){');
   expect(await run('slide', ['open', 'another'], {}, pending), 'a slide that is dropped').toEqual(['home 0', 1]);
+  // The opened page closes the field, so the edit after the press is dropped.
+  expect(await run('slide', ['type', 'open'])).toEqual(['detail 5', 2]);
+  expect(await run('slide', ['open', 'type'])).toEqual(['detail 0', 2]);
+  const unsettled = script => once(script, 'if(rest.size)slideFlush();', '');
+  expect(await run('slide', ['open', 'type'], {}, unsettled), 'an edit during a slide').toEqual(['detail 5', 2]);
   // The loop draws the first visit until the slide begins, so its button counts once.
   expect(await run('slides', ['open'])).toEqual(['detail', 2]);
   expect(await run('slides', ['open', 'open'])).toEqual(['detail', 2]);

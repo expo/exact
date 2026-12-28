@@ -85,8 +85,8 @@ fn sort(plan: &Plan) -> Presses {
     presses
 }
 
-/// Whether an action that is no press can run a command, or call a module, that closes a button
-/// or changes a field while the kept presses run. The start runs them in one task, together with
+/// Whether an action that is no press can run a command, or call a module, that may close a button
+/// or change a field while the kept presses run. The start runs them in one task, together with
 /// the media events of the document and the edits. So a timer, a key or a pointer comes later.
 fn intrudes(plan: &Plan) -> bool {
     let events = plan.handlers.iter().filter(|h| !later(h.event));
@@ -112,6 +112,7 @@ fn intrudes(plan: &Plan) -> bool {
 }
 
 /// Whether only a later act of a person sends this event. A press and a submit are kept in turn.
+/// The command of an event that is not listed, such as a swipe, holds back every button.
 fn later(event: EventKind) -> bool {
     use EventKind::*;
     matches!(
