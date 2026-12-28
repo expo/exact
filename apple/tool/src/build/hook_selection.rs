@@ -380,6 +380,8 @@ impl SwiftHooks {
         self.spring_links = shared || selection::spring_links(plan);
         self.drag_files = shared || selection::drag_files(plan);
         self.drag_links = shared || selection::drag_links(plan);
+        self.link_moves = shared || selection::link_moves(plan);
+        self.drag_results = shared || selection::drag_results(plan);
         self.local_drops = shared || selection::local_drops(plan);
         self.image_accessibility_acceptance =
             simulator_checks && self.images && self.accessibility && !self.canvas;

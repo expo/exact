@@ -264,6 +264,7 @@ impl ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct ViewIndex {
+    pub(crate) asset_sources: OnceLock<crate::assets::SourceIndex>,
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,

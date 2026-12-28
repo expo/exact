@@ -495,6 +495,9 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
             .iter()
             .any(|b| presentation::rotates(&b))
         || press_haptics(plan)
+        // The transform row carries the double-tap policy even on a scroll with no listeners.
+        || (exact_core_plan::max_zoom(plan)
+            && plan.bindings.iter().any(|b| b.is_style(StyleId::TouchAction)))
         || exact_core_plan::scroll_drags(plan)
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
@@ -1379,8 +1382,23 @@ pub fn local_drops(plan: &Plan) -> bool {
                 .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
 }
 
+pub fn link_moves(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::TransferEffect])
+}
+
+pub fn drag_results(plan: &Plan) -> bool {
+    plan.takes_event_record(EventKind::Dragend, 0)
+}
+
 pub fn drag_links(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferText, PropId::TransferFiles])
+    native_property(
+        plan,
+        &[
+            PropId::TransferText,
+            PropId::TransferType,
+            PropId::TransferFiles,
+        ],
+    )
 }
 pub use exact_apple_stamp::drag_files::drag_files;
 pub fn drag_assets(plan: &Plan) -> bool {

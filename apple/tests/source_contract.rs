@@ -515,10 +515,11 @@ fn origin_startup_declares_main_actor_isolation() {
 #[test]
 fn cover_saves_scroll_attachment_before_resize_without_inset_padding() {
     let applier = include_str!("../swift/ApplierApply.swift");
-    let (_, resize) = applier
-        .split_once("guard scroll.contentSize != size else { return }")
-        .unwrap();
-    let (before, _) = resize.split_once("scroll.contentSize = size").unwrap();
+    let before = part(
+        applier,
+        "guard scroll.contentSize != size",
+        "scroll.contentSize = size",
+    );
     let guard = concat!(
         "if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) { ",
         "positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil) }"

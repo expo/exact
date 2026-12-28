@@ -255,6 +255,8 @@ selection_flags! {
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
+        link_drags: true from selection::link_moves(plan),
+        drag_results: true from selection::drag_results(plan),
         paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
@@ -268,6 +270,7 @@ selection_flags! {
         text_language: true from exact_core_plan::text_language(plan),
         shared_labels: true from selection::shared_labels(plan),
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
+        scroll_zoom: true from exact_core_plan::max_zoom(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
@@ -487,6 +490,8 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
+        system_backgrounds: true from !config.uniform && !exact_core_link::appkit_system_colours(plan,false).is_empty(),
+        vector_colours: true derived(base.vectors && (!exact_vector::appkit_system_colors(plan).is_empty() || !exact_core_link::appkit_system_colours(plan,true).is_empty())),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
         vector_loops: true derived(base.vectors && exact_vector::has_loops(plan, exact_vector::Catalogue::Appkit)),
         transport: true from !plan.fetches.is_empty(),
@@ -589,6 +594,7 @@ selection_flags! {
         link_titles: true from selection::appkit::titled_links(plan),
         drag_files: true from selection::drag_files(plan),
         drag_links: true from selection::drag_links(plan),
+        private_drags: true from plan.nodes.iter().any(|n| exact_core_plan::native_tables::private_item(plan, &n).is_some()),
         file_drops: true [shown] from plan.bindings.iter()
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
@@ -789,6 +795,8 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
+        (selected.vector_colours, "VECTOR_SYSTEM_COLOURS"),
         (selected.vector_dashes, "VECTOR_DASHES"),
         (selected.vector_loops, "VECTOR_LOOPS"),
     ]

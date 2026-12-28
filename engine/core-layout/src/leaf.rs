@@ -7,8 +7,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource, BASELINE_NOT_KNOWN, BUTTON_SUBTITLES,
-        SIZING_TITLES,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -643,6 +642,7 @@ impl super::CoreLayoutDriver {
 
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     pub(crate) fn first_line_in_box(&self, id: SlotId) -> Option<i32> {
+        use exact_core::layout_seam::BASELINE_NOT_KNOWN;
         let meta = self.nodes.find(&super::slot_key(id))?;
         let key = meta.key.filter(|_| meta.participates)?;
         let ask = |leaf: &dyn MeasureLeaf| {

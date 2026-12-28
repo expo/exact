@@ -286,6 +286,8 @@ pub struct TerminalNodeMeta {
     pub sticky: bool,
     pub has_key: bool,
     pub has_submit: bool,
+    #[cfg(feature = "contact-input")]
+    pub has_select: bool,
     /// The authored `tabindex`.
     pub tab_index: Option<i64>,
     pub retain_focus: bool,

@@ -714,6 +714,20 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
 }
 
 #[test]
+fn an_embedded_scroll_links_zoom_and_its_cleanup_together() {
+    for (attr, zoom) in [(" -exact-max-zoom=4", true), ("", false)] {
+        let plan = plan(&format!(
+            "scroll height=200{attr}:\n      column height=200:\n        text \"Label\""
+        ));
+        let bindings = Host::default().appearance().scroll().emit(&plan).unwrap();
+        assert_eq!(bindings.required_cfgs.contains(&"exact_scroll_zoom"), zoom);
+        for call in ["applyScrollZoom(", "resetScrollZoom(", "retireScrollZoom("] {
+            assert_eq!(bindings.swift.contains(call), zoom, "{call}");
+        }
+    }
+}
+
+#[test]
 fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
     let apple = crate::root().join("apple");
     let scroll = plan("scroll height=80:\n      text \"A\"");
@@ -1246,4 +1260,93 @@ fn only_tile_reorder_selects_grid_geometry_in_embedded_and_origin_archives() {
             [tiles; 2]
         );
     }
+}
+
+#[test]
+fn embedded_colours() {
+    use crate::build::{swift_hooks, system_colours};
+    let drawing = plan(
+        r#"column background-color="AccentColor":
+      dialog id="sheet":
+        text "Details"
+      view background-color="-exact-secondary-grouped-background"
+      svg width=20 height=20:
+        rect width=20 height=20 fill="Canvas""#,
+    );
+    let plain = plan(r##"view background-color="#112233""##);
+    for (plan, painted) in [(&drawing, true), (&plain, false)] {
+        let bindings = host_without("").emit(plan).unwrap();
+        let (mut hooks, mut sources) = Default::default();
+        swift_hooks::window_hooks::attach_effect_hosts(
+            &mut hooks,
+            plan,
+            false,
+            false,
+            &mut sources,
+        );
+        for file in ["AccentPaint.swift", "SystemBackground.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), painted, "{file}");
+            assert_eq!(
+                bindings
+                    .required_sources
+                    .iter()
+                    .filter(|p| p.ends_with(file))
+                    .count(),
+                usize::from(painted),
+                "{file}"
+            );
+        }
+        for file in [
+            "vectors/Host.swift",
+            "VectorRecord.swift",
+            "VectorView.swift",
+        ] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                painted,
+                "{file}"
+            );
+        }
+        assert_eq!(
+            bindings
+                .required_flags
+                .iter()
+                .any(|s| s == "VECTOR_SYSTEM_COLOURS"),
+            painted
+        );
+        assert_eq!(bindings.vectors.is_some(), painted);
+        if painted {
+            assert_eq!(
+                bindings.vectors.unwrap(),
+                exact_apple_stamp::vectors::bake(plan).unwrap()
+            );
+            assert!(bindings
+                .swift
+                .contains(&system_colours::swift(&hooks.vector_colours)));
+            assert!(bindings
+                .swift
+                .contains(&system_colours::backgrounds(&hooks.background_colours)));
+        }
+    }
+}
+
+#[test]
+fn embedded_drawings_link_motion_without_window_colour_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.forma"), "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  AccentColor = oklch(0.54 0.15 hue)\n").unwrap();
+    let plan = contract::compile_path_source(&dir.path().join("app.contract"),r#"component App:
+  state n = 20
+  view:
+    svg width=100 height=100:
+      circle cx=50 cy=50 r=40 fill="none" stroke="red" stroke-width=8 stroke-dasharray="252" stroke-dashoffset=(252 - n)
+"#).unwrap();
+    assert!(exact_core_link::accent_follows_dial(&plan));
+    let bindings = host_without("").emit(&plan).unwrap();
+    for flag in ["VECTOR_MOTION", "VECTOR_DASHES"] {
+        assert!(bindings.required_flags.iter().any(|s| s == flag), "{flag}");
+    }
+    assert!(!bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("WindowAccent.swift")));
 }
