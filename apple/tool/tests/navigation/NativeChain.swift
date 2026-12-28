@@ -1179,6 +1179,7 @@ extension FoldHostProbeMain {
 extension FoldHostProbeMain {
   static func verifyScrollGuides(in parent: UIView) {
     let host = SessionView(frame: parent.bounds)
+    verifyStatusBar(host)
     let scroll = GeometryScroll(frame: CGRect(x: 4, y: 12, width: 240, height: 120))
     scroll.tag = 94
     host.views[94] = scroll
@@ -1308,9 +1309,9 @@ extension FoldHostProbeMain {
     settle()
     check(probe_scroll().frame.height == 120, "reattachment lost scroll measurement")
 
+    verifyPhases(host, parent, scroll.frame)
+
     final class MovingDocument: GeometryScroll {
-      var fingerDown = false
-      override var isTracking: Bool { fingerDown }
       let guide = FakeFoldSafeAreaGuide()
       override var contentLayoutGuide: UILayoutGuide { guide }
     }
@@ -1319,21 +1320,6 @@ extension FoldHostProbeMain {
     host.views[94] = port
     parent.addSubview(port)
     defer { port.removeFromSuperview() }
-    probe_scroll_fields(128)
-    sampleScrollGeometry(host)
-    guard let observer = port.gestureRecognizers?.first(where: { $0 is TrackingTouch }) else {
-      return check(false, "missing tracking observer")
-    }
-    let start = port.contentOffset
-    port.fingerDown = true
-    observer.touchesBegan([], with: UIEvent())
-    drainOwnerReports()
-    check(probe_scroll().phase == 1, "a resting touch did not report tracking")
-    port.contentSize.height += 80
-    port.fingerDown = false
-    observer.touchesCancelled([], with: UIEvent())
-    drainOwnerReports()
-    check(probe_scroll().phase == 0 && port.contentOffset == start, "cancel did not restore idle")
     port.guide.overrideFrame = CGRect(x: -3.5, y: 7, width: 200, height: 440)
     for axes: UInt8 in [0, 32, 64, 96] {
       probe_scroll_fields(4 | axes)

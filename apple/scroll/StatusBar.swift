@@ -7,12 +7,17 @@ import UIKit
   static let key = unsafeBitCast(StatusBarPorts.self, to: UnsafeRawPointer.self)
   let ports = NSHashTable<UIScrollView>.weakObjects()
   var changed = false
+  var multiple = false
 
   static func attached(_ host: SessionView) -> StatusBarPorts? {
     objc_getAssociatedObject(host, key) as? StatusBarPorts
   }
 
   func select(_ ports: [UIScrollView], in page: UIViewController) {
+    if ports.count == 1 {
+      ports[0].scrollsToTop = true
+      return
+    }
     let named = page.contentScrollView(for: .top)
     let visible = ports.filter { port in
       var view: UIView? = port
@@ -22,16 +27,24 @@ import UIKit
       }
       return view != nil && !port.bounds.isEmpty
     }
+    let vertical = visible.filter { port in
+      port.contentSize.height + port.adjustedContentInset.top
+        + port.adjustedContentInset.bottom > port.bounds.height
+    }
+    func first(in view: UIView) -> UIScrollView? {
+      if let port = view as? UIScrollView, visible.contains(port) { return port }
+      for child in view.subviews {
+        if let port = first(in: child) { return port }
+      }
+      return nil
+    }
     let reader =
-      visible.first { $0 === named }
-      ?? visible.filter { port in
-        !(port is UITextView)
-          && port.contentSize.height + port.adjustedContentInset.top
-            + port.adjustedContentInset.bottom > port.bounds.height
-      }.max { a, b in
+      vertical.first { $0 === named }
+      ?? vertical.max { a, b in
+        if (a is UITextView) != (b is UITextView) { return a is UITextView }
         if a.bounds.height != b.bounds.height { return a.bounds.height < b.bounds.height }
         return a.tag > b.tag
-      } ?? visible.min { $0.tag < $1.tag }
+      } ?? (visible.count < 2 ? visible.first : first(in: page.view))
     for port in ports {
       let eligible = port === reader
       if port.scrollsToTop != eligible { port.scrollsToTop = eligible }
@@ -56,6 +69,10 @@ import UIKit
   }
 }
 
+@MainActor func disposeStatusBarPorts(_ host: SessionView) {
+  objc_setAssociatedObject(host, StatusBarPorts.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
+
 @MainActor func retireStatusBarPort(_ host: SessionView, _ view: UIView) {
   guard let scroll = view as? UIScrollView, let state = StatusBarPorts.attached(host) else {
     return
@@ -66,7 +83,8 @@ import UIKit
 }
 
 @MainActor func syncStatusBarPorts(_ host: SessionView, _ changed: @autoclosure () -> Bool) {
-  guard let state = StatusBarPorts.attached(host), state.changed || changed() else { return }
+  guard let state = StatusBarPorts.attached(host), state.changed || (state.multiple && changed())
+  else { return }
   state.changed = false
   var groups: [UIViewController: [UIScrollView]] = [:]
   for port in state.ports.allObjects {
@@ -76,5 +94,6 @@ import UIKit
       groups[page, default: []].append(port)
     }
   }
+  state.multiple = groups.values.contains { $0.count > 1 }
   for (page, ports) in groups { state.select(ports, in: page) }
 }

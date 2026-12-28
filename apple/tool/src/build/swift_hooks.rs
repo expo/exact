@@ -234,7 +234,7 @@ pub(super) struct LayoutPan {
 
 pub(super) fn multiple_ports(plan: &exact_plan::Plan) -> bool {
     use exact_schema::NodeType;
-    selection::native(plan, "Field")
+    selection::textarea(plan)
         || plan
             .nodes
             .iter()

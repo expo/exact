@@ -1086,3 +1086,12 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
         include_str!("FinderDrop.swift"),
     ]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_flashes_only_visible_overflow() {
+    run_appkit(&[
+        include_str!("../swift/IndicatorFlash.swift"),
+        include_str!("IndicatorFlash.swift"),
+    ]);
+}

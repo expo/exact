@@ -915,7 +915,8 @@ extension SessionView {
     #endif
     syncStatusBarPorts(
       self,
-      whole || titleCoverageChanged || !movedChildren.isEmpty || !revision.scroll_extents.isEmpty
+      whole || titleCoverageChanged || !touched.isEmpty || !movedChildren.isEmpty
+        || !revision.scroll_extents.isEmpty
         || frameSet.contains { views[$0] is UIScrollView })
     writes.apply(to: self)
     #if REPORTS && SCROLL

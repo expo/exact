@@ -879,7 +879,7 @@ component Chapters:
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
-- In standalone iOS and macOS apps, call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
+- Only standalone iOS and macOS apps support `flashScrollIndicators`. Call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS and Linux.
 - On Android and Linux, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and a development build on Android and any Linux app say so in the log. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
 - `exact check linux` refuses both forms of `scrollBy` in an app that keeps a [collection](data.md#keep-records-in-a-collection).
@@ -952,7 +952,7 @@ For an opaque bar, replace the hatch and `data-edge` with `background-color="-ex
 
 ### Hold new rows while a finger drags a list
 
-To pause adjustments as soon as a finger rests on a card in a standalone iOS app, read `scroll.phase` from [geometry](geometry.md). A stationary touch goes from `tracking` to `idle` without a scroll event. A drag enters `interacting` and may coast in `decelerating`. A programmatic scroll animation reports `animating`.
+To pause adjustments as soon as a finger rests on a card in a standalone iOS app, read `scroll.phase` from [geometry](geometry.md). A stationary touch goes from `tracking` to `idle` without a scroll event. A drag enters `interacting` and may coast in `decelerating`. An animated offset change or smooth reveal reports `animating` until it settles.
 
 ```contract
 type Port = { phase: string }

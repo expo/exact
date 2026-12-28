@@ -120,6 +120,7 @@ class GeometryScroll: GeometryScrollBase {
   }
 }
 
+@inline(__always) private func pruneTracking(_: some UIView, _: UInt64) {}
 @inline(__always) private func observeTracking(_: some UIScrollView) {}
 @inline(__always) private func scrollPhase(_: some UIScrollView) -> UInt8 { 0 }
 
@@ -146,4 +147,5 @@ class GeometryScroll: GeometryScrollBase {
     port.reported = target == 2 ? prior : nil
     _ = port.report(host, id)
   }
+  pruneTracking(host, snapshot.header.revision)
 }
