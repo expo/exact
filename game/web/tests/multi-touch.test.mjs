@@ -31,7 +31,7 @@ async function five(form, mutate) {
     assert.deepEqual(captured, [11, 12, 13, 14, 15, 16], 'each finger is captured');
     assert.deepEqual(read[form](page), [
       [0, 'Down', 11], [1, 'Down', 12], [2, 'Down', 13], [3, 'Down', 14], [4, 'Down', 15],
-      [3, 'Move', 40], [1, 'Up', 12], [1, 'Down', 16], [0, 'Cancel', 11],
+      [3, 'Move', 40], [1, 'Up', 12], [1, 'Down', 16], [0, 'Cancel', form === 'keys' ? 0 : 11],
     ]);
     page.clear();
     page.win.dispatch('blur');
@@ -96,3 +96,30 @@ exec '${Bun.which('cargo')}' "$@"
     assert.equal(readFileSync(seen, 'utf8'), '--cfg=exact_game_two_contacts\x1f--cfg=exact_game_multi_touch');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+for (const form of ['keys', 'devices']) test(`loading frees all fingers on a ${form} page`, async () => {
+  const page = await devicePage({ devices: form === 'devices', keys: {}, multiTouch: true });
+  try {
+    for (let id = 1; id <= 16; id++) finger(page, 'pointerdown', id);
+    await page.game.load(new Uint8Array());
+    page.clear();
+    finger(page, 'pointerdown', 17);
+    for (let id = 1; id <= 16; id++) finger(page, 'pointerup', id);
+    finger(page, 'pointerup', 17);
+    assert.deepEqual(read[form](page), [[0, 'Down', 17], [0, 'Up', 17]]);
+    if (form === 'devices') assert.deepEqual(page.events().filter(e => e.name === 'Button').map(e => e[1]), [true, false]);
+  } finally { await page.game.close(); }
+});
+
+test('a refused finger cannot own a button', async () => {
+  // Seed a full slot table without a button owner so admission alone guards the press.
+  const mutate = source => source.replace('Array(16).fill(null)', 'Array.from({length: 16}, (_, id) => ({id}))');
+  const page = await devicePage({ devices: true, multiTouch: true, mutate });
+  try {
+    page.clear();
+    finger(page, 'pointerdown', 17);
+    finger(page, 'pointerup', 17);
+    assert.match(String(page.errors), /beyond 16/);
+    assert.deepEqual(page.events(), []);
+  } finally { await page.game.close(); }
+});

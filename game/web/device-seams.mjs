@@ -23,7 +23,7 @@ ${game.touch ? TOUCH_PAGE : ''}${game.pointerLock ? pointerPage(game.wheel, game
   const BUTTONS = [0, 2, 1, 3, 4], point = (at, phase, e) => { const box = canvas.getBoundingClientRect(); device({ name: 'Pointer', 0: [...at, box.left, box.top, phase] }, e); };
   for (const [name, phase] of [['pointerdown', 0], ['pointermove', 1], ['pointerup', 2], ['pointercancel', 3], ['lostpointercapture', 3]]) {
     const handle = event => {
-      ${game.multiTouch ? 'contact(event, phase);\n      ' : ''}${game.touch ? 'if (options.touch && virtualTouch(event, phase)) return;\n      ' : ''}if (owner === null && !phase) { owner = event.pointerId; touch = event.pointerType === 'touch'; ${game.multiTouch ? '' : `canvas.focus(); ${game.pointerLock ? 'if (!owns()) ' : ''}canvas.setPointerCapture(event.pointerId); `}}
+      ${game.multiTouch ? 'if (!contact(event, phase)) return;\n      ' : ''}${game.touch ? 'if (options.touch && virtualTouch(event, phase)) return;\n      ' : ''}if (owner === null && !phase) { owner = event.pointerId; touch = event.pointerType === 'touch'; ${game.multiTouch ? '' : `canvas.focus(); ${game.pointerLock ? 'if (!owns()) ' : ''}canvas.setPointerCapture(event.pointerId); `}}
       else if (owner !== event.pointerId) { ${game.multiTouch ? '' : `if (${game.pointerLock ? '!owns() && ' : ''}owner === null && phase === 1) point([event.clientX, event.clientY], 1, event); `}return; }
       if (phase < 3) last = [event.clientX, event.clientY];
       ${game.pointerLock ? `if (!phase) absolute = !owns() && (!playing() || event.pointerType !== 'mouse');
@@ -33,29 +33,29 @@ ${game.touch ? TOUCH_PAGE : ''}${game.pointerLock ? pointerPage(game.wheel, game
       for (let bit = 0; bit < 5; bit++) if ((now ^ pressed) >> bit & 1) device({ name: 'Button', 0: BUTTONS[bit], 1: !!(now >> bit & 1), ...(touch ? {touch:true} : {}) }, event);
       pressed = now; if (phase > 1) owner = null;
     };
-    listen(canvas, name, handle);${game.pointerLock ? `
+    ${game.multiTouch ? "if (name === 'lostpointercapture') cancelContacts = () => { for (const held of slots) if (held) handle({pointerId: held.id}); };\n    " : ''}listen(canvas, name, handle);${game.pointerLock ? `
     if (${game.touch ? 'phase' : 'phase === 1 || phase === 2'}) window.addEventListener(name, event => {
       ${game.touch ? `if (event.target !== canvas && contacts.has(event.pointerId)) return handle(event);
       if (phase > 2) return;
       ` : ''}if (event.target !== canvas && event.pointerId === owner && !absolute && !touch) handle(event);
     }, { signal: abort.signal, capture: true });` : ''}
   }`;
-// Each pointer keeps its slot, which `point` sends above the phase, until it ends. The
-// owner's buttons still press what the bindings give a mouse button.
-const CONTACTS_PAGE = `  const slots = Array(16).fill(null);
+// The slot travels in the bits above the phase. Only the owner sends button changes.
+const CONTACTS_PAGE = `  let cancelContacts;
+  const slots = Array(16).fill(null);
   const contact = (event, phase) => {
     let slot = slots.findIndex(held => held?.id === event.pointerId);
-    if (slot >= 0 && !phase) contact(event, 3), slot = -1; // Its end was lost.
-    if (slot < 0) {
-      if (phase) return;
+    if (phase && slot < 0) return;
+    if (!phase) {
+      if (slot >= 0) contact(event, 3); // Its end was lost.
       slot = slots.indexOf(null);
-      if (slot < 0) return report('a contact beyond 16 is ignored; fix: lift another first');
+      if (slot < 0) return void report('a contact beyond 16 is ignored; fix: lift another first');
       canvas.focus(); canvas.setPointerCapture(event.pointerId);
-      slots[slot] = {id: event.pointerId};
     }
-    if (phase < 3) slots[slot].at = [event.clientX, event.clientY];
-    point(slots[slot].at, slot << 2 | phase, event);
-    if (phase > 1) slots[slot] = null;
+    const at = phase < 3 ? [event.clientX, event.clientY] : slots[slot].at;
+    point(at, slot << 2 | phase, event);
+    slots[slot] = phase > 1 ? null : {id: event.pointerId, at};
+    return true;
   };
   `;
 // Only a down can assign a finger. A null mapping there keeps the original
@@ -247,6 +247,7 @@ export function deviceSeams(sources, game) {
   assert(!game.touch || (game.devices && game.pointerLock), 'virtual controls require devices: true and export_devices!(bindings(), motion) or pointer');
   assert(!game.multiTouch || !game.pointerLock, 'multiTouch and captured look do not share a page; fix: remove multiTouch from page.mjs and map fingers with export_virtual_controls!(), or export devices without motion or pointer');
   const own = [];
+  if (game.multiTouch) own.push(['./host.mjs', "load: bytes => request('load', { bytes })", `load: bytes => { ${game.devices ? 'cancelContacts()' : 'for (const id of contacts.keys()) cancel(id)'}; return request('load', { bytes }); }`]);
   const whole = ([id, seam, text]) => [id, game.devices ? seam : sources[id].match(new RegExp(`^ *${seam.replaceAll('*', '\\*')}\\n`, 'm'))?.[0] ?? seam, text];
   if (game.touch) own.push(['./host.mjs', 'workerOptions.origin = performance.timeOrigin;', 'delete workerOptions.touch; workerOptions.origin = performance.timeOrigin;']);
   if (game.devices) {

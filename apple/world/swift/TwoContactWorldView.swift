@@ -3,9 +3,9 @@ import UIKit
 /// The game receives a slot from down through up or cancellation. UIKit identities stay in this view.
 @MainActor
 final class TwoContactWorldView: WorldView {
-  var twoContactInput = false {
+  var contactLimit = 0 {
     didSet {
-      if twoContactInput != oldValue { touches = twoContactInput ? [nil, nil] : [] }
+      if contactLimit != oldValue { touches = Array(repeating: nil, count: contactLimit) }
     }
   }
   private var touches: [UITouch?] = []
@@ -16,7 +16,7 @@ final class TwoContactWorldView: WorldView {
   }
 
   override func touchesBegan(_ incoming: Set<UITouch>, with event: UIEvent?) {
-    guard twoContactInput else { return super.touchesBegan(incoming, with: event) }
+    guard !touches.isEmpty else { return super.touchesBegan(incoming, with: event) }
     guard acceptsInput, let handle else { return }
     let ordered = incoming.sorted { a, b in
       let p = a.location(in: self)
@@ -24,14 +24,21 @@ final class TwoContactWorldView: WorldView {
       return (a.timestamp, p.x, p.y) < (b.timestamp, q.x, q.y)
     }
     for touch in ordered {
-      guard let slot = touches.firstIndex(where: { $0 == nil }) else { return }
       guard !touches.contains(where: { $0 === touch }) else { continue }
-      if send(touch, to: handle, slot: slot, phase: 0, event: event) { touches[slot] = touch }
+      guard let slot = touches.firstIndex(where: { $0 == nil }),
+        send(touch, to: handle, slot: slot, phase: 0, event: event)
+      else {
+        let reason = "World \(surfaceName) refused a touch down. Lift a finger and try again."
+        NSLog("%@", reason)
+        onRefusal?(reason)
+        continue
+      }
+      touches[slot] = touch
     }
   }
 
   override func touchesMoved(_ incoming: Set<UITouch>, with event: UIEvent?) {
-    guard twoContactInput else { return super.touchesMoved(incoming, with: event) }
+    guard !touches.isEmpty else { return super.touchesMoved(incoming, with: event) }
     guard acceptsInput, let handle else { return }
     var samples: [(Int, UITouch)] = []
     for (slot, item) in touches.enumerated() {
@@ -46,12 +53,12 @@ final class TwoContactWorldView: WorldView {
   }
 
   override func touchesEnded(_ incoming: Set<UITouch>, with event: UIEvent?) {
-    guard twoContactInput else { return super.touchesEnded(incoming, with: event) }
+    guard !touches.isEmpty else { return super.touchesEnded(incoming, with: event) }
     finish(incoming, phase: 2, event: event)
   }
 
   override func touchesCancelled(_ incoming: Set<UITouch>, with event: UIEvent?) {
-    guard twoContactInput else { return super.touchesCancelled(incoming, with: event) }
+    guard !touches.isEmpty else { return super.touchesCancelled(incoming, with: event) }
     finish(incoming, phase: 3, event: event)
   }
 
