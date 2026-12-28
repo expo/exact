@@ -14,6 +14,13 @@ fn swift_conformance_selects_one_shortcut_provider() -> Result<()> {
     let provider = r#"[{"conformances":["AppIntents.AppShortcutsProvider"]}]"#;
     fs::write(&values, provider)?;
     assert_eq!(select()?, Some(providers[0]));
+    let one: Value = serde_json::from_str(provider)?;
+    fs::write(&values, json!([one[0], one[0]]).to_string())?;
+    let error = select().unwrap_err().to_string();
+    assert_eq!(error.matches("Editor").count(), 1, "{error}");
+    assert!(error.contains("Combine"), "{error}");
+
+    fs::write(&values, provider)?;
     fs::write(out.join("Other.swiftconstvalues"), provider)?;
     let error = select().unwrap_err().to_string();
     assert!(
@@ -30,10 +37,7 @@ fn swift_conformance_selects_one_shortcut_provider() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "links a standalone iOS app twice with Xcode"]
-fn linked_provider_refreshes_shortcut_phrases() -> Result<()> {
+fn dictation() -> Result<tempfile::TempDir> {
     let app = tempfile::tempdir()?;
     let source = app.path().join("app.contract");
     fs::write(
@@ -70,6 +74,71 @@ final class DictationModule: ExactModule {
 }
 "#,
     )?;
+    Ok(app)
+}
+
+#[test]
+fn generated_intents_conflict_at_admission() -> Result<()> {
+    let app = dictation()?;
+    let dir = app.path();
+    let provider = dir.join("modules/dictation/ios/Shortcuts.swift");
+    let mut manifest = contract::Manifest::read(dir)?;
+    manifest.json["widgets"] = json!([{
+        "kind":"card","component":"Card","props":"Props","refresh":"card",
+        "families":["systemSmall"],"preview":{"title":"Plan"},
+        "configuration":{"title":"Plan","parameters":[{
+            "name":"choice","type":"enum","title":"Choice","default":"one",
+            "values":[{"value":"one","title":"One"},{"value":"two","title":"Two"}]
+        }]}
+    }]);
+    fs::write(dir.join("app.json"), manifest.json.to_string())?;
+    let source = dir.join("app.contract");
+    let text = fs::read_to_string(&source)?.replace(
+        "component App:",
+        r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+type Options = { choice: string }
+type Placement = { family: string, choice: string }
+type Placed = { readAt: number?, placements: Placement[] }
+component App:
+  resource placed = placedWidgets(kind="card") as shape Placed
+  derive card = [Entry(date=0, props=Props(title="Plan"))]"#,
+    );
+    fs::write(
+        source,
+        text + "component Card:\n  inject:\n    snapshot_configuration: Options\n  props:\n    title: string\n  view:\n    text title + snapshot_configuration.choice\n",
+    )?;
+    let admit = || {
+        account_origin::tests::admit_origin(
+            dir,
+            &manifest,
+            BuildAction::LinkPath {
+                core: true,
+                out: None,
+            },
+            Options::development(true),
+            false,
+        )
+    };
+    fs::write(&provider, "// AppShortcutsProvider")?;
+    admit()?;
+    fs::write(
+        provider,
+        "import AppIntents\nstruct Shortcuts: AppShortcutsProvider {}",
+    )?;
+    let error = admit()
+        .err()
+        .expect("admitted conflicting intents")
+        .to_string();
+    assert!(
+        error.contains("LocalDictation") && error.contains("placedWidgets"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn write_provider(ios: &Path, verb: &str) -> Result<()> {
     fs::write(
         ios.join("Intent.swift"),
         r#"import AppIntents
@@ -82,11 +151,10 @@ struct OpenDictation: AppIntent {
 }
 "#,
     )?;
-    for verb in ["Start", "Begin"] {
-        fs::write(
-            ios.join("Shortcuts.swift"),
-            format!(
-                r#"import AppIntents
+    fs::write(
+        ios.join("Shortcuts.swift"),
+        format!(
+            r#"import AppIntents
 
 struct DictationShortcuts: AppShortcutsProvider {{
   static nonisolated var appShortcuts: [AppShortcut] {{
@@ -97,8 +165,20 @@ struct DictationShortcuts: AppShortcutsProvider {{
   }}
 }}
 "#
-            ),
-        )?;
+        ),
+    )?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links a standalone iOS app twice with Xcode"]
+fn linked_provider_refreshes_shortcut_phrases() -> Result<()> {
+    let app = dictation()?;
+    let source = app.path().join("app.contract");
+    let ios = app.path().join("modules/dictation/ios");
+    for verb in ["Start", "Begin"] {
+        write_provider(&ios, verb)?;
         let product = build_path(Options::release(true), "dictation", &source, true)?;
         let path = product
             .bundle
@@ -121,5 +201,97 @@ struct DictationShortcuts: AppShortcutsProvider {{
         );
         assert_eq!(phrases[1]["key"], "Dictate in ${applicationName}");
     }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles and extracts the same provider in two directories with Xcode"]
+fn cached_shortcuts_follow_relative_outputs() -> Result<()> {
+    let temp = tempfile::tempdir_in(".")?;
+    let dir = Path::new(temp.path().file_name().unwrap());
+    write_provider(dir, "Start")?;
+    let files = [dir.join("Intent.swift"), dir.join("Shortcuts.swift")];
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = swift_link::triple(true, "18.0");
+    let cache = native_views::reuse::cache_flags(&std::path::absolute(dir)?)?;
+    let module = "LocalDictation";
+    for name in ["first", "second"] {
+        let out = dir.join(name);
+        fs::create_dir(&out)?;
+        let binary = out.join("Dictation.dylib");
+        let mut args =
+            swift_link::module_command(module, "6", &sdk, &triple, cache.iter().cloned());
+        collect_shortcuts(&out, module, &files, &mut args)?;
+        args.extend(files.iter().map(|f| f.display().to_string()));
+        args.extend(strings(&[
+            "-emit-library",
+            "-o",
+            &binary.display().to_string(),
+        ]));
+        crate::run_swift_in(Path::new("."), &args, dir)?;
+        assert!(shortcut_provider(&out, [(module, files.as_slice())])?.is_some());
+        IntentTarget {
+            out: &out,
+            sdk: &sdk,
+            minimum_os: "18.0",
+            triple: &triple,
+            bundle: &out,
+            executable: Some(&binary),
+        }
+        .write(module, module, &files)?;
+        let data: Value = serde_json::from_slice(&fs::read(
+            out.join("Metadata.appintents/extract.actionsdata"),
+        )?)?;
+        assert_eq!(
+            data["autoShortcuts"][0]["phraseTemplates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_metadata_survives_a_shortcut_conflict() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let metadata = app.path().join("Metadata.appintents");
+    fs::create_dir(&metadata)?;
+    let actions = metadata.join("extract.actionsdata");
+    fs::write(&actions, "existing")?;
+    let error = write_shortcuts(app.path(), "Editor", || {
+        fs::write(&actions, "{}")?;
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(fs::read_to_string(actions)?, "existing");
+    assert!(error.to_string().contains("Editor"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn empty_shortcuts_are_refused() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let error = write_shortcuts(app.path(), "Editor", || {
+        let metadata = app.path().join("Metadata.appintents");
+        fs::create_dir(&metadata)?;
+        fs::write(
+            metadata.join("extract.actionsdata"),
+            r#"{"autoShortcuts":[]}"#,
+        )?;
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("No App Shortcuts extracted for Editor"),
+        "{error}"
+    );
     Ok(())
 }

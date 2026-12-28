@@ -188,6 +188,7 @@ fn build_at(
     let qualify_origin =
         qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
     let unpublished = compile_only || options.reference;
+    let source = &std::path::absolute(source)?;
     let app_dir = match source.parent() {
         Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
         Some(dir) => dir,
@@ -311,6 +312,7 @@ fn build_at(
         matrix.as_deref(),
         &action,
     );
+    let out = std::path::absolute(out)?;
     let simulator_dev = simulator && development && !compile_only && resident.is_none();
     // A resident already owns its directory. Keep the generated include,
     // archive and bundle together until the release record is published.
