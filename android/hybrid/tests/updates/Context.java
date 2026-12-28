@@ -7,6 +7,10 @@ import java.io.File;
 public class Context {
     public File cache;
 
+    public Context getApplicationContext() {
+        return this;
+    }
+
     public AssetManager getAssets() {
         return new AssetManager();
     }

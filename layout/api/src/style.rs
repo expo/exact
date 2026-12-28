@@ -1309,6 +1309,20 @@ impl BoxStyle {
         (alignment, stretches || self.size[cross].is_stretch())
     }
 
+    /// Whether the box `parent` can give this one, an item in its flow, a height that a question for
+    /// this one's width does not name. A column does so unless it lays the item out at one width.
+    pub fn may_get_height_from(&self, parent: &BoxStyle) -> bool {
+        match parent.display {
+            Display::Flex | Display::InlineFlex if parent.flex_direction.is_column() => {
+                !self.flex_basis.is_auto()
+                    || self.flex_grow != 0.
+                    || !self.keeps_width_in_column(parent)
+            }
+            Display::Flex | Display::InlineFlex => self.cross_alignment(parent, 1).1,
+            display => display.child_solver() == Solver::Grid,
+        }
+    }
+
     /// Whether the column `parent` lays the box out at one width, whatever height it gives it.
     pub fn keeps_width_in_column(&self, parent: &BoxStyle) -> bool {
         !self.uses_intrinsic_keyword(0)

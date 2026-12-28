@@ -915,7 +915,7 @@ private fun checkFallbackText() {
     val paint = TextMeasurer(density).drawPaintFor(label, Color.WHITE)
     fun width(at: Float) = ByteBuffer.wrap(
         Tier2Shaper(density = at).shapeRun(
-            label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US",
+            label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US", false,
         ),
     ).order(ByteOrder.LITTLE_ENDIAN).float
     val measured = width(density) * density

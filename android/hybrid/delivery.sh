@@ -107,9 +107,10 @@ host_library() {
 delivery_library() {
     [ "$has_delivery" = 1 ] || return 0
     echo "[2c/6] Building libexact_delivery.so for delivery.json..." >&3
-    refusals_feature="" refusals_source=RefusalsStub.kt
-    [ "$has_delivery_refusals" = 0 ] || refusals_feature=refusals refusals_source=Refusals.kt
-    host_library delivery 'Delivery*' '' "$refusals_feature"
+    delivery_features="" refusals_source=RefusalsStub.kt
+    [ "$has_delivery_refusals" = 0 ] || delivery_features=refusals refusals_source=Refusals.kt
+    if [ "$has_collection" = 1 ]; then delivery_features="${delivery_features:+$delivery_features,}collection"; fi
+    host_library delivery 'Delivery*' '' "$delivery_features"
 }
 
 # The application class owns the release that every window of the process runs.
