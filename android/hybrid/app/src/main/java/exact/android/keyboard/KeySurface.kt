@@ -148,7 +148,11 @@ internal fun ExactCanvasView.focusKeys(id: Int): Boolean = keys.focus(id)
 
 /** `focus("id")` and `blur()`. An [id] of 0 takes the keys from any element. */
 internal fun ExactCanvasView.commandKeys(id: Int, blur: Boolean) {
-    if (!blur) keys.focus(id) else if (keys.has(id)) keys.release()
+    when {
+        !blur -> keys.focus(id)
+        keys.has(id) -> keys.release()
+        SURFACE_KEYBOARD -> blurSurface(id)
+    }
 }
 
 /** The element that takes the keys, or that took them until the canvas [left] the focus. */
@@ -214,6 +218,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
             forget()
             return false
         }
+        if (SURFACE_KEYBOARD) canvas.blurSurface(0)
         showKeyboard()
         return true
     }

@@ -1207,7 +1207,9 @@ open class ExactActivity : ShareActivity() {
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
                                     }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
-                                        if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        if (KEY_SURFACES || SURFACE_KEYBOARD) {
+                                            (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        }
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
