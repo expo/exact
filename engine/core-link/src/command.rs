@@ -90,6 +90,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
+    ("--has-load-sizes", features::load_sizes),
     ("--has-markdown", features::shows_markdown),
     ("--has-media-artwork", link::plan_uses_media_artwork),
     ("--has-media-seek", features::uses_media_seek),
@@ -106,6 +107,10 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
+    (
+        "--has-page-keyframes",
+        features::page_motion::has_page_motion,
+    ),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),

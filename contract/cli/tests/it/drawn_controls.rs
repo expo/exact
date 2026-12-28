@@ -102,3 +102,28 @@ fn a_host_that_cannot_draw_it_refuses_the_app() {
         );
     }
 }
+
+#[test]
+fn renderer_checks_follow_the_selected_host() {
+    let app = App::new("check", "canonical", &button(""));
+    let path = app.page();
+    let source = std::fs::read_to_string(&path).unwrap();
+    let mut session = contract::CompileSession::new();
+    let mut check = |host| session.check_path_source_for_target(&path, &source, host);
+    for host in [Some("macos"), Some("ios"), None] {
+        let report = check(host);
+        assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
+    }
+    for host in ["web", "android", "linux", "windows"] {
+        let report = check(Some(host));
+        assert!(
+            !report.ok
+                && report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.error.message.contains("`renderer`")),
+            "{host}: {:?}",
+            report.diagnostics
+        );
+    }
+}

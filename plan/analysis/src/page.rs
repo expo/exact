@@ -30,7 +30,7 @@ pub fn skips_command(plan: &Plan, ops: &[Instruction], at: usize, host: &str) ->
         Some(plan.str(plan.field(id).name))
     };
     let never = |page: &Instruction, name: &Instruction| match field(page, name) {
-        Some("canSharePictures") => !matches!(host, "ios" | "macos"),
+        Some("canSharePictures") => !matches!(host, "ios" | "macos" | "android"),
         Some("canShareFiles") => host != "web",
         _ => false,
     };

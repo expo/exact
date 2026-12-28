@@ -72,7 +72,8 @@ component App:
   a pop or a Back swipe. Android also moves it between two arms of an `if` on one screen.
   For a label that moves without scaling on Android, put `-exact-layout-transition` on both arms.
   On macOS and within one iOS screen the element changes place at once and `exact check` warns.
-  The web, Linux and Windows refuse the attribute.
+  On the web it moves while pages slide, with `"web_routes": {"client_shell": true, "transition":
+  "slide"}` in `app.json`, and is refused otherwise. Linux and Windows refuse the attribute.
 - **Expand/collapse:** keep content mounted in a clipped wrapper; toggle `height` between `"0px"` and `"auto"`. An `if` row appears at full size; siblings slide over it.
 - **JS target:** bound exit/layout values must be binding literals.
 - **Stagger:** use delays. 

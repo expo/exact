@@ -83,6 +83,8 @@ mod layout;
 mod orientation;
 #[cfg(exact_page)]
 mod page;
+#[cfg(exact_page_keyframes)]
+mod page_keyframes;
 #[cfg(exact_video_picture)]
 mod picture;
 #[cfg(all(exact_native, exact_android_placement))]

@@ -406,7 +406,7 @@ impl<E: Engine> SessionState<E> {
         })
     }
 
-    #[cfg(any(exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+    #[cfg(any(test, exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
     fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
     where
         E: Calls,
@@ -1383,6 +1383,8 @@ mod share_handler;
 pub mod tier2_text;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
+#[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
+mod watch_queries;
 
 macro_rules! selected_session {
     ($engine:ty) => {

@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+mod widgets;
+pub use widgets::{placed_answer, restore_choices, save_widget_value};
+
 /// The most a persisted value's text may hold.
 pub const PERSIST_LIMIT: usize = 256 * 1024;
 
