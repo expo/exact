@@ -46,12 +46,14 @@ pub(super) enum Object {
     Sampler(Obj<dyn MTLSamplerState>),
 }
 pub(super) struct ComputeState {
+    pub buffers: Box<[(u32, u32, bool)]>,
     pub state: Obj<dyn MTLComputePipelineState>,
     pub slots: MetalStageSlots,
     pub workgroup_size: [u32; 3],
     pub minimums: validate::BindingSizes,
 }
 pub(super) struct TextureData {
+    pub layer_backed: bool,
     pub raw: Obj<dyn MTLTexture>,
     pub desc: TextureDesc,
     pub levels: u32,
@@ -59,10 +61,23 @@ pub(super) struct TextureData {
 pub(super) enum Bound {
     Buffer(Obj<dyn MTLBuffer>, usize, u64),
     Texture(Obj<dyn MTLTexture>),
+    Heap(Box<Heap>),
     Sampler(Obj<dyn MTLSamplerState>),
 }
+/// The views of a texture heap and the IDs its argument buffer holds.
+pub(super) struct Heap {
+    pub textures: [Obj<dyn MTLTexture>; 4],
+    pub ids: [MTLResourceID; 4],
+}
+// Every group pays for the largest binding: a buffer's pointer, offset and size, and the tag.
+const _: () = assert!(size_of::<Bound>() <= 32);
 pub(super) struct Pipeline {
+    pub tile: Option<tile::TilePipeline>,
+    #[cfg(target_os = "macos")]
+    pub mesh: Option<&'static MeshProgram>,
     pub state: Obj<dyn MTLRenderPipelineState>,
+    pub counted: Option<Retained<MTLRenderPipelineDescriptor>>,
+    pub counted_state: std::cell::OnceCell<Obj<dyn MTLRenderPipelineState>>,
     pub depth: Option<Obj<dyn MTLDepthStencilState>>,
     pub desc: PipelineDesc,
     pub stages: Vec<MetalStageSlots>,
@@ -74,6 +89,10 @@ pub(super) struct StagedResources {
     pub archive: Vec<archive::Entry>,
 }
 struct PreparedPipeline {
+    tile: Option<tile::TilePipeline>,
+    #[cfg(target_os = "macos")]
+    mesh: Option<&'static MeshProgram>,
+    counted: Option<Retained<MTLRenderPipelineDescriptor>>,
     archive_key: Option<([u8; 32], archive::PipelineKey)>,
     descriptor: Retained<MTLRenderPipelineDescriptor>,
     depth: Option<Obj<dyn MTLDepthStencilState>>,
@@ -98,6 +117,11 @@ impl StagedResources {
             (Kind::RenderPipeline as u32, id),
             Object::Pipeline(Box::new(Pipeline {
                 state,
+                tile: prepared.tile,
+                counted: prepared.counted,
+                counted_state: Default::default(),
+                #[cfg(target_os = "macos")]
+                mesh: prepared.mesh,
                 depth: prepared.depth,
                 desc: prepared.desc,
                 stages: prepared.stages,
@@ -243,6 +267,7 @@ impl MetalDevice {
                     }
                     .map_err(|reason| fail(reason.into()))?;
                     Object::Texture(TextureData {
+                        layer_backed: self.layer_memory.contains_key(&id),
                         raw,
                         desc: d.clone(),
                         levels,
@@ -301,6 +326,11 @@ impl MetalDevice {
                                 BindingResource::Buffer(h, off, size) => {
                                     Bound::Buffer(r.buffer(h.index).clone(), off as usize, size)
                                 }
+                                BindingResource::TextureHeap(views) => {
+                                    let textures = views.map(|h| r.view(h.index).clone());
+                                    let ids = textures.each_ref().map(|t| t.gpuResourceID());
+                                    Bound::Heap(Box::new(Heap { textures, ids }))
+                                }
                                 BindingResource::Texture(h) => {
                                     Bound::Texture(r.view(h.index).clone())
                                 }
@@ -335,14 +365,42 @@ impl MetalDevice {
                                 minimums.remove(&id).unwrap_or_default(),
                                 &mut self.count,
                             )
-                            .map(|mut prepared| {
+                            .and_then(|mut prepared| {
+                                if self
+                                    .table
+                                    .capabilities
+                                    .contains(Capabilities::MULTI_DRAW_INDIRECT_COUNT)
+                                    // ICBs forbid direct textures and samplers in either stage.
+                                    && prepared.stages.iter().flat_map(|s| &s.bindings)
+                                        .all(|b| b.texture.is_none() && b.sampler.is_none())
+                                {
+                                    prepared.counted = Some(prepared.descriptor.clone());
+                                }
+                                #[cfg(target_os = "macos")]
+                                {
+                                    let vertex = arena(frame, d.vertex_entry)?;
+                                    prepared.mesh = self
+                                        .mesh_programs
+                                        .iter()
+                                        .find(|p| p.vertex.as_bytes() == vertex);
+                                    if prepared.mesh.is_some() {
+                                        return Ok(prepared);
+                                    }
+                                }
+                                prepared.tile = tile::TilePipeline::prepare(
+                                    &self.raw,
+                                    self.tile_programs,
+                                    frame,
+                                    d,
+                                    &mut self.count,
+                                )?;
                                 if matches!(self.archive, Some(archive::Archive::Collect(_))) {
                                     prepared.archive_key = Some((
                                         variant.manifest_sha256,
                                         archive::PipelineKey::new(&prepared.stages, d),
                                     ));
                                 }
-                                prepared
+                                Ok(prepared)
                             })
                         });
                     let failed = prepared.is_err();
@@ -376,6 +434,7 @@ impl MetalDevice {
                         d,
                         &entry.0,
                         &entry.1,
+                        self.mesh_programs,
                         compute_minimums.remove(&id).unwrap_or_default(),
                     )
                     .map_err(fail)?;
@@ -414,6 +473,17 @@ impl MetalDevice {
                 }
             };
             self.count.pipelines_created(1);
+            #[cfg(target_os = "macos")]
+            if let Some(program) = prepared.mesh {
+                let state = program
+                    .create(&self.raw, &prepared.descriptor, &prepared.desc)
+                    .map_err(|reason| Refusal {
+                        command_index,
+                        reason,
+                    })?;
+                staged.insert_pipeline(id, prepared, state);
+                continue;
+            }
             if parallel {
                 let result = ffi::start_pipeline(&self.raw, &prepared.descriptor);
                 waiting.push((command_index, id, prepared, result));
@@ -485,7 +555,7 @@ fn prepare_pipeline(
     frame: &Frame,
     d: &PipelineDesc,
     variant: &BakedMetalVariant,
-    libraries: &[Obj<dyn MTLLibrary>],
+    libraries: &StageLibraries,
     minimums: validate::BindingSizes,
     count: &mut MetalCounters,
 ) -> Result<PreparedPipeline, String> {
@@ -500,16 +570,14 @@ fn prepare_pipeline(
         let held = variant
             .stage(arena(frame, range)?, stage)
             .ok_or("missing Metal stage map")?;
-        let (slots, library) = (held.slots, &libraries[held.library]);
+        let (slots, library) = (held.slots, &libraries.raw[held.library]);
         if stage == Stages::Vertex && slots.vertex_buffer_slots.len() != d.vertices.len() {
             return Err(
                 "Metal vertex slot map differs from the baked layout; fix: rebake the variant"
                     .into(),
             );
         }
-        let function = library
-            .newFunctionWithName(&*ffi::shader_name(&slots.entry_msl)?)
-            .ok_or("missing function in Metal library")?;
+        let function = ffi::stage_function(library, &slots.entry_msl, &libraries.constants)?;
         if stage == Stages::Vertex {
             desc.setVertexFunction(Some(&function));
         } else {
@@ -556,6 +624,10 @@ fn prepare_pipeline(
         None
     };
     Ok(PreparedPipeline {
+        tile: None,
+        #[cfg(target_os = "macos")]
+        mesh: None,
+        counted: None,
         archive_key: None,
         descriptor: desc,
         depth,
@@ -576,7 +648,7 @@ macro_rules! convert{
         pub(super) fn $name(v:$src)->$dst {match v {$($src::$from=>$dst::$to),+}}
     }
 }
-convert!(pixel_format,Format,MTLPixelFormat,Rgba8Unorm=>RGBA8Unorm,Rgba8UnormSrgb=>RGBA8Unorm_sRGB,Bgra8Unorm=>BGRA8Unorm,Bgra8UnormSrgb=>BGRA8Unorm_sRGB,Depth32Float=>Depth32Float,R8Unorm=>R8Unorm,Rgba16Float=>RGBA16Float,Rg16Float=>RG16Float,R32Uint=>R32Uint,R32Float=>R32Float,Astc4x4Unorm=>ASTC_4x4_LDR,Astc4x4UnormSrgb=>ASTC_4x4_sRGB,Astc8x8Unorm=>ASTC_8x8_LDR,Astc8x8UnormSrgb=>ASTC_8x8_sRGB,Bc7RgbaUnorm=>BC7_RGBAUnorm,Bc7RgbaUnormSrgb=>BC7_RGBAUnorm_sRGB);
+convert!(pixel_format,Format,MTLPixelFormat,Rgba8Unorm=>RGBA8Unorm,Rgba8UnormSrgb=>RGBA8Unorm_sRGB,Bgra8Unorm=>BGRA8Unorm,Bgra8UnormSrgb=>BGRA8Unorm_sRGB,Depth32Float=>Depth32Float,R8Unorm=>R8Unorm,Rgba16Float=>RGBA16Float,Rg16Float=>RG16Float,R32Uint=>R32Uint,R32Float=>R32Float,Astc4x4Unorm=>ASTC_4x4_LDR,Astc4x4UnormSrgb=>ASTC_4x4_sRGB,Astc8x8Unorm=>ASTC_8x8_LDR,Astc8x8UnormSrgb=>ASTC_8x8_sRGB,Bc4RUnorm=>BC4_RUnorm,Bc5RgUnorm=>BC5_RGUnorm,Bc7RgbaUnorm=>BC7_RGBAUnorm,Bc7RgbaUnormSrgb=>BC7_RGBAUnorm_sRGB);
 convert!(compare,Compare,MTLCompareFunction,Never=>Never,Less=>Less,Equal=>Equal,LessEqual=>LessEqual,Greater=>Greater,NotEqual=>NotEqual,GreaterEqual=>GreaterEqual,Always=>Always);
 convert!(factor,BlendFactor,MTLBlendFactor,Zero=>Zero,One=>One,Src=>SourceColor,OneMinusSrc=>OneMinusSourceColor,SrcAlpha=>SourceAlpha,OneMinusSrcAlpha=>OneMinusSourceAlpha,Dst=>DestinationColor,OneMinusDst=>OneMinusDestinationColor,DstAlpha=>DestinationAlpha,OneMinusDstAlpha=>OneMinusDestinationAlpha,Constant=>BlendColor,OneMinusConstant=>OneMinusBlendColor);
 convert!(blend_op,BlendOp,MTLBlendOperation,Add=>Add,Subtract=>Subtract,ReverseSubtract=>ReverseSubtract,Min=>Min,Max=>Max);

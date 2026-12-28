@@ -197,7 +197,7 @@ A list box, a tree or a grid that you build from other elements needs roles. Wri
 
 On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Use plain layout rows inside a grid because iOS [refuses an explicit `role="row"`](controls.md#accessible-names-and-roles). An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
 
-On macOS, AppKit takes the dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. Build a standalone app without a world to use tree roles or grid and table numbers.
+On macOS, AppKit takes the known dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. An app with a `collection`, or with `worlds` or `surfaces` in `app.json`, cannot use tree roles or grid and table numbers on macOS.
 
 On the web, a `list virtualized=true` with no role numbers its rows for you. So does one with a fixed `listbox`, `menu`, `tree`, `tablist`, `radiogroup`, `feed`, `grid` or `treegrid` role. For these roles, put the matching role, such as `option`, `article` or `row`, on the root of each row. See the [virtualized listbox example](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists).
 
@@ -560,7 +560,7 @@ component App:
 - The sentence stays one stop. VoiceOver on iOS and macOS gets it whole, with `ja` on 東京 and `en` on the words around it, and changes its voice at each. The device needs a voice for the language.
 - The same holds for the name of a button, a link, a box with `a11y-merge=true` or an element with `aria-label`. When only `lang` changes, the next reading has the new language.
 - Words without a `lang` around them, or with `lang=""`, have the voice that the person chose. On macOS so does a heading.
-- On the web, `lang` is the HTML attribute, which browsers give to screen readers. On Linux it chooses the shapes of the characters and leaves the voice as it is.
+- On the web, `lang` is the HTML attribute, which browsers give to screen readers. On Linux and Windows it chooses the shapes of drawn characters and leaves the voice as it is.
 - On Android, TalkBack gets each word with its language in the same way, also in an `aria-label` and in the name of a text field. A description has the language of the control. An announcement of a live region can leave the language out.
 
 ### Spell a word or read its punctuation

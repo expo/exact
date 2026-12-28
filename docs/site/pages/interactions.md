@@ -577,6 +577,52 @@ component App:
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
 
+### Preview a link above its iOS menu
+
+On iOS, a long press on a routed `link` can show a short text preview above the menu. Put one `button` with `appearance="none"` and `contextPreview=true` directly inside the menu, and the preview's text inside that button. A tap on the preview runs the button's `press` action.
+
+```contract
+type Page = { platform: string }
+
+routes nav:
+  home "/"
+  detail "/words/:word"
+
+component App:
+  resource page = exactPage() as shape Page
+  state aimed = ""
+  action aim(word: string):
+    aimed = word
+  action open(word: string):
+    nav = push(nav, path("detail", word))
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          link href="/words/lake" contextmenu=aim("lake") contextPopover="wordMenu":
+            text "Lake"
+          column id="wordMenu" popover="auto" role="menu":
+            if page.platform == "ios":
+              button appearance="none" contextPreview=true press=open(aimed):
+                WordPreview(word=aimed)
+            button press=open(aimed) popovertarget="wordMenu" popovertargetaction="hide":
+              text "Open"
+
+component WordPreview:
+  props:
+    word: string
+  view:
+    column:
+      text `${word} · /leɪk/`
+      text "We swam in the lake."
+```
+
+- Open the menu only from routed `link` elements in the page that have `contextmenu` and `contextPopover`. `exact check ios` refuses the preview if a button also opens the menu.
+- Give the preview button a `press` action and no `popovertarget`. The menu also needs at least one ordinary row, such as **Open** here.
+- Put only text in the preview, directly or in boxes and components. It appears in the system's body font without your styles. Move other actions into ordinary rows.
+- Keep the `if page.platform == "ios":` in an app that also runs elsewhere. It [leaves the button out of other builds](contract.md#use-another-file-on-one-platform). The web and Linux refuse `contextPreview`, and macOS and Android accept it but show no preview. Windows refuses `contextPopover` itself.
+- iOS refuses a preview button under an `if` that reads the app's state.
+
 ### Open a menu from a tab
 
 A tab of a [native tab bar or sidebar](navigation.md#tabs) keeps its `press` action and names a menu in `contextPopover`:
@@ -1962,6 +2008,10 @@ In an app with a target for files, a file that is dropped anywhere else does not
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
 The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
+
+If you mix move-only and copy-enabled grips, check the source key in your action. Once the source row is recycled, the list accepts a copy if any mounted grip allows it.
 
 On iOS and macOS, a grip can move all the selected rows of a virtualized list. Bind the selection with `bind`, and take the keys as `string[]` in the action:
 

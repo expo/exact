@@ -13,7 +13,7 @@ use objc2_metal::{
     MTLCreateSystemDefaultDevice, MTLDevice, MTLGPUFamily,
 };
 
-const CAPABILITIES: [(&str, Capabilities); 12] = [
+const CAPABILITIES: [(&str, Capabilities); 13] = [
     (
         "IndirectFirstInstance",
         Capabilities::INDIRECT_FIRST_INSTANCE,
@@ -37,6 +37,7 @@ const CAPABILITIES: [(&str, Capabilities); 12] = [
     ("TimestampQueries", Capabilities::TIMESTAMP_QUERIES),
     ("FramebufferFetch", Capabilities::FRAMEBUFFER_FETCH),
     ("BaseInstance", Capabilities::BASE_INSTANCE),
+    ("ComputeSubgroups", Capabilities::COMPUTE_SUBGROUPS),
     ("SampleCountTwo", Capabilities::SAMPLE_COUNT_TWO),
 ];
 
@@ -94,7 +95,9 @@ fn the_device_grants_what_it_reports() {
         });
     let expected = |caps: Capabilities| match caps {
         Capabilities::INDIRECT_FIRST_INSTANCE | Capabilities::BASE_INSTANCE => Some(base),
+        Capabilities::MULTI_DRAW_INDIRECT_COUNT => Some(has("Apple9") && !cfg!(target_env = "sim")),
         Capabilities::SAMPLE_COUNT_TWO => Some(samples.contains(&2)),
+        Capabilities::COMPUTE_SUBGROUPS => Some(has("Apple7") || has("Mac2") || has("Metal3")),
         Capabilities::SHADER_F16 => Some(has("Apple1") || has("Mac2")),
         Capabilities::TRANSIENT_ATTACHMENTS => Some(has("Apple1")),
         Capabilities::TEXTURE_COMPRESSION_ASTC => Some(has("Apple2")),
@@ -106,9 +109,11 @@ fn the_device_grants_what_it_reports() {
     for (name, caps) in CAPABILITIES {
         let got = MetalDevice::new(caps);
         let reported = expected(caps);
-        // The executor's own restriction: on the Simulator it grants no
-        // memoryless storage, whose device reports an Apple family.
-        let simulator = caps == Capabilities::TRANSIENT_ATTACHMENTS && cfg!(target_env = "sim");
+        let simulator = cfg!(target_env = "sim")
+            && matches!(
+                caps,
+                Capabilities::TRANSIENT_ATTACHMENTS | Capabilities::COMPUTE_SUBGROUPS
+            );
         let wanted = reported.unwrap_or(false) && !simulator;
         let by = match (reported, simulator) {
             (None, _) => "by the executor, which never grants it",
@@ -549,5 +554,33 @@ fn bind_group_and_vertex_slots_past_the_executors_are_refused_by_name() {
                 "{what} {slot}: {answer:?}, want {by}"
             ),
         }
+    }
+}
+
+#[test]
+fn subgroup_registration_requires_a_grant() {
+    use exact_gpu_manifest::{MetalMathMode, decode_metal_manifest, encode_metal_manifest};
+    let source = "@group(0) @binding(0) var<storage,read_write> data:array<u32>;
+        fn total(x:u32)->u32 {return subgroupAdd(x);}
+        @compute @workgroup_size(32) fn reduce(@builtin(local_invocation_index) i:u32){data[i]=total(i);}";
+    let variant =
+        exact_gpu_bake::bake_metal(source, &[], exact_gpu_metal::target(), MetalMathMode::Safe)
+            .unwrap();
+    let bytes = encode_metal_manifest(&[variant]).unwrap();
+    let variants = decode_metal_manifest(&bytes).unwrap();
+    let mut tampered = variants.clone();
+    tampered[0].requires_compute_subgroups = false;
+    assert!(encode_metal_manifest(&tampered).is_err());
+    let mut portable = MetalDevice::new(Capabilities::default()).unwrap();
+    let error = portable.register_shaders(variants.clone()).unwrap_err();
+    assert!(error.contains("ComputeSubgroups"), "{error}");
+    if MetalDevice::supported_capabilities()
+        .unwrap()
+        .contains(Capabilities::COMPUTE_SUBGROUPS)
+    {
+        MetalDevice::new(Capabilities::COMPUTE_SUBGROUPS)
+            .unwrap()
+            .register_shaders(variants)
+            .unwrap();
     }
 }

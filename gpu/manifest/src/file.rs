@@ -216,7 +216,17 @@ tags!(BindingKind, 0 => BindingKind::Uniform, 1 => BindingKind::StorageRead, 2 =
     6 => BindingKind::TextureArray, 7 => BindingKind::StorageReadWrite,
     8 => BindingKind::StorageTextureWriteRgba16Float, 9 => BindingKind::StorageTextureWriteR32Float,
     10 => BindingKind::StorageTextureWriteRgba8Unorm, 11 => BindingKind::TextureUnfilterable,
-    12 => BindingKind::TextureUint);
+    12 => BindingKind::TextureUint, 13 => BindingKind::TextureHeap,
+    14 => BindingKind::StorageTextureWriteR32Uint, 15 => BindingKind::StorageTextureWriteRg16Float,
+    16 => BindingKind::StorageTextureWriteR8Unorm,
+    17 => BindingKind::Texture3d,
+    18 => BindingKind::Texture3dUnfilterable,
+    19 => BindingKind::StorageTexture3dWriteRgba16Float,
+    20 => BindingKind::StorageTexture3dWriteR32Float,
+    21 => BindingKind::StorageTexture3dWriteRgba8Unorm,
+    22 => BindingKind::StorageTextureArrayWriteRgba16Float,
+    23 => BindingKind::StorageTextureArrayWriteR32Float,
+    24 => BindingKind::StorageTextureArrayWriteRgba8Unorm);
 
 const fn width<S, T: Field>(_: fn(&S) -> &T) -> usize {
     T::MIN
@@ -320,12 +330,17 @@ pub(super) fn shader_digest(
     sha256(&w.bytes)
 }
 
+// An impossible library count tags subgroup records. Existing portable
+// manifests keep their encoding and old readers reject the new requirement.
+const COMPUTE_SUBGROUPS: u64 = u64::MAX;
+
 macro_rules! entry_fields {
     ($($field:ident),+) => {
         impl BakedMetalVariant {
             fn put_metadata(&self, w: &mut Writer) {
-                let Self { manifest_sha256: _, libraries: _, $($field),+ } = self;
+                let Self { manifest_sha256: _, libraries: _, requires_compute_subgroups, $($field),+ } = self;
                 $($field.put(w);)+
+                if *requires_compute_subgroups { COMPUTE_SUBGROUPS.put(w); }
             }
         }
         impl Field for BakedMetalVariant {
@@ -344,6 +359,10 @@ macro_rules! entry_fields {
                 Ok(Self {
                     manifest_sha256: Field::get(r)?,
                     $($field: Field::get(r)?,)+
+                    requires_compute_subgroups: if r.0.starts_with(&COMPUTE_SUBGROUPS.to_le_bytes()) {
+                        r.take(8)?;
+                        true
+                    } else { false },
                     libraries: r.list_of(<u64 as Field>::MIN, |r| Ok(r.blob()?.to_vec()))?,
                 })
             }
@@ -368,7 +387,19 @@ impl BakedMetalVariant {
         stages: Vec<MetalStageSlots>,
         libraries: Vec<Vec<u8>>,
     ) -> Self {
+        Self::with_requirements(vertex_layouts, abi, reflection, stages, libraries, false)
+    }
+
+    pub fn with_requirements(
+        vertex_layouts: Vec<VertexLayout>,
+        abi: MetalAbi,
+        reflection: ShaderReflection,
+        stages: Vec<MetalStageSlots>,
+        libraries: Vec<Vec<u8>>,
+        requires_compute_subgroups: bool,
+    ) -> Self {
         let mut entry = Self {
+            requires_compute_subgroups,
             key: reflection.key,
             vertex_layouts_hash: vertex_layouts_digest(&vertex_layouts),
             vertex_layouts,
@@ -462,3 +493,17 @@ pub use dxil_file::{decode_dxil_manifest, encode_dxil_manifest};
 #[path = "platform_file.rs"]
 mod platform_file;
 pub use platform_file::{decode_platform_manifest, encode_platform_manifest};
+
+impl BakedMetalVariant {
+    /// Retain the seal of the original library while deriving a registration
+    /// identity for this set of pipeline constants.
+    pub fn specialized(mut self, constants: &crate::PipelineConstants) -> Result<Self, String> {
+        if self.manifest_sha256 != self.digest() || self.key != self.reflection.key {
+            return Err("corrupt Metal specialization input".into());
+        }
+        self.key = constants.key(self.key);
+        self.reflection.key = self.key;
+        self.manifest_sha256 = self.digest();
+        Ok(self)
+    }
+}

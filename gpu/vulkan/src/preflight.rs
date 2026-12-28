@@ -3,7 +3,9 @@
 mod limits;
 mod pipelines;
 
-pub(super) use limits::{Formats, Minimums, check_shader_capabilities, formats, minimums};
+pub(super) use limits::{
+    Formats, Minimums, check_shader_capabilities, check_shader_features, formats, minimums,
+};
 pub(in crate::preflight) use limits::{
     binding, footprint, layout_totals, vertex_alignment, vertex_width,
 };
@@ -61,6 +63,7 @@ pub(super) struct Preflight<'a> {
     buffer_sizes: BTreeMap<u32, u64>,
     /// This frame's samplers: comparison, and linear filtering at any level.
     samplers: BTreeMap<u32, (bool, bool)>,
+    mesh_pipelines: std::collections::BTreeSet<u32>,
     minimums: BTreeMap<u32, Minimums>,
     compute_minimums: BTreeMap<u32, Minimums>,
     compute_pipeline: Option<u32>,
@@ -84,6 +87,7 @@ impl<'a> Preflight<'a> {
             caps: device.capabilities(),
             modules: BTreeMap::new(),
             samplers: BTreeMap::new(),
+            mesh_pipelines: Default::default(),
             minimums: BTreeMap::new(),
             compute_minimums: BTreeMap::new(),
             compute_pipeline: None,
@@ -170,7 +174,12 @@ impl<'a> Preflight<'a> {
                 }
                 Ok(())
             }
-            Draw(..) | DrawIndexed(..) | DrawIndirect(..) | DrawIndexedIndirect(..) => {
+            Draw(..)
+            | DrawIndexed(..)
+            | DrawIndirect(..)
+            | DrawIndexedIndirect(..)
+            | MultiDrawIndirectCount(..)
+            | MultiDrawIndexedIndirectCount(..) => {
                 let result = self.draw(c, &view);
                 #[cfg(test)]
                 tests::compare_with_the_whole_check(self, c, &view, &result);
@@ -310,6 +319,11 @@ impl<'a> Preflight<'a> {
                         BindingResource::Buffer(_, offset, size) => {
                             binding(kind, offset, size, limits)?
                         }
+                        BindingResource::TextureHeap(_) => {
+                            if !self.cx.sampled_indexing {
+                                return Err("sampled image non-uniform indexing unavailable".into());
+                            }
+                        }
                         BindingResource::Texture(v) => {
                             let desc = view.attachment(&v)?;
                             if desc.samples != SampleCount::One
@@ -332,10 +346,44 @@ impl<'a> Preflight<'a> {
                     .iter()
                     .map(|g| view.bindings(g))
                     .collect::<Result<Vec<_>, _>>()?;
-                layout_totals(&sets, limits)?
+                layout_totals(&sets, limits)?;
+                if let Some(storage) = self.cx.mesh_program().and_then(|p| p.storage) {
+                    let matches = sets.iter().filter(|s| storage.matches(s)).count();
+                    if matches > 1 {
+                        return Err("ambiguous Vulkan mesh storage layout".into());
+                    }
+                    if matches == 1
+                        && let Some(array) = storage.array
+                    {
+                        let count = sets
+                            .iter()
+                            .flat_map(|s| s.iter())
+                            .filter(|e| cv::binding(e.kind) == vk::DescriptorType::STORAGE_BUFFER)
+                            .count();
+                        if count + array.windows.len()
+                            > limits.max_descriptor_set_storage_buffers as usize
+                        {
+                            return Err("Vulkan mesh storage descriptor limit exceeded".into());
+                        }
+                    }
+                }
             }
             CreateRenderPipeline(h, d) => {
                 let minimums = self.pipeline(d, &view)?;
+                if let Some(program) = self.cx.mesh_program()
+                    && arena(self.frame, d.vertex_entry)? == program.vertex.as_bytes()
+                {
+                    if let Some(storage) = program.storage {
+                        let group = view
+                            .layout(&d.layout)?
+                            .get(storage.group as usize)
+                            .ok_or("missing mesh storage group")?;
+                        if !storage.matches(view.bindings(group)?) {
+                            return Err("Vulkan mesh storage layout mismatch".into());
+                        }
+                    }
+                    self.mesh_pipelines.insert(h.index);
+                }
                 self.minimums.insert(h.index, minimums);
             }
             BeginRenderPass(desc) => {
@@ -525,6 +573,30 @@ impl<'a> Preflight<'a> {
         self.pass.checked = None;
     }
 
+    /// A mesh pipeline draws only from an indirect buffer that holds its grid.
+    #[inline(always)]
+    fn mesh_draw(&self, c: &Command) -> Result<(), String> {
+        let Some(program) = self.cx.mesh_program() else {
+            return Ok(());
+        };
+        let index = self.pass.pipeline.expect("validated pipeline");
+        let mesh = if self.minimums.contains_key(&index) {
+            self.mesh_pipelines.contains(&index)
+        } else {
+            matches!(self.live(Kind::RenderPipeline, index), Some(Object::RenderPipeline(p)) if p.mesh)
+        };
+        if mesh {
+            let Command::DrawIndirect(h, offset) = c else {
+                return Err("mesh pipeline requires DrawIndirect".into());
+            };
+            let size = self.buffer_size(h.index).ok_or("missing mesh grid")?;
+            program
+                .grid(*offset, size)
+                .ok_or("mesh grid outside indirect buffer")?;
+        }
+        Ok(())
+    }
+
     #[inline(always)]
     fn draw(&mut self, c: &Command, view: &ValidationView<'_, '_>) -> Result<(), String> {
         use Command::*;
@@ -537,19 +609,20 @@ impl<'a> Preflight<'a> {
                 checked
             }
         };
+        self.mesh_draw(c)?;
         let (span, instances, indexed) = match c {
             Draw(s, i) => (s, i, false),
             DrawIndexed(s, _, i) => (s, i, true),
-            DrawIndexedIndirect(..)
+            DrawIndexedIndirect(..) | MultiDrawIndexedIndirectCount(..)
                 if !(self.cx.profile.maintenance5 && self.cx.profile.robustness2) =>
             {
                 return Err("Vulkan indexed indirect requires sized robust index fetch (maintenance5 and robustness2); fix: use DrawIndexed".into());
             }
-            DrawIndexedIndirect(..) => {
+            DrawIndexedIndirect(..) | MultiDrawIndexedIndirectCount(..) => {
                 self.index_values()?;
                 return self.slices(pipeline, true);
             }
-            DrawIndirect(..) => return self.slices(pipeline, true),
+            DrawIndirect(..) | MultiDrawIndirectCount(..) => return self.slices(pipeline, true),
             _ => unreachable!("draw commands only"),
         };
         if instances.start != 0 && !self.caps.contains(Capabilities::BASE_INSTANCE) {
@@ -626,14 +699,16 @@ impl Preflight<'_> {
                         let (compare, filtered) = self.sampler(s.index);
                         linear |= filtered && !compare;
                     }
-                    BindingResource::Texture(v) => {
-                        let format = view.attachment(&v)?.format;
-                        if !self
-                            .formats
-                            .optimal(cv::format(format))
-                            .contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR)
-                        {
-                            unfiltered = Some(format);
+                    BindingResource::Texture(_) | BindingResource::TextureHeap(_) => {
+                        for v in b.resource.sampled_views() {
+                            let format = view.attachment(v)?.format;
+                            if !self
+                                .formats
+                                .optimal(cv::format(format))
+                                .contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR)
+                            {
+                                unfiltered = Some(format);
+                            }
                         }
                     }
                     BindingResource::Buffer(..) => {}

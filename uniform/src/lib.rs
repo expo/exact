@@ -11,6 +11,7 @@ mod gradient;
 mod letter;
 mod lower;
 mod outline;
+mod parts;
 mod picture;
 mod quick;
 mod render;

@@ -15,6 +15,7 @@ convert!(format, Format, Format,
     Rg16Float => R16G16_SFLOAT, R32Uint => R32_UINT, R32Float => R32_SFLOAT,
     Astc4x4Unorm => ASTC_4X4_UNORM_BLOCK, Astc4x4UnormSrgb => ASTC_4X4_SRGB_BLOCK,
     Astc8x8Unorm => ASTC_8X8_UNORM_BLOCK, Astc8x8UnormSrgb => ASTC_8X8_SRGB_BLOCK,
+    Bc4RUnorm => BC4_UNORM_BLOCK, Bc5RgUnorm => BC5_UNORM_BLOCK,
     Bc7RgbaUnorm => BC7_UNORM_BLOCK, Bc7RgbaUnormSrgb => BC7_SRGB_BLOCK);
 convert!(samples, SampleCount, SampleCountFlags, One => TYPE_1, Two => TYPE_2, Four => TYPE_4);
 convert!(vertex, VertexFormat, Format,
@@ -52,14 +53,40 @@ pub(super) fn stages(value: Stages) -> vk::ShaderStageFlags {
 }
 convert!(binding, BindingKind, DescriptorType,
     Uniform => UNIFORM_BUFFER, StorageRead => STORAGE_BUFFER, StorageReadWrite => STORAGE_BUFFER,
-    Texture => SAMPLED_IMAGE, DepthTexture => SAMPLED_IMAGE, TextureArray => SAMPLED_IMAGE,
-    TextureUnfilterable => SAMPLED_IMAGE, TextureUint => SAMPLED_IMAGE,
+    Texture => SAMPLED_IMAGE, DepthTexture => SAMPLED_IMAGE, TextureArray => SAMPLED_IMAGE, TextureHeap => SAMPLED_IMAGE,
+    TextureUnfilterable => SAMPLED_IMAGE,
+    Texture3d => SAMPLED_IMAGE,
+    Texture3dUnfilterable => SAMPLED_IMAGE,
+    StorageTexture3dWriteRgba16Float => STORAGE_IMAGE,
+    StorageTexture3dWriteR32Float => STORAGE_IMAGE,
+    StorageTexture3dWriteRgba8Unorm => STORAGE_IMAGE,
+    StorageTextureArrayWriteRgba16Float => STORAGE_IMAGE,
+    StorageTextureArrayWriteR32Float => STORAGE_IMAGE,
+    StorageTextureArrayWriteRgba8Unorm => STORAGE_IMAGE,
+    TextureUint => SAMPLED_IMAGE,
     StorageTextureWriteRgba16Float => STORAGE_IMAGE,
     StorageTextureWriteR32Float => STORAGE_IMAGE,
+    StorageTextureWriteR32Uint => STORAGE_IMAGE,
+    StorageTextureWriteRg16Float => STORAGE_IMAGE,
+    StorageTextureWriteR8Unorm => STORAGE_IMAGE,
     StorageTextureWriteRgba8Unorm => STORAGE_IMAGE,
     Sampler => SAMPLER, ComparisonSampler => SAMPLER);
 convert!(store, Store, AttachmentStoreOp, Store => STORE, Discard => DONT_CARE);
 
+pub(super) fn image_type(desc: &TextureDesc) -> vk::ImageType {
+    if desc.shape() == TextureShape::Volume {
+        vk::ImageType::TYPE_3D
+    } else {
+        vk::ImageType::TYPE_2D
+    }
+}
+pub(super) fn view_type(desc: &TextureDesc) -> vk::ImageViewType {
+    match desc.shape() {
+        TextureShape::D2 => vk::ImageViewType::TYPE_2D,
+        TextureShape::Array => vk::ImageViewType::TYPE_2D_ARRAY,
+        TextureShape::Volume => vk::ImageViewType::TYPE_3D,
+    }
+}
 pub(super) fn texture_usage(d: &TextureDesc, presentation: bool) -> vk::ImageUsageFlags {
     if d.usage.contains(TextureUsage::TRANSIENT) {
         let attachment = if d.format == Format::Depth32Float {

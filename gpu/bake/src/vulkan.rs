@@ -79,7 +79,14 @@ pub fn bake_vulkan(
     layouts: &[&[VertexLayout]],
     validator: &SpirvValidator,
 ) -> Result<BakedVulkanShader, String> {
-    let shader = Shader::parse(wgsl)?;
+    bake_parsed(&Shader::parse(wgsl)?, layouts, validator)
+}
+
+pub(crate) fn bake_parsed(
+    shader: &Shader,
+    layouts: &[&[VertexLayout]],
+    validator: &SpirvValidator,
+) -> Result<BakedVulkanShader, String> {
     if shader.reflection.entries.len() != shader.module.entry_points.len()
         || shader.reflection.entries.is_empty()
     {
@@ -91,14 +98,14 @@ pub fn bake_vulkan(
     for layout in layouts {
         check_vertex_layout(&shader.reflection.entries, layout)?;
     }
-    let modules = translate_modules(&shader)?;
+    let modules = translate_modules(shader)?;
     for (entry, words) in shader.module.entry_points.iter().zip(&modules) {
         validator
             .validate_module(words)
             .map_err(|e| format!("{}: {e}", entry.name))?;
     }
     let mut artifact = BakedVulkanShader {
-        reflection: shader.reflection,
+        reflection: shader.reflection.clone(),
         vertex_layouts: layouts
             .iter()
             .map(|layout| vertex_layouts_digest(layout))
@@ -118,7 +125,12 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
     let restrict = BoundsCheckPolicy::Restrict;
     let options = spv::Options {
         lang_version: (1, 3),
-        flags: WriterFlags::FORCE_POINT_SIZE,
+        flags: WriterFlags::FORCE_POINT_SIZE
+            | if shader.constants.is_empty() {
+                WriterFlags::empty()
+            } else {
+                WriterFlags::DEBUG
+            },
         fake_missing_bindings: false,
         binding_map: shader
             .module
@@ -131,7 +143,11 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
                     BindingInfo {
                         descriptor_set: b.group,
                         binding: b.binding,
-                        binding_array_size: None,
+                        binding_array_size: matches!(
+                            shader.module.types[v.ty].inner,
+                            naga::TypeInner::BindingArray { .. }
+                        )
+                        .then_some(4),
                         external_texture: false,
                     },
                 ))
@@ -140,8 +156,18 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
         capabilities: Some(
             [
                 Capability::Shader,
+                Capability::GroupNonUniform,
+                Capability::GroupNonUniformVote,
+                Capability::GroupNonUniformArithmetic,
+                Capability::GroupNonUniformBallot,
+                Capability::GroupNonUniformShuffle,
+                Capability::GroupNonUniformShuffleRelative,
                 Capability::Float16,
                 Capability::ImageQuery,
+                Capability::StorageImageExtendedFormats,
+                Capability::ShaderNonUniform,
+                Capability::SampledImageArrayNonUniformIndexing,
+                Capability::SampledImageArrayDynamicIndexing,
                 Capability::DerivativeControl,
                 Capability::Sampled1D,
                 Capability::Image1D,
@@ -169,6 +195,8 @@ fn translate_modules(shader: &Shader) -> Result<Vec<Vec<u32>>, String> {
         let mut words = spv::write_vec(&shader.module, &shader.info, &options, Some(&pipeline))
             .map_err(|e| format!("Vulkan shader translation of {}: {e}", entry.name))?;
         coordinate_one::match_coordinate_type(&mut words);
+        crate::specialize::spirv(shader, modules.len(), &mut words)?;
+        crate::inspect::spirv(shader, modules.len(), &words)?;
         modules.push(words);
     }
     Ok(modules)
@@ -179,6 +207,19 @@ mod tests {
     use super::*;
 
     const SHADER: &str = "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.); }";
+
+    const SUBGROUP: &str = "@group(0) @binding(0) var<storage,read_write> out: array<u32>;
+        @compute @workgroup_size(32) fn sum(@builtin(local_invocation_index) i:u32) {
+            out[i] = subgroupBroadcastFirst(i) + subgroupExclusiveAdd(i);
+        }";
+
+    #[test]
+    fn subgroup_arithmetic_and_broadcast_are_visible_in_the_module() {
+        let modules = translate_modules(&Shader::parse(SUBGROUP).unwrap()).unwrap();
+        assert!(exact_gpu_manifest::vulkan::spirv_uses_subgroups(
+            &modules[0]
+        ));
+    }
 
     fn pinned_validator() -> SpirvValidator {
         SpirvValidator::open(
@@ -191,6 +232,7 @@ mod tests {
     #[ignore = "requires the pinned SPIR-V validator"]
     fn vulkan_bake_passes_the_pinned_validator() {
         let validator = pinned_validator();
+        bake_vulkan(SUBGROUP, &[&[]], &validator).unwrap();
         let artifact = bake_vulkan(SHADER, &[&[]], &validator).unwrap();
         assert_eq!(artifact.modules[0][1], 0x0001_0300);
         artifact.verify().unwrap();

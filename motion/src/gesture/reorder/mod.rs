@@ -789,6 +789,33 @@ impl ReorderSession {
         platform_slop: f64,
         engine: &mut Engine,
     ) -> (bool, Vec<GestureProgramEvent>) {
+        self.step_pointer_with_copy(
+            pointer_id,
+            phase,
+            root_x,
+            root_y,
+            time_s,
+            hit_chain,
+            platform_slop,
+            engine,
+            false,
+        )
+    }
+
+    /// Only the operation at pointer release decides whether to copy.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_pointer_with_copy(
+        &mut self,
+        pointer_id: u32,
+        phase: PointerPhase,
+        root_x: f64,
+        root_y: f64,
+        time_s: f64,
+        hit_chain: &[u64],
+        platform_slop: f64,
+        engine: &mut Engine,
+        copy: bool,
+    ) -> (bool, Vec<GestureProgramEvent>) {
         if !root_x.is_finite() || !root_y.is_finite() || !time_s.is_finite() {
             return (false, Vec::new());
         }
@@ -949,7 +976,7 @@ impl ReorderSession {
                     let resolved = self.update_target_and_siblings(engine, time_s, &mut out);
                     if phase == PointerPhase::Up {
                         if resolved {
-                            out.extend(self.commit_or_settle_drop(time_s, engine));
+                            out.extend(self.commit_or_settle_drop(time_s, engine, copy));
                         } else {
                             out.extend(self.cancel(time_s, engine));
                         }

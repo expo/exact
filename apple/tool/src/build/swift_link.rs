@@ -911,9 +911,7 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
-    if ctx.own.links.is_some() && !ctx.own.config.field_length {
-        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
-    }
+    ctx.own.select_scene_fields(&mut bridge);
     hooks.link_dialog_fields(&mut bridge, &mut sources);
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {

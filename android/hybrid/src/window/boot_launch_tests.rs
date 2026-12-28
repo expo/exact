@@ -43,6 +43,42 @@ fn a_row_reveal_keeps_launches_for_acknowledgement_and_command_only_turns() {
     assert_eq!(*session.engine.android_launches(), launches);
 }
 
+#[cfg(all(exact_android_open_url, exact_show_file))]
+#[test]
+fn a_file_to_show_waits_for_acknowledgement_and_keeps_its_place() {
+    let plan = contract::compile(
+        r#"component App:
+  state label = "Show"
+  state path = "app:/data/plan.pdf"
+  action go:
+    label = "Again"
+    showFile(path)
+    openURL("app-settings:")
+    showFile("app:/data/plan.pdf", title="Pl\u{0}an")
+    showFile("app:/data/\u{0}plan.pdf")
+    openURL("\u{1}app:/data/plan.pdf\u{0}")
+  view:
+    button label press=go
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    press(&mut session, 1);
+    session.take_delta().unwrap();
+    assert!(session.engine.android_launches().is_empty());
+    assert!(session.acknowledge_in_flight());
+    assert_eq!(
+        *session.engine.android_launches(),
+        [
+            "\u{1}app:/data/plan.pdf\0",
+            "app-settings:",
+            "\u{1}app:/data/plan.pdf\0Plan",
+            "\u{1}\0",
+            "",
+        ]
+    );
+}
+
 #[cfg(exact_android_share)]
 #[test]
 fn shares_only_the_nodes_of_the_acknowledged_scene_or_nothing() {
