@@ -127,7 +127,8 @@ struct Staged {
     dir: tempfile::TempDir,
 }
 
-const FACTS: &str = "cleartext=0\nopen-url=0\nlive-updates=0\ndrawn=\nimages=1\nvideo=0\nmaterial-sp=14,16\n";
+const FACTS: &str =
+    "cleartext=0\nopen-url=0\nlive-updates=0\ndrawn=\nimages=1\nvideo=0\nmaterial-sp=14,16\n";
 
 impl Staged {
     fn new() -> Self {

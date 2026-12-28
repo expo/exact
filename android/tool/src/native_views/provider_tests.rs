@@ -229,7 +229,10 @@ component Card:
     declare("place");
     let refused = dir.path().join("refused");
     let error = super::stage_android_native_views(&plan, &app, &refused).unwrap_err();
-    assert!(error.contains("`android.progress` takes a number from 0 to 1"), "{error}");
+    assert!(
+        error.contains("`android.progress` takes a number from 0 to 1"),
+        "{error}"
+    );
     assert!(!refused.exists());
 
     // An app that declares an activity and never sends it stages nothing.

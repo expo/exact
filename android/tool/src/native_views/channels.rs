@@ -89,8 +89,7 @@ pub(super) fn stage(root: &Path, dir: &Path, strings: Option<String>) -> Result<
     if channels.is_empty() {
         return Ok(String::new());
     }
-    let channel =
-        |(_, row)| format!("exact.modules.exact_notifications.ReminderChannel({row})");
+    let channel = |(_, row)| format!("exact.modules.exact_notifications.ReminderChannel({row})");
     let channels: Vec<_> = channels.into_iter().map(channel).collect();
     Ok(format!("listOf({})", channels.join(", ")))
 }
