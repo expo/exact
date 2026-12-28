@@ -1513,8 +1513,8 @@ activity. An iOS app that declares an origin collection cannot start one yet.
 
 ### Put a button in an activity on iOS
 
-A `button` in the `lockScreen` place or in a region of `expanded` runs an app
-source, also when the app is closed: iOS then starts the app in the background.
+On iOS 17 and later, a `button` in the `lockScreen` place or in a region of
+`expanded` runs an app source. If the app is closed, iOS starts it in the background.
 Name the source with `press` in the entry of `app.json`, and give the button a
 literal `name`. `value` is optional and can come from the state:
 

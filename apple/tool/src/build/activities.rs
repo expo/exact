@@ -15,7 +15,7 @@ bool exact_session_activity_answer(void *, uint64_t, bool, const uint8_t *, size
 
 /// Admission checks every declaration. Only the entries the app can use reach the
 /// linker, the asset copier and the list of capabilities for signed updates.
-pub(super) fn for_plan<'a>(
+pub(crate) fn for_plan<'a>(
     manifest: &'a contract::Manifest,
     plan: &exact_plan::Plan,
     origin: bool,

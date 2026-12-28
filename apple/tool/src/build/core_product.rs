@@ -280,9 +280,6 @@ impl Selected {
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
         self.config.clipboard_html = super::native_views::local::writes_clipboard_html(plan);
         let tasks = manifest["background_tasks"].as_array();
-        self.activity_presses = manifest["live_activities"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row.get("press").is_some()));
         self.background_tasks =
             self.activity_presses || tasks.is_some_and(|entries| !entries.is_empty());
         self.module_tasks =
@@ -340,6 +337,7 @@ impl Selected {
             && !(standalone && self.config.geometry_observers)
             && !(standalone && self.config.list_selection)
             && !screen
+            && !self.background_tasks
             && !self.config.sounds
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
