@@ -117,6 +117,17 @@ impl AppleIbexCarrier {
     }
 }
 
+/// Check staged bytecode before any window can report a first frame.
+///
+/// # Safety
+/// A non-null `ibc` is readable for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn exact_ibex_update_loads(ibc: *const u8, len: usize) -> bool {
+    !ibc.is_null()
+        && len != 0
+        && IbexAppCarrier::verify_update_load(slice::from_raw_parts(ibc, len)).is_ok()
+}
+
 /// # Safety
 /// `plan` is readable for `plan_len` and `ibc` is readable for `ibc_len`. Release once via
 /// [`exact_ibex_carrier_free`].

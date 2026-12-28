@@ -215,6 +215,12 @@ impl IbexAppCarrier {
         }
     }
 
+    /// Evaluate a staged module without invoking any source or permitting external effects.
+    /// The empty plan requires no exports, including ones supplied by native code.
+    pub fn verify_update_load(ibc_bytes: &[u8]) -> Result<(), String> {
+        Self::verify_sending_and_keeping(&Plan::default(), ibc_bytes, &[])
+    }
+
     /// Verify bytecode structure, plan source shapes, and that `ibc_bytes` exports every
     /// callable app-source symbol required by `plan`.
     pub fn verify_plan_exports(plan: &Plan, ibc_bytes: &[u8]) -> Result<(), String> {

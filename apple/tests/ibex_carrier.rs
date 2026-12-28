@@ -2,7 +2,8 @@
 
 use exact_apple_session::ibex_carrier::{
     exact_ibex_carrier_call, exact_ibex_carrier_create, exact_ibex_carrier_error,
-    exact_ibex_carrier_free, exact_ibex_carrier_pump_session, AppleIbexCarrier,
+    exact_ibex_carrier_free, exact_ibex_carrier_pump_session, exact_ibex_update_loads,
+    AppleIbexCarrier,
 };
 use exact_engine_api::Reply;
 use exact_js_api::EngineConfig;
@@ -32,6 +33,8 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
         .expect("compile contract")
         .encode();
     let ibc = compile_module("app.ts", MODULE).expect("compile .ibc");
+
+    assert!(!unsafe { exact_ibex_update_loads(std::ptr::null(), 0) });
 
     // 1. Rust session-owned API + Pair C template bursts + timeout containment recovery.
     let cfg = EngineConfig {
@@ -216,6 +219,7 @@ fn swift_ibex_carrier_host_runs_real_app_ts_off_main_thread() {
     fs::write(
         &header,
         "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
+bool exact_ibex_update_loads(const uint8_t *, size_t);\n\
 void *exact_ibex_carrier_create(const uint8_t *plan, size_t plan_len, const uint8_t *ibc, size_t ibc_len);\n\
 bool exact_ibex_carrier_call(void *handle, const uint8_t *source, size_t source_len, const uint8_t *args, size_t args_len, const uint8_t **out_ptr, size_t *out_len);\n\
 const uint8_t *exact_ibex_carrier_error(void *handle, size_t *out_len);\n\
@@ -228,7 +232,8 @@ void exact_mac_calls_close(void *);\n",
     let harness = dir.join("Harness.swift");
     fs::write(
         &harness,
-        "import Foundation\n\
+        concat!(
+            "import Foundation\n\
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
 final class SessionView: NSObject {\n\
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }\n\
@@ -245,6 +250,7 @@ public func exactSwiftVerifyIbexCarrier(\n\
 ) -> Int {\n\
   let plan = Data(bytes: planPtr, count: planLen)\n\
   let ibc = Data(bytes: ibcPtr, count: ibcLen)\n\
+  guard deliveryScriptRefusal(plan, { ibc }) == nil else { return -8 }\n\
   let host = IbexCarrierHost(plan: plan, ibc: ibc)\n\
   let args = Data(bytes: argsPtr, count: argsLen)\n\
   guard let first = try? host.callSync(\"formatNote\", args: args),\n\
@@ -265,6 +271,8 @@ public func exactSwiftVerifyIbexCarrier(\n\
   first.copyBytes(to: outPtr, count: first.count)\n\
   return first.count\n\
 }\n",
+            include_str!("../delivery/swift/ScriptCheck.swift")
+        ),
     )
     .unwrap();
 
@@ -318,6 +326,24 @@ public func exactSwiftVerifyIbexCarrier(\n\
         );
         assert!(!sym.is_null(), "Swift ibex entrypoint resolves");
         let verify: SwiftVerify = std::mem::transmute(sym);
+        let bad = compile_module(
+            "app.ts",
+            "throw new Error('load'); export function formatNote() {}",
+        )
+        .unwrap();
+        assert_eq!(
+            verify(
+                plan_bytes.as_ptr(),
+                plan_bytes.len(),
+                bad.bytes.as_ptr(),
+                bad.bytes.len(),
+                args.as_ptr(),
+                args.len(),
+                reply.as_mut_ptr(),
+                reply.len(),
+            ),
+            -8
+        );
         verify(
             plan_bytes.as_ptr(),
             plan_bytes.len(),
