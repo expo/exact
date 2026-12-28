@@ -7,6 +7,7 @@ pub struct FieldPreferences {
     pub autofocus: bool,
     pub autocorrect: Option<String>,
     pub spellcheck: Option<bool>,
+    pub writing_suggestions: Option<bool>,
     pub text_replacement: Option<bool>,
     pub input_mode: Option<String>,
     pub max_length: Option<u32>,
@@ -41,6 +42,8 @@ pub(super) fn preferences(
         autofocus: carried_bool(row, PropId::Autofocus),
         autocorrect: carried_str(row, PropId::Autocorrect),
         spellcheck: carried_str(row, PropId::Spellcheck).and_then(|v| v.parse().ok()),
+        writing_suggestions: carried_str(row, PropId::WritingSuggestions)
+            .and_then(|v| v.parse().ok()),
         text_replacement: row.properties.flag(PropId::TextReplacement as u16),
         input_mode: carried_str(row, PropId::InputMode),
         max_length: carried_int(row, PropId::Maxlength).and_then(|n| {

@@ -1178,24 +1178,30 @@ impl<
     }
 
     fn type_text(&mut self, field: u32, text: String) {
+        if self.record_text(field, &text) {
+            self.posted = true;
+            self.engine.post(Event::Text { node: field, text });
+        }
+    }
+
+    fn record_text(&mut self, field: u32, text: &str) -> bool {
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         if !self.enabled(field)
             || self.inert(field)
             || self.companion.node(field).is_some_and(read_only)
         {
-            return;
+            return false;
         }
         if let Some(e) = self
             .editor
             .as_mut()
             .filter(|e| e.field.node == field && e.initial.is_some())
         {
-            e.changed = Some(text.clone());
+            e.changed = Some(text.to_owned());
         }
-        self.typed.insert(field, text.clone());
+        self.typed.insert(field, text.to_owned());
         self.stale = true;
-        self.posted = true;
-        self.engine.post(Event::Text { node: field, text });
+        true
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]

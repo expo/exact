@@ -79,7 +79,7 @@ impl Store {
             span.edit(&edit.replaced, next);
             true
         });
-        self.edits.borrow_mut().push(edit);
+        self.edits.borrow_mut().push(Update::Edit(edit));
         change
     }
 

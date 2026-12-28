@@ -708,6 +708,41 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    pub fn terminal_composition_start(&mut self, node: u32, text: &str) -> Result<(), String> {
+        let Some((session, slot)) = self.mounted_node(node) else {
+            return Ok(());
+        };
+        let kind = EventKind::Compositionstart;
+        if session.handler(slot, kind).is_none() || self.locked_field(slot) {
+            return Ok(());
+        }
+        self.companion_dispatch_at(
+            slot,
+            kind,
+            None,
+            &[Value::str(text), Value::record(vec![Value::str("")])],
+        )
+    }
+
+    pub fn terminal_marked(&mut self, node: u32, text: &str) -> Result<(), String> {
+        let Some((_, slot)) = self.mounted_node(node) else {
+            return Ok(());
+        };
+        if self.edit_kind(slot) != Some(EventKind::Input) {
+            return self.terminal_change(node, text);
+        }
+        if self.locked_field(slot) {
+            return Ok(());
+        }
+        self.sync_geometry_frames();
+        let session = self.session.as_mut().expect("mounted field");
+        let changed = session
+            .dispatch_marked(slot, Value::str(text), None)
+            .map_err(|e| format!("marked input failed: {e:?}"))?;
+        self.after_companion_event(&changed);
+        Ok(())
+    }
+
     pub fn terminal_change(&mut self, node: u32, text: &str) -> Result<(), String> {
         if (self.mounted_node(node)).is_some_and(|(_, id)| self.locked_field(id)) {
             return Ok(());

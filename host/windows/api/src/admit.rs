@@ -305,6 +305,7 @@ const FIELD: &[PropId] = {
         Autocomplete,
         Autocorrect,
         Spellcheck,
+        WritingSuggestions,
         Editable,
         Maxlength,
         Rows,
@@ -380,6 +381,7 @@ const EVENTS: &[EventKind] = {
         Pointerup,
         Pointercancel,
         Input,
+        Compositionstart,
         Change,
         Submit,
         Load,
@@ -788,7 +790,7 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if matches!(prop, PropId::WritingSuggestions | PropId::KeyboardAccessory | PropId::TextAxis) => {
+                        None if matches!(prop, PropId::KeyboardAccessory | PropId::TextAxis) => {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
@@ -1025,8 +1027,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if handler.event == EventKind::Keycapture {
                     "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
-                } else if handler.event == EventKind::Compositionstart {
-                    "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if handler.event == EventKind::Blur && owner.is_some_and(|n| {
                     literal(plan, &plan.node(NodesId(n as u32)), PropId::InputMode)
                         .is_some_and(|mode| mode.eq_ignore_ascii_case("decimal"))

@@ -395,6 +395,9 @@ impl Editor {
             .set_text_scale(port.targets.look.text_scale())?;
         open.place(&active, same, &self.fonts)?;
         open.control.set_limit(active.face.max_length);
+        open.control
+            .store()
+            .set_writing_suggestions(active.writing_suggestions)?;
         open.held.replace(Some(active.published.clone()));
         open.active.replace(active);
         if !self.busy.get() {
@@ -673,6 +676,11 @@ impl FieldHost for Window<'_> {
         self.port.closing()
     }
 
+    fn composition_start(&self, field: Field) -> Result<()> {
+        self.port
+            .post_field(self.port.targets.composition_start(field))
+    }
+
     fn edit(&self, edit: Edit) -> Result<()> {
         let sent = {
             let mut kept = self.editor.kept.borrow_mut();
@@ -682,7 +690,8 @@ impl FieldHost for Window<'_> {
         if let Some(open) = self.editor.current() {
             open.follow.set(true);
         }
-        self.port.post_field(self.port.targets.draft(sent))
+        self.port
+            .post_field(self.port.targets.field_input(sent, edit.composing))
     }
 
     fn submit(&self, field: Field, displayed: u64, _: u64) -> Result<()> {

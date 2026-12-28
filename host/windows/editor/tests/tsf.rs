@@ -1,6 +1,6 @@
 #![cfg(windows)]
 use exact_windows_editor::{
-    tsf::{Binding, Line, Motion, Store},
+    tsf::{Binding, Line, Motion, Store, Update},
     Document, Field,
 };
 use std::{
@@ -401,6 +401,7 @@ fn seeded_scope_queries_are_filtered_and_consumed_once() -> Result<()> {
 
 #[derive(Debug, PartialEq)]
 enum Call {
+    Status(u32),
     Change(i32, i32, i32),
     Selection,
     Grant(u32, i32),
@@ -522,7 +523,8 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
     fn OnLayoutChange(&self, _: TsLayoutCode, _: u32) -> Result<()> {
         Ok(())
     }
-    fn OnStatusChange(&self, _: u32) -> Result<()> {
+    fn OnStatusChange(&self, flags: u32) -> Result<()> {
+        self.calls.borrow_mut().push(Call::Status(flags));
         Ok(())
     }
     fn OnAttrsChange(&self, _: i32, _: i32, _: u32, _: *const GUID) -> Result<()> {
@@ -546,10 +548,26 @@ fn listen(text: &ITextStoreACP) -> Result<ComObject<Listener>> {
         text.AdviseSink(
             &ITextStoreACPSink::IID,
             &sink.to_interface::<ITextStoreACPSink>(),
-            TS_AS_TEXT_CHANGE | TS_AS_SEL_CHANGE,
+            TS_AS_TEXT_CHANGE | TS_AS_SEL_CHANGE | TS_AS_STATUS_CHANGE,
         )?;
     }
     Ok(sink)
+}
+
+#[test]
+fn a_reused_store_reports_prediction_changes_to_the_keyboard() -> Result<()> {
+    let store = Store::new(HWND::default(), field());
+    let text = store.to_interface::<ITextStoreACP>();
+    let sink = listen(&text)?;
+    let prediction = TS_SD_TKBPREDICTIONENABLE;
+    for enabled in [true, false, false, true] {
+        store.set_writing_suggestions(enabled)?;
+        let status = unsafe { text.GetStatus()? };
+        assert_eq!(status.dwDynamicFlags & prediction != 0, enabled);
+        assert_eq!(status.dwStaticFlags & TS_SS_TKBPREDICTIONENABLE, 0);
+    }
+    assert_eq!(sink.calls.take(), [prediction; 3].map(Call::Status));
+    unsafe { text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>()) }
 }
 
 #[test]
@@ -1053,6 +1071,10 @@ impl ITfEditSession_Impl for Session_Impl {
             let owner: ITfContextComposition = self.context.cast()?;
             let sink: ITfCompositionSink = Composition.into();
             let composition = owner.StartComposition(cookie, &range, &sink)?;
+            if !self.lower_limit {
+                range.SetText(cookie, 0, &[0x3068])?;
+                range.SetText(cookie, 0, &[0x3068, 0x3046])?;
+            }
             range.SetText(cookie, 0, &[0x6771, 0x4eac])?;
             check(self.store.value()?.starts_with("東京"))?;
             let service: ITfInsertAtSelection = self.context.cast()?;
@@ -1228,12 +1250,15 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             write(true)?;
             assert!(read_back.replace(false));
             assert_eq!(store.selection(), 0..0);
-            let rejected = store.take_edits();
-            assert_eq!(rejected.len(), 2);
-            assert!(rejected[0].composing);
-            assert!(!rejected[1].composing);
-            assert_eq!(rejected[1].replaced, 0..2);
-            assert!(rejected[1].inserted.is_empty());
+            let rejected = store.take_updates();
+            let [Update::Start, Update::Edit(first), Update::Edit(rollback)] = rejected.as_slice()
+            else {
+                panic!("expected one start, a marked edit and a rollback");
+            };
+            assert!(first.composing);
+            assert!(!rollback.composing);
+            assert_eq!(rollback.replaced, 0..2);
+            assert!(rollback.inserted.is_empty());
             store.set_limit(6);
             assert!(!binding.character(0xdd8a)?);
             write(false)?;
@@ -1275,10 +1300,17 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             );
             drop(binding);
             assert!(read_back.get());
-            let edits = store.take_edits();
-            assert_eq!(edits.len(), 1);
-            assert_eq!(edits[0].inserted, "東京");
-            assert!(edits[0].composing);
+            let edits = store.take_updates();
+            let [Update::Start, Update::Edit(a), Update::Edit(b), Update::Edit(c)] =
+                edits.as_slice()
+            else {
+                panic!("expected one start before all three marked edits");
+            };
+            assert_eq!(
+                [a, b, c].map(|e| e.inserted.as_str()),
+                ["と", "とう", "東京"]
+            );
+            assert!(a.composing && b.composing && c.composing);
             store.set_limit(5);
             store.insert("!")?;
             let plain = store.take_edits();

@@ -687,3 +687,43 @@ fn only_the_named_focused_field_takes_a_range() {
         }
     }
 }
+
+#[test]
+fn each_composition_starts_before_its_marked_input_on_the_same_field() {
+    for tag in ["input", "textarea"] {
+        let mut window = Window::open(&format!(
+            r#"component App:
+  state draft = "a"
+  state heard = ""
+  state helped = true
+  action begin(value: string, e: CompositionEvent):
+    heard = heard + "S" + value + e.data
+    helped = !helped
+  action edit(value: string, e: InputEvent):
+    draft = value
+    heard = heard + (e.isComposing ? "M" : "I") + value
+  view:
+    column:
+      {tag} value=draft input=edit compositionstart=begin writingsuggestions=helped autofocus=true aria-label="Draft" width=200 height=40
+      text heard testId="heard"
+"#
+        ));
+        let field = window.active().face.field;
+        assert!(window.active().writing_suggestions);
+        window.deliver(window.display.targets().composition_start(field));
+        assert!(!window.active().writing_suggestions);
+        for text in ["k", "ka", "か"] {
+            let end = window.draft().text().encode_utf16().count();
+            let sent = window.draft().edit(1..end, text);
+            window.deliver(window.display.targets().field_input(sent, true));
+            window.answer();
+        }
+        window.deliver(window.display.targets().composition_start(field));
+        assert_eq!(window.active().face.field, field);
+        assert!(window.active().writing_suggestions);
+        assert_eq!(
+            window.display.host.text("heard").as_deref(),
+            Some("SaMakMakaMaかSaか")
+        );
+    }
+}

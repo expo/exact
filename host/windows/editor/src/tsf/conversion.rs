@@ -101,6 +101,12 @@ unsafe fn target(
     }
 }
 
+/// A service can begin, edit and commit before the window drains the queue.
+pub enum Update {
+    Start,
+    Edit(crate::Edit),
+}
+
 pub enum CompositionEvent {
     Changed(String),
     Finalized(String),

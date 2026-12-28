@@ -1,7 +1,7 @@
 //! A single STA owns the document. No borrow crosses a call to a TSF sink.
 mod binding;
 mod conversion;
-pub use conversion::CompositionEvent;
+pub use conversion::{CompositionEvent, Update};
 mod edge;
 mod face;
 mod format;
@@ -146,7 +146,8 @@ mod object {
         pub(super) rejecting: Cell<bool>,
         pub(super) target: RefCell<Option<Range<usize>>>,
         pub(super) composition_events: RefCell<Option<Vec<CompositionEvent>>>,
-        pub(super) edits: RefCell<Vec<Edit>>,
+        pub(super) edits: RefCell<Vec<Update>>,
+        pub(super) predictions: Cell<bool>,
         pub(super) spans: RefCell<Vec<std::rc::Weak<span::TrackedSpan>>>,
         pub(super) history: RefCell<Option<History>>,
         pub(super) words: RefCell<Option<word::Words>>,
@@ -268,6 +269,7 @@ impl Store {
             target: RefCell::default(),
             composition_events: RefCell::default(),
             edits: RefCell::default(),
+            predictions: Cell::default(),
             spans: RefCell::default(),
             history: RefCell::default(),
             words: RefCell::default(),
@@ -348,6 +350,19 @@ impl Store {
             self.grant(sink, TS_LF_READWRITE.0).ok()?;
         }
         Ok(result)
+    }
+
+    pub fn set_writing_suggestions(&self, enabled: bool) -> Result<()> {
+        let next = enabled && !self.read_only;
+        if self.predictions.replace(next) != next {
+            if let Some(sink) = self
+                .subscription()
+                .filter(|s| s.mask & TS_AS_STATUS_CHANGE != 0)
+            {
+                unsafe { sink.callback.OnStatusChange(TS_SD_TKBPREDICTIONENABLE)? };
+            }
+        }
+        Ok(())
     }
 
     pub fn set_limit(&self, units: usize) {
@@ -596,6 +611,16 @@ impl Store {
     }
 
     pub fn take_edits(&self) -> Vec<Edit> {
+        self.take_updates()
+            .into_iter()
+            .filter_map(|update| match update {
+                Update::Start => None,
+                Update::Edit(edit) => Some(edit),
+            })
+            .collect()
+    }
+
+    pub fn take_updates(&self) -> Vec<Update> {
         self.edits.take()
     }
 
@@ -1037,7 +1062,13 @@ impl ITextStoreACP_Impl for Store_Impl {
 
     fn GetStatus(&self) -> Result<TS_STATUS> {
         Ok(TS_STATUS {
-            dwDynamicFlags: if self.read_only { TS_SD_READONLY } else { 0 },
+            dwDynamicFlags: if self.read_only {
+                TS_SD_READONLY
+            } else if self.predictions.get() {
+                TS_SD_TKBPREDICTIONENABLE
+            } else {
+                0
+            },
             dwStaticFlags: TS_SS_NOHIDDENTEXT,
         })
     }
@@ -1351,6 +1382,7 @@ impl ITfContextOwnerCompositionSink_Impl for Store_Impl {
             return Ok(false.into());
         }
         self.OnUpdateComposition(view, windows_core::Ref::default())?;
+        self.edits.borrow_mut().push(Update::Start);
         if let Some(history) = self.history.borrow_mut().as_mut() {
             history.begin(State::capture(self, &self.document.borrow()));
         }

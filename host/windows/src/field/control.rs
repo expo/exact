@@ -59,6 +59,9 @@ pub trait FieldHost {
     fn text_drop_limit(&self, _field: &Control) -> Option<usize> {
         None
     }
+    fn composition_start(&self, _field: Field) -> Result<()> {
+        Ok(())
+    }
     fn edit(&self, edit: Edit) -> Result<()>;
     fn submit(&self, field: Field, displayed: u64, revision: u64) -> Result<()>;
     unsafe fn focused(&self, hwnd: HWND) -> Result<()>;
@@ -380,10 +383,16 @@ impl Control {
 
     fn flush(&self, window: &dyn FieldHost) -> Result<()> {
         let store = self.store();
-        let edits = store.take_edits();
-        let changed = !edits.is_empty();
-        for edit in edits {
-            self.post(window, edit)?;
+        use exact_windows_editor::tsf::Update;
+        let mut changed = false;
+        for update in store.take_updates() {
+            match update {
+                Update::Start => window.composition_start(self.id)?,
+                Update::Edit(edit) => {
+                    self.post(window, edit)?;
+                    changed = true;
+                }
+            }
         }
         if let Some(access) = &self.access {
             access.composition(&store);
