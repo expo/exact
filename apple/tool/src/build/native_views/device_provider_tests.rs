@@ -931,11 +931,24 @@ fn live_video_plays_generated_frames() {
 
 #[cfg(target_os = "macos")]
 fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::process::Command {
+    build_view_for(app, selected, fixture, None)
+}
+
+#[cfg(target_os = "macos")]
+fn build_view_for(
+    app: &Path,
+    selected: &Packages,
+    fixture: Option<&str>,
+    simulator: Option<&str>,
+) -> std::process::Command {
     use std::process::Command;
     let provider = &selected.providers[0];
     fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
     let swift = || {
         let mut cmd = Command::new("xcrun");
+        if simulator.is_some() {
+            cmd.args(["--sdk", "iphonesimulator"]);
+        }
         cmd.current_dir(app).args([
             "swiftc",
             "-swift-version",
@@ -944,6 +957,9 @@ fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::pr
             "-I",
             ".",
         ]);
+        if let Some(target) = simulator {
+            cmd.args(["-target", target]);
+        }
         cmd
     };
     for name in ["ExactModules", "ExactAppModules"] {
@@ -1265,6 +1281,34 @@ component App:
     compile("macos", &selected);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn reading_text_preserves_the_selected_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("reading-text").unwrap() {
+        let file = app.join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )
+    .unwrap();
+    fs::copy(
+        root().join("modules/schema/src/local/install/reading-text/sentence.contract"),
+        app.join("app.contract"),
+    )
+    .unwrap();
+    let mut program = build_view(
+        app,
+        &packages_for(app, "macos"),
+        Some("ReadingSentence.swift"),
+    );
+    assert!(program.status().unwrap().success());
+}
+
 #[test]
 fn live_text_tracks_the_displayed_page() {
     let dir = tempfile::tempdir().unwrap();
@@ -1378,3 +1422,7 @@ fn accessibility_examples_stay_in_their_apps() {
 
 #[path = "scanner_tests.rs"]
 mod scanner;
+
+#[cfg(target_os = "macos")]
+#[path = "outline_tests.rs"]
+mod outline;

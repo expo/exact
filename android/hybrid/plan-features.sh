@@ -53,6 +53,7 @@ read_plan_features() {
         has_hover_look:--has-hover-look \
         has_hrefs:--has-hrefs \
         has_image_blur:--has-image-blur \
+        has_image_fade:--has-image-fade \
         has_image_events:--has-image-events \
         has_image_sizes:--has-image-sizes \
         has_images:--has-images \
@@ -72,6 +73,7 @@ read_plan_features() {
         has_list_reveals:--has-list-reveals \
         has_live_options:--has-live-options \
         has_markdown:--has-markdown \
+        has_markdown_field:--has-markdown-field \
         has_media_artwork:--has-media-artwork \
         has_media_seek:--has-media-seek \
         has_motion_transaction:--has-motion-transaction \

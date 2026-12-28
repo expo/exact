@@ -78,10 +78,7 @@ internal fun ExactCanvasView.drawNodeBody(
         if (node.imageUrl.startsWith("exact-vec:")) {
             primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
         } else {
-            val bmp = imageBitmap(node)
-            if (bmp != null && !(SHARED_ELEMENTS && scene.shared.drawPicture(canvas, node, bmp, wPx, hPx, density))) {
-                primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
-            } else canvas.missingShareContent(wPx, hPx)
+            drawImage(canvas, node, wPx, hPx, hasRadius)
         }
     }
 
