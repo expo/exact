@@ -924,7 +924,7 @@ fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
         fs::write(&file, plan.encode()).unwrap();
         let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
             .arg("stage-native-views")
-            .args([&file, &app, &tmp.path().join(call)])
+            .args([&file, &app, &tmp.path().join(format!("{call}-{task}"))])
             .output()
             .unwrap();
         let error = String::from_utf8_lossy(&result.stderr);
