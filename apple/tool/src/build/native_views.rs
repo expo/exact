@@ -22,6 +22,25 @@ pub const NAVIGATION_ITEM_HOOK: &str = "@MainActor func projectNativeNavigationI
   }\n\
 }\n";
 
+/// Only layout pans above a mounted native view consult its touch policy.
+pub const TOUCH_OWNER_HOOK: &str = r"extension LayoutPan {
+  @objc(gestureRecognizer:shouldReceiveTouch:)
+  func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    var hit = touch.view
+    while let child = hit {
+      if let box = child as? SceneNativeViewContainer,
+        let owner = box.instance as? ExactTouchOwner, owner.claims(touch)
+      {
+        return false
+      }
+      if child === recognizer.view { break }
+      hit = child.superview
+    }
+    return true
+  }
+}
+";
+
 /// Generated `Links.swift` hooks bridging `SessionView` call sites to `NativeViewHost.swift`.
 pub const NATIVE_VIEW_HOOKS: &str = "\
 @MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\

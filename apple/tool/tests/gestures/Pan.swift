@@ -1,4 +1,26 @@
+import PencilKit
+
+private final class SceneNativeViewContainer: UIView {
+  var instance: ExactNativeInstance?
+}
+
+private final class Ink: ExactNativeInstance {
+  let canvas = PKCanvasView()
+  var starts = 0
+  override var view: UIView { canvas }
+}
+
+extension Ink: ExactTouchOwner {
+  func claims(_ touch: UITouch) -> Bool {
+    starts += 1
+    return touch.type == .pencil
+      || (touch.type == .direct && canvas.drawingPolicy == .anyInput)
+  }
+}
+
 private final class PanTouch: UITouch {
+  var kind: UITouch.TouchType = .direct
+  override var type: UITouch.TouchType { kind }
   var point = CGPoint(x: 83, y: 170)
   weak var target: UIView?
   override var view: UIView? { target }
@@ -195,7 +217,45 @@ private final class TestPan: LayoutPan {
     drag(from: 140, by: -12, bounces: false)
   }
 
+  @MainActor static func checkInk() {
+    let card = UIView()
+    let box = SceneNativeViewContainer()
+    let ink = Ink(events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { _ in }))
+    box.instance = ink
+    card.addSubview(box)
+    box.addSubview(ink.canvas)
+    let hit = UIView()
+    ink.canvas.addSubview(hit)
+    let pan = TestPan { _ in }
+    card.addGestureRecognizer(pan)
+    pan.delegate = pan
+    let touch = pan.touch
+    func receives(_ view: UIView) -> Bool {
+      touch.target = view
+      return pan.delegate!.gestureRecognizer!(pan, shouldReceive: touch)
+    }
+    for policy in [PKCanvasViewDrawingPolicy.pencilOnly, .anyInput] {
+      ink.canvas.drawingPolicy = policy
+      for kind in [UITouch.TouchType.pencil, .direct] {
+        touch.kind = kind
+        precondition(receives(card))
+        let allowed = kind == .direct && policy == .pencilOnly
+        precondition(receives(hit) == allowed)
+      }
+    }
+    precondition(ink.starts == 4)
+    touch.point = .zero
+    precondition(receives(card))
+    pan.touchDown(.zero, on: card)
+    touch.point = CGPoint(x: 200, y: 0)
+    touch.target = hit
+    precondition(pan.accepts(touch.point) && ink.starts == 4)
+    box.instance = nil
+    precondition(receives(hit))
+  }
+
   @MainActor static func main() {
+    checkInk()
     checkVerticalCard()
     checkScrollPolicy()
     checkSelection()

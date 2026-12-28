@@ -229,6 +229,9 @@ impl SwiftHooks {
         }
         if self.transform {
             gesture_hooks::emit_pan(out, self.layout_pan);
+            if self.native_views && self.layout_pan.is_some() {
+                out.push_str(crate::build::native_views::TOUCH_OWNER_HOOK);
+            }
             out.push_str(
                 "@MainActor @inline(__always) func applyTransformOnlyHook(_ view: SessionView, _ revision: SceneRevision, _ tables: UInt64, _ whole: Bool) -> Bool { view.tryApplyTransformOnly(revision, tables: tables, whole: whole) }\n\
                  @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\
