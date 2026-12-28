@@ -11,7 +11,7 @@ macro_rules! convert {
 convert!(format, Format, Format,
     Rgba8Unorm => R8G8B8A8_UNORM, Rgba8UnormSrgb => R8G8B8A8_SRGB,
     Bgra8Unorm => B8G8R8A8_UNORM, Bgra8UnormSrgb => B8G8R8A8_SRGB,
-    Depth32Float => D32_SFLOAT, R8Unorm => R8_UNORM, Rgba16Float => R16G16B16A16_SFLOAT,
+    Depth32Float => D32_SFLOAT, Depth16Unorm => D16_UNORM, R8Unorm => R8_UNORM, Rgba16Float => R16G16B16A16_SFLOAT,
     Rg16Float => R16G16_SFLOAT, R32Uint => R32_UINT,R64Uint => R64_UINT, R32Float => R32_SFLOAT,
     Astc4x4Unorm => ASTC_4X4_UNORM_BLOCK, Astc4x4UnormSrgb => ASTC_4X4_SRGB_BLOCK,
     Astc8x8Unorm => ASTC_8X8_UNORM_BLOCK, Astc8x8UnormSrgb => ASTC_8X8_SRGB_BLOCK,
@@ -68,6 +68,7 @@ convert!(binding, BindingKind, DescriptorType,
     StorageTextureWriteRgba16Float => STORAGE_IMAGE,
     StorageTextureWriteR32Float => STORAGE_IMAGE,
     StorageTextureAtomicR64Uint => STORAGE_IMAGE,
+    StorageTextureAtomicR32Uint => STORAGE_IMAGE,
     StorageTextureWriteR32Uint => STORAGE_IMAGE,
     StorageTextureWriteRg16Float => STORAGE_IMAGE,
     StorageTextureWriteR8Unorm => STORAGE_IMAGE,
@@ -91,7 +92,7 @@ pub(super) fn view_type(desc: &TextureDesc) -> vk::ImageViewType {
 }
 pub(super) fn texture_usage(d: &TextureDesc, presentation: bool) -> vk::ImageUsageFlags {
     if d.usage.contains(TextureUsage::TRANSIENT) {
-        let attachment = if d.format == Format::Depth32Float {
+        let attachment = if d.format.is_depth() {
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
         } else {
             vk::ImageUsageFlags::COLOR_ATTACHMENT
@@ -113,7 +114,7 @@ pub(super) fn texture_usage(d: &TextureDesc, presentation: bool) -> vk::ImageUsa
         (TextureUsage::STORAGE_BINDING, vk::ImageUsageFlags::STORAGE),
         (
             TextureUsage::RENDER_ATTACHMENT,
-            if d.format == Format::Depth32Float {
+            if d.format.is_depth() {
                 vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
             } else {
                 vk::ImageUsageFlags::COLOR_ATTACHMENT

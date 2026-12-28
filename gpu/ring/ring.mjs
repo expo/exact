@@ -227,7 +227,8 @@ export function recordedFrame(input,arenaLength) {
 const choice=v=>v.name.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase();
 const format=v=>{const m={Astc4x4Unorm:'astc-4x4-unorm',Astc4x4UnormSrgb:'astc-4x4-unorm-srgb',Astc8x8Unorm:'astc-8x8-unorm',Astc8x8UnormSrgb:'astc-8x8-unorm-srgb',Bc4RUnorm:'bc4-r-unorm',Bc5RgUnorm:'bc5-rg-unorm',Bc7RgbaUnorm:'bc7-rgba-unorm',Bc7RgbaUnormSrgb:'bc7-rgba-unorm-srgb'};return m[v.name]??v.name.toLowerCase().replace('srgb','-srgb');};
 const blockSize=name=>name.startsWith('Astc8x8')?8:name.startsWith('Astc4x4')||name.startsWith('Bc')?4:1;
-const blockBytes=name=>name==='Bc4RUnorm'?8:blockSize(name)>1?16:name==='R8Unorm'?1:name==='Rgba16Float'?8:4;
+const isDepth=name=>name.startsWith('Depth');
+const blockBytes=name=>name==='Depth16Unorm'?2:name==='Bc4RUnorm'?8:blockSize(name)>1?16:name==='R8Unorm'?1:name==='Rgba16Float'?8:4;
 function blockCopy(c,src,d) {
   const block=blockSize(d.format.name),bytes=blockBytes(d.format.name),mip=c.mip??0,layer=c.layer??0;
   const {x,y,width,height}=c.region??{x:0,y:0,...d.size};
@@ -599,7 +600,7 @@ export class RingDevice {
         if(computeCommands&&d.usage&32&&(d.samples.tag!==1||d.usage&16))fail('storage texture descriptor','use a single-sample non-transient texture');
         if(computeCommands&&d.usage&32&&!storageWriteSupported(this.#raw,d.format.name,d.layers))
           fail(!d.layers&&tier1StorageFormat(d.format.name)?'storage format requires texture-formats-tier1':'unsupported storage format','choose a supported storage format');
-        if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||block>1||d.format.name==='Depth32Float'))fail('invalid volume texture');
+        if(volume&&(!d.layers||d.samples.tag!==1||d.usage&24||block>1||isDepth(d.format.name)))fail('invalid volume texture');
         if(mipCommands) {
           d.mips=c.levels??1;
           if(d.mips<1||d.mips>Math.floor(Math.log2(side))+1||(d.mips>1&&d.samples.tag!==1))fail('texture mip count; fix: supply a single-sample mip chain');
@@ -611,7 +612,7 @@ export class RingDevice {
       if(c.name==='WriteTexture'||(mipCommands&&c.name==='WriteTextureMip')) {
         const d=desc('Texture',c.texture),r=c.region,mip=mipCommands?(c.mip??0):0,side=n=>Math.max(1,Math.floor(n/2**mip));
         const bs=blockSize(d.format.name),bpb=blockBytes(d.format.name),row=Math.ceil(r.width/bs)*bpb,rows=Math.ceil(r.height/bs);
-        if(!(d.usage&2)||d.samples.tag!==1||d.format.name==='Depth32Float')fail('texture write usage; fix: use a single sample color COPY_DST texture');
+        if(!(d.usage&2)||d.samples.tag!==1||isDepth(d.format.name))fail('texture write usage; fix: use a single sample color COPY_DST texture');
         if(mip>=(d.mips??1)||c.layer>=(d.usage&64?side(d.layers):Math.max(1,d.layers))||!r.width||!r.height||r.x+r.width>side(d.size.width)||r.y+r.height>side(d.size.height))fail('texture write bounds; fix: write inside an allocated level and layer');
         if(c.bytes_per_row<row||c.bytes.length<c.bytes_per_row*(rows-1)+row)fail('texture write rows; fix: supply complete rows');
         if(bs>1&&(r.x%bs||r.y%bs||(r.width%bs&&r.x+r.width!==side(d.size.width))||(r.height%bs&&r.y+r.height!==side(d.size.height))))fail('compressed texture write alignment; fix: align region origin and interior extent to block size');
@@ -630,12 +631,12 @@ export class RingDevice {
         if(a.format.name!==b.format.name||c.source.index===c.target.index)fail('copy textures');
         if(!r.width||!r.height||r.x+r.width>a.size.width||r.y+r.height>a.size.height||c.x+r.width>b.size.width||c.y+r.height>b.size.height)fail('copy region');
         const whole=(x,y,d)=>!x&&!y&&r.width===d.size.width&&r.height===d.size.height;
-        if(a.format.name==='Depth32Float'&&!(whole(r.x,r.y,a)&&whole(c.x,c.y,b)))fail('depth copy region');
+        if(isDepth(a.format.name)&&!(whole(r.x,r.y,a)&&whole(c.x,c.y,b)))fail('depth copy region');
         const bs=blockSize(a.format.name);if(bs>1&&(r.x%bs||r.y%bs||c.x%bs||c.y%bs||r.width%bs||r.height%bs))fail('compressed copy alignment; fix: align copy origins and extent to block size');
       }
       if(c.name==='Present') {
         const d=desc('Texture',c.target.texture??c.target.image.texture);
-        if(d.format.name==='Depth32Float'||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');
+        if(isDepth(d.format.name)||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');
         if(blockSize(d.format.name)>1)fail('present format; fix: present an uncompressed color texture');
       }
       if(c.name==='Present'&&c.target.name==='Surface') {
@@ -1021,7 +1022,7 @@ export class RingDevice {
     const entry=this.#lookup('Texture',c.texture,staged),d=entry.desc,{width,height}=d.size;
     const row=width*blockBytes(d.format.name),pitch=rowPitch(row);
     const raw=this.#raw,epoch=this.#epoch,buffer=raw.createBuffer({size:pitch*height,usage:9});
-    const encoder=raw.createCommandEncoder();encoder.copyTextureToBuffer({texture:entry.value,aspect:d.format.name==='Depth32Float'?'depth-only':'all'},{buffer,bytesPerRow:pitch},{width,height});raw.queue.submit([encoder.finish()]);
+    const encoder=raw.createCommandEncoder();encoder.copyTextureToBuffer({texture:entry.value,aspect:isDepth(d.format.name)?'depth-only':'all'},{buffer,bytesPerRow:pitch},{width,height});raw.queue.submit([encoder.finish()]);
     const live=()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch;
     this.#track(buffer.mapAsync(1).then(()=>{
       if(live()) {
