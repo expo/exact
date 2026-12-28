@@ -232,7 +232,7 @@ fn scan_labels_from_bytes_without_camera_access() {
     for target in [Target::Ios, Target::Macos] {
         let schema = local::load(app, "local/scanner", target).unwrap();
         assert!(schema.slices[0].grants.is_empty());
-        for name in ["recognizeText", "readBarcodes"] {
+        for name in ["recognizeText", "recognizeLines", "readBarcodes"] {
             assert!(schema
                 .operations
                 .iter()

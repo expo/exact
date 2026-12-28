@@ -1051,6 +1051,46 @@ before saving it. To customize recognition, edit
 `modules/scanner/apple/Provider.swift` and rebuild the app. For example,
 turn on `usesLanguageCorrection` for prose. Keep it off for serial numbers.
 
+**Choose a line in a photo.** On iOS and macOS, import `recognizeLines`
+from `"local/scanner"` in `app.ts` and call
+`await recognizeLines({ image, languages: ["ja-JP", "en-US"] })`.
+Pass BCP 47 tags in priority order. Vision skips unsupported tags. If
+none remain the call fails with `invalidArgument`. Pass `[]` for automatic
+language detection.
+
+The result is a `RecognizedPage`. Its `width` and `height` are the pixel
+dimensions of the upright image Vision read, after the size limit.
+Each line has `text` and a `boundingBox` in those pixels. Its `x` and
+`y` start at the top left and increase rightward and downward. Divide
+horizontal values by the page width and vertical values by its height
+to normalize them. An empty page has `lines=[]`.
+
+Here two lines stand in for the page returned by the call. Show the
+same upright photo at its own aspect ratio. The transparent buttons
+name each line for a screen reader. Use `p.lines[i].text` for translation.
+The checker warns about using the position as a key. That is intentional
+because the lines of one page stay in Vision's reading order, even when
+two have the same text. Clear the selection when you change pages.
+
+```contract
+use TextBox, RecognizedLine, RecognizedPage from "local/scanner"
+
+component App:
+  derive first = RecognizedLine(text="Page", boundingBox=TextBox(x=100, y=50, width=300, height=50))
+  derive last = RecognizedLine(text="Page", boundingBox=TextBox(x=100, y=350, width=300, height=50))
+  derive p = RecognizedPage(width=800, height=500, lines=[first, last])
+  state photo = "app:/data/page.jpg"
+  state chosen = -1
+  action choose(i: number):
+    chosen = i
+  view:
+    box position="relative" width="100%" aspect-ratio=(p.width / p.height):
+      image photo alt="" width="100%" height="100%"
+      for line, i in p.lines.slice(0, 500) key=i:
+        button aria-label=line.text press=choose(i) background-color="transparent" position="absolute" left=`${line.boundingBox.x / p.width * 100}%` top=`${line.boundingBox.y / p.height * 100}%` width=`${line.boundingBox.width / p.width * 100}%` height=`${line.boundingBox.height / p.height * 100}%`:
+          text (chosen == i ? "•" : "")
+```
+
 ## Keep files between launches
 
 For named TypeScript sources on iOS, macOS and Android, run

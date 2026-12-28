@@ -1,0 +1,91 @@
+use super::*;
+
+#[test]
+fn scanner_lines_follow_the_upright_photo() {
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{Acknowledgement, Engine, Event, Metrics, Verdict, Viewport};
+    use exact_scene::{Snapshot, Text};
+    struct Fixed;
+    impl exact_scene::text::StyledPlatform for Fixed {
+        fn measure(&self, _: &exact_scene::text::Measurement<'_>) -> Metrics {
+            Metrics::new(8., 16., 12.)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("scanner").unwrap() {
+        let path = app.join("modules/scanner").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/scanner"],"link":["local/scanner"]}"#,
+    ).unwrap();
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let (_, page) = guide.split_once("**Choose a line in a photo.**").unwrap();
+    let (_, page) = page.split_once("```contract\n").unwrap();
+    let entry = app.join("app.contract");
+    fs::write(&entry, page.split_once("```").unwrap().0).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    for width in [320., 700.] {
+        let host = HostInputs {
+            viewport: Viewport {
+                width,
+                height: 640.,
+                font: 16.,
+            },
+            column: exact_core_plan::StyleColumn::Ios,
+            platform: Box::new(Fixed),
+        };
+        let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let frame = engine.take_revision().unwrap().unwrap();
+        scene.apply(&frame).unwrap();
+        let h = frame.header;
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+            Verdict::Accepted
+        );
+        let scale = width / 800.;
+        let node = scene
+            .hit(250. * scale, 375. * scale, &|_| (0., 0.))
+            .unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        scene
+            .apply(&engine.take_revision().unwrap().unwrap())
+            .unwrap();
+        let tables = scene.tables();
+        let mark = tables
+            .items
+            .iter()
+            .find(|item| {
+                scene
+                    .row::<Text>(item.node.node)
+                    .is_some_and(|(_, s)| s == "•")
+            })
+            .unwrap();
+        assert!(scene.window_frame(mark.node.node).unwrap().1 > 300. * scale);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        compile("ios", &ios(&plan, app).unwrap());
+        let provider = app.join("modules/scanner/apple/Provider.swift");
+        let source = fs::read_to_string(&provider).unwrap();
+        fs::write(
+            provider,
+            source + include_str!("../../../tests/ScannerTest.swift"),
+        )
+        .unwrap();
+        assert!(build_view(app, &packages_for(app, "macos"), None)
+            .status()
+            .unwrap()
+            .success());
+    }
+}

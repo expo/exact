@@ -1415,3 +1415,6 @@ fn accessibility_examples_stay_in_their_apps() {
         assert!(uses_example(app), "{app}");
     }
 }
+
+#[path = "scanner_tests.rs"]
+mod scanner;
