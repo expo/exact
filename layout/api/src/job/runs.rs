@@ -137,8 +137,15 @@ impl<T: LayoutTree> Asking<'_, T> {
             let again = content.and_then(|(id, run)| {
                 let saved = || self.state.saved_by(self.tree, rec.child, id);
                 let covered = || Some(observed.filter(|obs| obs.covers(id))?.run_serial);
+                // The run of an edit's own question did not make what the box answered later.
+                let since = || {
+                    self.state.txn.isolated.get(&rec.child)?;
+                    let made = |r: &&ColdObs| (r.child, r.fragment) == (rec.child, id);
+                    Some(records.iter().find(made)?.child_run?.get())
+                };
                 // One that this pass did not read is known only by the records that cover it.
-                let run = run.and_then(|run| (run != 0).then_some(run).or_else(saved));
+                let run =
+                    run.and_then(|run| (run != 0).then_some(run).or_else(since).or_else(saved));
                 Some((id, run.or_else(covered)?))
             });
             if !asked && again.is_none() {

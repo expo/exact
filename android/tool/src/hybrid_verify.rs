@@ -812,7 +812,9 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             collection::ASSET => {
-                records = Some(item);
+                let mut bytes = Vec::new();
+                item.extract(&mut bytes)?;
+                records = Some(bytes);
                 sizes.plan += len;
             }
             HYBRID_VECTORS => {
@@ -943,6 +945,10 @@ pub(crate) fn verify_hybrid_with(
             "hybrid APK has more than {HYBRID_MAX_CORE_ENTRIES} non-image entries; rebuild the APK");
     }
     reject_if!(!listed.is_empty() => "hybrid APK lacks files that app.json lists: {listed:?}");
+    // Delivery binds the uncompressed declaration, just as it binds the plan.
+    if let Some(bytes) = records.as_deref() {
+        entries.insert(collection::ASSET, bytes);
+    }
     let payload = |name: &str| entries.get(name).copied();
     let missing = "required hybrid APK entries are missing";
     payload("AndroidManifest.xml").ok_or(missing)?;
@@ -1189,7 +1195,7 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
-    collection::check(records.as_ref(), raw_plan, &dex_classes, &android_dynsym)?;
+    collection::check(records.as_deref(), raw_plan, &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {

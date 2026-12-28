@@ -259,6 +259,9 @@ pub(crate) fn check_with_requests(
     }: LegacyRequests<'_>,
 ) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
+    if target == Target::Ios {
+        super::calls::check_window_resize(plan, app).map_err(general)?;
+    }
     let mut result = Packages {
         calls: has_calls(plan),
         routes: protocol_routes(app).map_err(general)?,

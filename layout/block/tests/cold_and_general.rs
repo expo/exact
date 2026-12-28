@@ -35,6 +35,8 @@ mod image_widths;
 mod implicit_column;
 #[path = "cold_and_general/kept_heights.rs"]
 mod kept_heights;
+#[path = "cold_and_general/key_rows.rs"]
+mod key_rows;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/keyword_widths.rs"]

@@ -42,19 +42,24 @@ fn app(source: &str, files: &Path) -> AndroidApp {
 }
 
 fn open(app: &AndroidApp, id: u64) -> Result<Window, String> {
+    open_kept(app, id, None)
+}
+
+fn open_kept(app: &AndroidApp, id: u64, kept: Option<&[u8]>) -> Result<Window, String> {
     let (wake, wakes) = channel();
     let viewport = Viewport {
         width: 390.0,
         height: 844.0,
         font: 16.0,
     };
-    let session = Session::new_in_app(
+    let session = Session::new_in_app_with_kept(
         app,
         id,
         true,
         false,
         "/",
         None,
+        kept,
         viewport,
         Default::default(),
         FixedMeasure,
@@ -185,6 +190,51 @@ fn the_reading_list_reads_the_same_after_a_restart() {
         w.mirror.nodes.values().any(|node| node.label == label)
     };
     assert!(!unread(&window, "Emma") && unread(&window, "Middlemarch"));
+}
+
+#[test]
+fn the_first_frame_has_both_local_rows_and_the_last_http_answer() {
+    let files = tempfile::tempdir().unwrap();
+    let source = reading_list()
+        .replace(
+            "component Books:",
+            r#"type Page = { title: string }
+source page() -> Page:
+  url "https://example.com/book"
+component Books:
+  resource remote = page() as shape Page else empty(title="Loading") keep"#,
+        )
+        .replace(
+            "      if failed(books):",
+            "      text remote.title\n      if failed(books):",
+        );
+    let books = app(&source, files.path());
+    let mut window = open(&books, 1).unwrap();
+    assert!(window.shows("Loading"));
+    let requests = window.session.take_http_requests();
+    assert_eq!(requests.len(), 1);
+    // Without a device wall clock, both sessions count from zero. Order the writes across the restart.
+    window.session.set_test_clock_ms(60_000.0);
+    window.add("Emma");
+    assert!(window.session.complete_http(
+        requests[0].id,
+        200,
+        vec![],
+        br#"{"title":"Catalogue"}"#.to_vec(),
+        1,
+    ));
+    window.draw();
+    assert!(window.shows("Catalogue"));
+    let kept = window.session.take_kept().unwrap();
+    drop(window);
+
+    let mut next = open_kept(&books, 2, Some(&kept)).unwrap();
+    assert_eq!(next.titles(), ["Emma"]);
+    assert!(next.shows("Catalogue"));
+    assert_eq!(next.session.take_http_requests().len(), 1);
+    next.session.set_test_clock_ms(120_000.0);
+    next.add("Persuasion");
+    assert_eq!(next.titles(), ["Persuasion", "Emma"]);
 }
 
 #[test]
