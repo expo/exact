@@ -472,6 +472,7 @@ impl Host {
         if hooks.scroll_zoom {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
+            *swift += &super::moments::moments([include_str!("../../../scroll/ScrollZoom.swift")]);
         }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);

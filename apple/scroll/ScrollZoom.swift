@@ -3,6 +3,7 @@ import UIKit
 // The recognizer lives only on a zoomable scroll, even when double tap is disabled.
 private final class PhotoTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
   weak var child: UIView?
+  weak var installedDelegate: UIScrollViewDelegate?
   var generation: UInt32 = 0
   var source: String?
   var frame = CGRect.zero
@@ -13,8 +14,10 @@ private final class PhotoTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
   func fitted(_ child: UIView) -> CGSize {
     let box = child.bounds.size
     guard let image = child as? UIImageView, let size = resolvedSceneImage(image)?.size,
-      size.width > 0, size.height > 0,
-      image.contentMode == .scaleAspectFit || image.contentMode == .scaleAspectFill
+      size.width > 0, size.height > 0
+    else { return box }
+    if image.contentMode == .center { return size }
+    guard image.contentMode == .scaleAspectFit || image.contentMode == .scaleAspectFill
     else { return box }
     let x = box.width / size.width
     let y = box.height / size.height
@@ -147,13 +150,23 @@ extension SessionView {
   }
 }
 
+@MainActor func retireScrollZoom(_ view: UIView, keepingDisplay: Bool) {
+  if !keepingDisplay { resetScrollZoom(view) }
+}
+
 @MainActor func resetScrollZoom(_ view: UIView) {
   guard let scroll = view as? ZoomScroll, let tap = scroll.photo else { return }
   scroll.setZoomScale(1, animated: false)
   scroll.maximumZoomScale = 1
   scroll.removeGestureRecognizer(tap)
+  if let delegate = tap.installedDelegate, scroll.delegate === delegate {
+    scroll.delegate = nil
+  }
   if #available(iOS 17, *) { scroll.accessibilityTraits.remove(.supportsZoom) }
 }
+
+// Applying the unscaled extent even briefly clamps the current pan to the layout bounds.
+@MainActor func zoomOwnsExtent(_ scroll: UIScrollView) -> Bool { scroll.zoomScale != 1 }
 
 @MainActor func rememberPhotoZoom(_ host: SessionView, _ frames: Set<UInt32>) {
   for id in frames {
@@ -197,6 +210,9 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
       tap.numberOfTapsRequired = 2
       tap.delegate = tap
       scroll.addGestureRecognizer(tap)
+    }
+    if scroll.delegate == nil {
+      tap.installedDelegate = host
       scroll.delegate = host
     }
     let source = zoomSource(child)

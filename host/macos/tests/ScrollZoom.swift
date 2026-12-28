@@ -100,6 +100,17 @@ MainActor.assumeIsolated {
   scene.zoom = 4
   applyScrollZoom(host, delta, scene, [1], [])
   scroll.magnification = 2
+  let retired = scroll.photoClick!
+  retirePhotoZoom(scroll)
+  scroll.removeFromSuperview()
+  precondition(retired.view == nil && retired.pan.view == nil && scroll.magnification == 1)
+  photo.frame.origin.x = 111
+  NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
+  precondition(photo.frame.origin.x == 111)
+
+  host.addSubview(scroll)
+  applyScrollZoom(host, delta, scene, [1], [])
+  scroll.magnification = 2
   scroll.resetForRecycle(oldId: 1, newId: 3, host: host)
   precondition(scroll.magnification == 1 && !scroll.allowsMagnification)
   precondition(!scroll.gestureRecognizers.contains { $0 is PhotoClick })

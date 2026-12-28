@@ -311,6 +311,8 @@ extension SessionView {
           resizedReaders[extent.node] == nil ? readingPosition(extent) : nil
         }
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
+    #else
+      let scrolls = Set<UInt32>()
     #endif
     let trackReadouts = chromeReadoutsEnabled(self)
     #if NAV_CHROME
@@ -659,7 +661,7 @@ extension SessionView {
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
-        guard scroll.contentSize != size else { return }
+        guard scroll.contentSize != size, !zoomOwnsExtent(scroll) else { return }
         #if VIEWPORT && SCROLL
           if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
             positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil)
@@ -919,7 +921,7 @@ extension SessionView {
     syncReorderScene()
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
-    settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    settleLinkedHosts(self, revision, snapshot, touched.union(gates), frameSet.union(scrolls))
     slideRows(self, rowMoves)
     refreshNativeFrames(self, whole, displayChanges, movedSubtrees)
     #if SCROLL || NOTES
@@ -958,9 +960,11 @@ private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
   _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]
 ) {}
+private func zoomOwnsExtent(_: some UIScrollView) -> Bool { false }
 private func rememberPhotoZoom(_: some UIView, _: Set<UInt32>) {}
 private func settleLinkedHosts(
-  _: some UIView, _: Revision, _: Snapshot, _: @autoclosure () -> Set<UInt32>
+  _: some UIView, _: Revision, _: Snapshot, _: @autoclosure () -> Set<UInt32>,
+  _: @autoclosure () -> Set<UInt32>
 ) {}
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always) private func holdLeavingField<T>(_: T, _: Bool, _: [UInt32], _: [UInt32]) {}

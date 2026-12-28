@@ -17,7 +17,11 @@ fn a_zoomed_photo_keeps_its_name_and_focus() -> Result<()> {
     let binary = dir.path().join("zoom");
     let mut swift = String::new();
     build::scroll_zoom::emit(false, &mut String::new(), &mut swift);
-    swift += include_str!("../../scroll/ScrollZoom.swift");
+    let mut sources = vec![root().join("apple/scroll/ScrollZoom.swift")];
+    build::link_moments(dir.path(), &mut sources)?;
+    for path in sources {
+        swift += &fs::read_to_string(path)?;
+    }
     swift += include_str!("gestures/ScrollZoom.swift");
     fs::write(&source, swift)?;
     let arch = if cfg!(target_arch = "aarch64") {

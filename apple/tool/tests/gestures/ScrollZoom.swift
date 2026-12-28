@@ -61,15 +61,23 @@ MainActor.assumeIsolated {
   let point = CGPoint(x: 80, y: 40)
   precondition(scroll.accessibilityZoomIn(at: point))
   precondition(scroll.zoomScale == 2 && scroll.contentOffset == point)
+  if !zoomOwnsExtent(scroll) { scroll.contentSize = scene.size }
+  settleLinkedHosts(host, Revision(), scene, [], [1])
+  precondition(scroll.contentOffset == point)
   let before = scroll.bounds.midX - photo.center.x
-  rememberPhotoZoom(host, [2])
-  scene.size.width = 260
-  scroll.bounds.size = scene.size
-  photo.bounds.size = scene.size
-  scroll.contentSize = scene.size
-  scroll.contentOffset = .zero
-  applyScrollZoom(host, Revision(), scene, [2])
-  precondition(scroll.bounds.midX - photo.center.x == before)
+  for mode in [UIView.ContentMode.scaleAspectFit, .center] {
+    photo.contentMode = mode
+    rememberPhotoZoom(host, [2])
+    scene.size.width -= 40
+    scroll.bounds.size = scene.size
+    photo.bounds.size = scene.size
+    photo.center = CGPoint(x: scene.size.width / 2, y: scene.size.height / 2)
+    scroll.contentSize = scene.size
+    scroll.contentOffset = .zero
+    settleLinkedHosts(host, Revision(), scene, [], [2])
+    precondition(scroll.contentSize.width == 2 * scene.size.width)
+    precondition(scroll.bounds.midX - photo.center.x == before && tap.focus == nil)
+  }
   precondition(scroll.accessibilityZoomIn(at: point) && scroll.zoomScale == 3)
   precondition(!scroll.accessibilityZoomIn(at: point))
   precondition(scroll.accessibilityZoomOut(at: point) && scroll.zoomScale == 1.5)
@@ -85,4 +93,16 @@ MainActor.assumeIsolated {
   precondition(!scroll.accessibilityTraits.contains(.supportsZoom))
   precondition(host.viewForZooming(in: scroll) == nil && tap.view == nil)
   precondition(photo.frame.origin == .zero && scroll.contentSize == scene.size)
+  precondition(scroll.delegate == nil && !zoomOwnsExtent(scroll))
+
+  scene.raw = 3
+  applyScrollZoom(host, Revision(), scene, [1])
+  scroll.zoomScale = 2
+  retireLinkedView(host, 1, scroll, departing: false, held: false)
+  precondition(scroll.zoomScale == 1 && scroll.photo == nil && scroll.delegate == nil)
+
+  scroll.delegate = host
+  applyScrollZoom(host, Revision(), scene, [1])
+  resetLinkedView(host, 1, scroll)
+  precondition(scroll.delegate === host && scroll.photo == nil)
 }

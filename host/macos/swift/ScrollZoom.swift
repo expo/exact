@@ -9,6 +9,8 @@ final class PhotoClick: NSClickGestureRecognizer, NSGestureRecognizerDelegate {
   var extent = CGSize.zero
   let pan = NSPanGestureRecognizer()
 
+  deinit { NotificationCenter.default.removeObserver(self) }
+
   @objc func movePhoto() {
     guard let scroll = view as? NSScrollView else { return }
     let clip = scroll.contentView
@@ -71,6 +73,10 @@ final class PhotoClick: NSClickGestureRecognizer, NSGestureRecognizerDelegate {
     let origin = CGPoint(x: x, y: y)
     if child.frame.origin != origin { child.setFrameOrigin(origin) }
   }
+}
+
+@MainActor func retirePhotoZoom(_ view: NSView) {
+  if let scroll = view as? SceneScrollView { resetPhotoZoom(scroll) }
 }
 
 @MainActor func resetPhotoZoom(_ scroll: SceneScrollView) {
