@@ -407,14 +407,17 @@ def check_updates(base, own):
     with ZipFile(base) as z:
         packaged = json.loads(z.read("assets/delivery.json"))
         embedded = json.loads(z.read("assets/delivery-assets.json"))
-        names = [n for n in ("app.plan", "app.ibc", "vectors.bin") if "assets/" + n in z.namelist()]
-        files = {n: z.read("assets/" + n) for n in names}
+        names = ("app.plan", "app.ibc", "vectors.bin", "app.collection")
+        files = {n: z.read("assets/" + n) for n in names if "assets/" + n in z.namelist()}
     digests = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": len(d)} for n, d in files.items()}
     check(embedded == digests, "delivery-assets.json does not name the bundle's plan files")
     # The build writes these two. It also writes the defaults of the fields that the app leaves out.
     linked, built = "linked_capabilities", "embedded_bundle_id"
     plan = {"host.android.v1.plan:" + ("" if n == "app.plan" else n + "#") + digest(d) for n, d in files.items()}
-    check({"host.android.v1", *plan, *own.get(linked, [])} <= set(packaged.get(linked, [])),
+    features = set(packaged.get(linked, []))
+    check(("host.android.v1.collection" in features) == ("app.collection" in files),
+          "Rebuild the bundle. The collection feature in delivery.json must match app.collection.")
+    check({"host.android.v1", *plan, *own.get(linked, [])} <= features,
           "the bundle's delivery.json does not list the app's host features and plan files")
     check(re.fullmatch("[0-9a-f]{64}", str(packaged.get(built))), "the bundle's delivery.json does not name its build")
     check(str(packaged.get("origin")).startswith("https://"), "the bundle takes updates without https")

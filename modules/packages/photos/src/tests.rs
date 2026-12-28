@@ -9,7 +9,7 @@ fn picker_only_needs_zero_library_grants_and_valid_mediastore_uris_pass() {
     let s = schema();
     s.validate().unwrap();
 
-    let plan = AppModulePlan {
+    let mut plan = AppModulePlan {
         app_id: "app.gallery".into(),
         target: Target::Ios,
         profile: DistributionProfile::AppStore,
@@ -28,18 +28,35 @@ fn picker_only_needs_zero_library_grants_and_valid_mediastore_uris_pass() {
             opted_in_activation_roots: vec![],
         }],
     };
-    let resolved = solve_closure(&[&s], &plan).unwrap();
-    assert!(resolved.grants.is_empty());
-    assert_eq!(
-        resolved.contributions,
-        BTreeSet::from([BundleContribution::AdapterSources {
-            target: Target::Ios,
-            paths: vec![
-                "swift/ExactPhotos.swift".into(),
-                "swift/PickerProvider.swift".into(),
-            ],
-        }])
-    );
+    for target in [Target::Ios, Target::Macos] {
+        plan.target = target;
+        assert!(exact_module_schema::local::links_call(
+            PACKAGE_ID,
+            PICKER,
+            PICK_MEDIA,
+            target.as_str()
+        ));
+        let resolved = solve_closure(&[&s], &plan).unwrap();
+        assert!(resolved.grants.is_empty());
+        assert_eq!(
+            resolved.contributions,
+            [Target::Ios, Target::Macos]
+                .into_iter()
+                .map(|target| BundleContribution::AdapterSources {
+                    target,
+                    paths: vec![
+                        "swift/ExactPhotos.swift".into(),
+                        "swift/PickerProvider.swift".into(),
+                    ],
+                })
+                .collect()
+        );
+    }
+    plan.artifacts[0].reached_symbols.clear();
+    assert!(solve_closure(&[&s], &plan)
+        .unwrap()
+        .contributions
+        .is_empty());
 
     assert_eq!(
         validate_android_media_uri("content://media/external/images/media/42"),

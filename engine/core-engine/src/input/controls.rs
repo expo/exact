@@ -269,16 +269,25 @@ pub(super) fn settles_text(kind: Kind) -> bool {
         || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
 }
 
-/// `#rrggbb`, the value of a colour input.
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+pub(crate) fn color_alpha(properties: &Properties) -> bool {
+    properties.carried().is_some_and(|set| {
+        crate::carried::column_text(set.as_ref(), PropId::Alpha)
+            .is_some_and(|v| v.with_str(|text| text == "true"))
+    })
+}
+
+/// Native colour events carry lowercase sRGB bytes, including opacity only by request.
 #[cfg(any(
     not(exact_core_product),
     exact_date_input,
     exact_color_input,
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
-pub(crate) fn simple_color(text: &str) -> bool {
+pub(crate) fn simple_color(text: &str, alpha: bool) -> bool {
     text.strip_prefix('#').is_some_and(|hex| {
-        hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        hex.len() == (if alpha { 8 } else { 6 })
+            && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
 }
 
@@ -295,7 +304,7 @@ fn day_list(text: &str) -> Value {
 #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
 fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
     if exact_core_plan::COLOR_WELLS && kind == Kind::Color {
-        return simple_color(text);
+        return simple_color(text, properties.is_some_and(color_alpha));
     }
     #[cfg(any(not(exact_core_product), exact_date_input))]
     return {
@@ -876,6 +885,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if props.as_ref().is_some_and(read_only) {
             return Verdict::Dropped;
         }
+        let alpha = exact_core_plan::COLOR_WELLS
+            && kind == Kind::Color
+            && props.as_ref().is_some_and(color_alpha);
+        let opaque;
+        let text = if alpha && text.len() == 7 {
+            // `#rrggbb` is opaque.
+            opaque = alloc::format!("{text}ff");
+            &opaque
+        } else {
+            text
+        };
         if !valid_settled_text(kind, text, props.as_ref()) {
             // Earlier work can narrow the bounds after AppKit checks the displayed picker.
             // Drop the stale edit before calling a handler. A handler refusal stays fatal.
@@ -888,6 +908,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let reason = crate::refusal::Reason::Named(match kind {
                     Kind::Date => {
                         "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
+                    }
+                    Kind::Color if alpha => {
+                        "a colour with alpha takes `#rrggbbaa` or `#rrggbb` in lower case"
                     }
                     Kind::Color => "a colour takes `#rrggbb` in lower case",
                     _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",

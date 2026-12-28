@@ -417,6 +417,14 @@ impl<
             ("scrollIntoView", Some(_)) if arguments.len() == 7 && self.native_aim.is_none() => {
                 self.aimed.push(Aim::Row(arguments.to_vec(), None));
             }
+            // `apply_aims` reads an empty name as the page's own scroller, so an empty id stops here.
+            ("scrollBy", id) if id != Some("") => {
+                let distances = &arguments[arguments.len().min(usize::from(id.is_some()))..];
+                if let Some(delta) = exact_core_engine::scroll_delta(distances) {
+                    let id = id.unwrap_or_default().to_string();
+                    self.aimed.push(Aim::Element(Aimed::ScrollBy(delta), id));
+                }
+            }
             ("scrollIntoView", Some(target)) => {
                 self.aimed
                     .push(Aim::Element(Aimed::Reveal, target.to_string()));
@@ -496,6 +504,7 @@ impl<
             let node = match name {
                 #[cfg(feature = "commands")]
                 Aimed::Edit(_) => editor_node(&self.companion, &target),
+                Aimed::ScrollBy(_) => self.scroller_in_front(&target),
                 _ => self.find(&target),
             };
             let Some(node) = node else {
@@ -530,10 +539,33 @@ impl<
                     self.reveal(node);
                 }
                 Aimed::Reveal => self.reveal(node),
+                Aimed::ScrollBy(delta) => {
+                    let [_x, y] = delta.map(f32::from_bits);
+                    #[cfg(feature = "pointing")]
+                    self.pan_to(node, self.offset_across(node) + _x);
+                    self.scroll_node(node, y);
+                }
                 #[cfg(feature = "commands")]
                 Aimed::Edit(edit) => self.decline(&edit),
             }
         }
+    }
+
+    /// What a `scrollBy` moves. A screen under the open one stays mounted, and its elements can
+    /// have the same ids. An inert scroller stays, but a dialog does not make the page inert.
+    fn scroller_in_front(&self, id: &str) -> Option<u32> {
+        if id.is_empty() {
+            let pages = self.engine.document_scrollers();
+            let page = pages.into_iter().rfind(|&node| !self.inert(node));
+            if page.is_none() {
+                eprintln!("{}", exact_core_engine::NO_DOCUMENT_SCROLLER);
+            }
+            return page;
+        }
+        self.companion.nodes.iter().find_map(|(&node, m)| {
+            let named = m.id.as_deref() == Some(id) || m.test_id.as_deref() == Some(id);
+            (named && self.port(node).is_some() && !self.inert(node)).then_some(node)
+        })
     }
 
     /// Tell the action of a `setSelectionRange`, or the log for a `format`, that no field took it.

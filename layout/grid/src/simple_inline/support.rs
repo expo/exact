@@ -957,14 +957,6 @@ pub(super) fn holds_empty_tiles(
     kids: &[NodeKey],
     input: &IntrinsicInput,
 ) -> bool {
-    // The question does not name every height that the box around gives the grid.
-    let sizes = |p: &BoxStyle| match p.display {
-        Display::Flex | Display::InlineFlex if p.flex_direction.is_column() => {
-            !grid.flex_basis.is_auto() || grid.flex_grow != 0. || !grid.keeps_width_in_column(p)
-        }
-        Display::Flex | Display::InlineFlex => grid.cross_alignment(p, 1).1,
-        display => display.child_solver() == Solver::Grid,
-    };
     let is_empty_tile = |&child: &NodeKey| {
         let info = tree.node_info(child);
         is_square_tile(info.style)
@@ -980,7 +972,7 @@ pub(super) fn holds_empty_tiles(
             input.definite_block,
             input.stretch_fit[1],
         ] == [None; 3]
-        && !(tree.parent(node)).is_some_and(|parent| sizes(tree.style(parent)))
+        && !(tree.parent(node)).is_some_and(|parent| grid.may_get_height_from(tree.style(parent)))
         && kids.iter().all(is_empty_tile)
 }
 

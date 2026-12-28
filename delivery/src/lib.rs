@@ -682,6 +682,11 @@ pub const MAC_VECTORS: &str = "host.macos.v1.vectors-file";
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
 pub const ANDROID_HOST: &str = "host.android.v1";
 pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
+pub const ANDROID_COLLECTION: HostFile = HostFile {
+    feature: "host.android.v1.collection",
+    asset: "app.collection",
+    kept: true,
+};
 pub const FEATURE_HOSTS: [FeatureHost; 2] = [
     FeatureHost {
         name: MAC_HOST,
@@ -715,6 +720,11 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
                 asset: VECTORS,
                 kept: false,
             },
+            #[cfg(any(
+                feature = "android-collection",
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            ANDROID_COLLECTION,
         ],
         starts_embedded: true,
     },
