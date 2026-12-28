@@ -358,6 +358,59 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
 }
 
 #[test]
+fn only_a_decorative_title_image_links_the_wordmark() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (src, alt, heading, nested, selected) in [
+        ("assets/logo.png", "", "h2", false, true),
+        ("assets/logo.png", "Profile", "h2", false, false),
+        ("symbol:add", "", "h2", false, false),
+        ("assets/logo.png", "", "h1", false, false),
+        ("assets/logo.png", "", "h2", true, false),
+    ] {
+        let group = if nested {
+            "column:\n              row:"
+        } else {
+            "row:"
+        };
+        let indent = if nested { "  " } else { "" };
+        fs::write(
+            &source,
+            format!(
+                r#"routes nav:
+  home "/"
+component App:
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            {group}
+              {indent}image "{src}" alt="{alt}" height=24
+              {indent}{heading} "Library"
+"#
+            ),
+        )
+        .unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/Wordmark.swift"),
+            selected,
+            "{src} {alt} {heading} nested={nested}"
+        );
+        if selected {
+            for file in ["title/TitleView", "swift/Chrome", "swift/ImageHost"] {
+                assert!(
+                    linked.names.contains(&format!("apple/{file}.swift")),
+                    "{file}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn only_segmented_controls_link_repeat_taps() {
     let tests = root().join("apple/tool/tests");
     for (source, radio, title) in [

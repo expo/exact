@@ -528,7 +528,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::Focus(node) => (2, node),
         HostCommand::SelectText(node) => (60, node),
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
-        HostCommand::ShowPicker(node) => (104, node),
+        HostCommand::ShowPicker { id, opener, .. } => fixed(107..=109, id, &opener),
         HostCommand::RemoveAllRanges => (66, 0),
         HostCommand::TextRange(node, range) => {
             let words = [

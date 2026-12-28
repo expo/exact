@@ -82,6 +82,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
+        "inset_clip",
         "box_edges",
     ]
     .iter()
@@ -93,6 +94,8 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     select_geometry(&mut source, cfg!(exact_geometry_observers));
     let mut selected = runtime.catalogue(&source);
     omit(&mut selected, &["tables"], "audio");
+    #[cfg(not(exact_inset_clip))]
+    omit(&mut selected, &["tables"], "inset_clip");
     #[cfg(not(exact_box_edges))]
     omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");

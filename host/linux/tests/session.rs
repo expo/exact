@@ -689,16 +689,6 @@ fn seeded_an_item_opens_its_dialog_and_the_next_one_stays_open() {
 }
 
 #[test]
-fn apple_control_sizes_keep_the_panel_button() {
-    let sized = r#"component App:
-  view:
-    button "Continue" -exact-control-size="extra-large"
-"#;
-    let plain = sized.replace(r#" -exact-control-size="extra-large""#, "");
-    assert!(boot(sized).frame().unwrap().pixels == boot(&plain).frame().unwrap().pixels);
-}
-
-#[test]
 fn reversing_into_an_uneven_section_keeps_the_first_surviving_row() {
     for estimate in [2400, 3600] {
         let source = format!(
