@@ -193,6 +193,7 @@ fn part_value(value: &str) -> Result<u32, String> {
         "title" => Ok(1),
         "message" => Ok(2),
         "actions" => Ok(3),
+        "cancel" => Ok(4),
         other => Err(format!(
             "alertPart `{other}` is unknown; use the compiler's alert parts"
         )),

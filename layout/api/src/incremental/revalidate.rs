@@ -6,6 +6,18 @@ use super::*;
 use crate::no_std_prelude::*;
 
 impl LayoutJob {
+    async fn depth_of(&self, mut node: NodeKey, slices: &LayoutCheckpoints) -> usize {
+        let mut depth = 0usize;
+        while let Some(p) = self.tree.parent(node) {
+            depth += 1;
+            node = p;
+            if depth % LEVELS == 0 {
+                slices.charge().await;
+            }
+        }
+        depth
+    }
+
     /// Incrementally revalidate all dirty nodes against `roots`.
     /// Stops at the lowest relayout boundary whose parent-observable outputs did not change,
     /// and only walks the changed subtrees to build diff receipts.
@@ -212,6 +224,8 @@ impl LayoutJob {
                         && self.state.accepted_roots.contains_key(&node)
                         && !self.state.deferred.roots.contains(&node);
                 } else if self.state.txn.scratch_queued.insert(node) {
+                    #[cfg(debug_assertions)]
+                    self.state.edited.push(node);
                     let depth = self.depth_of(node, slices).await;
                     heap.push((depth, node));
                 }
@@ -258,6 +272,8 @@ impl LayoutJob {
                 // Every push marks the node for the whole flush, even after it
                 // leaves the heap. Rollback or retirement clears abandoned marks.
                 if self.state.txn.scratch_queued.insert(node) {
+                    #[cfg(debug_assertions)]
+                    self.state.edited.push(node);
                     let depth = self.depth_of(node, slices).await;
                     heap.push((depth, node));
                 }

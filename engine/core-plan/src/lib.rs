@@ -176,9 +176,10 @@ pub use queries::{
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
-    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    secret_header_names, share_html_required, share_preview_required, share_required,
+    shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
+    uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -855,20 +856,26 @@ pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
 }
 
-/// Whether a page asks its sheet to reach the top of the screen.
-pub fn full_size_content(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::NavigationFullSizeContent)
-}
-
 /// Whether a `scroll` lets a person zoom its child.
 pub fn max_zoom(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::MaxZoom)
 }
 
+/// Whether an element asks something of the window itself (LLP 1172.008.001 D4, D5).
+pub fn window_requests_required(plan: &Plan) -> bool {
+    use crate::vocab::PropId::{Screenbrightness, Screencapture};
+    binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
+    binds_column(plan, prop as u16)
+}
+
+/// Whether a node binds the property with this number.
+pub fn binds_column(plan: &Plan, column: u16) -> bool {
     plan.bindings
         .iter()
-        .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+        .any(|b| b.kind == BindingKind::Prop && b.id == column)
 }
 
 /// Screen requests select independent reducers and host readers (LLP 1172.008.001).

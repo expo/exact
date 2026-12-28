@@ -7,9 +7,11 @@ mod prebuilt;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
 #[path = "build_plan.rs"]
 mod plan;
-pub use plan::record_signing_plan;
+pub use plan::{record_signing_plan, require_no_helper};
 #[path = "publish.rs"]
 mod publish;
+#[path = "symbols.rs"]
+pub(crate) mod symbols;
 use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
@@ -536,32 +538,22 @@ impl PresentedApp {
 
 pub(super) const HELPER_SIGNING: &str = "host.macos.resources with a helper requires exact build macos --release --profile direct without --unsigned";
 
-fn permits_helper(options: &MacosBuildOptions) -> bool {
-    use exact_toolchain_api::DistributionProfile::Direct;
-    options.release && !options.unsigned && matches!(options.profile, None | Some(Direct))
-}
-
-/// Check a distribution mode that cannot sign a nested executable.
-pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
-    reject_if!(crate::resources::declares_helper(app_dir)? => HELPER_SIGNING.into());
-    Ok(())
-}
-
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-    allow_helper: bool,
+    allow_prebuilt: bool,
 ) -> Result<PresentedApp, BuildError> {
-    compile_presentation(app_dir, inputs, allow_helper, None)
+    compile_presentation(app_dir, inputs, allow_prebuilt, None)
 }
 
 fn compile_presentation(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-    allow_helper: bool,
+    allow_prebuilt: bool,
     preview: Option<&str>,
 ) -> Result<PresentedApp, BuildError> {
-    let resources = crate::resources::plan(app_dir, allow_helper).map_err(BuildError::Admission)?;
+    let resources =
+        crate::resources::plan(app_dir, allow_prebuilt).map_err(BuildError::Admission)?;
     let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
@@ -671,7 +663,9 @@ pub fn build_artifacts(
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
     let config = configured(&app_dir, options)?;
-    let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
+    let use_pack = release.host_pack.is_some() || release.export_host_pack;
+    plan::admit_helpers(&app_dir, options, use_pack)?;
+    let compiled = compile_presented_app(&app_dir, None, options.release)?;
     plan::check_signing(
         options,
         compiled.packages.needs_profile(),
@@ -934,6 +928,10 @@ fn build_compiled(
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
+    let binary =
+        compiled
+            .resources
+            .stage_binary(&local_work, &selected.archive_plan, &contents_dir)?;
     let help = apple_tool!("query macOS Swift compiler" =>
         sdk_tool("xcrun", &strings(&["--sdk", "macosx", "swiftc", "-help-hidden"])));
     let mut clipboard_args = Vec::new();
@@ -1042,26 +1040,13 @@ fn build_compiled(
     let compiler_work = work_dir.clone();
     drop(layers);
     let dsym_archive = if options.release {
-        let digest_prefix = &compiled.plan_digest[..12];
-        let symbols = stage_root.join("symbols");
-        fs::create_dir(&symbols).map_err(|e| e.to_string())?;
-        if let Some(helper) = helper {
-            fs::rename(
-                helper.with_extension("dSYM"),
-                symbols.join("exact-mcp.dSYM"),
-            )
-            .map_err(|e| format!("collect MCP relay symbols: {e}"))?;
-            run_tool!("strip", "-S", "-x", &helper => "strip MCP relay")?;
-        }
-        let dsym_dir = symbols.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
-        run_tool!("dsymutil", &stage_exec, "-o", &dsym_dir => "dsymutil failed")?;
-        reject_if!(!dsym_dir.is_dir() =>
-            "dsymutil produced no symbol bundle");
-        let zip_path = stage_root.join(format!("{exec_name}-{digest_prefix}.dSYM.zip"));
-        run_tool!("ditto", "-c", "-k", &symbols, &zip_path =>
-            "ditto dSYM archive failed")?;
-        run_tool!("strip", "-S", "-x", &stage_exec => "strip -S -x failed")?;
-        Some(zip_path)
+        Some(symbols::archive(
+            &stage_root,
+            &stage_exec,
+            &format!("{exec_name}-{}", &compiled.plan_digest[..12]),
+            helper.as_deref(),
+            binary.as_deref(),
+        )?)
     } else {
         None
     };

@@ -571,7 +571,6 @@ for option in \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
-    "$has_full_size_sheets:--cfg exact_full_size_sheets" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
@@ -631,6 +630,7 @@ for option in \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock" \
+    "$has_window_requests:window_requests" \
     "$has_widgets:widget_values" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
@@ -750,6 +750,7 @@ for option in \
     "$((has_delivery * has_delivery_refusals)):refusals:Java_exact_android_RefusalNative_*;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
+    "$has_window_requests:window:Java_exact_android_power_WindowNative_*;" \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
@@ -870,7 +871,6 @@ else
     # It also retains layout pans and viewport readers for a later plan.
     has_pan=1
     has_route_sheets=1
-    has_full_size_sheets=1
     viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
@@ -1071,7 +1071,6 @@ for f in "$host_dir"/*.kt; do
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
-        FullSizeSheetsStub.kt) [ "$has_full_size_sheets" = 0 ] || f="$host_dir/dialogs/FullSizeSheets.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         ExitMotionStub.kt)
@@ -1111,6 +1110,7 @@ for f in "$host_dir"/*.kt; do
                 f="$host_dir/pickers/SelectMenu.kt"
             fi
             ;;
+        WindowRequestsStub.kt) [ "$has_window_requests" = 0 ] || f="$host_dir/power/WindowRequests.kt" ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then

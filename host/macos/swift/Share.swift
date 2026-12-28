@@ -21,15 +21,26 @@ import AppKit
   private func present(_ request: AppleShareDecoder.Request, in host: SessionView) -> Bool {
     guard let owner = macInputWindow(host), let content = owner.contentView else { return false }
     guard var items = request.initialItems() else { return false }
-    for id in request.pictures {
+    func picture(_ id: UInt32) -> NSImage? {
       guard let view = host.mountedPictureView(id, in: owner), let pixels = picturePixels(view)
-      else { return false }
+      else { return nil }
       let image = NSImage(size: view.bounds.size)
       image.addRepresentation(pixels)
       if !request.title.isEmpty { image.accessibilityDescription = request.title }
+      return image
+    }
+    for id in request.pictures {
+      guard let image = picture(id) else { return false }
       items.append(image)
     }
     guard !items.isEmpty else { return false }
+    if let id = request.preview.node {
+      guard let image = picture(id) else { return false }
+      let title = request.title.isEmpty ? nil : request.title
+      items = items.map {
+        NSPreviewRepresentingActivityItem(item: $0, title: title, image: image, icon: nil)
+      }
+    }
     // Capturing a picture can run layout. Choose the anchor after the last capture.
     func anchor(_ id: UInt32) -> (NSView, NSRect)? {
       guard let view = host.mountedPictureView(id, in: owner) else { return nil }

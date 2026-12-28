@@ -45,7 +45,6 @@ read_plan_features() {
         has_frame_counts:--has-frame-counts \
         has_frame_tabs:--has-frame-tabs \
         has_frames:--has-frames \
-        has_full_size_sheets:--has-full-size-sheets \
         has_gradients:--has-gradients \
         has_haptics:--has-haptic-commands \
         has_head:--has-head \
@@ -141,6 +140,7 @@ read_plan_features() {
         has_video_policy:--has-video-policy \
         has_video_poster:--has-video-poster \
         has_wakelock:--has-wakelock \
+        has_window_requests:--has-window-requests \
         has_wall_clock:--has-wall-clock \
         material_sp:--material-sp \
         has_tier2:--tier2-text
