@@ -11,6 +11,8 @@ import kotlin.coroutines.startCoroutine
 
 data class SpeechSynthesisState(val charIndex: Double, val charLength: Double, val utterance: String, val paused: Boolean)
 data class SpeechSynthesisEnd(val error: String?, val utterance: String)
+data class SpeechSynthesisVoice(val voiceURI: String, val name: String, val lang: String,
+    val quality: String, val localService: Boolean, val default: Boolean)
 data class SpeechUtteranceInfo(val id: String)
 
 fun main() {
@@ -169,12 +171,41 @@ fun main() {
     val spoken = voice.id
     for (rate in listOf(0.0, 0.09, 10.1, Double.NaN)) readTea(rate = rate).also { check(replies.last().isFailure) }
     check(voice.id == spoken) { "spoke at a refused rate" }
+    val selected = suspend { enqueueSpeech(call(), "茶", "ja-JP", "tea") }
+    voice.voices = emptySet()
+    selected.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
+    Handler.drain()
+    check((replies.last().exceptionOrNull() as exact.android.ExactCallFailure).code == "invalidArgument")
+    check(voice.id == spoken)
+    voice.voices = setOf(voice.defaultVoice)
+    selected.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
+    Handler.drain()
+    check(voice.selected === voice.defaultVoice && replies.last().isSuccess)
     val last = say()
     repeat(32) { say() }
     expect(ask(last), last, "canceled")
     val open = say()
     check(ask(last)()!!.isFailure) { "kept every utterance" }
     val openEnd = ask(open)
+    val activity = android.app.Activity()
+    val watch = ExactModuleContext(androidContext = activity, session = session)
+    val lists = mutableListOf<List<SpeechSynthesisVoice>>()
+    val observe = suspend { speechSynthesisVoices(watch) { lists.add(it) } }
+    observe.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    Handler.drain()
+    check(lists.single().isEmpty())
+    TextToSpeech.current.ready(0)
+    Handler.drain()
+    check(lists.last().single().voiceURI == "tea")
+    activity.observer!!.onActivityResumed(activity)
+    Handler.drain()
+    TextToSpeech.current.voices = emptySet()
+    TextToSpeech.current.ready(0)
+    Handler.drain()
+    check(lists.last().isEmpty())
+    watch.close()
+    Handler.drain()
+    check(activity.observer == null)
     val closer = Thread { session.close() }
     closer.start()
     closer.join()

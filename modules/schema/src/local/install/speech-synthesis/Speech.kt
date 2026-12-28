@@ -1,10 +1,14 @@
 package exact.local.speech_synthesis
 
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import java.util.Locale
 import java.util.UUID
@@ -17,16 +21,16 @@ import kotlin.coroutines.suspendCoroutine
 private fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
 
 suspend fun speak(
-    context: ExactModuleContext, text: String, lang: String, rate: Double?, queue: Boolean?
+    context: ExactModuleContext, text: String, lang: String, rate: Double?, queue: Boolean?, voice: String? = null
 ): SpeechUtteranceInfo {
     val reader = context.reader()
     return suspendCoroutine { reply ->
-        reader.main.post { suspend { reader.speak(context, text, lang, rate, queue == true) }.startCoroutine(reply) }
+        reader.main.post { suspend { reader.speak(context, text, lang, rate, queue == true, voice.orEmpty()) }.startCoroutine(reply) }
     }
 }
 
-suspend fun enqueueSpeech(context: ExactModuleContext, text: String, lang: String) =
-    speak(context, text, lang, null, true)
+suspend fun enqueueSpeech(context: ExactModuleContext, text: String, lang: String, voice: String? = null) =
+    speak(context, text, lang, null, true, voice)
 
 // TextToSpeech cannot resume at the engine's playback position.
 suspend fun pauseSpeech(context: ExactModuleContext, id: String) = false
@@ -58,6 +62,90 @@ suspend fun speechSynthesisState(
         } ?: return last ?: reader.idle
         emit(last)
     }
+}
+
+suspend fun speechSynthesisVoices(
+    context: ExactModuleContext, emit: suspend (List<SpeechSynthesisVoice>) -> Unit
+): List<SpeechSynthesisVoice> {
+    val activity = context.androidContext as Activity
+    val main = Handler(Looper.getMainLooper())
+    var last = emptyList<SpeechSynthesisVoice>()
+    emit(last)
+    val changes = VoiceChanges()
+    main.post { activity.registerActivityLifecycleCallbacks(changes) }
+    context.onStop {
+        main.post {
+            activity.unregisterActivityLifecycleCallbacks(changes)
+            changes.stop()
+        }
+    }
+    while (suspendCoroutine { next -> main.post { changes.waitForResume(next) } }) {
+        val list = suspendCoroutine<List<SpeechSynthesisVoice>> { reply ->
+            main.post { changes.load(activity, main, reply) }
+        }
+        if (list != last) emit(list)
+        last = list
+    }
+    return last
+}
+
+// Use a fresh connection on return from Settings. Stopping narration must not cancel this lookup.
+private class VoiceChanges : Application.ActivityLifecycleCallbacks {
+    private var stopped = false
+    private var dirty = true
+    private var waiting: Continuation<Boolean>? = null
+    private var loading: Continuation<List<SpeechSynthesisVoice>>? = null
+    private var engine: TextToSpeech? = null
+
+    fun waitForResume(next: Continuation<Boolean>) {
+        if (stopped || dirty) {
+            dirty = false
+            next.resume(!stopped)
+        } else waiting = next
+    }
+
+    fun load(activity: Activity, main: Handler, reply: Continuation<List<SpeechSynthesisVoice>>) {
+        if (stopped) return reply.resume(emptyList())
+        loading = reply
+        engine = TextToSpeech(activity.applicationContext) { status ->
+            main.post {
+                val tts = engine ?: return@post
+                val list = runCatching {
+                    check(status == TextToSpeech.SUCCESS) { "Speech engine unavailable" }
+                    val preferred = tts.defaultVoice?.name
+                    tts.voices.orEmpty().sortedBy { it.name }.map {
+                        SpeechSynthesisVoice(voiceURI = it.name, name = it.name, lang = it.locale.toLanguageTag(),
+                            quality = "default", localService = !it.isNetworkConnectionRequired, default = it.name == preferred)
+                    }
+                }
+                tts.shutdown()
+                engine = null
+                loading = null
+                reply.resumeWith(list)
+            }
+        }
+    }
+
+    fun stop() {
+        stopped = true
+        engine?.shutdown()
+        engine = null
+        loading?.resume(emptyList())
+        waiting?.resume(false)
+    }
+
+    override fun onActivityResumed(activity: Activity) {
+        val next = waiting
+        waiting = null
+        dirty = next == null
+        next?.resume(true)
+    }
+    override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+    override fun onActivityStarted(activity: Activity) {}
+    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivityStopped(activity: Activity) {}
+    override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+    override fun onActivityDestroyed(activity: Activity) {}
 }
 
 private class Subscription {
@@ -119,7 +207,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     }
 
     suspend fun speak(
-        context: ExactModuleContext, input: String, lang: String, rate: Double?, queue: Boolean
+        context: ExactModuleContext, input: String, lang: String, rate: Double?, queue: Boolean, uri: String
     ): SpeechUtteranceInfo {
         check(!closed)
         val app = checkNotNull(context.androidContext).applicationContext
@@ -148,7 +236,14 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         }
         val voice = checkNotNull(engine)
         check(voice.setOnUtteranceProgressListener(this) == TextToSpeech.SUCCESS)
-        check(voice.setLanguage(Locale.forLanguageTag(lang)) >= 0) { "Speech language unavailable" }
+        if (uri.isEmpty()) {
+            check(voice.setLanguage(Locale.forLanguageTag(lang)) >= 0) { "Speech language unavailable" }
+        } else {
+            val selected = voice.voices?.find { it.name == uri }
+            if (selected == null || voice.setVoice(selected) != TextToSpeech.SUCCESS) {
+                throw ExactCallFailure("invalidArgument", "Choose an installed voice")
+            }
+        }
         // The engine keeps the last rate, so every request sets it. It takes the place of the rate
         // that the person chose in the settings, so start from that one. Zero is refused.
         val normal = Settings.Secure.getInt(app.contentResolver, Settings.Secure.TTS_DEFAULT_RATE, 100)

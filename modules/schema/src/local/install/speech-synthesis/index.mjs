@@ -1,6 +1,15 @@
 export function implementation(context, host = globalThis) {
   const voice = host.speechSynthesis;
   const readers = new Set();
+  const listeners = new Set();
+  let voices;
+  function refresh() {
+    voices = voice.getVoices().map(v => ({
+      voiceURI: v.voiceURI, name: v.name, lang: v.lang, quality: "default",
+      localService: v.localService, default: v.default,
+    }));
+    for (const listener of listeners) listener.notify();
+  }
   // How the last utterances end, for a caller that asks later. The names of the errors are those
   // of the Web Speech API.
   const ends = new Map();
@@ -39,11 +48,16 @@ export function implementation(context, host = globalThis) {
     return true;
   }
 
-  function speak({text, lang, rate, queue}) {
+  function speak({text, lang, rate, queue, voice: uri}) {
     if (!voice || !text || !lang) throw Error("Speech requires a voice, text and language");
     if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
     const u = new host.SpeechSynthesisUtterance(text);
     u.lang = lang;
+    if (uri) {
+      const selected = voice.getVoices().find(v => v.voiceURI === uri);
+      if (!selected) throw Object.assign(Error("Choose an installed voice"), {code: "invalidArgument"});
+      u.voice = selected;
+    }
     if (rate != null) u.rate = rate;
     const id = String(++serial);
     const splitsPair = i => i < text.length && (text.charCodeAt(i) & 0xfc00) === 0xdc00;
@@ -80,6 +94,28 @@ export function implementation(context, host = globalThis) {
     return {id};
   }
 
+  function subscribe(group, value, cleanup) {
+    let seen, wake;
+    const reader = {
+      [Symbol.asyncIterator]() { return this; },
+      async next() {
+        if (group.has(reader) && value() === seen)
+          await new Promise(resolve => { wake = resolve; });
+        seen = value();
+        return {value: value(), done: !group.has(reader)};
+      },
+      notify() { wake?.(); wake = null; },
+      return() {
+        group.delete(reader);
+        reader.notify();
+        if (!group.size) cleanup?.();
+        return {done: true};
+      },
+    };
+    group.add(reader);
+    return reader;
+  }
+
   return {
     speak,
     enqueueSpeech: args => speak({...args, queue: true}),
@@ -92,27 +128,21 @@ export function implementation(context, host = globalThis) {
     },
     cancelSpeech,
     speechSynthesisState() {
-      let seen, wake;
-      const reader = {
-        [Symbol.asyncIterator]() { return this; },
-        async next() {
-          if (readers.has(reader) && state === seen)
-            await new Promise(resolve => { wake = resolve; });
-          seen = state;
-          return {value: state, done: !readers.has(reader)};
-        },
-        notify() { wake?.(); wake = null; },
-        return() {
-          readers.delete(reader);
-          reader.notify();
-          return {done: true};
-        },
-      };
-      readers.add(reader);
-      return reader;
+      return subscribe(readers, () => state);
+    },
+    speechSynthesisVoices() {
+      if (!listeners.size) {
+        refresh();
+        voice.addEventListener("voiceschanged", refresh);
+      }
+      return subscribe(listeners, () => voices, () => {
+        voice.removeEventListener("voiceschanged", refresh);
+        voices = undefined;
+      });
     },
     destroy() {
       for (const reader of readers) reader.return();
+      for (const listener of listeners) listener.return();
       cancelSpeech();
     },
   };

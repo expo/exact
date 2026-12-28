@@ -206,3 +206,28 @@ test("pause follows the current voice callback and replacement clears it", async
   assert.deepEqual(await sample(), {...mark, utterance: c.id, charIndex: 0, charLength: 0});
   reader.destroy();
 });
+
+test("an absent saved voice is refused until it returns", async () => {
+  const engine = new EventTarget();
+  const chosen = {voiceURI: "tea", name: "Tea", lang: "ja-JP", default: true, localService: true};
+  let installed = [], spoken = [];
+  engine.getVoices = () => installed;
+  engine.speak = u => spoken.push(u);
+  engine.cancel = () => {};
+  const reader = implementation({}, {SpeechSynthesisUtterance: class {}, speechSynthesis: engine});
+  const voices = reader.speechSynthesisVoices();
+  const args = {text: "茶", lang: "ja-JP", voice: "tea"};
+  assert.deepEqual((await voices.next()).value, []);
+  for (const list of [[chosen], [], [chosen]]) {
+    installed = list;
+    engine.dispatchEvent(new Event("voiceschanged"));
+    assert.deepEqual((await voices.next()).value, list.map(v => ({...v, quality: "default"})));
+    if (list.length) reader.enqueueSpeech(args);
+    else assert.throws(() => reader.speak(args), {code: "invalidArgument"});
+  }
+  assert.deepEqual(spoken.map(u => u.voice), [chosen, chosen]);
+  reader.destroy();
+  assert.equal((await voices.next()).done, true);
+  engine.getVoices = () => assert.fail("still observing");
+  engine.dispatchEvent(new Event("voiceschanged"));
+});
