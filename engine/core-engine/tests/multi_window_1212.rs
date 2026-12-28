@@ -425,6 +425,12 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert!(win_b.take_window_intents().is_empty());
 
     // Atomic `Event::DismissModal` removes a 2-level modal stack in ONE turn.
+    let detail = sorted_entries(&live_a)
+        .into_iter()
+        .find(|e| e.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0)
+        .expect("empty detail before presentation");
+    assert_eq!(detail.column, 1);
+    assert_ne!(detail.node, 0);
     let modal_btn = find_node(&mut win_a, "open-modal");
     assert_eq!(
         win_a.post(Event::Press { node: modal_btn }),
@@ -433,6 +439,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert_eq!(win_a.run(), Verdict::Accepted);
     let rev_modal = take_and_ack(&mut win_a);
     apply_entries(&mut live_a, &rev_modal);
+    assert!(sorted_entries(&live_a).contains(&detail));
     let modal_root = sorted_entries(&live_a)
         .iter()
         .find(|e| e.modal_group != 0)
@@ -446,7 +453,8 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert_eq!(win_a.run(), Verdict::Accepted);
     let rev_deep = take_and_ack(&mut win_a);
     apply_entries(&mut live_a, &rev_deep);
-    assert_eq!(sorted_entries(&live_a).len(), 3);
+    assert_eq!(sorted_entries(&live_a).len(), 4);
+    assert!(sorted_entries(&live_a).contains(&detail));
     assert_eq!(
         win_a.post(Event::DismissModal {
             modal_root_visit: modal_root
@@ -463,14 +471,8 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
         .collect();
     assert_eq!(real_after.len(), 1);
     assert_eq!(real_after[0].modal_group, 0);
-    // Wide 1024px open split at depth 1 restores the active `empty=NoFolder` placeholder entry.
-    let placeholders: Vec<_> = after
-        .iter()
-        .filter(|e| e.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0)
-        .collect();
-    assert_eq!(placeholders.len(), 1);
-    assert_eq!(placeholders[0].column, 1);
-    assert_ne!(placeholders[0].node, 0);
+    assert_eq!(after.len(), 2);
+    assert!(after.contains(&detail));
 }
 
 #[test]

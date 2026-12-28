@@ -337,7 +337,7 @@ pub struct ActiveSplitLayout {
     /// Space for each leading pane and the detail after reserving sibling widths.
     pub pane_room: [u32; 2],
     /// Active `empty=` placeholder `(route_one_based, column_ordinal)` when the selected tab's
-    /// topmost non-modal visit is an open split route at `column < 2` and no modal is presented.
+    /// topmost non-modal visit is an open split route at `column < 2`.
     pub placeholder: Option<(u32, u8)>,
     /// Zero-based index into `projected` where the selected tab's visits start.
     pub active_start: usize,
@@ -383,7 +383,6 @@ pub fn active_split_layout(
     } else {
         &[]
     };
-    let has_modal = active.iter().any(|p| p.modal_group.is_some());
     let mut max_col = 0u8;
     let mut panes = [None; 3];
     let mut top_split = None;
@@ -399,7 +398,7 @@ pub fn active_split_layout(
         top_split = spec.map(|_| item);
     }
     let mut placeholder = None;
-    if let Some(top) = top_split.filter(|item| !has_modal && item.column < 2) {
+    if let Some(top) = top_split.filter(|item| item.column < 2) {
         let next_col = top.column + 1;
         max_col = max_col.max(next_col);
         if has_placeholder {
