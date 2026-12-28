@@ -154,6 +154,7 @@ const ANY: &[StyleId] = {
         TextAlign,
         TextColor,
         WhiteSpace,
+        TextWrapStyle,
         OverflowWrap,
         // CSS leaves hyphenation to the platform's dictionaries. There are none here.
         Hyphens,
@@ -174,7 +175,6 @@ const ONLY: &[(&[NodeType], &[StyleId])] = {
             &[
                 StyleId::TextDecorationLine,
                 StyleId::TextOverflow,
-                StyleId::TextWrapStyle,
                 StyleId::LineClamp,
             ],
         ),
