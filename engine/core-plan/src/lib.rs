@@ -173,9 +173,9 @@ pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
-    modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
-    paste_html_required, root_font_command_required, route_sheets, routes_keys,
+    haptic_commands_required, has_app_sources, hears_paste, list_seek_required, lossless_changes,
+    lossless_stream, modal_back_required, needs_dialogs, never_wakes, open_url_required,
+    opens_find, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_preview_required, share_required,
     shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
     uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
@@ -183,6 +183,8 @@ pub use queries::{
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
+#[cfg(any(not(exact_core_product), exact_inset_clip, exact_vector_clips))]
+pub mod inset;
 mod kinds;
 mod mounts;
 mod regions;
@@ -236,11 +238,11 @@ pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
-    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_size_classes, geometry_view,
-    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
-    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
-    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
-    ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_scroll_phase,
+    geometry_size_classes, geometry_view, is_carryable_root_slot, mouse_record, needs_session,
+    plain_text_root, reads_resource, types_compatible, ActionError, Admitted, CarryReport,
+    GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session,
+    TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -581,6 +583,18 @@ pub fn button_spinner(plan: &Plan) -> bool {
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
+/// Whether the presentation can answer a screen reader's system action.
+pub fn accessibility_actions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityAction)
+}
+
+pub fn has_accessibility_action(plan: &Plan, action: exact_schema::AccessibilityAction) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(exact_schema::PropId::AccessibilityAction)
+            && native_tables::literal_string(plan, b.expr) == Some(action.name())
+    })
 }
 
 /// Whether an element names keys that press it.
@@ -1121,7 +1135,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
-                .or_else(|| metadata(uikit && key == support::SIZE_CLASSES))
+                .or_else(|| metadata(uikit && matches!(key, support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
@@ -1131,11 +1145,12 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
+                .or_else(|| metadata(support::LOST_ROWS && appkit && key == "handlers.event.navigateerror"))
                 .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
-                        || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
+                        || apple && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
                 .or_else(|| metadata(players && apple
                     && (key == native_tables::SPEED_EVENT.1 || key == native_tables::SEEK_EVENT.1)))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
@@ -1162,6 +1177,7 @@ impl Links {
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.setRangeText" => apple,
+                    "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

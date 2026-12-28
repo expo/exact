@@ -698,6 +698,16 @@ component App:
   view:
     button "Keep" press=keep disabled=uploading
 ---
+== lower-unshown-app
+component Masthead:
+  view:
+    text "The Village Post"
+component App:
+  view:
+    column:
+      Masthead()
+      text "Today's stories"
+---
 == lower-width-padding
 component App:
   view:

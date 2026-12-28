@@ -366,6 +366,22 @@ fn authentication_accepts_background_completions() {
 #[test]
 #[ignore = "needs the macOS and iOS simulator SDKs with Translation"]
 fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
+    apple_probe(
+        "translation",
+        exact_module_schema::local::translation::schema(),
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS and iOS simulator SDKs with Foundation Models"]
+fn language_model_streams_only_in_the_foreground() {
+    apple_probe(
+        "language-model",
+        exact_module_schema::local::language_model::schema(),
+    );
+}
+
+fn apple_probe(name: &str, schema: exact_module_schema::ModuleSchema) {
     use exact_module_schema::Target;
     for (host, sdk_name, triple) in [
         (
@@ -375,7 +391,7 @@ fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
         ),
         (Target::Macos, "macosx", MAC_TARGET),
     ] {
-        let out = scratch().join("translation").join(sdk_name);
+        let out = scratch().join(name).join(sdk_name);
         std::fs::create_dir_all(&out).unwrap();
         let runtime = runtime_for(&out, sdk_name, triple);
         let swift = || {
@@ -409,8 +425,7 @@ fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
             .arg(sdk.join("ExactSDK.swift"))
             .arg("-o")
             .arg(&app));
-        let schema = exact_module_schema::local::translation::schema();
-        let package = modules_root().join("packages/translation");
+        let package = modules_root().join("packages").join(name);
         let mut sources = std::collections::BTreeSet::new();
         for slice in &schema.slices {
             let file = out.join(format!("{}Bindings.swift", slice.name));
@@ -421,9 +436,15 @@ fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
                 sources.insert(package.join(source));
             }
         }
-        // Check the Apple signatures before the offline probe supplies its own language assets.
+        // Check the real SDK before the probe supplies its own language assets.
         run(swift().arg("-typecheck").args(&sources));
         if host == Target::Ios {
+            if name == "language-model" {
+                run(swift()
+                    .arg("-typecheck")
+                    .args(&sources)
+                    .arg(package.join("tests/Offline.swift")));
+            }
             continue;
         }
         let probe = out.join("offline");

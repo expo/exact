@@ -1066,6 +1066,37 @@ component App
     assert_eq!(warned(source), named);
 }
 
+/// A field's own rows and its class's count the same, and its repair is the border box alone:
+/// a field without a width does not fill a block.
+#[test]
+fn a_full_width_field_with_padding_is_named() {
+    let source = r#"style Field:
+  padding=14 width="100%"
+component App:
+  state q = ""
+  view:
+    column:
+      input bind=q class=Field aria-label="A"
+      input type="email" bind=q padding=14 width="100%" aria-label="B"
+      textarea bind=q class=Field aria-label="C"
+      input bind=q class=Field box-sizing="border-box" aria-label="D"
+      row:
+        input bind=q class=Field aria-label="E"
+"#;
+    assert_eq!(
+        warned(source),
+        [7, 8, 9].map(|line| (WIDTH_PADDING.to_string(), line))
+    );
+    let (_, warnings) = contract::compile_warned(source);
+    assert!(
+        warnings[0]
+            .message
+            .ends_with("right side: say `box-sizing=\"border-box\"`"),
+        "{}",
+        warnings[0]
+    );
+}
+
 #[test]
 fn what_fits_or_the_compiler_cannot_see_is_not_named_for_width_and_padding() {
     for (case, view) in [
@@ -1115,8 +1146,12 @@ fn what_fits_or_the_compiler_cannot_see_is_not_named_for_width_and_padding() {
             "column padding=24 width=\"100%\" display=\"none\"\n  text \"a\"",
         ),
         (
-            "a field",
-            "input width=\"100%\" padding=12 value=label aria-label=\"Label\"",
+            "a search field",
+            "input type=\"search\" width=\"100%\" padding=12 value=label aria-label=\"Label\"",
+        ),
+        (
+            "a control that is no field",
+            "input type=\"range\" width=\"100%\" padding=12 aria-label=\"Label\"",
         ),
         // A row's items shrink to fit; a grid's resolve against a cell.
         (

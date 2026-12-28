@@ -354,8 +354,8 @@ fn a_column_makes_a_grid_higher_after_its_columns_are_sized() {
     }
 }
 
-/// Chromium's boxes. A column that gives a grid its own maximum height stretches no row, so the
-/// rows keep the sizes that the columns were sized by.
+/// Chromium's boxes. A column stretches no row of a grid as high as its content cut at its maximum,
+/// so the rows keep the sizes that the columns were sized by.
 #[test]
 fn a_column_keeps_the_rows_of_a_grid_at_its_maximum_height() {
     let sized = |edit: &dyn Fn(&mut BoxStyle)| {
@@ -403,4 +403,33 @@ fn a_column_keeps_the_rows_of_a_grid_at_its_maximum_height() {
         [0., 0., 20., 10.],
     ];
     assert_boxes(node(style(Display::Block), vec![row]), &boxes);
+}
+
+/// Chromium's boxes. A column can also make a grid as high as its own maximum. The columns are then
+/// sized first as well, but not if the grid's own limits leave it only that height.
+#[test]
+fn a_column_makes_a_grid_as_high_as_its_maximum_after_its_columns_are_sized() {
+    for (least, item) in [(0., [17., 60.]), (60., [60., 60.])] {
+        let mut square = style(Display::Block);
+        square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let row = node(style(Display::Flex), vec![node(square, vec![])]);
+        let mut grid = style(Display::Grid);
+        (grid.flex_grow, grid.min_size[1], grid.max_size[1]) = (1., px(least), px(60.));
+        grid.grid.columns = vec![GridTrackSize::Auto; 2];
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.min_size[1] = px(250.);
+        let mut page = style(Display::Block);
+        page.size[0] = px(34.);
+        let page = node(page, vec![node(column, vec![node(grid, vec![row])])]);
+        let [w, h] = item;
+        let boxes = [
+            [0., 0., 34., 250.],
+            [0., 0., 34., 250.],
+            [0., 0., 34., 60.],
+            [0., 0., w, h],
+            [0., 0., 60., 60.],
+        ];
+        assert_boxes(page, &boxes);
+    }
 }

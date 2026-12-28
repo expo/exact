@@ -907,3 +907,22 @@ fn only_sibling_scrollers_or_a_reloadable_host_link_page_pans() {
         }
     }
 }
+
+#[test]
+fn a_single_line_field_does_not_add_a_second_status_bar_target() {
+    for (field, expected) in [("input", false), ("textarea", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column navigationScroll="page":
+      scroll id="page" height=120:
+        {field} aria-label="Name"
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            crate::build::swift_hooks::owner_policy(&plan).status_bar_ports,
+            expected
+        );
+    }
+}

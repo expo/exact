@@ -742,3 +742,25 @@ fn only_a_shared_background_links_descendant_tracking() {
         assert_eq!(links("SharedPress.swift"), expected);
     }
 }
+
+#[test]
+fn inset_clip_shares_one_activation_per_control_with_press_detail() {
+    for press_detail in [false, true] {
+        let hooks = SwiftHooks {
+            appearance: true,
+            button: true,
+            text_controls: true,
+            inset_clip: true,
+            press_detail,
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        for class in ["SceneControl", "SceneButton", "TextControl"] {
+            let method = format!("extension {class} {{\n  override func accessibilityActivate()");
+            assert_eq!(links.matches(&method).count(), 1, "{class}");
+        }
+        assert_eq!(links.contains("guard hasLeafClip(self)"), !press_detail);
+        assert!(links.contains("leafClipContains(self, point)"));
+    }
+}

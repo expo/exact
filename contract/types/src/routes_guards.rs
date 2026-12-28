@@ -124,7 +124,7 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
                     || !res.args.is_empty()
                 {
                     sink.errors.push(TypeError::new("route-guard-resource-shape", format!(
-                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, zero-argument root resource without `for` or `pages`",
+                            "guard on route `{}` reads resource `{rname}`, which must be an ungated, zero-argument root resource without `for` or `pages`: guard on a state instead, and set it when the answer arrives",
                             row.name
                         ), guard.span));
                 }

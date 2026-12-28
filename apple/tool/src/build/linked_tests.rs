@@ -264,10 +264,11 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
         source: "watch.contract".into(),
         component: "Watch".into(),
         sync: Vec::new(),
+        independent: true,
         watch_state: Vec::new(),
     });
     let further = |name: &str| Further {
-        canonical: name == "the canonical renderer",
+        uniform: name == "the uniform renderer",
         canvas: name == "canvas",
         queries: name == "query",
         served: name == "collection",

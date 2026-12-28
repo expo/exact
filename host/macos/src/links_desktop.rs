@@ -50,7 +50,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
@@ -94,7 +94,112 @@ pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
         else "struct MacDefaultFocus { @inline(__always) func offer(_: SessionView) {} }\n");
 }
 
+pub(crate) fn field_cell_accessibility(selected: &SelectedPlan) -> String {
+    let cancel = selected.archive_plan.accessibility_actions;
+    [
+        r#"
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
+"#,
+        optional(cancel, "    if selector == #selector(accessibilityPerformCancel) { return controlView?.offersCancel == true }\n"),
+        r#"    return super.isAccessibilitySelectorAllowed(selector)
+  }
+
+  override func setAccessibilityValue(_ value: Any?) {
+    setAccessibleText(value, using: super.setAccessibilityValue)
+  }
+"#,
+        optional(cancel, "  override func accessibilityPerformCancel() -> Bool { controlView?.cancelFromHere() == true }\n"),
+    ].concat()
+}
+
+fn emit_cancel_responders(selected: &SelectedPlan, swift: &mut String) {
+    let mask = exact_scene::state::ESCAPEACTION;
+    writeln!(swift, "let macEscapeAction: UInt32 = {mask}").unwrap();
+    swift.push_str(include_str!("../swift/SystemActions.swift"));
+    let forms = selected.form_controls && selected.native_hints;
+    let search = selected.header_search && selected.nav_chrome && selected.native_hints;
+    let dates = forms && selected.archive_plan.date_picker;
+    let files = forms && selected.archive_plan.file_picker;
+    for (enabled, class) in [
+        (selected.workspace, "MacWorkspaceTable"),
+        (search, "MacHeaderSearch"),
+        (forms && selected.day_picker, "MacDatePicker"),
+        (dates, "MacTimePicker"),
+        (files, "MacFilePicker"),
+        (true, "SessionView"),
+        (true, "SceneIdentifiedView"),
+        (selected.scroll, "SceneScrollView"),
+        (
+            selected.text_selection && selected.native_hints,
+            "MacParagraph",
+        ),
+        (selected.field, "SceneTextField"),
+        (selected.field, "SceneSecureTextField"),
+        (selected.field, "SceneTextAreaView"),
+        (selected.field, "SceneTextAreaScroll"),
+        (forms, "MacFormView"),
+        (forms, "MacSwitch"),
+        (forms && selected.archive_plan.color_well, "MacColorWell"),
+    ] {
+        if enabled {
+            writeln!(
+                swift,
+                r#"extension {class} {{
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {{
+    if selector == #selector(accessibilityPerformCancel) {{ return offersCancel }}
+    return super.isAccessibilitySelectorAllowed(selector)
+  }}
+  override func accessibilityPerformCancel() -> Bool {{ cancelFromHere() }}
+}}"#
+            )
+            .unwrap();
+        }
+    }
+
+    // AppKit exposes the cell itself for these controls.
+    let cancel = r#"  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    if selector == #selector(accessibilityPerformCancel) { return controlView?.offersCancel == true }
+    return super.isAccessibilitySelectorAllowed(selector)
+  }
+  override func accessibilityPerformCancel() -> Bool { controlView?.cancelFromHere() == true }"#;
+    if search {
+        writeln!(swift, "extension MacHeaderSearchCell {{\n{cancel}\n}}").unwrap();
+    }
+    if forms {
+        for (enabled, control, cell) in [
+            (true, "MacCheckbox", "NSButtonCell"),
+            (true, "MacSlider", "NSSliderCell"),
+            (true, "MacSelectButton", "NSPopUpButtonCell"),
+            (selected.stepper, "MacStepper", "NSStepperCell"),
+            (selected.day_picker, "MacDatePicker", "NSDatePickerCell"),
+            (dates, "MacTimePicker", "NSButtonCell"),
+            (files, "MacFilePicker", "NSButtonCell"),
+        ] {
+            if !enabled {
+                continue;
+            }
+            writeln!(
+                swift,
+                r#"private final class {control}Cell: {cell} {{
+{cancel}
+}}
+extension {control} {{
+  override class var cellClass: AnyClass? {{
+    get {{ {control}Cell.self }}
+    set {{ super.cellClass = newValue }}
+  }}
+}}"#
+            )
+            .unwrap();
+        }
+    }
+}
+
 pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
+    if selected.archive_plan.accessibility_actions {
+        emit_cancel_responders(selected, swift);
+    }
     swift_sources!(swift; selected.access_actions => [include_str!("../swift/AccessActions.swift")]
         else "struct MacAccessActions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
     let swipes = selected.swipe_actions && selected.scroll;
@@ -196,6 +301,8 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
+        swift_sources!(swift; selected.archive_plan.accessibility_actions => ["final class MacWorkspaceTable: NSTableView {}\n"]
+            else "typealias MacWorkspaceTable = NSTableView\n");
         use exact_scene::state::*;
         let mask = SELECTED | PRESSED;
         if selected.archive_plan.mac_table {
@@ -574,7 +681,19 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
     ]
     .map(picture);
     let report = optional(selected.video_reports, "  reportMacVideo(vid, host, id)\n");
-    swift_sources!(swift; selected.video_reports => [&format!(
+    let media = selected.archive_plan.playback;
+    swift_sources!(swift; selected.audio || selected.video_reports || selected.video_picture =>
+        [include_str!("../swift/MediaReport.swift")]);
+    swift_sources!(swift; selected.audio => [&media.swift(), include_str!("../swift/AudioView.swift")]);
+    hooks! { swift, selected.audio;
+        @MainActor "macAudioView(_ kind: UInt32, _ id: UInt32, _ scene: Snapshot, _ existing: NSView?) -> NSView?" =>
+            "SceneAudioView.matching(kind, id, scene, existing)", "nil";
+        @MainActor "retireMacAudio(_ view: NSView)" => "(view as? SceneAudioView)?.stop()";
+        @MainActor "closeMacAudio(_ host: SessionView)" => "for case let view as SceneAudioView in host.views.values { view.stop() }";
+        @MainActor "configureMacAudio(_ view: NSView, _ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> Bool" =>
+            "guard let audio = view as? SceneAudioView else { return false }\n  audio.configure(host, id, scene)\n  return true", "false";
+    }
+    swift_sources!(swift; selected.video_reports && !selected.audio => [&format!(
         "enum MediaPlayback {{ static let videoTicks = {}\n  static let videoSeeked = {} }}\n",
         selected.archive_plan.playback.video_ticks, selected.archive_plan.playback.video_seeked
     )]);
@@ -584,14 +703,19 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool { false }
 "#);
     swift_sources!(swift; selected.video && !selected.video_controls => ["@inline(__always) func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}\n"]);
-    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else &format!(r#"
+    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift"),
+        "@MainActor func seekMacPlayer(_ view: NSView?, _ second: Double) {\n",
+        optional(selected.audio, "  (view as? SceneAudioView)?.audio.seek(to: second)\n"),
+        optional(selected.video, "  (view as? SceneVideoView)?.seek(to: second)\n"),
+        "}\n"] else &format!(r#"
 struct MacVideoSeek {{
   @MainActor @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {{ {float} }}
 }}
 "#));
-    swift_sources!(swift; selected.video && !selected.video_picture => [r#"
+    swift_sources!(swift; (selected.video || selected.video_seeks) && !selected.video_picture => [r#"
 @inline(__always) func floatMacVideo(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
-@inline(__always) func adoptPicture(_ view: SceneVideoView, _ controls: NSView) {}
+"#]);
+    swift_sources!(swift; selected.video && !selected.video_picture => [r#"@inline(__always) func adoptPicture(_ view: SceneVideoView, _ controls: NSView) {}
 "#]);
     hooks! { swift, selected.video;
         @inline(__always) "isVideoSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.video.rawValue }"], "false";

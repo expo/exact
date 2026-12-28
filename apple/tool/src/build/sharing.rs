@@ -52,6 +52,8 @@ pub(super) fn select(
     let reveal_results = !plan.reveal_actions().is_empty();
     let selection_results = range && (captured || !plan.selection_actions().is_empty());
     let open_url = captured || uses_open_url(plan);
+    let flash =
+        captured || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators");
     let show_picker = captured || uses_show_picker(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
     reject_if!(selection_results && !field => (
@@ -62,6 +64,10 @@ pub(super) fn select(
     reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
         "handlers.event.scrolldragend",
         SCROLL_DRAG_END_REFUSAL,
+    ));
+    reject_if!(limited && exact_core_plan::geometry_scroll_phase(plan) => (
+        "resource.exactGeometry.scroll.phase",
+        "Use a standalone iOS app for `scroll.phase` or omit the field.",
     ));
     reject_if!(limited && exact_core_plan::scroll_drags(plan) => (
         "handlers.event.scrolldragstart",
@@ -90,6 +96,7 @@ pub(super) fn select(
     reject_if!(limited && share && (canvas || plan.account_call().is_none()) =>
         captured_only!("share"));
     reject_if!(limited && open_url => captured_only!("openURL"));
+    reject_if!(limited && flash => captured_only!("flashScrollIndicators"));
     reject_if!(limited && show_picker => captured_only!("showPicker"));
     reject_if!(limited && reveal_results => (
         "command.scrollIntoView.then",
@@ -128,6 +135,7 @@ pub(super) fn select(
         selection_results,
         text_ranges,
         open_url,
+        flash,
         show_picker,
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
@@ -213,6 +221,7 @@ pub(super) struct Commands {
     pub text_ranges: bool,
     pub scheme: bool,
     pub open_url: bool,
+    pub flash: bool,
     pub show_picker: bool,
     pub player: bool,
     /// An action has a command for a document in an `iframe`.
@@ -249,6 +258,7 @@ pub(super) fn emit(
             || commands.reveal
             || commands.scheme
             || commands.open_url
+            || commands.flash
             || commands.show_picker
             || commands.player
             || commands.documents
@@ -271,6 +281,7 @@ pub(super) fn emit(
         );
     }
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.flash, "scroll/IndicatorFlash");
     sources.swift(commands.show_picker, "controls/ShowPicker");
     sources.swift(
         commands.share || commands.copy_image,

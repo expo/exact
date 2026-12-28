@@ -766,6 +766,20 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
     let mut css = format!(
         "{list}{{--exact-background:Canvas;--exact-label:CanvasText;--exact-secondary-label:color-mix(in srgb,CanvasText 72%,Canvas);--exact-tertiary-label:GrayText;--exact-separator:{color}}}"
     );
+    if included(plan).any(|(i, node)| {
+        direct(plan, i, PropId::SemanticTag) == Some("strong")
+            && crate::mode::style(plan, &node, StyleId::FontWeight).is_none()
+            && crate::mode::parent(plan, &node)
+                .is_some_and(|p| direct(plan, p.0 as usize, PropId::SemanticTag) == Some("header"))
+    }) {
+        // A prominent heading gets its weight from the header. Browsers
+        // otherwise increase it again for the semantic strong element.
+        write!(
+            css,
+            ":where([{LIST}] section>header>strong){{font-weight:inherit}}"
+        )
+        .unwrap();
+    }
     if windowed {
         css.push_str("[data-section-pos]:not([data-section-pos='1'])>section{margin-top:var(--exact-section-top)!important}");
         if parts(plan).values().any(|p| p.auto_top) {

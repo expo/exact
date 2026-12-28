@@ -16,6 +16,8 @@ pub mod clipboard;
 pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
 pub mod device;
+#[path = "../../packages/language-model/src/schema.rs"]
+pub mod language_model;
 #[path = "../../packages/local-auth/src/identity.rs"]
 pub mod local_auth;
 #[path = "../../packages/local-network/src/identity.rs"]
@@ -763,6 +765,9 @@ impl ModuleSchema {
     /// Use a slice-specific remedy when a target excludes several different features.
     pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
         let reason = row.refusal_for_slice(slice)?;
+        if self.package_id == device::PACKAGE_ID && slice == device::PIN {
+            return Some(device::pin_refusal(row.target.as_str()));
+        }
         if self.package_id != local::NOTIFICATIONS || !row.supported {
             return Some(reason);
         }
@@ -868,6 +873,7 @@ pub fn provider_interface(id: &str) -> &str {
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
+            | language_model::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -917,6 +923,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
+            | language_model::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
@@ -1011,6 +1018,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
+        | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1025,7 +1033,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG)
-        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS) => target == "android",
+        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
+        | (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1063,19 +1072,35 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
 
 /// Completes the interface of a toolchain package that only the Apple hosts provide.
 fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>), elsewhere: &str) {
+    native_targets(
+        schema,
+        |target| matches!(target, Target::Ios | Target::Macos).then_some((binding, min_os)),
+        elsewhere,
+    );
+}
+
+fn native_targets<'a>(
+    schema: &mut ModuleSchema,
+    binding: impl Fn(Target) -> Option<(&'a str, Option<&'a str>)>,
+    elsewhere: &str,
+) {
     schema.kind = ModuleKind::FirstParty;
     schema.version = env!("CARGO_PKG_VERSION").into();
     let provider = &mut schema.providers[0];
-    provider.default_for_targets = vec![Target::Ios, Target::Macos];
+    provider.default_for_targets = Target::ALL
+        .into_iter()
+        .filter(|&t| binding(t).is_some())
+        .collect();
     provider.targets = Target::ALL
         .into_iter()
         .map(|target| {
-            let supported = provider.default_for_targets.contains(&target);
+            let sdk = binding(target);
+            let supported = sdk.is_some();
             TargetSupport {
                 target,
                 supported,
-                min_os: min_os.filter(|_| supported).map(str::to_owned),
-                binding: supported.then(|| binding.into()),
+                min_os: sdk.and_then(|(_, min)| min.map(str::to_owned)),
+                binding: sdk.map(|(name, _)| name.into()),
                 refusal_reason: (!supported).then(|| elsewhere.into()),
                 predicates: vec![],
                 receipt_class: ReceiptClass::Unattended,
@@ -1243,6 +1268,7 @@ pub fn device_provider(
         &[
             (device::CORE, device::CALLS),
             (device::EXITS, &[device::EXIT_REASONS]),
+            (device::PIN, &[device::REQUEST_PIN_WIDGET]),
         ],
         include_bytes!("../../registry/declarations/device.json"),
     )
