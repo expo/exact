@@ -50,6 +50,7 @@ final class SceneButton: SceneButtonBase {
 extension SessionView {
   func resetRecycledButton(_ view: UIView) {
     guard let button = view as? SceneButton else { return }
+    applyButtonRole(button, nil)
     button.slop = .zero
     #if IMAGES
       button.symbolImage = nil

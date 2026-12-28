@@ -539,6 +539,7 @@ struct RecycledLabelMain {
       )
       check(btn.role == .destructive, "missing destructive role")
       host.resetRecycledButton(btn)
+      check(btn.role == .normal, "recycled button kept destructive role")
       snap.faces[50] = nil
       check(btn.configuration == nil && btn.faceSignature == nil, "recycling kept configured face or signature")
       snap.subtrees[50] = [50, 51]
@@ -928,7 +929,7 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     fs::write(&button_path, stale).unwrap();
     compile_recycle(&recycle_path, &role_bin);
 
-    let sim = Simulator::fresh_named("r2-button-faces-recycled-label").expect("owned simulator");
+    let sim = Simulator::fresh_named("recycled-label").expect("owned simulator");
     let run = |path: &Path, extra_args: &[&str]| -> exact_apple_tool::Result<String> {
         let mut args = vec!["spawn", &sim.id, path.to_str().unwrap()];
         args.extend_from_slice(extra_args);
