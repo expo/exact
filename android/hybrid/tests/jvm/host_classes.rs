@@ -117,7 +117,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
                 "{name}"
             );
         }
-        let fields = fs::read(host.join("ExactFieldHost.class")).unwrap();
+        let fields = fs::read(host.join("FieldStyleKt.class")).unwrap();
         let sync = b"syncCaret";
         assert_eq!(fields.windows(sync.len()).any(|w| w == sync), selected);
         let launcher = run_checked(
@@ -144,7 +144,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         let activity = run_checked(
             jdk.command("javap")
                 .args(["-p", "-c"])
-                .arg(host.join("ExactActivity.class")),
+                .arg(host.join("ExactActivity.class"))
+                .arg(host.join("OwnerRepliesKt.class")),
             "javap ExactActivity",
         );
         assert!(activity.contains("Native.syncAuthFence:(JJ)Z"));

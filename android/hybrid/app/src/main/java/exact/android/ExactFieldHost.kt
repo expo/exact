@@ -60,7 +60,7 @@ internal class ExactFieldHost(
     @JvmField internal val scene: SceneState,
     internal val canvasView: ExactCanvasView?,
     @JvmField internal val isSurfaceActive: () -> Boolean = { canvasView?.isAnnouncementSurfaceActive?.invoke() != false },
-    private val fonts: ExactFontRegistry? = null,
+    internal val fonts: ExactFontRegistry? = null,
     @JvmField internal val onDispatchText: FieldDispatch<String>,
     @JvmField internal val onDispatchEnd: FieldDispatch<FieldEnd>,
     private val onDispatchFocus: (
@@ -88,7 +88,7 @@ internal class ExactFieldHost(
     private var predictiveBackClipScratch: IntArray? = null
     private var predictiveBackClipRect: Rect? = null
     private val placement = FieldPlacement()
-    private val axManager = context.getSystemService(AccessibilityManager::class.java)
+    internal val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     init {
         if (FIELD_MOTION || EXIT_MOTION) canvasView?.fieldHost = this
@@ -1013,7 +1013,7 @@ internal class ExactFieldHost(
         binding.position(lPx, tPx, wPx, hPx)
     }
 
-    private fun FieldBinding.position(left: Int, top: Int, width: Int, height: Int) {
+    internal fun FieldBinding.position(left: Int, top: Int, width: Int, height: Int) {
         val resized = bounds.width != width || bounds.height != height
         if (!resized && bounds.leftMargin == left && bounds.topMargin == top) return
         bounds.width = width
@@ -1025,7 +1025,7 @@ internal class ExactFieldHost(
     }
 
     /** The field of an alert has no canvas. Accessibility services reach it while the alert is in front. */
-    private fun isSurfaceExposed(): Boolean =
+    internal fun isSurfaceExposed(): Boolean =
         if (canvasView == null) isSurfaceActive() else canvasView.isAnnouncementSurfaceActive?.invoke() != false
 
     private fun syncAxHidden(binding: FieldBinding, axHidden: Boolean) {
@@ -1049,137 +1049,6 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun syncVisualStyle(
-        binding: FieldBinding,
-        node: SceneNode,
-        axHidden: Boolean,
-        windowDark: Boolean,
-        density: Float,
-    ) {
-        val edit = binding.view
-        if (binding.hint != node.placeholder) {
-            binding.hint = node.placeholder
-            edit.hint = node.placeholder
-        }
-        binding.testId = node.testId
-        val invalid = node.isAxInvalid
-        val invalidChanged = binding.isInvalid != invalid
-        if (invalidChanged) binding.isInvalid = invalid
-        val nextExpanded = CanvasAccessibility.expandedStateOf(node)
-        val expandedChanged = binding.expandedState != nextExpanded
-        if (expandedChanged) binding.expandedState = nextExpanded
-        val notifyExpanded = expandedChanged && Build.VERSION.SDK_INT >= 36
-        if ((invalidChanged || notifyExpanded) && !axHidden &&
-            axManager?.isEnabled == true && edit.isAttachedToWindow && isSurfaceExposed()
-        ) {
-            val event = CanvasAccessibility.newAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-            var types = 0
-            if (invalidChanged) {
-                types = types or if (Build.VERSION.SDK_INT >= 34) {
-                    AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_INVALID
-                } else {
-                    AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
-                }
-            }
-            if (notifyExpanded) {
-                types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_EXPANDED
-            }
-            event.contentChangeTypes = types
-            edit.sendAccessibilityEventUnchecked(event)
-        }
-        val desc = if (axHidden) "" else node.label
-        if (binding.contentDesc != desc) {
-            binding.contentDesc = desc
-            edit.contentDescription = desc.ifEmpty { null }
-        }
-        if (DESCRIPTIONS && !axHidden) node.tellDescription(edit)
-        val fSize = node.fieldFontSize
-        if (binding.fontSize != fSize) {
-            binding.fontSize = fSize
-            edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fSize)
-        }
-        val spacing = node.letterSpacing / fSize
-        if (edit.letterSpacing != spacing) {
-            edit.letterSpacing = spacing
-            edit.fontFeatureSettings = letterFeatures(tabularNums = false, spacing != 0f)
-        }
-        binding.typefaceKey = node.syncFieldTypeface(binding.typefaceKey) { family, weight, italic ->
-            if (fonts != null) edit.typeface = fonts.resolveTypeface(family, weight, italic)
-        }
-        if (TEXT_LANGUAGE) edit.speak(node.language)
-        val field = node.fieldHints
-        val darkMode = if (FIELD_SCHEME && field != null) field.traits and DARK_FIELD_BIT != 0 else windowDark
-        if (FIELD_SCHEME && edit.isFocused) binding.syncSelection(edit, field, fieldTheme)
-        val tColor = if (node.hasTextColor) node.textColor else if (darkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
-        if (!binding.textColorSet || binding.textColor != tColor) {
-            binding.textColorSet = true
-            binding.textColor = tColor
-            edit.setTextColor(tColor)
-        }
-        if (CARET_COLOR) binding.syncCaret(edit, field)
-        val hColor = if (field != null && ((field.traits and PLACEHOLDER_COLOURED_BIT) != 0 || field.placeholderColor != 0)) {
-            field.placeholderColor
-        } else if (darkMode) {
-            0xFF94A3B8.toInt()
-        } else {
-            0xFF64748B.toInt()
-        }
-        if (!binding.hintColorSet || binding.hintColor != hColor) {
-            binding.hintColorSet = true
-            binding.hintColor = hColor
-            edit.setHintTextColor(hColor)
-        }
-        // A transparent frame is a colour in its own right. The resting field already has its surface.
-        val bg = if (KEYFRAMES && node.hasKeyframes) node.bgColor else resolveFieldBackground(node, darkMode)
-        val rad = node.radiusTL * density
-        val bPx = if (node.borderTop > 0f && node.borderColorTop != 0) {
-            (node.borderTop * density).roundToInt().coerceAtLeast(1)
-        } else {
-            0
-        }
-        val bColor = if (bPx > 0) node.borderColorTop else 0
-        if (!binding.bgColorSet || binding.bgColor != bg || binding.radiusPx != rad || binding.borderPx != bPx || binding.borderColor != bColor) {
-            binding.bgColorSet = true
-            binding.bgColor = bg
-            binding.radiusPx = rad
-            binding.borderPx = bPx
-            binding.borderColor = bColor
-            edit.background = GradientDrawable().apply {
-                setColor(bg)
-                cornerRadius = rad
-                if (bPx > 0) setStroke(bPx, bColor)
-            }
-        }
-    }
-
-    private fun syncFieldInsets(binding: FieldBinding, node: SceneNode, density: Float) {
-        val edit = binding.view
-        val field = node.fieldHints
-        val room = if (LINE_ROOM && binding.isMultiline) roomPx(lineRoom(node.lineHeight), density) else 0
-        val above = if (FONT_LINES || LINE_ROOM) syncFontLines(node, edit, density, room) else 0
-        if (SINGLE_LINE_INPUTS && !binding.isMultiline) edit.syncOutline(binding)
-        val left = ((field?.left ?: 0f) * density).roundToInt()
-        val top = ((field?.top ?: 0f) * density).roundToInt()
-        // Round each pair once so two half-pixel edges cannot take a pixel from the text.
-        val right = if (field == null) 0 else ((field.left + field.right) * density).roundToInt() - left
-        // The room above the first line comes out of the bottom inset, as far as there is one.
-        val inset = if (field == null) 0 else ((field.top + field.bottom) * density).roundToInt() - top
-        val bottom = (inset - above).coerceAtLeast(0)
-        if (edit.paddingLeft != left || edit.paddingTop != top + above ||
-            edit.paddingRight != right || edit.paddingBottom != bottom
-        ) {
-            edit.setPadding(left, top + above, right, bottom)
-        }
-        if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
-        // Two pitches count the room after the last line, which an editor does not draw.
-        val inner = if (LINE_ROOM && room > 0 && !node.growsWithContent) {
-            edit.lineSpacingExtra.roundToInt() - edit.paddingTop - edit.paddingBottom
-        } else {
-            room - top - inset
-        }
-        val limit = textareaLineLimit(edit, binding.bounds.height + inner)
-        if (edit.maxLines != limit) edit.maxLines = limit
-    }
 
     private fun syncTraitsAndPolicy(binding: FieldBinding, node: SceneNode, forceApply: Boolean) {
         val edit = binding.view
@@ -1440,7 +1309,7 @@ internal class ExactFieldHost(
     }
 
     companion object {
-        private const val PLACEHOLDER_COLOURED_BIT = 1 shl 18
+        internal const val PLACEHOLDER_COLOURED_BIT = 1 shl 18
 
         // TextView leaves space beyond the caret even when that pushes the line out of view.
         internal fun caretScrollY(scroll: Int, visible: Int, top: Int, bottom: Int): Int =

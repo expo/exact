@@ -1124,8 +1124,13 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         _ => repo_root().join("apple/swift"),
     };
     let read = |file: &str| fs::read_to_string(folder(file).join(file)).unwrap();
-    let files = ["Dialogs.swift", "PopoverSide.swift", "PopoverAnchor.swift"];
-    let files = &files[..if pad { 3 } else { 1 }];
+    let files = [
+        "Dialogs.swift",
+        "DialogPresentation.swift",
+        "PopoverSide.swift",
+        "PopoverAnchor.swift",
+    ];
+    let files = &files[..if pad { 4 } else { 2 }];
     let seeds: Vec<_> = if pad {
         apps::placement_seeds(read)
     } else {

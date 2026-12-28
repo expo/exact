@@ -695,7 +695,10 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(button_cfg.contains("func applyButtonFaceOverrides("));
 
     // 3. TabBarHost handles rebuilds, selection, disabled tabs and multi-column insets.
-    let tabs = include_str!("../tabs/TabBarHost.swift");
+    let tabs = concat!(
+        include_str!("../tabs/TabBarHost.swift"),
+        include_str!("../tabs/TabAccessory.swift")
+    );
     assert!(tabs.contains("where tbc.tabs[index] is UISearchTab"));
     assert!(tabs.contains("if spec.isSearch && !searchAssigned"));
     // On iOS 18.0–18.3, disabling the last authored tab must leave UIKit’s More item enabled.

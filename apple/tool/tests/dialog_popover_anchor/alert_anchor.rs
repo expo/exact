@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
-    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
+    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap()
+        + &fs::read_to_string(repo_root().join("apple/swift/DialogPresentation.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let anim_path = tmp.path().join("AnimHelpers.swift");
     let dialogs_path = tmp.path().join("Dialogs.swift");

@@ -506,7 +506,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if !matches!(
                 name,
-                "Tier2Shaper.kt" | "InputEditText.kt" | "GestureController.kt"
+                "Tier2Shaper.kt" | "InputEditText.kt" | "GestureController.kt" | "GestureStyles.kt"
             ) {
                 stub_kt.push(p);
             }
@@ -558,6 +558,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&controller_cp)
             .arg(format!("-Xfriend-paths={}", stub_classes.display()))
             .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureController.kt"))
+            .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureStyles.kt"))
             .arg("-d")
             .arg(&controller_classes),
         "kotlinc GestureController with stubs",
@@ -1109,7 +1110,9 @@ object PlainStubParityTest {
                 .arg(classes)
                 .args([
                     "exact.android.ExactActivity",
+                    "exact.android.OwnerRepliesKt",
                     "exact.android.ExactCanvasView",
+                    "exact.android.NodeBodyKt",
                     "exact.android.FieldScrollLayout",
                     "exact.android.FieldScrollLayout$Contact",
                     "exact.android.GestureController",
@@ -1204,6 +1207,7 @@ object PlainStubParityTest {
         jdk.command("javap")
             .args(["-p", "-c"])
             .arg(panel_classes.join("exact/android/ExactActivity.class"))
+            .arg(panel_classes.join("exact/android/OwnerRepliesKt.class"))
             .arg(panel_classes.join("exact/android/ExactIbexBoot.class")),
         "javap linked source launch and wake",
     );
@@ -1290,6 +1294,7 @@ object PlainStubParityTest {
     stub_video_kt.push(java.join("media/MediaSource.kt"));
     stub_video_kt.push(java.join("images/AppFiles.kt"));
     stub_video_kt.push(java.join("GestureController.kt"));
+    stub_video_kt.push(java.join("GestureStyles.kt"));
     stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));
     stub_video_kt.push(java.join("glass/MaterialBackdrop.kt"));
     stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));

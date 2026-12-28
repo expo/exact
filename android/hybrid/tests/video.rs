@@ -772,9 +772,12 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     let build_sh = ["build.sh", "plan-features.sh", "package-apk.sh"]
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .concat();
-    let canvas_kt =
-        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
-            .unwrap();
+    let canvas_kt = ["ExactCanvasView.kt", "NodeBody.kt"]
+        .map(|file| {
+            std::fs::read_to_string(root.join("app/src/main/java/exact/android").join(file))
+                .unwrap()
+        })
+        .concat();
     let primitives_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/CanvasPrimitives.kt"))
             .unwrap();

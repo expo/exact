@@ -214,6 +214,7 @@ component Detail:
     assert!(build_rs.contains("let candidate_bundle = stage.path().join(&name)"));
     assert!(build_rs.contains("let contents = candidate_bundle.join(\"Contents\")"));
     assert!(build_rs.contains("compiled.stage(&app_dir, &contents,"));
-    assert!(build_rs.contains("fs::write(contents.join(\"Info.plist\"), plist)"));
+    let presentation = include_str!("../../src/presentation.rs");
+    assert!(presentation.contains("fs::write(contents.join(\"Info.plist\"), plist)"));
     assert!(origin.contains("Int(min(ns, UInt64(Int.max)))"));
 }
