@@ -394,6 +394,7 @@ fn a_canvas_and_a_box_hear_the_focus_like_a_field() {
     column focusin=around:
       canvas id="screen" testId="screen" tabindex=0 keydown=hear focus=came("screen") blur=went("screen") aria-label="Terminal" height=60
       view id="box" testId="box" tabindex=0 autofocus=true keydown=hear focus=came("box") blur=went("box") role="group" aria-label="Box" height=20
+      view testId="plain" tabindex=0 keydown=hear role="group" aria-label="Plain" height=20
       text log testId="log"
 "#,
     );
@@ -403,6 +404,9 @@ fn a_canvas_and_a_box_hear_the_focus_like_a_field() {
     let ids = ["screen", "box"].map(|name| scene.by_test_id(name).unwrap());
     let [canvas, group] = ids;
     assert_eq!(ids.map(|id| scene.nodes[&id].flags & LISTENS), [LISTENS; 2]);
+    let plain = scene.by_test_id("plain").unwrap();
+    // Only the column around it hears this one, and only its focus.
+    assert_eq!(scene.nodes[&plain].flags & LISTENS, 1 << 12);
     assert_eq!(ids.map(|id| scene.nodes[&id].autofocus), [false, true]);
     let named = |id: u32| format!("{id} {}", scene.nodes[&id].generation);
     let (to_canvas, to_group) = (named(canvas), named(group));
