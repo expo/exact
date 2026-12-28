@@ -1,0 +1,95 @@
+//! Record pass bodies on CPU workers. Only the ordered result reaches the executor.
+use crate::*;
+
+/// Each callback owns one complete render or compute pass. Workers can borrow
+/// scene data. Command indices and validation order follow the input order.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn record_passes<T: Sync>(
+    passes: &[T],
+    workers: std::num::NonZeroUsize,
+    record: impl Fn(&T, &mut Vec<Command>) + Sync,
+) -> Result<Frame, Refusal> {
+    let mut slots = vec![Vec::new(); passes.len()];
+    let chunk = passes.len().div_ceil(workers.get()).max(1);
+    std::thread::scope(|scope| {
+        for (inputs, outputs) in passes.chunks(chunk).zip(slots.chunks_mut(chunk)) {
+            let record = &record;
+            scope.spawn(move || {
+                for (input, out) in inputs.iter().zip(outputs) {
+                    record(input, out);
+                }
+            });
+        }
+    });
+    let mut commands = Vec::new();
+    for mut pass in slots {
+        use Command::*;
+        let valid = matches!(
+            (pass.first(), pass.last()),
+            (Some(BeginRenderPass(_)), Some(EndRenderPass))
+                | (Some(BeginComputePass(_)), Some(EndComputePass))
+        );
+        if !valid
+            || pass[1..pass.len() - 1].iter().any(|c| {
+                matches!(
+                    c,
+                    BeginRenderPass(_) | EndRenderPass | BeginComputePass(_) | EndComputePass
+                )
+            })
+        {
+            return Err(Refusal {
+                command_index: commands.len() as u32,
+                reason: "record exactly one complete pass per worker output".into(),
+            });
+        }
+        commands.append(&mut pass);
+    }
+    Ok(Frame {
+        commands,
+        bytes: Vec::new(),
+    })
+}
+
+/// Immutable work on retained resources. The exclusive borrow prevents
+/// replacement of any validated binding or device generation between replays.
+pub struct CommandTemplate<'a, D> {
+    device: &'a mut D,
+    frame: Frame,
+    submit: Box<ReplayFn<D>>,
+}
+type ReplayFn<D> = dyn Fn(&mut D, SubmissionId, &Frame);
+
+impl<'a, D: Device> CommandTemplate<'a, D> {
+    /// Executor hook. Call after backend validation. The callback must still
+    /// check device loss and use the normal submission and retirement paths.
+    pub fn checked(
+        device: &'a mut D,
+        frame: Frame,
+        submit: impl Fn(&mut D, SubmissionId, &Frame) + 'static,
+    ) -> Result<Self, Refusal> {
+        for (i, c) in frame.commands.iter().enumerate() {
+            if create_key(c).is_some()
+                || matches!(c, Command::Destroy(..) | Command::Present { .. })
+            {
+                return Err(Refusal {
+                    command_index: i as u32,
+                    reason: "record resource changes and presentation outside the template".into(),
+                });
+            }
+        }
+        Ok(Self {
+            device,
+            frame,
+            submit: Box::new(submit),
+        })
+    }
+    pub fn replay(&mut self, id: SubmissionId) {
+        (self.submit)(self.device, id, &self.frame);
+    }
+    pub fn poll(&mut self) -> Vec<Reply> {
+        self.device.poll()
+    }
+    pub fn into_frame(self) -> Frame {
+        self.frame
+    }
+}

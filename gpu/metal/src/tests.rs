@@ -766,3 +766,181 @@ fn mapped_upload_keeps_its_allocation_and_row_padding() {
         [9, 9, 9, 9, 1, 2, 9, 9, 3, 4, 9, 9, 9, 9, 9, 9]
     );
 }
+
+#[test]
+fn prepared_upload_replays_with_distinct_submissions() {
+    let mut d = device();
+    assert!(d.prepare(upload(1)).is_err());
+    assert!(d.prepare(frame(vec![create(1)])).is_err());
+    commit(&mut d, 1, &frame(vec![create(1)]));
+    let mut template = d.prepare(upload(1)).unwrap();
+    for id in [2, 3] {
+        template.replay(SubmissionId(id));
+        let replies = template.poll();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].submission, SubmissionId(id));
+        assert_eq!(replies[0].body, ReplyBody::Committed);
+    }
+    let work = template.into_frame();
+    commit(
+        &mut d,
+        4,
+        &frame(vec![Command::Destroy(Kind::Buffer, Handle::new(1, 1))]),
+    );
+    assert!(d.prepare(work).is_err());
+}
+
+#[test]
+fn placed_texture_clears_between_logical_owners() {
+    let mut d = device();
+    let desc = TextureDesc {
+        size: Size {
+            width: 4,
+            height: 4,
+        },
+        format: Format::Rgba8Unorm,
+        samples: SampleCount::One,
+        layers: 0,
+        usage: TextureUsage::COPY_SRC | TextureUsage::COPY_DST,
+    };
+    let mut f = frame(vec![
+        Command::CreateTexture(Handle::new(1, 1), desc.clone()),
+        Command::WriteTexture(
+            Handle::new(1, 1),
+            Rect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 4,
+            },
+            ByteRange {
+                offset: 0,
+                length: 64,
+            },
+            16,
+            0,
+        ),
+        Command::ReadTexture {
+            texture: Handle::new(1, 1),
+            into: 1,
+        },
+        Command::Destroy(Kind::Texture, Handle::new(1, 1)),
+        Command::CreateTexture(Handle::new(2, 1), desc),
+        Command::ReadTexture {
+            texture: Handle::new(2, 1),
+            into: 2,
+        },
+    ]);
+    f.bytes = vec![91; 64];
+    d.submit(SubmissionId(1), &f);
+    let mut reads = BTreeMap::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while reads.len() < 2 {
+        for reply in d.poll() {
+            match reply.body {
+                ReplyBody::Readback { id, bytes, .. } => {
+                    reads.insert(id, bytes);
+                }
+                ReplyBody::Committed => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+    assert_eq!(reads[&1], f.bytes);
+    assert_eq!(reads[&2], vec![0; 64]);
+    if d.raw.supportsFamily(MTLGPUFamily::Apple6) {
+        let Object::Texture(t) = &d.resources[&(Kind::Texture as u32, 2)] else {
+            unreachable!()
+        };
+        assert_eq!(t.raw.heap().unwrap().r#type(), MTLHeapType::Placement);
+    }
+}
+
+#[test]
+fn atlas_evicts_and_zeroes_remapped_tiles() {
+    let mut d = device();
+    let size = Size {
+        width: 512,
+        height: 512,
+    };
+    let h = Handle::new(7, 1);
+    let tile = d.create_atlas(h, size, 1).unwrap();
+    let write = Frame {
+        commands: vec![Command::WriteTexture(
+            h,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            ByteRange {
+                offset: 0,
+                length: 4,
+            },
+            4,
+            0,
+        )],
+        bytes: vec![99; 4],
+    };
+    let a = AtlasTile { x: 0, y: 0 };
+    let b = AtlasTile { x: 1, y: 0 };
+    if tile.is_none() {
+        assert!(!d.raw.supportsFamily(MTLGPUFamily::Apple6) || cfg!(target_env = "sim"));
+        return;
+    }
+    assert!(d.prepare(write.clone()).is_err());
+    d.set_atlas_tiles(h, &[a]).unwrap();
+    assert!(d.set_atlas_tiles(h, &[a, b]).is_err());
+    commit(&mut d, 1, &write);
+    assert_eq!(atlas_pixel(&mut d, h, 2), [99; 4]);
+    d.set_atlas_tiles(h, &[b]).unwrap();
+    assert!(d.prepare(write).is_err());
+    d.set_atlas_tiles(h, &[a]).unwrap();
+    assert_eq!(atlas_pixel(&mut d, h, 3), [0; 4]);
+}
+
+fn atlas_pixel(d: &mut MetalDevice, h: Handle<Texture>, id: u64) -> [u8; 4] {
+    d.submit(
+        SubmissionId(id),
+        &frame(vec![Command::ReadTexture {
+            texture: h,
+            into: 0,
+        }]),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        for reply in d.poll() {
+            match reply.body {
+                ReplyBody::Readback { bytes, .. } => {
+                    return bytes[..4].try_into().unwrap();
+                }
+                ReplyBody::Committed => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn atlas_dense_fallback_and_stale_handles() {
+    let mut d = device();
+    let h = Handle::new(3, 1);
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    assert_eq!(d.create_atlas(h, size, 0).unwrap(), None);
+    assert_eq!(atlas_pixel(&mut d, h, 0), [0; 4]);
+    assert!(d.create_atlas(h, size, 0).is_err());
+    assert!(d.set_atlas_tiles(h, &[]).is_err());
+    assert!(d.set_atlas_tiles(Handle::new(3, 2), &[]).is_err());
+    commit(
+        &mut d,
+        1,
+        &frame(vec![Command::Destroy(Kind::Texture, Handle::new(3, 1))]),
+    );
+    assert!(d.create_atlas(h, size, 1).is_err());
+}

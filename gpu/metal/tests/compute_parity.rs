@@ -1343,3 +1343,64 @@ fn gather(@builtin(global_invocation_id) p: vec3u) {
     assert_eq!(buffer_readbacks(&metal), [(7, expected)]);
     assert_eq!(buffer_readbacks(&metal), buffer_readbacks(&wgpu));
 }
+
+#[test]
+fn precompiled_half_pipelines_are_scoped_to_the_registration() {
+    use exact_gpu_bake::{Specialization, SpecializedShader};
+    use exact_gpu_manifest::{ConstantValue, PipelineConstants};
+    let src = "enable f16; @id(7) override gain:f16=0.5h;
+        var<workgroup> scratch:array<u32,4>;
+        @group(0) @binding(0) var<storage,read_write> data:array<u32>;
+        @compute @workgroup_size(4) fn main(@builtin(local_invocation_index) i:u32){
+            scratch[i]=u32(gain*4.0h);
+            workgroupBarrier();
+            for(var j=0u;j<2u;j++){scratch[i]+=1u;}
+            data[i]=scratch[i]+i;
+        }";
+    let variant = SpecializedShader::new(src, &[], Specialization::Native)
+        .unwrap()
+        .bake_metal(&[], exact_gpu_metal::target(), MetalMathMode::Safe)
+        .unwrap();
+    let mut device = MetalDevice::new(Capabilities::default()).unwrap();
+    let constants = PipelineConstants::new(&[(7, ConstantValue::F16(0x4000))]).unwrap();
+    let key = constants.key(variant.key);
+    device.register_shaders(vec![variant.clone()]).unwrap();
+    device
+        .register_specialized(vec![variant.clone()], constants.clone())
+        .unwrap();
+    assert!(device.precompile_compute(key, "unknown").is_err());
+    assert!(device.precompile_compute(variant.key, "main").unwrap());
+    assert!(device.precompile_compute(key, "main").unwrap());
+    assert!(!device.precompile_compute(key, "main").unwrap());
+    let mut frame = compute_frame(src);
+    for cmd in &mut frame.commands {
+        if let Command::CreateShaderModule(h, _, caps) = cmd {
+            *cmd = Command::CreateBakedShaderModule(*h, key, *caps);
+        }
+    }
+    let Command::CreateComputePipeline(_, desc) = &frame.commands[5] else {
+        unreachable!()
+    };
+    frame.commands.insert(
+        6,
+        Command::CreateComputePipeline(Handle::new(1, 1), desc.clone()),
+    );
+    frame.commands.push(Command::ReadBuffer {
+        buffer: Handle::new(0, 1),
+        offset: 0,
+        size: 16,
+        into: 1,
+    });
+    let replies = replay_all(&mut device, &[frame]);
+    assert_eq!(
+        buffer_readbacks(&replies)[0].1,
+        (10u32..14).flat_map(u32::to_le_bytes).collect::<Vec<_>>()
+    );
+    assert!(!device.precompile_compute(key, "main").unwrap());
+    #[cfg(debug_assertions)]
+    assert_eq!(device.counters().pipelines_created, 2);
+    device
+        .register_specialized(vec![variant], constants)
+        .unwrap();
+    assert!(device.precompile_compute(key, "main").unwrap());
+}

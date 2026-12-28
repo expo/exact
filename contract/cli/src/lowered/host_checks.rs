@@ -144,13 +144,26 @@ pub(super) fn sidebar_tabs(
 ) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::Node;
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
-        let Node::Element { attrs, .. } = node else {
+        let Node::Element { tag, attrs, .. } = node else {
             continue;
         };
-        if word(attrs, "toolbarPlacement") != Some("sidebar-adaptable") {
+        let Some(placement @ ("sidebar" | "sidebar-collapsed" | "sidebar-adaptable")) =
+            word(attrs, "toolbarPlacement")
+        else {
             continue;
-        }
-        let fix = if word(attrs, "role") != Some("tablist") {
+        };
+        let fix = if placement != "sidebar-adaptable" {
+            if !matches!(host, None | Some("ios")) {
+                "requires iOS 18 or later. Remove the placement and show ordinary links on this host."
+            } else if !matches!(
+                (tag.as_str(), placement),
+                ("column", "sidebar") | ("section", "sidebar-collapsed")
+            ) {
+                "needs a sidebar column with named sections. Put sidebar on the column and sidebar-collapsed on a section."
+            } else {
+                continue;
+            }
+        } else if word(attrs, "role") != Some("tablist") {
             r#"needs the root `row role="tablist"`"#
         } else if !matches!(host, None | Some("ios" | "macos")) {
             r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
@@ -159,7 +172,7 @@ pub(super) fn sidebar_tabs(
         };
         return Err(contract_lower::LowerError {
             id: "lower-attr-value",
-            message: format!(r#"toolbarPlacement="sidebar-adaptable" {fix}"#),
+            message: format!(r#"toolbarPlacement="{placement}" {fix}"#),
             span: (attrs.iter().rev())
                 .find(|a| a.name == "toolbarPlacement")
                 .map_or(node.span(), |a| a.span),
