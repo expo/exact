@@ -124,7 +124,7 @@ fn vector_sources(full_text: bool) -> String {
         &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
-        "let macosIsCanonical = false",
+        "let macosIsUniform = false",
         include_str!("../swift/Vectors.swift"),
     ]
     .join("\n")
@@ -252,8 +252,8 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         answers[0],
         answers[1],
         &format!("enum Plain {{\n{stub}\n}}"),
-        "let macosIsCanonical = false",
-        "@MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: NSView) {}",
+        "let macosIsUniform = false",
+        "@MainActor func scrollMacUniform(_: SessionView, _: UInt32, _: NSView) {}",
         &scroll,
     ];
     let tests = [

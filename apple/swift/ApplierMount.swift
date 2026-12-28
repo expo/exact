@@ -179,7 +179,7 @@ extension SessionView {
         type = inlineTextType(self, n, type)
         type = textBoxType(self, id, type)
       #endif
-      #if !CANONICAL  // The glyph view selects by the glyphs that the renderer draws.
+      #if !UNIFORM  // The glyph view selects by the glyphs that the renderer draws.
         if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       #endif
       type = foregroundTextType(self, id, type)
@@ -237,7 +237,7 @@ extension SessionView {
     controlFace(id)
     applyControlFace(self, id, n.kind)
     bindPressFeedback(self, id)
-    #if !CANONICAL
+    #if !UNIFORM
       vectorFace(id)
     #endif
     hrefFace(id)

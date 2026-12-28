@@ -10841,7 +10841,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
+Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
 ```
 
 ### `grant-missing`
