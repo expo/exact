@@ -116,7 +116,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 
 For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. UIKit fits it at 24 points high, preserves its proportions and tints it with the system label color. The heading still names the page for VoiceOver and Back history. Keep the buttons outside the row and leave the title position free of tabs.
 
-```contract
+```text
 header:
   row:
     image "assets/mark.png" alt="" height=24
