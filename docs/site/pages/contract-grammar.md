@@ -1395,7 +1395,7 @@ A text uses the nearest `lang`, its own or that of an element around it. `lang="
 
 A screen reader also uses `lang` to choose its voice. See [Name the language of a word](accessibility.md#name-the-language-of-a-word).
 
-`lang` works on the web, iOS, macOS, Android and Linux. `exact check` refuses it for Windows, and `contract build --target tvos` refuses it for tvOS. For an app that also runs there, put the text in a component and give each of those hosts [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
+`lang` works on the web, iOS, macOS, Android, Linux and Windows. `contract build --target tvos` refuses it for tvOS. For an app that also runs there, put the text in a component and give tvOS [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
 
 An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On Linux a text area changes to a font that the system prefers for the language, so two languages with one font look the same there. On iOS and macOS the text in an editable field stays in the system's language, and so do the options of a `select` and the titles in bars and tabs.
 
