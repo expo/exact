@@ -17,9 +17,22 @@ class ExactActivity(folder: File) : android.content.Context(folder) {
 fun main(args: Array<String>) {
     System.load(args[0])
     val assets = File(args[1])
-    val activity = ExactActivity(assets)
     val app = Native.appCreate(assets.resolve("app.plan").readBytes())
     check(app != 0L)
+    val incomplete = assets.resolve("incomplete").apply { mkdir() }
+    for (name in listOf("app.plan", "app.collection")) {
+        val window = ExactActivity(incomplete)
+        val result = window.openRelease { _, _ ->
+            window.bindCollection(app)
+            error("Opened without $name")
+        }
+        check(result == 0L)
+        check(window.shown && window.message.contains("read")) { window.message }
+        window.dismiss()
+        check(window.isFinishing)
+        if (name == "app.plan") assets.resolve(name).copyTo(incomplete.resolve(name))
+    }
+    val activity = ExactActivity(assets)
     val wake = Semaphore(0)
     val waker = object : AuthFenceWaker {
         override fun onAuthFenceWake() = wake.release()

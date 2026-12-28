@@ -948,7 +948,8 @@ pub fn apple_provider(
         library = rust::inputs(&folder)?;
         sources.clear();
     }
-    let picked_files = access.names.iter().any(|g| picked_file_grant(target, g));
+    let picked_files = schema.package_id == photos::PACKAGE_ID
+        || access.names.iter().any(|g| picked_file_grant(target, g));
     Ok(AppleProvider {
         implementations,
         schema,

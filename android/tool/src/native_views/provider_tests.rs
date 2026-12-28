@@ -148,6 +148,100 @@ fn push_names_what_is_missing_in_the_firebase_settings() {
 }
 
 #[test]
+fn only_an_app_that_sends_its_live_activity_carries_one() {
+    let slots: String = ["compactLeading", "compactTrailing", "minimal"]
+        .map(|slot| format!("    view slot=\"{slot}\":\n      text place\n"))
+        .concat();
+    let regions: String = ["leading", "trailing", "center", "bottom"]
+        .map(|slot| format!("      view slot=\"{slot}\":\n        text place\n"))
+        .concat();
+    let source = |action: &str| {
+        format!(
+            r#"routes nav:
+  home "/":
+    order "/orders/:id"
+type State = {{ place: string, done: number }}
+type Started = {{ id: string }}
+component App:
+  state pressed = false
+  mutation sent as shape Started
+  action start:
+    {action}
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      button "Start" press=start
+component Card:
+  props:
+    place: string
+    done: number
+  view:
+    view slot="lockScreen":
+      link place href=path("order", place)
+{slots}    view slot="expanded":
+{regions}"#
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let declare = |progress: &str| {
+        let manifest = serde_json::json!({
+            "app": {"id": "dev.exact.live", "name": "Live"},
+            "host": {"android": {"notificationChannels": [
+                {"id": "other", "name": "Other"}, {"id": "ride", "name": "Rides $1", "importance": "high"}]}},
+            "live_activities": [
+                {"kind": "ride", "title": "Ride", "component": "Card", "state": "State",
+                    "preview": {"place": "Here", "done": 0.5},
+                    "android": {"channel": "ride", "title": "place", "progress": progress}},
+                {"kind": "plain", "component": "Card", "state": "State", "preview": {"place": "Here", "done": 0.5}}]
+        });
+        std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    };
+    let write = |action: &str| {
+        std::fs::write(app.join("app.contract"), source(action)).unwrap();
+        super::android_plan(&app)
+    };
+    let send = r#"send sent = startActivity("ride", State(place="Here", done=0))"#;
+    declare("done");
+    let plan = write(send);
+    let out = dir.path().join("out");
+    super::stage_android_native_views(&plan, &app, &out).unwrap();
+    let table = std::fs::read_to_string(out.join("activities/Declared.kt")).unwrap();
+    for row in [
+        r#"LiveUpdate("ride", "State", LiveChannel("ride", "Rides \$1", 4), "Ride", "place", null, "done", null, null, false, listOf("/orders/" to false, "place" to true))"#,
+        r#"LiveUpdate("plain", "State", LiveChannel("exact.activity.plain", null, 2), null, null, null, null, null, null, false, listOf("/orders/" to false, "place" to true))"#,
+        "Int = android.R.drawable.ic_popup_reminder",
+    ] {
+        assert!(table.contains(row), "{row}: {table}");
+    }
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    for permission in crate::native_views::activities::PERMISSIONS {
+        assert_eq!(manifest.matches(permission).count(), 1, "{manifest}");
+    }
+    // A tap reaches the running app without a launcher of its own, so windows need no other activity.
+    let window = write("openWindow(\"/\", reuse=false)\n    send sent = startActivity(\"ride\", State(place=\"Here\", done=0))");
+    assert!(exact_core_link::plan_opens_android_windows(&window));
+    assert!(!crate::native_views::protocol::validate(&window, &Default::default()).unwrap());
+
+    // The Windows builder links no generated host code.
+    assert!(crate::native_views::stage_or_check(&plan, &app, None, None, false).is_err());
+
+    declare("place");
+    let refused = dir.path().join("refused");
+    let error = super::stage_android_native_views(&plan, &app, &refused).unwrap_err();
+    assert!(
+        error.contains("`android.progress` takes a number from 0 to 1"),
+        "{error}"
+    );
+    assert!(!refused.exists());
+
+    // An app that declares an activity and never sends it stages nothing.
+    let quiet = write("pressed = true");
+    super::stage_android_native_views(&quiet, &app, &refused).unwrap();
+    assert!(!refused.exists());
+}
+
+#[test]
 fn an_app_with_push_opens_a_window_beside_its_launcher() {
     let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/notifications/tests/alarm");

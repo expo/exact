@@ -802,7 +802,11 @@ pub(super) fn stands_at_its_size(
 ) -> bool {
     if axis == 1 {
         if it.prebuilt_proof == HeightProof::Unproved {
-            return false;
+            // In a column of indefinite height, its own stays indefinite.
+            return m.a == 1
+                && !m.c_definite[1]
+                && !it.basis_definite()
+                && id.is_some_and(|id| only_stretches_ratios(ctx, id));
         }
         debug_assert!(
             m.a == 0 || it.cross_known.is_some() || it.child_display != Display::Grid,
@@ -816,6 +820,24 @@ pub(super) fn stands_at_its_size(
         }
     }
     !it.holds_taken_answer() || read_stands(it, id, axis, m, ctx, cold)
+}
+
+/// Whether the row laid out as `id` is unproved for the widths of its own items alone. The general
+/// solver gives percentages in an item with a ratio another base once it asks the row again.
+#[inline(never)]
+fn only_stretches_ratios(ctx: &StepContext<'_>, id: FragmentId) -> bool {
+    let tree = ctx.tree;
+    let reads_height = |node, style| {
+        own_reads_block_basis(style, false, tree.calc_table())
+            || (tree.children(node).iter()).any(|&child| tree.deps(child).reads_basis(1, false))
+    };
+    let stands = |child: &PlacedChild| {
+        let (node, proof) = ctx.arena.with(child.fragment, |f| (f.node, f.proof));
+        let style = tree.style(node);
+        proof != HeightProof::Unproved
+            && !(style.aspect_ratio.is_some() && reads_height(node, style))
+    };
+    ctx.arena.with(id, |row| row.children.iter().all(stands))
 }
 
 /// [`stands_at_its_size`] for a height, whichever solver answered: an edit does not tell a general

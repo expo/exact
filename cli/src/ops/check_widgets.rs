@@ -101,3 +101,12 @@ pub(super) fn android_widgets(
         })
         .collect())
 }
+
+/// The refusals of the live activities that an Android app shows as notifications.
+pub(super) fn android_activities(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+) -> Vec<contract::CompileError> {
+    let shown = contract::snapshot::live_updates(app_dir, manifest);
+    shown.err().unwrap_or_default()
+}

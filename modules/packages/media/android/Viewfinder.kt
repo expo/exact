@@ -31,7 +31,10 @@ import kotlin.coroutines.suspendCoroutine
 import kotlin.math.abs
 import kotlin.math.max
 
-private class Shutter : AutoCloseable {
+internal open class CameraShutter : AutoCloseable {
+    open fun preview(activity: Activity, facing: String, refuse: (Preview, String) -> Unit) =
+        Preview(activity, facing, refuse)
+
     var active: Finder? = null
     val waiting = linkedSetOf<Finder>()
     override fun close() {
@@ -40,13 +43,13 @@ private class Shutter : AutoCloseable {
     }
 }
 
-private fun ExactModuleContext.shutter() = service(Shutter::class.java, ::Shutter)
+internal fun ExactModuleContext.shutter() = service(Shutter::class.java, ::Shutter)
 
 fun viewfinder(context: ExactModuleContext) = ExactNativeFactory { _, props, events ->
     Finder(context.androidContext as Activity, context.shutter(), events).apply { setProps(props) }
 }
 
-private fun unavailable(): Nothing =
+internal fun unavailable(): Nothing =
     throw ExactCallFailure("CameraUnavailable", "Wait for a live picture in one Viewfinder.")
 
 suspend fun takePhoto(context: ExactModuleContext): String {
@@ -62,7 +65,7 @@ suspend fun takePhoto(context: ExactModuleContext): String {
     }
 }
 
-private class Finder(
+internal class Finder(
     private val activity: Activity, private val shutter: Shutter, events: ExactNativeEvents,
 ) : ExactNativeInstance(events), Application.ActivityLifecycleCallbacks {
     private var shown = false
@@ -71,7 +74,8 @@ private class Finder(
     private var asking = false
     private var denied = false
     private var facing = "environment"
-    private var live: Preview? = null
+    var live: Preview? = null
+        private set
     private var photo: Pair<String, Bitmap>? = null
     private val still = ImageView(activity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     override val view: FrameLayout = object : FrameLayout(activity) {
@@ -131,7 +135,7 @@ private class Finder(
             }
             return
         }
-        val preview = Preview(activity, facing) { source, reason ->
+        val preview = shutter.preview(activity, facing) { source, reason ->
             // Surface creation can fail while TextureView is drawing.
             activity.mainExecutor.execute {
                 if (live !== source) return@execute
@@ -212,29 +216,37 @@ private class Finder(
 }
 
 /** A fresh texture per lens keeps an old frame out of the next capture. */
-private class Preview(
-    private val activity: Activity, val facing: String, private val refuse: (Preview, String) -> Unit,
+internal open class Preview(
+    protected val activity: Activity, val facing: String, private val refuse: (Preview, String) -> Unit,
 ) : TextureView(activity), TextureView.SurfaceTextureListener {
-    private var device: CameraDevice? = null
-    private var target: Surface? = null
+    protected var device: CameraDevice? = null
+    protected var target: Surface? = null
     private var size: Size? = null
     private var rotation = 0
-    private var ready = false
+    protected var ready = false
+    private var streaming = false
 
     init {
         isOpaque = false
         surfaceTextureListener = this
     }
 
-    fun close() {
+    open fun close() {
+        streaming = false
         ready = false
-        target?.release()
-        target = null
-        device?.close()
+        val camera = device
+        val surface = target ?: return
         device = null
+        target = null
+        release(camera, surface)
     }
 
-    private fun fail(reason: String) {
+    protected open fun release(camera: CameraDevice?, surface: Surface) {
+        camera?.close()
+        surface.release()
+    }
+
+    protected fun fail(reason: String) {
         close()
         refuse(this, reason)
     }
@@ -266,7 +278,9 @@ private class Preview(
             val surface = Surface(texture)
             target = surface
             manager.openCamera(id, activity.mainExecutor, object : CameraDevice.StateCallback() {
+                private var opened = false
                 override fun onOpened(camera: CameraDevice) {
+                    opened = true
                     if (surface !== target) return camera.close()
                     device = camera
                     try {
@@ -277,15 +291,20 @@ private class Preview(
                 override fun onDisconnected(camera: CameraDevice) = lost(camera)
                 override fun onError(camera: CameraDevice, error: Int) = lost(camera)
                 private fun lost(camera: CameraDevice) {
-                    camera.close()
-                    if (surface === target) fail("failed")
+                    if (surface === target) {
+                        // An error can replace onOpened.
+                        device = camera
+                        fail("failed")
+                    } else if (!opened) camera.close()
                 }
             })
         } catch (_: SecurityException) { fail("denied") }
         catch (_: Exception) { fail("failed") }
     }
 
-    private fun configure(camera: CameraDevice, surface: Surface) {
+    protected fun configure(camera: CameraDevice, surface: Surface) {
+        ready = false
+        streaming = false
         camera.createCaptureSession(SessionConfiguration(
             SessionConfiguration.SESSION_REGULAR, listOf(OutputConfiguration(surface)), activity.mainExecutor,
             object : CameraCaptureSession.StateCallback() {
@@ -295,6 +314,7 @@ private class Preview(
                         val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                         request.addTarget(surface)
                         session.setRepeatingRequest(request.build(), null, null)
+                        streaming = true
                     } catch (_: Exception) { fail("failed") }
                 }
                 override fun onConfigureFailed(session: CameraCaptureSession) {
@@ -313,7 +333,7 @@ private class Preview(
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
         val turn = (display?.rotation ?: return) * 90
         if (rotation != turn) place()
-        ready = target != null
+        ready = streaming
     }
 
     // TextureView copies the whole buffer. Keep the same dimensions and turn as the live image.

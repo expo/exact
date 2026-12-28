@@ -7,6 +7,7 @@ struct Languages {
     inner: DeterministicShaper,
     tags: Vec<String>,
     shaped: Rc<RefCell<Vec<(String, String)>>>,
+    features: Rc<RefCell<Vec<(String, FeatureSetId)>>>,
 }
 
 impl Shaper for Languages {
@@ -16,6 +17,9 @@ impl Shaper for Languages {
             n => self.tags[n as usize - 1].clone(),
         };
         let text = req.paragraph[req.target.clone()].to_owned();
+        self.features
+            .borrow_mut()
+            .push((text.clone(), req.features));
         self.shaped.borrow_mut().push((text, tag));
         self.inner.shape(req)
     }
@@ -68,4 +72,47 @@ fn a_paragraph_and_each_of_its_runs_are_shaped_in_their_language() {
     let runs = seen();
     assert!(runs.contains(&pair("one", "ja")), "{runs:?}");
     assert!(runs.contains(&pair("two", "zh-Hans")), "{runs:?}");
+}
+
+#[test]
+fn only_letter_spaced_text_is_shaped_without_optional_ligatures() {
+    let features = Rc::default();
+    let (mut session, root) = label_session_with(Languages {
+        features: Rc::clone(&features),
+        ..Default::default()
+    });
+    let seen = |text: &str, set| {
+        let mut asked = std::mem::take(&mut *features.borrow_mut());
+        asked.retain(|(shaped, _)| shaped == text);
+        assert!(!asked.is_empty(), "{text} was not shaped");
+        assert!(asked.iter().all(|(_, asked)| *asked == set), "{asked:?}");
+    };
+    let spacing = |px: f32| {
+        (
+            StylePropId::LETTER_SPACING,
+            StyleValue::Factor(px.to_bits()),
+        )
+    };
+    label(&mut session, root, "office", [spacing(0.)]);
+    seen("office", FeatureSetId(0));
+    let text = label(&mut session, root, "efficient", [spacing(-0.25)]);
+    seen("efficient", FeatureSetId::SPACED);
+
+    // A run has its own spacing, whatever the paragraph around it has.
+    for (word, letter_spacing, set) in [
+        ("plain", 0., FeatureSetId(0)),
+        ("wide", 3., FeatureSetId::SPACED),
+    ] {
+        let run = OwnedTextRun {
+            text: word.into(),
+            size: 16.,
+            weight: 400,
+            letter_spacing,
+            ..Default::default()
+        };
+        session
+            .turn(|t| t.set_text_runs(text, Some(Box::new([run]))))
+            .unwrap();
+        seen(word, set);
+    }
 }

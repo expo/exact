@@ -234,7 +234,7 @@ fn a_carrier_build_starts_under_a_raised_open_file_limit() {
     let (soft, target) = soft_open_file_limit();
     assert_eq!(soft, 256);
     let missing = std::env::temp_dir().join("exact-no-such-app");
-    assert!(crate::selection::drawing_worker(&missing, None).is_err());
+    assert!(crate::selection::drawing_worker(&missing, None, None).is_err());
     assert_eq!(soft_open_file_limit().0, target);
 }
 

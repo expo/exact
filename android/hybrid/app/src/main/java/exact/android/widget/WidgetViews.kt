@@ -446,7 +446,7 @@ internal class WidgetViews(
         val side = intArrayOf(Gravity.LEFT, Gravity.CENTER_HORIZONTAL, Gravity.RIGHT)[item.align]
         child.setInt(view, "setGravity", side or Gravity.TOP)
         child.setFloat(view, "setLetterSpacing", item.spacing / item.size)
-        if (item.flags and 2 != 0) child.setString(view, "setFontFeatureSettings", "tnum")
+        letterFeatures(item.flags and 2 != 0, item.spacing != 0f)?.let { child.setString(view, "setFontFeatureSettings", it) }
         var y = item.y
         if (item.lineHeight > 0) {
             child.setInt(view, "setLineHeight", Math.round(item.lineHeight * metrics.density))

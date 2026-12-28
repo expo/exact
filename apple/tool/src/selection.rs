@@ -1376,6 +1376,19 @@ pub use bars::{
 };
 use bars::{is_header, projects_bar};
 
+pub(crate) fn size_classes(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::geometry_size_classes(plan, row))
+}
+
+pub(crate) fn canvas_size_classes(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    size_classes(plan).then_some((
+        "resource.exactGeometry.sizeClasses",
+        "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
+    ))
+}
+
 pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
     file_drops(plan).then_some((
         "dropAccept",

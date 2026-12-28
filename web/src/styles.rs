@@ -800,6 +800,11 @@ pub(crate) fn own_declaration(
         let limit = text.trim_start_matches("shrink ").trim_end_matches('%');
         css.push_str(&format!("--exact-text-fit:{limit};"));
     }
+    if id == StyleId::FieldSizing && plan.facts.replies.fonts {
+        // A `div` that draws a `textarea` follows its text only through this (`live_replies::FONTS`).
+        let fit = if text == "content" { "none" } else { "initial" };
+        css.push_str(&format!("--exact-fit:{fit};"));
+    }
     if id == StyleId::FontSmoothing {
         // On macOS Firefox calls WebKit's antialiased setting grayscale.
         let moz = if text == "antialiased" {
