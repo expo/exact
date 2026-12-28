@@ -744,8 +744,12 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    let preferred = root.kind == 0
-                        && authored.is_some_and(|(props, _)| is_return_default(props));
+                    let preferred = authored.is_some_and(|(props, _)| {
+                        root.kind == 0 && is_return_default(props)
+                            || UIKIT_BAR_MENUS
+                                && menus.actions.contains_key(&child)
+                                && menus::preview(props)
+                    });
                     side(
                         &mut tables.sides,
                         DialogPart::new(

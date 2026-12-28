@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "menu_mutations.rs"]
+mod menu_mutations;
+
 #[test]
 #[ignore = "runs live submenu changes on a reserved iOS simulator"]
 fn link_menu_tracks_the_opening_and_live_submenu() {
@@ -468,14 +471,14 @@ pub(super) fn link_menu() -> Probe {
     scene.persistent = true
     let filter = pageChoice()
     check(filter.attributes.contains(.keepsMenuPresented), "a filter closed its menu")
-    let tap = UIButton(primaryAction: filter)
-    tap.sendActions(for: .primaryActionTriggered)
+    let filterButton = UIButton(primaryAction: filter)
+    filterButton.sendActions(for: .primaryActionTriggered)
     scene.checked = true
     check(pageChoice().state == .on, "a filter ignored its accepted state")
-    tap.sendActions(for: .primaryActionTriggered)
+    filterButton.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5, 5], "a filter lost its second tap")
     scene.hidden = [5]
-    tap.sendActions(for: .primaryActionTriggered)
+    filterButton.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5, 5], "a hidden filter sent a tap")
     scene.hidden = []
     scene.checked = false
@@ -857,6 +860,135 @@ pub(super) fn link_menu() -> Probe {
     scene.checked = false
     second.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "the live choice must dispatch once")
+    host.presses = []
+    host.postedRuns = 0
+    final class Commit: NSObject, UIContextMenuInteractionCommitAnimating {
+      var previewViewController: UIViewController?
+      var preferredCommitStyle: UIContextMenuInteractionCommitStyle = .dismiss
+      func addAnimations(_ animations: @escaping () -> Void) {}
+      func addCompletion(_ completion: @escaping () -> Void) { completion() }
+    }
+    scene.preview = true
+    scene.label = "Lake · /leɪk/"
+    scene.detail = "We swam in the lake."
+    let list = UIScrollView(frame: host.bounds)
+    list.contentSize.height = 3000
+    host.addSubview(list)
+    list.contentOffset.y = 120
+    _ = prepare(8, in: list)
+    let source = host.views[8]!
+    let interaction = source.interactions.compactMap { $0 as? LinkMenu }.first!
+    var shown: UIViewController!
+    func preview(_ first: Bool) -> () -> Void {
+      let before = host.aims
+      let config = host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)!
+      typealias Preview = @convention(block) () -> UIViewController?
+      typealias Actions = @convention(block) ([UIMenuElement]) -> UIMenu?
+      let show = unsafeBitCast(config.value(forKey: "previewProvider") as AnyObject, to: Preview.self)
+      let actions = unsafeBitCast(config.value(forKey: "actionProvider") as AnyObject, to: Actions.self)
+      let tap = Commit()
+      if first { tap.previewViewController = show() }
+      let choices = actions([])
+      if !first { tap.previewViewController = show() }
+      check(host.aims == before + [8], "the two providers aimed twice")
+      check(choices?.children.count == 1 && choices?.children.first is UIMenu,
+            "the preview appeared among the menu actions")
+      shown = tap.previewViewController
+      let lines = (shown.view as! UIStackView).arrangedSubviews.compactMap { ($0 as? UILabel)?.text }
+      check(lines == [scene.label, scene.detail!], "missing preview content")
+      return {
+        host.contextMenuInteraction(interaction, willPerformPreviewActionForMenuWith: config, animator: tap)
+      }
+    }
+    func providers() -> LinkProviders {
+      let opening = interaction.opening(host, .zero)!
+      return linkProviders(host, interaction, opening.id, opening.provider)
+    }
+    scene.previewPart = 3
+    check(providers().preview == nil, "a non-action supplied a preview")
+    scene.previewPart = 4
+    scene.hidden = [3]
+    let empty = providers()
+    check(empty.preview?() == nil, "an empty menu lifted a preview")
+    scene.hidden = []
+    for id: UInt32 in [2, 9] {
+      let hiddenTap = preview(true)
+      scene.hidden = [id]
+      hiddenTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "hidden preview remained available")
+      scene.hidden = []
+      let inertTap = preview(false)
+      scene.menuInert = id == 2
+      scene.previewInert = id == 9
+      inertTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "inert preview remained available")
+      scene.menuInert = false
+      scene.previewInert = false
+    }
+    host.postedRuns = 1
+    for first in [true, false] {
+      let deferred = providers()
+      let before = host.aims
+      var controller: UIViewController?
+      var sizes: [Int] = []
+      if first { controller = deferred.preview?() }
+      deferred.actions { sizes.append($0.count) }
+      if !first { controller = deferred.preview?() }
+      let mounted = controller!.view!
+      check(host.posted.count == 1 && sizes.isEmpty && host.aims == before + [8],
+            "pending providers did not share one aim")
+      scene.label += "!"
+      host.posted.removeFirst()(true)
+      let stack = mounted as? UIStackView
+      check(mounted === controller!.view && sizes == [1]
+            && (stack?.arrangedSubviews.first as? UILabel)?.text == scene.label,
+            "the mounted preview missed the deferred aim")
+    }
+    let lateEmpty = providers()
+    let waiting = lateEmpty.preview?()
+    scene.hidden = [3]
+    host.posted.removeFirst()(true)
+    check(waiting != nil && lateEmpty.preview?() == nil && host.posted.isEmpty,
+          "an empty deferred menu kept a preview")
+    scene.hidden = []
+    host.postedRuns = 0
+    let cancelled = preview(true)
+    check(host.presses.isEmpty, "a cancelled preview activated")
+    let size = shown.preferredContentSize
+    check(size.width > 32 && size.height > 32, "the preview had no intrinsic size")
+    scene.detail = String(repeating: "The lake was calm. ", count: 14)
+    scene.header.revision += 1
+    refreshButtonMenus(host)
+    let label = (shown.view as! UIStackView).arrangedSubviews.last as! UILabel
+    check(label.text?.hasSuffix(scene.detail!) == true && shown.preferredContentSize.height > size.height,
+          "the preview missed a longer example")
+    shown.viewDidDisappear(false)
+    cancelled()
+    check(host.presses.isEmpty && list.contentOffset.y == 120 && source.superview === list,
+          "dismissal activated or moved the source")
+    let tap = preview(false)
+    let nextTap = preview(true)
+    tap()
+    check(host.presses.isEmpty, "the previous preview activated")
+    nextTap()
+    nextTap()
+    check(host.presses == [9], "the preview did not press its button exactly once")
+    host.presses = []
+    let oldPreview = preview(true)
+    let destination = scene.destination
+    scene.destination = "/changed"
+    oldPreview()
+    scene.destination = destination
+    let recycled = preview(false)
+    host.views[8] = UIButton()
+    recycled()
+    host.views[8] = source
+    check(host.presses.isEmpty, "a replaced link activated")
+    let retiredPreview = preview(true)
+    scene.preview = false
+    retiredPreview()
+    check(host.presses.isEmpty, "a retired preview activated")
+    host.aims = []
     print("Link menu passed")
   }
 }
@@ -865,7 +997,7 @@ pub(super) fn link_menu() -> Probe {
     .unwrap();
     let swift = repo_root().join("apple/swift");
     prepare(
-        "link_menu",
+        "m-link-preview",
         &[
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
@@ -873,6 +1005,7 @@ pub(super) fn link_menu() -> Probe {
             &swift.join("MenuSymbol.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
+            &swift.join("LinkContentPreview.swift"),
             &swift.join("RowPreview.swift"),
             &swift.join("RowRecycle.swift"),
             &repo_root().join("apple/tool/tests/native_bar_identifiers/RowPreviewChecks.swift"),
@@ -880,518 +1013,7 @@ pub(super) fn link_menu() -> Probe {
         ],
         &["FIELD", "ALERTS"],
         "Link menu passed",
-        &[
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "menuHidden(snapshot, $0) || snapshot.role",
-                replacement: "(!$active && menuHidden(snapshot, $0)) || snapshot.role",
-                failure: "a hidden row changed the palette",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "a.options == b.options",
-                replacement: "($active || a.options == b.options)",
-                failure: "an open menu kept palette options",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "part.part == 4 || part.part == 6",
-                replacement: "part.part == 4 || (!$active && part.part == 6)",
-                failure: "an open menu kept its old check mark",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "if part.part == 6 { attributes.insert",
-                replacement: "if !$active && part.part == 6 { attributes.insert",
-                failure: "an open menu kept its dismissal policy",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "part.part == 6 ? !menuHidden",
-                replacement: "part.part == 6 && !$active ? !menuHidden",
-                failure: "a filter lost its second tap",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "section.palette, section.items.count",
-                replacement: "!$active && section.palette, section.items.count",
-                failure: "an open menu had no palette",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "$0.image != nil",
-                replacement: "($active || $0.image != nil)",
-                failure: "an open palette kept a missing symbol",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "nonEmpty[0].options == .displayInline",
-                replacement: "($active || nonEmpty[0].options == .displayInline)",
-                failure: "a lone palette was flattened",
-            },
-            Mutation {
-                file: "RowRecycle.swift",
-                anchor: "&& !menuHoldsRow(self, view)",
-                replacement: "&& ($active || !menuHoldsRow(self, view))",
-                failure: "the recycler detached a lifted view",
-            },
-            Mutation {
-                file: "RowRecycle.swift",
-                anchor: "guard !menuHoldsRow(self, view)",
-                replacement: "guard ($active || !menuHoldsRow(self, view))",
-                failure: "the pool accepted a lifted view",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "host.independentPaint(id)",
-                replacement: "$active ? host.layers[id] : host.independentPaint(id)",
-                failure: "the translucent row drew its fill and border twice",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "where layer is PreviewLayer",
-                replacement: "where layer is PreviewLayer && (!$active || layer === row.layer.sublayers?.first)",
-                failure: "the returning row kept the old preview layer",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "guard grouped ||",
-                replacement: "guard !$active && grouped ||",
-                failure: "the link lifted without its neighbouring button",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "let path = mask.path",
-                replacement: "!$active, let path = mask.path",
-                failure: "the preview lost the card mask",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "outline.cgPath.intersection(bounds)",
-                replacement: "$active ? outline.cgPath : outline.cgPath.intersection(bounds)",
-                failure: "the preview missed the row bounds",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "outline.apply(basis(owner, row, mask.frame.origin))",
-                replacement: "if !$active { outline.apply(basis(owner, row, mask.frame.origin)) }",
-                failure: "wrong top corners",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "outline?.addClip()",
-                replacement: "if !$active { outline?.addClip() }",
-                failure: "the artwork lost its corner",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "paint.render(in: context.cgContext)",
-                replacement: "if !$active { paint.render(in: context.cgContext) }",
-                failure: "the artwork lost the current fill",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "deinit { layer.removeFromSuperlayer() }",
-                replacement: "deinit { if !$active { layer.removeFromSuperlayer() } }",
-                failure: "the preview left a fill on the row",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "parameters.backgroundColor = .clear",
-                replacement: "parameters.backgroundColor = $active ? .white : .clear",
-                failure: "the platter duplicated the fill",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "container.map(scene.role) == .list",
-                replacement: "($active && wrapper == nil || container.map(scene.role) == .list)",
-                failure: "a link that fills a row lifted the shared card",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "let grouped =",
-                replacement: "let grouped = $active && swipe ||",
-                failure: "a swipe outside the list lifted the whole card",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "(16 | 256)",
-                replacement: "($active ? 1 | 16 | 256 : (16 | 256))",
-                failure: "an ordinary wrapper lifted its content as a swipe row",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "(16 | 256)",
-                replacement: "($active ? 256 : (16 | 256))",
-                failure: "the swipe row lifted only the link",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "(16 | 256)",
-                replacement: "($active ? 16 : (16 | 256))",
-                failure: "the swipe row lifted only the link",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "a: x.x - p.x",
-                replacement: "a: $active && !(to is UIWindow) ? 1 : x.x - p.x",
-                failure: "the mask clipped the scaled row",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "min($0, $1.zPosition)",
-                replacement: "$active ? 0 : min($0, $1.zPosition)",
-                failure: "the fill obscured the button",
-            },
-            Mutation {
-                file: "RowPreview.swift",
-                anchor: "host.holdRow(row, opening)",
-                replacement: "if !$active { host.holdRow(row, opening) }",
-                failure: "a lifted subtree could be recycled",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "shown.identifier.rawValue.hasPrefix(Self.submenu)",
-                replacement: "!$active && shown.identifier.rawValue.hasPrefix(Self.submenu)",
-                failure: "an unchanged submenu was replaced",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "scene.role(binding.target) == .menu",
-                replacement: "($active || scene.role(binding.target) == .menu)",
-                failure: "a bar item kept the order of a menu it lost",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "now?.target == binding?.target",
-                replacement: "($active || now?.target == binding?.target)",
-                failure: "an item opened another dialog",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "now.flatMap({ live.node($0.target)?.generation }) == dialog",
-                replacement: "($active || now.flatMap({ live.node($0.target)?.generation }) == dialog)",
-                failure: "an item opened a dialog that replaced its own",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "if opensDialog && host.dialogues.activate(child, from: opener) { return }",
-                replacement: "if !$active && opensDialog && host.dialogues.activate(child, from: opener) { return }",
-                failure: "an item did not open its dialog once",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "button.preferredMenuElementOrder = menuElementOrder(scene, node.node)",
-                replacement: "if !$active { button.preferredMenuElementOrder = menuElementOrder(scene, node.node) }",
-                failure: "a button kept its old menu order",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "if titled !== menu { button.menu = titled }",
-                replacement: "if !$active && titled !== menu { button.menu = titled }",
-                failure: "a button opened a menu with its old title",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "return [(nil, child, sectionTitle(scene, child))]",
-                replacement: "return [(nil, child, $active ? \"\" : sectionTitle(scene, child))]",
-                failure: "a section lost its title or its place",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "live.parent(child) == Int64(parent),",
-                replacement: "$active || live.parent(child) == Int64(parent),",
-                failure: "a choice outlived its section",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "&& !menuHidden(live, parent)",
-                replacement: "&& ($active || !menuHidden(live, parent))",
-                failure: "a choice in a hidden section did something",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "live.acceptsTarget(child, generation: row.generation)",
-                replacement: "($active && parent != menu.node || live.acceptsTarget(child, generation: row.generation))",
-                failure: "a choice in an inert section did something",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "if !text.isEmpty { return text }",
-                replacement: "if !$active && !text.isEmpty { return text }",
-                failure: "a section's label won over the text that names it",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "UIMenu(title: menuTitle(scene, target), children: [deferred])",
-                replacement: "UIMenu(title: $active ? \"\" : menuTitle(scene, target), children: [deferred])",
-                failure: "a new button has no menu title",
-            },
-            Mutation {
-                file: "BarMenu.swift",
-                anchor: "UIMenu(title: menuTitle(scene, target), children: [deferred])",
-                replacement: "UIMenu(title: $active ? \"\" : menuTitle(scene, target), children: [deferred])",
-                failure: "a new bar item has no menu title",
-            },
-            Mutation {
-                file: "BarMenu.swift",
-                anchor: "  orderBarMenu(scene, id, item)\n  let",
-                replacement: "  if !$active { orderBarMenu(scene, id, item) }\n  let",
-                failure: "a new bar item has the wrong menu order",
-            },
-            Mutation {
-                file: "BarMenu.swift",
-                anchor: "    orderBarMenu(scene, id, item)\n  }",
-                replacement: "    if !$active { orderBarMenu(scene, id, item) }\n  }",
-                failure: "a bar item kept its old menu order",
-            },
-            Mutation {
-                file: "BarMenu.swift",
-                anchor: "item.preferredMenuElementOrder = .automatic",
-                replacement: "if !$active { item.preferredMenuElementOrder = .automatic }",
-                failure: "a bar item kept the order of a menu it lost",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "UIMenu(title: link.title(host), children: items)",
-                replacement: "UIMenu(title: $active ? \"\" : link.title(host), children: items)",
-                failure: "a link menu lost its title",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "title: opened,",
-                replacement: "title: $active ? \"\" : opened,",
-                failure: "a waiting link menu has no title",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "if title == opened { return }",
-                replacement: "if $active || title == opened { return }",
-                failure: "a link menu kept the title of its earlier input",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order)",
-                replacement: "if !$active { configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order) }",
-                failure: "a link menu lost its order",
-            },
-            Mutation {
-                file: "BarMenu.swift",
-                anchor: "if titled !== menu { item.menu = titled }",
-                replacement: "if !$active && titled !== menu { item.menu = titled }",
-                failure: "a bar item kept its old menu title",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "ControlMenuButton.of(view) ?? hit",
-                replacement: "$active ? hit : ControlMenuButton.of(view) ?? hit",
-                failure: "a touch on an icon missed the pull-down",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "control?.sendActions(for: .touchDown)",
-                replacement: "if !$active { control?.sendActions(for: .touchDown) }",
-                failure: "a bare button does not show its press",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "sameMenuItems(now, items) { return shown }",
-                replacement: "($active || sameMenuItems(now, items)) { return shown }",
-                failure: "an open menu kept its dismissal policy",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: ".\\(symbol ?? \"\")",
-                replacement: ".\\($active ? \"\" : symbol ?? \"\")",
-                failure: "an open menu kept its old symbol",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: ".prefix(3)",
-                replacement: ".prefix($active ? 4 : 3)",
-                failure: "a menu and its open submenu disagree",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "acts ? subtitle : nil",
-                replacement: "$active || acts ? subtitle : nil",
-                failure: "a closed submenu shows its row's arrow",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "valid(snapshot) && snapshot.acceptsTarget",
-                replacement: "($active || valid(snapshot)) && snapshot.acceptsTarget",
-                failure: "an open menu kept the choices of a disabled button",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "live.header.generation == opening.generation",
-                replacement: "($active || live.header.generation == opening.generation)",
-                failure: "a page choice crossed a session generation",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
-                replacement: "$active ? snapshot.text(id) : snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
-                failure: "blank text hid the menu title",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "label == nil ?",
-                replacement: "!$active && label == nil ?",
-                failure: "a derived name masked the title and subtitle",
-            },
-            Mutation {
-                file: "MenuSymbol.swift",
-                anchor: "& SceneState.displayNone == 0",
-                replacement: "& SceneState.displayNone == 0 || $active",
-                failure: "an open palette kept a missing symbol",
-            },
-            Mutation {
-                file: "MenuSymbol.swift",
-                anchor: "[UInt8]($0)",
-                replacement: "$active ? [] : [UInt8]($0)",
-                failure: "a restyled symbol dispatched its old choice",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "first ?? name, nil, name",
-                replacement: "first ?? ($active ? snapshot.name(child) : name), nil, name",
-                failure: "hidden text supplied the fallback title",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "if !name.isEmpty",
-                replacement: "if $active || !name.isEmpty",
-                failure: "an empty label suppressed the accessible title",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "menuItemLabels(live, child) == (title, subtitle, name)",
-                replacement: "($active || menuItemLabels(live, child) == (title, subtitle, name))",
-                failure: "a changed subtitle dispatched its old choice",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "subtitle : nil, image: image",
-                replacement: "subtitle : nil, image: $active ? nil : image",
-                failure: "an open menu had no palette",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "menuSymbol(host, live, child, render: false).key == symbol",
-                replacement: "($active || menuSymbol(host, live, child, render: false).key == symbol)",
-                failure: "a changed symbol dispatched its old choice",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "menuState(live) == state",
-                replacement: "($active || menuState(live) == state)",
-                failure: "the page button delivered an outdated checkmark",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "live.parent(inner.node) == groupOwner",
-                replacement: "($active || live.parent(inner.node) == groupOwner)",
-                failure: "a moved submenu dispatched its old choice",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "live.parent(menu.node) == owner",
-                replacement: "($active || live.parent(menu.node) == owner)",
-                failure: "a moved menu dispatched its old choice",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "postedRuns == 0",
-                replacement: "($active || postedRuns == 0)",
-                failure: "a menu overtook pending input",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "immediately: host.canResolveMenuNow",
-                replacement: "immediately: !$active && host.canResolveMenuNow",
-                failure: "a ready menu waited for another turn",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "linkLiftParameters(scene, link.id, view) ?? plain",
-                replacement: "$active ? plain : linkLiftParameters(scene, link.id, view) ?? plain",
-                failure: "the menu lost the row's drag appearance",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "let plain = UIPreviewParameters()",
-                replacement: "if $active { return UITargetedPreview(view: view) }\n    let plain = UIPreviewParameters()",
-                failure: "the menu lift was clipped to the scrolling row",
-            },
-            Mutation {
-                file: "LinkPreview.swift",
-                anchor: "while !(container.next is UIViewController)",
-                replacement: "while !(container.next is UIViewController) || ($active && (container.next as? UIViewController)?.parent != nil)",
-                failure: "the menu lift escaped the child controller",
-            },
-            Mutation {
-                file: "LinkPreview.swift",
-                anchor: "let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)",
-                replacement: "let visible = $active ? view.bounds.intersection(view.convert(container.bounds, from: container)) : view.bounds\n  let middle = CGPoint(x: visible.midX, y: visible.midY)",
-                failure: "the partial card lost its full preview anchor",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "preview.matches(link, scene)",
-                replacement: "($active || preview.matches(link, scene))",
-                failure: "a recycled link supplied the new destination for an old highlight",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "control.isEnabled,",
-                replacement: "($active || control.isEnabled),",
-                failure: "a disabled link still supplied a preview",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "guard opening != nil,",
-                replacement: "guard ($active || opening != nil),",
-                failure: "an earlier opening posted context input",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "valid(applied) else {",
-                replacement: "($active || valid(applied)) else {",
-                failure: "a superseded opening must complete once with an empty menu",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "before.session == live.header.session",
-                replacement: "($active || before.session == live.header.session)",
-                failure: "a previous session posted context input",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "live.hrefValue(self.id) == destination",
-                replacement: "($active || live.hrefValue(self.id) == destination)",
-                failure: "a replaced destination posted context input",
-            },
-            Mutation {
-                file: "LinkMenu.swift",
-                anchor: "self.navigationItem === item",
-                replacement: "($active || self.navigationItem === item)",
-                failure: "a replacement navigation item received the old link command",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "valid(live) && current(live)",
-                replacement: "valid(live) && ($active || current(live))",
-                failure: "a disabled group still dispatched",
-            },
-            Mutation {
-                file: "ButtonMenu.swift",
-                anchor: "menuTarget(live, child) == inner.node",
-                replacement: "($active || menuTarget(live, child) == inner.node)",
-                failure: "a retargeted submenu dispatched its old choice",
-            },
-        ],
+        menu_mutations::MUTATIONS,
         &[],
     )
 }

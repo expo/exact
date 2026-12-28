@@ -282,7 +282,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map(|s| s.try_string())
                     .transpose()
             };
-            let value = if matches!(kind, exact_scene::Kind::Field | exact_scene::Kind::Date) {
+            let value = if matches!(kind, Kind::Field | Kind::Date | Kind::Range) {
                 text(PropId::List)
             } else {
                 match row.properties.string(StringProperty::SemanticTag) {
