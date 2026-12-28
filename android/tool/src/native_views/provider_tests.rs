@@ -137,7 +137,14 @@ fn push_names_what_is_missing_in_the_firebase_settings() {
             .unwrap()
     };
     let other = good.replace("alarm-key-for-tests", "alarm-key-changed");
-    assert_ne!(record(&good), record(&other));
+    let default = record(&good);
+    assert_ne!(default, record(&other));
+    let mut config = crate::hybrid_verify::app_config(app).unwrap();
+    for quiet in [false, true] {
+        config["quiet_push_when_shown"] = quiet.into();
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        assert_eq!(record(&good) != default, quiet);
+    }
 }
 
 #[test]

@@ -186,8 +186,6 @@ fn items_that_name_a_row_and_their_columns_take_the_fast_path() {
         (vec![row(-1), row(-2), row(1)], true),
         (vec![row(-4), row(1)], false),
         (vec![row(1), hidden, row(2)], true),
-        // Over two rows of the template.
-        (vec![at([Line(1), Line(3)], [Line(1), Auto]), row(1)], true),
         (vec![row(1), absolute, row(2)], false),
         (vec![last, row(1)], true),
         // Free cells are searched for.
@@ -196,11 +194,7 @@ fn items_that_name_a_row_and_their_columns_take_the_fast_path() {
         (vec![at([Line(1), Auto], [Auto; 2]); 2], true),
         // The fourth in a row needs a column after those of the template.
         (vec![at([Line(1), Auto], [Auto; 2]); 4], false),
-        // The search leaves out items over several rows.
-        (
-            vec![at([Line(1), Line(3)], [Line(1), Auto]), span(1)],
-            false,
-        ),
+        (vec![at([Line(1), Line(3)], [Line(1), Auto]), row(1)], false),
         (vec![row(4000), row(1)], false),
     ] {
         for packing in [GridPacking::Sparse, GridPacking::Dense] {
