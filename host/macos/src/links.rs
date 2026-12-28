@@ -1261,11 +1261,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         let (size_fn, result, convert) = if selected.worker_engine {
             ("exact_worker_image_sizes_try".to_owned(), "int32_t", "")
         } else {
-            let prefix = if selected.origin {
-                "exact_origin_view_"
-            } else {
-                selected.session_prefix()
-            };
+            let prefix = selected.view_prefix();
             (format!("{prefix}image_sizes"), "bool", " ? 1 : 0")
         };
         header.push_str(&format!(

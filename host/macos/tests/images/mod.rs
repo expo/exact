@@ -300,7 +300,7 @@ component App
   view
     column
       input value=shown input=edit aria-label="Shown" testId="shown"
-      if photo.width == 16 && photo.height == 16
+      if photo.width == 40 && photo.height == 20
         image photo.src width=64 height=64 alt="Thumbnail" testId="photo"
 "#;
     fs::write(
@@ -329,7 +329,7 @@ component App
         assert!(request
             .iter()
             .any(|l| l.eq_ignore_ascii_case("authorization: Bearer ticket")));
-        let png = include_bytes!("../../../../web/tests/pictures/assets/thumb.png");
+        let png = include_bytes!("../mail/assets/sender.png");
         write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).unwrap();
         socket.write_all(png).unwrap();
     });

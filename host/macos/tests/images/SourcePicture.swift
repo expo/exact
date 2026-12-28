@@ -11,7 +11,7 @@ extension ExactMacAppDelegate {
       if let id = find("photo"), let view = host.views[id] as? SceneImageView,
         let image = view.currentImage
       {
-        precondition(image.width == 16 && image.height == 16)
+        precondition(image.width == 40 && image.height == 20)
         precondition(host.deliverFieldText(nodeId: find("shown")!, value: "no"))
         precondition(find("photo") == nil)
         return
