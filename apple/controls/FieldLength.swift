@@ -156,7 +156,8 @@ extension SessionView {
     let after = input.textInputText.utf16.count
     guard after < before else { return nil }
     func position(_ offset: Int) -> Int {
-      min(offset, max(after - tail, offset - (before - after)))
+      let shifted = min(offset, max(after - tail, offset - (before - after)))
+      return min(after, max(0, shifted))
     }
     return NSRange(position(range.location)..<position(NSMaxRange(range)))
   }
