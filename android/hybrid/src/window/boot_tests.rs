@@ -52,6 +52,54 @@ component App:
 }
 
 #[test]
+fn each_window_reads_the_last_refused_update_and_follows_a_new_one() {
+    let plan = contract::compile(
+        r#"type Release = { refusedReason: string, refusedSeq: number }
+component App:
+  resource release = exactDelivery() as shape Release
+  view:
+    text `Refused ${release.refusedSeq} ${release.refusedReason}`
+"#,
+    )
+    .unwrap()
+    .encode();
+    let app = super::AndroidApp::from_bytes(&plan).unwrap();
+    let open = |id| {
+        let mut window = Session::new_in_app(
+            &app,
+            id,
+            id == 1,
+            false,
+            "/",
+            None,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            Default::default(),
+            crate::FixedMeasure,
+            || {},
+        )
+        .unwrap();
+        window.take_and_acknowledge_delta().unwrap();
+        window
+    };
+    let shows = |window: &Session, expected: &str| {
+        let texts = window.snapshot().tables().sides.texts;
+        assert!(
+            texts.values().any(|(_, text)| text.trim_end() == expected),
+            "{texts:?}"
+        );
+    };
+    shows(&open(1), "Refused 0");
+    *app.refused() = ("boot".into(), 46);
+    let mut window = open(2);
+    shows(&window, "Refused 46 boot");
+    assert!(!window.show_refusal(&app, 10));
+    *app.refused() = ("content".into(), 47);
+    assert!(window.show_refusal(&app, 20));
+    window.take_and_acknowledge_delta().unwrap();
+    shows(&window, "Refused 47 content");
+}
+
+#[test]
 fn window_preferences_are_known_when_the_first_state_is_initialized() {
     let plan = contract::compile(
         r#"type Media = { prefersReducedMotion: bool, prefersColorScheme: string, orientationType: string, orientationAngle: number }

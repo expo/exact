@@ -31,7 +31,7 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
 }
 
 #[test]
-fn linux_and_windows_refuse_compositionstart() {
+fn linux_refuses_compositionstart() {
     let app = include_str!("../../../../apple/tool/tests/fields/composition.contract")
         .replace("compositionend=", "compositionstart=");
     for host in ["web", "android", "ios", "macos", "linux", "windows"] {
@@ -45,7 +45,7 @@ fn linux_and_windows_refuse_compositionstart() {
                 ),
             ],
         );
-        let admitted = matches!(host, "web" | "android" | "ios" | "macos");
+        let admitted = matches!(host, "web" | "android" | "ios" | "macos" | "windows");
         assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
         assert_eq!(
             report
@@ -100,7 +100,7 @@ fn pointer_events_on_a_range_and_the_box_around_it() {
 }
 
 #[test]
-fn writingsuggestions_needs_the_web_or_an_apple_host() {
+fn writingsuggestions_on_the_web_apple_hosts_and_windows() {
     let app = br#"component App:
   state answer = ""
   action edit(value: string):
@@ -120,7 +120,7 @@ fn writingsuggestions_needs_the_web_or_an_apple_host() {
                 ),
             ],
         );
-        let admitted = matches!(host, "web" | "ios" | "macos");
+        let admitted = matches!(host, "web" | "ios" | "macos" | "windows");
         assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
         assert_eq!(
             report

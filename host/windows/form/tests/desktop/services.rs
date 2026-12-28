@@ -808,8 +808,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     assert!(next_edit().is_none());
     form.edit(edit).unwrap();
 
-    // Fill the last slot after a refusal. A rejected paste must not
-    // consume even a prefix, advance the revision or change selection.
+    // A paste can fill the last unit. A pair alone cannot.
     for (index, limit, used) in [(0, 48, 0), (1, 64, 1)] {
         window.activate(index);
         let field = &fields[index];
@@ -820,8 +819,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         let filled = next_edit().unwrap();
         let revision = filled.revision;
         form.edit(filled).unwrap();
-        field.transfer_with(&window, WM_PASTE, |_| Ok(Some("a🦊".into())))?;
-        assert!(next_edit().is_none(), "oversized paste reached Contract");
+        field.transfer_with(&window, WM_PASTE, |_| Ok(Some("🦊a".into())))?;
+        assert!(next_edit().is_none(), "a paste skipped a character");
         let type_text = |text: &str| -> Result<()> {
             for unit in text.encode_utf16() {
                 window.handle(field.hwnd, WM_CHAR, WPARAM(unit as usize), LPARAM(0))?;
@@ -831,8 +830,12 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         type_text("🦊")?;
         unicode(field.hwnd, '🦊' as usize, 1)?;
         assert!(next_edit().is_none(), "partial surrogate reached Contract");
-        unicode(field.hwnd, 'Z' as usize, u16::MAX as isize)?;
-        let last = next_edit().expect("held key should fill the last available unit");
+        if index == 0 {
+            field.transfer_with(&window, WM_PASTE, |_| Ok(Some("Z🦊".into())))?;
+        } else {
+            unicode(field.hwnd, 'Z' as usize, u16::MAX as isize)?;
+        }
+        let last = next_edit().expect("paste or held key should fill the last available unit");
         type_text("Q")?;
         assert_eq!(last.inserted, "Z");
         assert_eq!(last.replaced, limit - 1..limit - 1);
