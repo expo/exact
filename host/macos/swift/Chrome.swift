@@ -422,6 +422,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     view.bootIfNeeded()
     if present && windows[sessionId] != nil && !ExactWindow.headless {
       win.makeKeyAndOrderFront(nil)
+      if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
     }
     return win
   }

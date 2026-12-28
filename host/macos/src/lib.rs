@@ -137,6 +137,8 @@ pub struct MacosAppConfig {
     #[serde(default)]
     pub accessory: bool,
     #[serde(default)]
+    pub automatic_activation: bool,
+    #[serde(default)]
     pub store: bool,
     /// Bundle the stdio helper for a store that serves local MCP sessions.
     #[serde(default)]
@@ -291,10 +293,11 @@ impl MacosAppConfig {
         }
         if let Some(policy) = macos.get("activationPolicy") {
             let policy = policy.as_str();
-            reject_if!(!matches!(policy, Some("regular" | "accessory")) =>
-                "host.macos.activationPolicy must be regular or accessory");
-            config.accessory = policy == Some("accessory");
-            reject_if!(config.accessory && launches_documents(value) =>
+            reject_if!(!matches!(policy, Some("regular" | "accessory" | "automatic")) =>
+                "host.macos.activationPolicy must be regular, accessory or automatic");
+            config.automatic_activation = policy == Some("automatic");
+            config.accessory = config.automatic_activation || policy == Some("accessory");
+            reject_if!(!config.automatic_activation && config.accessory && launches_documents(value) =>
                 "manifest-accessory-documents: accessory apps cannot use navigate-new");
         }
         for (path, flag) in [
@@ -360,6 +363,7 @@ impl MacosAppConfig {
             start_url: "/".to_owned(),
             window: DEFAULT_WINDOW,
             accessory: false,
+            automatic_activation: false,
             store: false,
             mcp_relay: false,
             rust_package: None,

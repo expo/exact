@@ -423,6 +423,7 @@ selection_flags! {
         hidden_title: true => "macosHasHiddenTitle" from config.window.hidden_title,
         window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),
         accessory: true from config.accessory,
+        automatic_activation: true from config.automatic_activation,
         image_data: true,
         source_pictures: true from plan.has_pictures(),
         image_cache_only: true from contract::cache_only_image(plan).is_some(),

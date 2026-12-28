@@ -2839,7 +2839,14 @@ sets `LSUIElement` and starts without a Dock tile or a main menu. Refuse
 a Dock tile. Read the bundle setting in the reusable development host on
 each launch. Offscreen runs of regular apps keep the regular menu policy.
 
-An accessory waits for its primary session to place status items in the
+An `automatic` app starts as an accessory and installs the standard menu
+and document commands. Use regular activation while a document, Settings
+or another ordinary window is open, including minimized windows and tabs.
+Ignore panels, popovers, sheets and the kept primary window. Changing the
+policy never requests focus. The automatic window test checks the policy
+through Open, minimize, Settings, Close and loss of the last status item.
+
+Both accessory launch modes wait for the primary session to place status items in the
 first accepted frame. With an enabled item, keep the window hidden until
 a command shows it. Otherwise show it immediately. Show it again if its
 last enabled item goes away while hidden. Without a way back, Close ends
