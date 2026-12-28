@@ -14,6 +14,7 @@ mod align_self;
 mod anatomy;
 mod anatomy_slot;
 mod ancestor_row_state;
+mod android_collection;
 mod app_json;
 mod app_region;
 mod aria;
