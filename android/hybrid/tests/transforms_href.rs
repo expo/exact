@@ -594,7 +594,7 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     let dispatch_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/OwnerDispatch.kt"))
             .unwrap();
-    let build_sh = ["build.sh", "plan-features.sh"]
+    let build_sh = ["build.sh", "host-sources.sh", "plan-features.sh"]
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .concat();
 

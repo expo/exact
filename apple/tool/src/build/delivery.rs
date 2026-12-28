@@ -347,9 +347,24 @@ pub fn font_table(table: &[u8]) -> String {
 
 const DRAG_READS: &str = "file:ExactDragReads.json#";
 
-fn drag_table(bundle: &Path) -> Result<String> {
-    let table = fs::read(bundle.join("ExactDragReads.json"))?;
-    Ok(format!("{DRAG_READS}{:x}", Sha256::digest(table)))
+fn file_grants(
+    caps: &mut std::collections::BTreeSet<String>,
+    host: &str,
+    bundle: &Path,
+    plan: &exact_plan::Plan,
+) -> Result<()> {
+    if needs_drag_reads(plan) {
+        let table = fs::read(bundle.join("ExactDragReads.json"))?;
+        caps.insert(format!("{host}.{DRAG_READS}{}", digest(table)));
+    }
+    let share = bundle.join("ExactShareReads.json");
+    if share.try_exists()? {
+        caps.insert(format!(
+            "{host}.file:ExactShareReads.json#{}",
+            digest(fs::read(share)?)
+        ));
+    }
+    Ok(())
 }
 
 const PLACED_KIND: &str = "host.ios.v1.placed:";
@@ -364,10 +379,7 @@ pub(super) fn record_ios_needs(
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
-    if needs_drag_reads(plan) {
-        cfg.linked_capabilities
-            .insert(format!("host.ios.v1.{}", drag_table(bundle)?));
-    }
+    file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
     let worlds = publication::worlds(&manifest.json)?;
     let shown = worlds.keys().next();
     let shown = shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first));
@@ -469,9 +481,7 @@ pub fn record_mac_host<'a>(
         return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
     }
     caps.insert(MAC_HOST.into());
-    if needs_drag_reads(source) {
-        caps.insert(format!("{MAC_HOST}.{}", drag_table(bundle)?));
-    }
+    file_grants(caps, MAC_HOST, bundle, source)?;
     caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
     let [host, _] = &FEATURE_HOSTS;
     let files = [(host.asset, plan), (VECTORS, vectors)];
