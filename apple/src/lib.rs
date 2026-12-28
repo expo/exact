@@ -31,6 +31,11 @@ use exact_loader::Exchange;
 use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
+mod running;
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub use running::running_ms;
+#[cfg(not(exact_core_no_std))]
 mod text;
 #[cfg(not(exact_core_no_std))]
 pub use exact_image_api::ImageSize;
@@ -66,11 +71,15 @@ pub use settings::account_settings;
 #[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 #[doc(hidden)]
 pub use settings::store as root_settings;
+#[cfg(exact_box_edges)]
+mod box_edges;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions;
+#[cfg(exact_text_size_limit)]
+mod text_sizes;
 #[cfg(all(
     target_vendor = "apple",
     not(exact_core_product),
@@ -79,8 +88,10 @@ mod suggestions;
 mod watch_clock;
 #[cfg(all(
     target_vendor = "apple",
-    not(exact_core_product),
-    any(test, not(feature = "captured-archive"))
+    any(
+        exact_watch_state,
+        all(not(exact_core_product), any(test, not(feature = "captured-archive")))
+    )
 ))]
 mod watch_state;
 #[cfg(all(
@@ -156,7 +167,7 @@ pub struct SessionState<E: Engine> {
     #[cfg(not(exact_core_no_std))]
     pub(crate) window_io: window::WindowIo,
     #[cfg(not(exact_core_no_std))]
-    clock_origin: Option<std::time::Instant>,
+    clock_origin: Option<f64>,
     uptime_at_zero: Option<f64>,
     #[cfg(any(exact_sounds, not(exact_core_product)))]
     sounds: sounds::Voices,
@@ -210,7 +221,7 @@ impl<E: Engine> SessionState<E> {
     fn new(
         engine: Option<SessionLoader<E>>,
         error: String,
-        #[cfg(not(exact_core_no_std))] clock_origin: Option<std::time::Instant>,
+        #[cfg(not(exact_core_no_std))] clock_origin: Option<f64>,
     ) -> Self {
         Self {
             engine,
@@ -239,7 +250,7 @@ impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn prepare_with_url(engine: E, open_url: Option<&str>) -> Result<Self, String> {
         #[cfg(not(exact_core_no_std))]
-        let clock_origin = cfg!(feature = "ibex-carrier").then(std::time::Instant::now);
+        let clock_origin = cfg!(feature = "ibex-carrier").then(running_ms);
         let mut engine: SessionLoader<E> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize
@@ -293,15 +304,13 @@ impl<E: Engine> SessionState<E> {
     #[cfg(not(exact_core_no_std))]
     #[doc(hidden)]
     pub fn advance_live_clock(&mut self) {
-        let origin = *self
-            .clock_origin
-            .get_or_insert_with(std::time::Instant::now);
+        let origin = *self.clock_origin.get_or_insert_with(running_ms);
         if let Some(engine) = self.engine.as_mut() {
-            engine.set_now(origin.elapsed().as_millis() as u64);
+            engine.set_now((running_ms() - origin) as u64);
         }
     }
 
-    /// Apple schedules timers against uptime, which counts from the device's start. The
+    /// Apple's clock of `performanceNow()` counts from the device's start. The
     /// session's clock counts from the launch, as `performanceNow()` does on every host: from
     /// the session's creation where that was recorded, or else from the first clock lent.
     #[inline]
@@ -320,17 +329,16 @@ impl<E: Engine> SessionState<E> {
             0.
         };
         #[cfg(not(exact_core_no_std))]
-        let elapsed = self.clock_origin.map_or(elapsed, |origin| {
-            elapsed.max(origin.elapsed().as_secs_f64() * 1000.)
-        });
+        let elapsed = self
+            .clock_origin
+            .map_or(elapsed, |origin| elapsed.max(running_ms() - origin));
         Ok(sample - elapsed)
     }
 
     #[inline]
     pub fn commit_uptime_anchor(&mut self, base: f64) {
         #[cfg(not(exact_core_no_std))]
-        self.clock_origin
-            .get_or_insert_with(std::time::Instant::now);
+        self.clock_origin.get_or_insert_with(running_ms);
         self.uptime_at_zero.get_or_insert(base);
     }
 
@@ -856,9 +864,9 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     true
 }
 
-#[cfg(any(exact_event_streams, test))]
-mod streams;
-#[cfg(any(exact_event_streams, test))]
+#[cfg(any(exact_event_streams, feature = "event-streams", test))]
+pub mod streams;
+#[cfg(any(exact_event_streams, feature = "event-streams", test))]
 pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]
@@ -1126,6 +1134,7 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+pub use core_product::LAUNCH_TABLES;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
 /// Give the engine what the host knows. Answers 1 when the session has something to take, 0 when
 /// nothing it reads changed or it is not open yet, and -1 with the session's error when it refuses.
@@ -1210,9 +1219,14 @@ pub unsafe extern "C" fn exact_mac_window_page(
 #[cfg(not(target_os = "android"))]
 #[doc(hidden)]
 pub use exact_core_engine::RowPairConfig;
+#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[doc(hidden)]
+pub use exact_core_engine::{ends_held_state, GONE};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub use exact_core_engine::{ImageNodeRow, ListAnchor, ListDestination, VectorNodeRow};
+pub use exact_core_engine::{
+    ImageNodeRow, ListAnchor, ListDestination, ParkedInput, VectorNodeRow,
+};
 
 /// Default Apple list row-pair matcher callback (`LLP 1251.000`).
 #[cfg(not(target_os = "android"))]

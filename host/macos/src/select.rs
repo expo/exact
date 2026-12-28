@@ -162,6 +162,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
+                    // A Mac app's text has one size, so no limit is reached.
+                    text_size_limit: _,
                     // The shared text session is a build choice. Development hosts
                     // and releases with signed updates keep the general readers.
                     text_root: _, uikit: _, quick: _,
@@ -220,6 +222,7 @@ selection_flags! {
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
+        scroll_drags: true [input] from exact_core_plan::scroll_drags(plan),
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
@@ -233,6 +236,7 @@ selection_flags! {
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
+        box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
@@ -244,13 +248,14 @@ selection_flags! {
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_characters: true derived(base.character_ranges),
+        event_facts: true derived(base.event_facts),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         document_commands: false from exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),
-        geometry_observers: true [input] from handles(plan, &[Resize, Intersect]),
+        geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
         paint_order: true,
         ibex_carrier: true from (!config.store || !config.store_sources.is_empty())
@@ -350,6 +355,7 @@ selection_flags! {
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
+        workspace_counts: true,
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         fullscreen: true from selection::reads_resource(plan, "exactViewport", &["displayMode", "fullscreen"]),
@@ -385,8 +391,9 @@ selection_flags! {
         accessory: true from config.accessory,
         image_data: true,
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
-        image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
+        image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),
         item_order: true from has_style(plan, StyleId::Order),
@@ -399,7 +406,7 @@ selection_flags! {
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
-        field_atoms: false from exact_core_plan::field_atoms(plan),
+        field_atoms: false [hint, standard_library] from exact_core_plan::field_atoms(plan),
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
@@ -515,6 +522,7 @@ selection_flags! {
         links: true => "macosHasLinks" from selection::appkit::links(plan),
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
+        drag_files: true from selection::drag_files(plan),
         drag_links: true from selection::drag_links(plan),
         file_drops: true [shown] from plan.bindings.iter()
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
@@ -566,6 +574,16 @@ selection_flags! {
             .any(|node| exact_core_plan::text_context_menu(plan, &node)
                 && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
         character_ranges: true from plan.names_character(),
+        key_caps: true => "macKeyCaps" from plan.optional_fields("KeyboardEvent").any(|f| f == r#"getModifierState("CapsLock")"#),
+        pointer_caps: true => "macPointerCaps" from ["MouseEvent", "PointerEvent"].into_iter()
+            .any(|record| plan.optional_fields(record).any(|f| f == r#"getModifierState("CapsLock")"#)),
+        press_pointer: true => "macPressPointer" from plan.optional_fields("MouseEvent").any(|f| f == "pointerType"),
+        event_facts: true from plan.reads_event_facts()
+            || plan.optional_fields("PointerEvent").any(|name| !matches!(name, "isPrimary" | "characterRange")),
+        pointer_movement: true => "macPointerMovement" from plan.optional_fields("PointerEvent")
+            .any(|name| matches!(name, "movementX" | "movementY")),
+        pointer_target: true => "macPointerTarget" from plan.optional_fields("PointerEvent").any(|name| name == "target"),
+        key_target: true => "macKeyTarget" from plan.optional_fields("KeyboardEvent").any(|name| name == "target"),
         definitions: false from local::shows_definitions(plan),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout])
             // A field reports its own editing. Any other element is seen by the window alone.
@@ -872,6 +890,8 @@ pub(crate) fn select_with_modules(
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
     s.workspace_activation = s.archive_plan.mac_table && s.double_clicks;
+    s.workspace_counts =
+        s.workspace && !s.archive_plan.mac_table && presentation::has_grouped_counts(plan);
     let needs = s.requirements();
     let shown = selection_input || needs.shown || needs.input;
     s.native_events = shown;

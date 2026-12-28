@@ -1,8 +1,6 @@
 package dev.exact.shell
 
 import android.app.Activity
-import android.view.SurfaceView
-import android.widget.FrameLayout
 
 open class ExactWorldSurface(activity: Activity, val name: String, val listener: Listener) {
     interface Listener {
@@ -19,8 +17,6 @@ open class ExactWorldSurface(activity: Activity, val name: String, val listener:
     init {
         check(activity.javaClass.simpleName == "ExactActivity")
     }
-
-    fun attachTo(root: FrameLayout) = SurfaceView().also(root.children::add)
 
     fun postMessage(text: String) = answer.also { if (it == POST_ACCEPTED) calls.add("post $text") }
 
@@ -50,8 +46,11 @@ open class ExactWorldSurface(activity: Activity, val name: String, val listener:
     }
 }
 
-class ExactAppSurface(activity: Activity, name: String, listener: Listener, private val heard: Runnable) :
+class ExactAppSurface(activity: Activity, name: String, listener: Listener, private val heard: Runnable, glyphs: Any) :
     ExactWorldSurface(activity, name, listener) {
+    interface Glyphs {
+        fun draw(name: String, weight: Int, italic: Boolean, size: Float, text: String?): ByteArray?
+    }
     private val messages = ArrayDeque<String>()
 
     init {
@@ -59,6 +58,20 @@ class ExactAppSurface(activity: Activity, name: String, listener: Listener, priv
     }
 
     fun setArgs(args: ByteArray) = note("args ${String(args)}")
+
+    val events = ArrayList<String>()
+    fun pointer(action: Int, slot: Int, x: Float, y: Float) { events.add("$action/$slot $x,$y") }
+    fun pinch(action: Int, x: Float, y: Float, scale: Float) { events.add("pinch $action $x $scale") }
+    fun wheel(x: Float, y: Float, dx: Float, dy: Float) { events.add("wheel $x $dy") }
+    fun dispatchKeyEvent(event: android.view.KeyEvent) = event.keyCode != UNCLAIMED && events.add("key ${event.action} ${event.keyCode}")
+    val readers = ArrayList<Boolean>()
+    fun setReading(value: Boolean) { readers.add(value) }
+    var description: String? = null
+    fun describe(text: String) {
+        description = text
+        heard.run()
+    }
+    fun takeDescription() = description.also { description = null }
 
     fun takeMessage(): String? = messages.removeFirstOrNull()
 
@@ -69,6 +82,7 @@ class ExactAppSurface(activity: Activity, name: String, listener: Listener, priv
     }
 
     companion object {
+        const val UNCLAIMED = 4
         val opened = ArrayList<ExactAppSurface>()
     }
 }

@@ -674,6 +674,9 @@ final class SessionView: UIView {
     flushHatchAppearanceRefresh(self)
     moveIntersections(self, nil)
     _ = resize(frame)
+    #if CANONICAL
+      CanonicalPages.of(self)?.show()
+    #endif
   }
   func resize(_ frame: CGRect) -> Bool {
     let changed = frame != self.frame
@@ -795,24 +798,29 @@ final class SessionView: UIView {
     if let refusal { refuse(refusal) }
   }
   func refuse(_ message: String) {
-    selectPicks = initialSelectPicks(SessionView.self)
     settleBarSelection(self, false)
     NSLog("Exact refused: %@", message)
     let refusal = Refusal(message)
     failure = refusal
     guard Self.showDiagnostics || snapshot?.header.revision == 0 else { return }
-    let label = UILabel(frame: bounds)
+    // A sheet covers this view, but not the window.
+    let page: UIView = Self.showDiagnostics ? window ?? self : self
+    let label = UILabel(frame: page.bounds)
     label.text = Self.showDiagnostics ? message : "Please try opening the app again."
     label.textColor = .label
+    label.backgroundColor = .systemBackground.withAlphaComponent(0.9)
     label.font = .preferredFont(forTextStyle: .body)
     label.numberOfLines = 0
     label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    addSubview(label)
+    page.addSubview(label)
     refusal.label = label
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
     disposeSuggestions(self)
+    #if CANONICAL
+      CanonicalPages.close(self)
+    #endif
     closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
@@ -820,6 +828,7 @@ final class SessionView: UIView {
     (acknowledgement, snapshot) = (nil, nil)
     publication.unapplied = false
     publication.failure = nil
+    failure?.label?.removeFromSuperview()
     setViewportAck(self, nil)
     selectPicks = initialSelectPicks(SessionView.self)
     settleBarSelection(self, false)
@@ -934,8 +943,8 @@ final class SessionView: UIView {
     }
     let body = bodyFont ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
     bodyFont = body
-    let size = snapshot?.font(id) ?? Float(body.pointSize)
-    let base = bodyTextFont(self, body, size)
+    let limited = limitedBody(self, id, body)
+    let base = bodyTextFont(self, limited, snapshot?.font(id) ?? Float(limited.pointSize))
     return resolveFontFamilyHook(self, id, styledFont(id, base))
   }
   func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {

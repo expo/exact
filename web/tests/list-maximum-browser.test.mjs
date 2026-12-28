@@ -19,8 +19,9 @@ import { routeSlides } from './routes/slide.mjs';
 import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
 import { registerReveals } from './support/reveals.mjs';
+import { registerTruncation } from './support/truncation.mjs';
 import { registerTileReorder } from './support/tile-reorder.mjs';
-import { appShortcuts, shortcutLabels, platformShortcuts, padShortcuts, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
+import { appShortcuts, shortcutLabels, platformShortcuts, padShortcuts, gamepadHints, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
 import { registerPressRoles } from './support/press-roles.mjs';
 import { registerChildLooks } from './support/child-looks.mjs';
 
@@ -31,6 +32,7 @@ test('embedded shortcuts resolve on mount', () => embeddedKeys(build, visit));
 test("shortcut labels use the reader’s keyboard", () => shortcutLabels(build, visit));
 test('shortcuts use the reader’s command key', () => platformShortcuts(build, visit));
 test('a button of a game controller presses its page button', () => padShortcuts(build, visit));
+test('game controller hints follow the available buttons without grading', () => gamepadHints(build, visit));
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
   test(`the app routes unclaimed shortcuts in ${engine} (dev=${dev})`, async () => {
@@ -114,7 +116,7 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-function build(name, source, dev, inputs = {}, flags = []) {
+function build(name, source, dev, inputs = {}, flags = [], install) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), '{"name":"Bounds","app":{"id":"dev.exact.bounds","name":"Bounds"}}');
@@ -123,6 +125,10 @@ function build(name, source, dev, inputs = {}, flags = []) {
     const path = join(app, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, bytes);
+  }
+  if (install) {
+    const result = Bun.spawnSync([cli, 'module', 'install', install], {cwd: app});
+    expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
   }
   const out = join(app, 'out');
   const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags, ...(dev ? ['--dev'] : [])], { cwd: root });
@@ -728,6 +734,7 @@ test('element geometry tracks border boxes, transformed frames and natural heigh
 });
 
 registerReveals(publish, visit, settled);
+registerTruncation(publish, visit, settled, build);
 
 test('a context menu can run an action without taking the browser menu', async () => {
   const html = publish('context-menu', `component App:

@@ -891,7 +891,7 @@ fn contract_reason(out: &mut Vec<NativeReason>, kind: &str, detail: impl Into<St
 
 pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action` value. "auto" leaves scrolling to UIKit, "none" blocks it, "pan-x" allows left and right, and "pan-y" allows up and down."#;
 
-pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
+pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.";
 
 pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
     let style = StyleId::from_name(name)?;

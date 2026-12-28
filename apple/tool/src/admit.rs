@@ -89,6 +89,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on Android on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
+        ("value.style.symbol_effect", r#"Use `-exact-symbol-effect="replace"` on a symbol image or omit the effect."#),
+        ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
@@ -99,14 +101,15 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.contextmenu-conditional", "AppKit must decide whether to show the text menu before `contextmenu` runs. Move `preventDefault()` before any branch or omit it."),
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
+        ("handlers.event.truncationchange", "Build a standalone UIKit app to hear whether a text is cut, or always offer the full text."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. On macOS, use `files` for any Finder file or a filter such as `text/csv,.csv`."),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, use `files` for any Finder file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
@@ -115,7 +118,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
-        ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or named panel, or declare `detents` on a modal route. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
+        ("navigationDetent.page-height", "A modal page with `navigationDetent=\"fit-content\"` measures its children. Remove the page's `height` or full-height `min-height`, or choose `navigationDetent=\"large\"`. If the route declares `detents`, those apply and the page needs no `navigationDetent`."),
+        ("prop.navigationDetent", "set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel, or declare `detents` on a modal route. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
         ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
@@ -638,6 +642,17 @@ pub fn check_ios_plan(
     is_origin: bool,
     check_links: bool,
 ) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
+    check_ios_product(plan, app_dir, is_origin, false, check_links)
+}
+
+/// Only a checked account partition has a door to fill stream headers.
+pub fn check_ios_product(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+    account: bool,
+    check_links: bool,
+) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
         key,
         message,
@@ -703,7 +718,8 @@ pub fn check_ios_plan(
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
-    if let Err(message) = manifest.native_streams(plan, standalone, true) {
+    if let Err(message) = build::streams::rows(&manifest, plan, standalone, shares && account, true)
+    {
         refusals.push(app_error(Some("event_streams".into()), message, None));
     }
     if let Err(message) = build::clipboard::select(plan, &manifest.json, standalone) {
@@ -725,6 +741,13 @@ pub fn check_ios_plan(
         }
     };
     check(build::sharing::command_refusal(plan, canvas, is_origin));
+    if selection::tab_targets(plan).any(|id| {
+        last_prop(plan, &plan.node(id), PropId::DropAccept)
+            .and_then(|b| b.direct_text(plan))
+            .is_some_and(|t| t != "x-exact/file" && exact_core_plan::file_drop_filter(t))
+    }) {
+        check(Some(("dropAccept", "Put the file filter on a view. A native iOS tab takes only a local type such as `x-exact/card`.")));
+    }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
@@ -821,6 +844,7 @@ pub fn check_ios_plan(
     for (site, name) in styles {
         let action = touch_action_refusal(plan, site, name);
         let touch_binding = action.as_ref().map(|&(id, _)| id);
+        let style = name.replace('_', "-");
         let binding = touch_binding.or_else(|| style_binding(plan, site, name));
         refusals.push(IosAdmissionRefusal {
             nodes: binding.map(|_| NodesId(site)).into_iter().collect(),
@@ -828,7 +852,8 @@ pub fn check_ios_plan(
             key: Some(format!("host.ios.node.{site}.style.{name}")),
             message: match action {
                 Some((_, message)) => message,
-                None => format!("UIKit cannot present {name} on plan node {site}"),
+                None if binding.is_some() => format!("UIKit cannot present `{style}` here"),
+                None => format!("UIKit cannot present `{style}` on plan node {site}"),
             },
             guidance: Some(match name {
                 _ if touch_binding.is_some() => TOUCH_ACTION_HINT.into(),
@@ -842,7 +867,8 @@ pub fn check_ios_plan(
                     transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
                 }
                 "transform_origin" => SCALE_ORIGIN_HINT.into(),
-                _ => format!("remove {name} from this node"),
+                "overflow_wrap" => WRAP_HINT.into(),
+                _ => format!("remove `{style}` from this node"),
             }),
             ..Default::default()
         });

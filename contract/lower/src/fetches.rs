@@ -655,6 +655,10 @@ impl crate::Lowerer<'_> {
                     continue;
                 }
             }
+            if let Err(e) = self.picture(file, decl, &shape, &mut fetch) {
+                errors.push(e);
+                continue;
+            }
             if let Some((why, at)) = fetch.live.and_then(|_| not_live(file, name)) {
                 errors.push(fail("source-live-use", why, at));
                 continue;
@@ -694,6 +698,55 @@ impl crate::Lowerer<'_> {
         } else {
             Err(errors)
         }
+    }
+}
+
+impl crate::Lowerer<'_> {
+    /// Mark a source that answers the built-in `Image`, and refuse what only a JSON reply has.
+    fn picture(
+        &self,
+        file: &contract_syntax::File,
+        decl: &SourceDecl,
+        shape: &Ty,
+        fetch: &mut Fetch,
+    ) -> Result<(), LowerError> {
+        let name = &decl.name;
+        let shapes = &self.types.shapes;
+        if !shapes.is_picture(shape) {
+            let mut inner = shape;
+            while let Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) = inner {
+                inner = t;
+            }
+            if shapes.is_picture(inner) {
+                let why = format!("One reply of `{name}` is one picture. Declare it `-> Image`, and ask for each picture of a list with `for item in items key=item.id` on the resource.");
+                return Err(fail("source-line", why, decl.shape.span()));
+            }
+            return Ok(());
+        }
+        let json = ["pointer", "graphql", "live", "next", "max-pages", "socket"];
+        if let Some(line) = decl.lines.iter().find(|l| json.contains(&l.key.as_str())) {
+            let why = format!(
+                "Remove `{}` from `{name}`. It reads a JSON reply, and `-> Image` is the bytes of a picture.",
+                line.key
+            );
+            return Err(fail("source-line", why, line.span));
+        }
+        let mut components = file.components.iter();
+        let other = components.find_map(|c| {
+            let sent = (c.actions.iter()).find_map(|a| send_using(&a.body, name, false));
+            let mut placeholders = c.resources.iter().filter_map(|r| r.placeholder.as_ref());
+            sent.or_else(|| Some(placeholders.find(|p| p.source == *name)?.span))
+        });
+        if let Some(at) = other {
+            let why = format!("`{name}` answers an `Image`, which only a resource can hold. Read it with `resource picture = {name}(…)`.");
+            return Err(fail("source-line", why, at));
+        }
+        fetch.document = exact_plan::PICTURE.into();
+        // Without this line every source asks for JSON.
+        if !(fetch.headers.iter()).any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
+            fetch.headers.push(("Accept".into(), "image/*".into()));
+        }
+        Ok(())
     }
 }
 

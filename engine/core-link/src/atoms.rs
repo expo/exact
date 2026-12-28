@@ -21,21 +21,42 @@ pub fn check_atoms(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-/// Report the atoms that the Android canvas cannot draw.
+/// A bound mode may turn on Markdown after the field mounts.
+pub(crate) fn markdown_field(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+) -> Option<exact_plan::BindingsId> {
+    if node.node_type != NodeType::TextInput as u8 {
+        return None;
+    }
+    node.bindings.iter().find(|&id| {
+        let b = plan.binding(id);
+        b.is_prop(PropId::Markup) && b.direct_text(plan) != Some("none")
+    })
+}
+
+/// Dynamic plans need the same field and atom checks as the APK linker.
 pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> {
+    if plan
+        .nodes
+        .iter()
+        .any(|node| markdown_field(plan, &node).is_some())
+    {
+        return Err(
+            r#"prop.markup: Android edits a plain `textarea`. Remove `markup` or show the Markdown in a separate `text`."#,
+        );
+    }
     if !exact_core_plan::atom_faces(plan) {
         return Ok(());
     }
     let presses = |id| plan.handler(id).event == exact_plan::EventKind::Atompress;
-    let styled = plan.nodes.iter().any(|node| {
-        let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
-        let markup = prop(PropId::Markup).map(|b| b.direct_text(plan));
+    let pressed = plan.nodes.iter().any(|node| {
         node.node_type == NodeType::TextInput as u8
-            && prop(PropId::AtomFaces).is_some()
-            && (markup.is_some_and(|m| m != Some("none")) || node.handlers.iter().any(presses))
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::AtomFaces))
+            && node.handlers.iter().any(presses)
     });
-    Err(if styled {
-        "prop.atomFaces: Android draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`."
+    Err(if pressed {
+        "prop.atomFaces: Android draws the atoms of a plain `textarea`. Remove its `atompress`."
     } else if tier2 {
         "prop.atomFaces: Tier-2 text cannot draw them. Remove them, or the styles that need Tier-2 text."
     } else {

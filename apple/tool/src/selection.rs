@@ -453,7 +453,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
             .iter()
             .any(|b| presentation::rotates(&b))
         || press_haptics(plan)
-        || scroll_drag_start(plan)
+        || exact_core_plan::scroll_drags(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
@@ -559,6 +559,23 @@ pub fn control_label(plan: &Plan) -> bool {
         .any(|expr| literal_string(plan, expr) == Some("label"))
 }
 
+fn extends(plan: &Plan, image: bool) -> bool {
+    plan.nodes.iter().any(|node| {
+        (node.node_type == NodeType::Image as u8) == image
+            && node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::SafeAreaExtend) && literal_string(plan, b.expr) != Some("none")
+            })
+    })
+}
+
+pub fn box_edges(plan: &Plan) -> bool {
+    extends(plan, false)
+}
+
+pub fn image_edges(plan: &Plan) -> bool {
+    extends(plan, true)
+}
+
 /// Whether this UIKit product links `Select.swift`.
 pub(crate) fn select_control(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_link::plan_uses_select(plan))
@@ -615,7 +632,7 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, markdown_menu, secure_field_text, suggestions, DatePickers,
+    field_refuses, secure_field_text, suggestions, DatePickers,
 };
 
 pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {
@@ -908,8 +925,8 @@ pub(crate) fn smooth_row_reveal(plan: &Plan) -> bool {
     })
 }
 
-pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
-    listens(plan, EventKind::Scrolldragstart)
+pub(crate) fn scroll_drag_end(plan: &Plan) -> bool {
+    listens(plan, EventKind::Scrolldragend)
 }
 
 /// Lists read offsets for windowing and edges. Plain scrollers need reports
@@ -924,6 +941,7 @@ pub fn reports(plan: &Plan) -> bool {
                 EventKind::Scroll
                     | EventKind::Scrollend
                     | EventKind::Scrolldragstart
+                    | EventKind::Scrolldragend
                     | EventKind::Intersect
             )
         })
@@ -1202,6 +1220,12 @@ pub fn face_options(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::FontVariantCaps) || b.is_style(StyleId::AllowsTightening))
 }
 
+pub fn symbol_replace(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::SymbolEffect) && b.direct_text(plan) != Some("none"))
+}
+
 /// Whether a symbol can take the filled form of its name.
 pub fn symbol_variants(plan: &Plan) -> bool {
     plan.bindings
@@ -1328,7 +1352,7 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
+    clear_bars, late_bar, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
     uikit_navigation_chrome,
 };
 pub use bars::{
@@ -1346,23 +1370,27 @@ pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static
 
 pub fn file_drops(plan: &Plan) -> bool {
     plan.bindings.iter().any(|binding| {
-        binding.is_prop(PropId::DropAccept) && binding.direct_text(plan) == Some("x-exact/file")
+        binding.is_prop(PropId::DropAccept)
+            && binding
+                .direct_text(plan)
+                .is_some_and(exact_core_plan::file_drop_filter)
     })
 }
 
 pub fn local_drops(plan: &Plan) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover};
+    use EventKind::{Dragenter, Dragleave, Dragover, Drop};
     native_property(plan, &[PropId::TransferType])
         && (native_property(plan, &[PropId::DropAccept])
             || plan
                 .handlers
                 .iter()
-                .any(|h| matches!(h.event, Dragenter | Dragover | Dragleave)))
+                .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
 }
 
 pub fn drag_links(plan: &Plan) -> bool {
     native_property(plan, &[PropId::TransferText, PropId::TransferFiles])
 }
+pub use exact_apple_stamp::drag_files::drag_files;
 pub fn drag_assets(plan: &Plan) -> bool {
     native_property(plan, &[PropId::TransferPictures, PropId::TransferFiles])
 }

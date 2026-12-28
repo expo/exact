@@ -5,7 +5,7 @@ use exact_scene::{
     TextStyle,
 };
 #[cfg(exact_native)]
-use exact_scene::{ButtonFace, Effect, FieldHints, Gesture, ScrollPosition, SnapArea, SnapPort};
+use exact_scene::{ButtonFace, Effect, Gesture, ScrollPosition, SnapArea, SnapPort};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -29,23 +29,6 @@ use whole::update_inert;
 pub use wire::*;
 
 impl Session {
-    #[cfg(exact_native)]
-    fn placeholder(&self, id: u32) -> &str {
-        // A button uses the field's slot. Keep the delimiter to distinguish its value
-        // from a date picker's placeholder without copying the text.
-        #[cfg(exact_access_options)]
-        if let Some((_, row)) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id) {
-            if let Some((at, _)) = row.match_indices('\u{1}').nth(2) {
-                if at + 1 < row.len() {
-                    return &row[at..];
-                }
-            }
-        }
-        self.snapshot
-            .row::<FieldHints>(id)
-            .map_or("", |(_, hint)| hint)
-    }
-
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
         let across = self.engine().reports_scroll_x(id);
         let (lo, hi) = (self.quiet_interval(id)).unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
@@ -187,9 +170,9 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
-            // The record of a date or time button combines the ISO value and current bounds.
+            // The record of a date or time button needs the ISO value and bounds to rename it in a new language.
             #[cfg(all(exact_native, exact_date_input))]
-            if bit & (MASK_TEXT_STR | MASK_META_STR) != 0
+            if bit & (MASK_TEXT_STR | MASK_META_STR | MASK_TEXT_STYLE) != 0
                 && crate::fields::date_or_time(snapshot, id).is_some()
             {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
@@ -479,6 +462,8 @@ impl Session {
             mark_rows!(access_actions, MASK_META_STR);
             #[cfg(exact_access_sets)]
             mark_rows!(access_sets, MASK_META_STR);
+            #[cfg(exact_interest)]
+            mark_rows!(invocations, MASK_META_STR);
             #[cfg(any(exact_access_options, exact_advisory))]
             mark_rows!(advisory_titles, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
@@ -566,6 +551,8 @@ impl Session {
                     Some(Table::AccessActions) => MASK_META_STR,
                     #[cfg(exact_access_sets)]
                     Some(Table::AccessSet) => MASK_META_STR,
+                    #[cfg(exact_interest)]
+                    Some(Table::Invocation) => MASK_META_STR,
                     #[cfg(any(exact_access_options, exact_advisory))]
                     Some(Table::AdvisoryTitle) => MASK_META_STR,
                     #[cfg(all(
@@ -842,9 +829,12 @@ impl Session {
                 }
                 #[cfg(exact_native)]
                 if crate::core_engine::SNAP {
-                    if let Some((p, _)) = self.snapshot.row::<SnapPort>(id) {
+                    if let Some((p, runs)) = self.snapshot.row::<SnapPort>(id) {
                         buf[flags_at] |= 1 << 5;
-                        buf.extend([p.axes as u8, p.mandatory as u8]);
+                        buf.extend([
+                            p.axes as u8,
+                            p.mandatory as u8 | (u8::from(!runs.is_empty()) << 1),
+                        ]);
                         push_floats(
                             &mut buf,
                             [
@@ -854,6 +844,9 @@ impl Session {
                                 p.padding_left,
                             ],
                         );
+                        if !runs.is_empty() {
+                            push_str(&mut buf, runs);
+                        }
                     }
                     if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
                         buf[flags_at] |= 1 << 6;
@@ -1178,12 +1171,18 @@ impl Session {
                 if let Some((_, wire)) = self.snapshot.row::<exact_scene::BoxShadow>(id) {
                     let layers =
                         exact_scene::shadow::decode_base64_wire(wire).expect("scene shadow");
-                    for layer in layers.iter().filter(|layer| !layer.drop) {
+                    for layer in layers.iter().filter(|layer| !layer.drop || layer.glyph) {
                         let rgba = shade(layer.light_rgba, layer.dark_rgba);
-                        buf.push(0x80 | u8::from(layer.inset));
+                        // The scene stores sigma for glyphs. Canvas layers share the CSS blur length.
+                        let (tag, blur) = if layer.glyph {
+                            (0x82, 2.0 * layer.blur)
+                        } else {
+                            (0x80 | u8::from(layer.inset), layer.blur)
+                        };
+                        buf.push(tag);
                         push_floats(
                             &mut buf,
-                            [layer.offset_x, layer.offset_y, layer.blur, layer.spread],
+                            [layer.offset_x, layer.offset_y, blur, layer.spread],
                         );
                         push_u32(&mut buf, rgba_to_argb(rgba));
                     }
@@ -1238,6 +1237,13 @@ impl Session {
                         push_u32(&mut buf, value);
                     }
                     push_str(&mut buf, role);
+                }
+                #[cfg(exact_interest)]
+                if let Some((inv, _)) = self.snapshot.row::<exact_scene::Invocation>(id) {
+                    if inv.interest != 0 {
+                        buf.push(0x2d);
+                        push_u32(&mut buf, inv.interest);
+                    }
                 }
                 #[cfg(exact_advisory)]
                 if let Some((_, row)) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id) {

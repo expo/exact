@@ -653,6 +653,44 @@ fn the_article_of_the_guide_advances_only_on_completion() {
 }
 
 #[test]
+fn installed_gamepad_lists_shortcuts_only_on_hosts_with_a_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.cards","name":"Cards"},"web_shortcuts":{}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module", "install", "gamepad"].map(String::from), app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let card = include_str!("../../../modules/schema/src/local/install/gamepad/card.contract");
+    // Test the module refusal independently of the shortcut attribute.
+    let keyboard = card.replace("3 GamepadA", "3").replace("4 GamepadB", "4");
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let supported = matches!(host, "ios" | "macos" | "web");
+        fs::write(
+            app.join("app.contract"),
+            if supported { card } else { &keyboard },
+        )
+        .unwrap();
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if supported {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("local/gamepad")
+                        && d.message.contains("gamepadShortcuts")
+                        && d.message.contains("without hints")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn installed_audio_and_midi_check_on_each_playback_host() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
@@ -1138,4 +1176,25 @@ precondition((try? GroupFiles(root)) == nil)
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn fit_caption_checks_the_dashboard_providers() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contract/reference/docs/patterns/dashboard/chart");
+    for host in ["ios", "macos", "android", "web", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], &app);
+        if matches!(host, "linux" | "windows") {
+            assert!(
+                out.findings.iter().any(|d| {
+                    d.message.contains("local/fit-caption")
+                        && d.message.contains(r#"text "24" aria-hidden=true"#)
+                }),
+                "{host}: {:?}",
+                out.findings
+            );
+        } else {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        }
+    }
 }

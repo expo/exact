@@ -4666,7 +4666,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -5426,7 +5426,7 @@ component Nested:
 ```
 
 ```text
-3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `nav`
 ```
 
 ### `route-guard-next-type`
@@ -6556,7 +6556,7 @@ virtualized lists nest one level deep: this list is inside a virtualized list th
 ### `lower-collection-edge`
 
 ```text
-`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web or macOS, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
+`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web, macOS or Linux, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
 ```
 
 ### `lower-collection-envelope`
@@ -6812,11 +6812,32 @@ component Card:
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
+### `lower-component-style`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1:
+        text "Price"
+component Card:
+  slot
+  state tone = "red"
+  view:
+    column:
+      with style(color=tone):
+        children
+```
+
+```text
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+```
+
 ### `lower-count`
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on web and Android. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
+`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -7905,6 +7926,12 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-live-page`
+
+```text
+`…` is `live`, but in a route's page or a list's row the native apps ask for it once and do not see later changes. Declare it in the root component and pass its value here, or `refresh` it
+```
+
 ### `lower-lowest-param`
 
 ```contract
@@ -8466,6 +8493,22 @@ component App:
 7:25 [lower-reorder-key] `reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `number`
 ```
 
+### `lower-repeated-id`
+
+```contract
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
+```
+
+```text
+4:7 warning [lower-repeated-id] Several elements on the page have this `id`, so a control that refers to it can get the wrong name or none. Give each its own, as in id=`title-${name}`, and refer to that
+```
+
 ### `lower-replace-root`
 
 ```contract
@@ -8514,6 +8557,7 @@ component A:
 ### `lower-resource-keep`
 
 ```text
+Remove `keep` from `…`. Exact does not write the pictures of `…` to disk.
 `keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`
 ```
 
@@ -9009,6 +9053,20 @@ component App:
 
 ```text
 19:8 warning [lower-shared-then] `answered` runs after an answer to `reserved` and after one to `cancelled`, and each keeps its last answer. Once this is true for `reserved`, a later answer to `cancelled` takes this branch too. Write an action for each after `then`, and put what they share in a third action that both call
+```
+
+### `lower-shared-twice`
+
+```contract
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+```
+
+```text
+4:33 warning [lower-shared-twice] `sharedElement="label"` is also on the element at line 5, and they show together. A name moves only while one element on the screen has it, so none of them moves. Give each its own name, or show one at a time
 ```
 
 ### `lower-signed-out-answer`
@@ -9943,7 +10001,8 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-bytes`
 
 ```text
-`…` of `…` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
+… carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
 ```
 
 ### `contract-module-color`
@@ -10038,22 +10097,23 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
+Place a Viewfinder from @exact/media to call takePhoto on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only iOS, Android and Linux open reminder paths.
+Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
-Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.
+Viewfinder from @exact/media needs iOS or Android. On the web remove the view and call takePhoto directly.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
-iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
@@ -10119,7 +10179,7 @@ component A:
 ### `contract-source-root`
 
 ```text
-`source …` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are
+`source …` is declared outside the app's root file. Move it to `app.contract`. Every file can call it by name, without `use`
 ```
 
 ### `contract-style-literal`
@@ -10244,7 +10304,7 @@ no built-in module `…`; the built-ins are …
 ### `contract-use-cycle`
 
 ```text
-… returns to a file already being loaded
+… returns to a file already being loaded. Leave out sources and APIs: every file calls those of the app's root file by name, without `use`. Move any other shared declaration to a third file
 ```
 
 ### `contract-use-declaration`
@@ -10398,7 +10458,6 @@ No `…` has id `…`
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
 Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
-`map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
@@ -10706,15 +10765,8 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac host draws with the canonical renderer yet. Remove `renderer` from app.json.
+Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
-```
-
-### `grant-device-missing`
-
-```text
-… needs `… …`'s purpose, and strings/….json has no "…": add `…`, the text the person is shown when asked (the build refuses the grant without it)
-… … unless the app grants `…`, and no file of the app's data module names it: add `…` to ……
 ```
 
 ### `grant-missing`
@@ -11242,7 +11294,7 @@ a … dial has a closed range: `in low..high`
 ### `forma-dial-target`
 
 ```text
-`…` changes while the app runs, which … does not show yet. Target the web, or remove `runtime` and `setDial`
+`…` changes while the app runs, which … does not show yet. Remove `runtime` and `setDial`
 ```
 
 ### `forma-duplicate`
@@ -12039,6 +12091,12 @@ unterminated escape in JSON string
 `…` is … source; a declared source takes a name of its own
 ```
 
+### `source-image-target`
+
+```text
+`…` cannot show the picture that `…` answers yet. Only the web takes `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
+```
+
 ### `source-line`
 
 ```contract
@@ -12098,6 +12156,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 ### `snapshot-color`
 
 ```text
+`…` on `…`: `…` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.
 `…`: use an sRGB colour, a system colour role or a named colour asset
 ```
 
@@ -12205,7 +12264,9 @@ keep at most one link when declaring a small or accessory family, or declare onl
 
 ### `snapshot-manifest`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: on Android a `kind` has at most 100 letters
+```
 
 ### `snapshot-native`
 

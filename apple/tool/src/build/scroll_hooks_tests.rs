@@ -148,7 +148,7 @@ component App:
 }
 
 #[test]
-fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
+fn scroll_drag_listeners_select_the_delegate_and_shown_input() {
     let source = r#"component App:
   state moving = false
   action grab:
@@ -157,7 +157,11 @@ fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
     scroll height=120 scrolldragstart=grab:
       text (moving ? "Moving" : "Today")
 "#;
-    for (binding, listens) in [("scrolldragstart=grab", true), ("", false)] {
+    for (binding, listens, releases) in [
+        ("scrolldragstart=grab", true, false),
+        ("scrolldragend=grab", true, true),
+        ("", false, false),
+    ] {
         let plan = contract::compile(&source.replace("scrolldragstart=grab", binding)).unwrap();
         crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
         let reports = crate::selection::reports(&plan);
@@ -186,11 +190,10 @@ fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
         }
         .emit(&mut links);
         assert_eq!(links.contains(".scrolldragstart"), listens);
+        assert_eq!(links.contains(".scrolldragend"), releases);
+        assert_eq!(links.contains("func scrollViewWillEndDragging("), releases);
         assert!(!links.contains("typealias PlatformScroll = CompletionScroll"));
-        assert_eq!(
-            exact_core_link::emit_appkit(&plan, false, false, true, true).is_err(),
-            listens
-        );
+        exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
     }
     let column = contract::compile(&source.replace("scroll height", "column height")).unwrap();
     let refusals = crate::admit::admit_ios_plan(&column, &crate::root(), false).unwrap_err();
@@ -416,6 +419,42 @@ fn only_grouped_cards_link_the_row_separator_painter() {
             assert!(!out.contains("struct SidebarLists"));
             assert_eq!(out.contains("func currentImageSource"), expected && !images);
         }
+    }
+}
+
+#[test]
+fn sidebar_counts_link_only_for_count() {
+    for (part, linked) in [
+        (r#"time datetime=120000 format="relative""#, false),
+        ("Count(value=128)", true),
+    ] {
+        let source = format!(
+            r#"use Count from "exact:content"
+component Inbox:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/notes":
+          text "Notes"
+          {part}
+"#
+        );
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        let mut hooks = SwiftHooks {
+            appearance: true,
+            route_split: true,
+            window_host: true,
+            chrome_badges: true,
+            ..Default::default()
+        };
+        hooks.owner.inspector = true;
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("SidebarCount.swift")),
+            linked
+        );
     }
 }
 

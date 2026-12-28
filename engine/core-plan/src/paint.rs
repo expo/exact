@@ -209,6 +209,7 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
+    pub symbol_replace: bool,
     pub symbol_palette: Option<Palette>,
     pub tint: Option<Tint>,
     pub corners: Corners,
@@ -236,6 +237,9 @@ pub struct PaintInputs<'a> {
     pub transition: Option<&'a crate::presentation::CssList>,
     /// The duration a mount's layout choice selects, in seconds.
     pub layout_duration: Option<f32>,
+    /// The text of a `transform` list, for a host that draws one on a box.
+    #[cfg(not(exact_core_product))]
+    pub transform_list: Option<&'a str>,
     pub scale_origin: Option<ScaleOrigin>,
     pub color_scheme: Option<u8>,
     pub accent_color: Option<ScopeColor>,
@@ -269,7 +273,9 @@ impl PaintInputs<'_> {
             .then(|| self.symbol_palette.as_deref())
             .flatten()
             .unwrap_or_default();
-        (self.symbol_rendering, palette)
+        // ImageStyle reserves the low two bits for the kernel rendering mode.
+        let flags = self.symbol_rendering | (u32::from(self.symbol_replace) << 2);
+        (flags, palette)
     }
 }
 
@@ -385,6 +391,7 @@ impl PaintOp {
     scalar!(layout_duration, Transition, Points, optional_float);
     scalar!(fit => object_fit, ObjectFit, Fit, identity);
     scalar!(symbol_rendering, SymbolRendering, Fit, identity);
+    scalar!(symbol_replace, SymbolEffect, Fit, |n| n != 0);
     scalar!(press_haptic, PressHaptic, Fit, identity);
     #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
     scalar!(popover_side, PositionArea, Fit, identity);
@@ -520,8 +527,9 @@ impl PaintOp {
                 PaintField::Corner(i),
                 PaintValue::Rem(n.to_bits()),
                 |out, [n, _], [i, _], basis| {
-                    out.corners[i as usize] =
-                        [basis.core.body_font().points() * f32::from_bits(n); 2];
+                    let limit = basis.row.layout.map_or(0, |l| l.text_limit());
+                    let body = basis.core.body_font().limited(limit);
+                    out.corners[i as usize] = [body.points() * f32::from_bits(n); 2];
                     out.corners_written = true;
                 },
             )
@@ -631,6 +639,8 @@ enum Op {
         #[cfg(exact_dials)]
         dialed: Option<Box<crate::modes::Moded>>,
     },
+    #[cfg(not(exact_core_product))]
+    TransformList(alloc::sync::Arc<str>),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -748,6 +758,8 @@ impl Op {
             Declaration::Dashes(d) => Some(Self::Dashes(d)),
             Declaration::Gradient(g) => Some(Self::Gradient(g)),
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
+            #[cfg(not(exact_core_product))]
+            Declaration::TransformList(text) => Some(Self::TransformList(text)),
             #[cfg(not(exact_core_no_std))]
             Declaration::Transition(list) => Some(Self::Transition(list)),
             Declaration::Timeline(t) => Some(Self::Timeline(t)),
@@ -1166,6 +1178,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Dashes(d) => out.dashes = Some(d.clone()),
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
+            #[cfg(not(exact_core_product))]
+            Op::TransformList(text) => out.transform_list = Some(text),
             #[cfg(not(exact_core_no_std))]
             Op::Transition(list) => out.transition = Some(list),
             Op::Timeline(t) => t.apply(&mut out.timeline),

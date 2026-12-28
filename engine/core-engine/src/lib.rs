@@ -57,7 +57,7 @@ mod development;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 mod dialogs;
 #[cfg(not(exact_core_no_std))]
-pub use clock_arm::PostedInputs;
+pub use clock_arm::{ParkedInput, PostedInputs};
 #[cfg(exact_live_streams)]
 pub use data::events::{StreamCommand, StreamInput, StreamTurn};
 #[cfg(exact_engine_development)]
@@ -115,11 +115,15 @@ pub use host_commands::{
 #[cfg(exact_live_reads)]
 mod feeds;
 mod input;
+#[cfg(feature = "intersections")]
+mod intersections;
 mod journal;
 #[cfg(exact_later_rows)]
 mod later;
 #[cfg(not(exact_core_no_std))]
 mod lifecycle;
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+mod root_margin;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
@@ -155,6 +159,11 @@ mod refusal;
 mod reorder;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveal_results;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_shared_settings, exact_watch_state)
+))]
+mod root_state;
 #[cfg(all(
     not(exact_core_no_std),
     any(not(exact_core_product), exact_shared_settings)
@@ -199,7 +208,7 @@ mod sites;
 #[cfg(not(exact_core_no_std))]
 mod submit;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
-pub use submit::ExternalHrefOutcome;
+pub use submit::{ends_held_state, ExternalHrefOutcome, GONE};
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
@@ -214,6 +223,8 @@ mod terminal_motion;
 mod terminal_reload;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
+#[cfg(feature = "intersections")]
+pub use intersections::{Intersection, Observer};
 #[cfg(not(exact_core_no_std))]
 #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
 pub use publication::HeldLooks;
@@ -460,6 +471,198 @@ impl CoreEngine {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Dispatch an input that has left the queue, after the work due before it. `accepts` then
+    /// says whether a companion's published target still takes it.
+    fn run_input(
+        &mut self,
+        #[cfg_attr(exact_core_no_std, allow(unused_mut))] mut queued: QueuedInput,
+        #[cfg(exact_back_fence_active)] back_fence: Option<Option<u64>>,
+        #[cfg(not(exact_core_no_std))] accepts: Option<&dyn Fn(&Self) -> bool>,
+    ) -> Verdict {
+        #[cfg(all(exact_native, exact_host_appkit))]
+        if let Event::Native {
+            kind: exact_scene::NativeEvent::Key,
+            ..
+        } = &queued.event
+        {
+            self.window.prevented_key = None;
+        }
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = Verdict::Idle;
+        }
+        #[cfg(not(exact_core_no_std))]
+        if let Some((arm, end)) = queued.wake {
+            return self.fire_deadline(arm, end);
+        }
+        if self.session.is_none() && matches!(queued.event, Event::Clock { .. }) {
+            return Verdict::Ended;
+        }
+        #[cfg(not(exact_core_no_std))]
+        let due_verdict = if queued.arrival.is_some() {
+            self.settle_timed_arrival(&mut queued.arrival, queued.order)
+        } else {
+            Verdict::Accepted
+        };
+        #[cfg(exact_core_no_std)]
+        let due_verdict = Verdict::Accepted;
+        if DATA || const { SELECT & exact_core_plan::TIMERS != 0 } {
+            if let Some(arrival) = queued.arrival_ms {
+                self.live_due(arrival);
+            }
+            if let Event::Clock { by_ms } = queued.event {
+                if let Some(verdict) = self.clock_due(by_ms) {
+                    #[cfg(not(exact_core_no_std))]
+                    self.finish_timed_arrival(false);
+                    return verdict;
+                }
+            }
+        }
+        // A companion judges the frames of its own scene.
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        let lives = accepts.is_some() || self.outlives_refusal(&mut queued.event);
+        // The due work above can cover, disable or remove the input's target.
+        #[cfg(not(exact_core_no_std))]
+        let admitted = match queued.event {
+            #[cfg(exact_native)]
+            _ if !lives || queued.delivery == NativeDelivery::RetiredClose => Err(Verdict::Dropped),
+            #[cfg(exact_native)]
+            Event::Shown { input, .. }
+                if queued.delivery == NativeDelivery::Finish && self.finishes_use(&input) =>
+            {
+                Ok(*input)
+            }
+            event => self.admit_shown_input(event, queued.captured),
+        };
+        #[cfg(not(exact_core_no_std))]
+        let mut event = match admitted {
+            Ok(event) => event,
+            Err(verdict) => return self.refuse_input(verdict, due_verdict),
+        };
+        #[cfg(not(exact_core_no_std))]
+        if accepts.is_some_and(|accepts| !accepts(self)) {
+            return self.refuse_input(Verdict::Dropped, due_verdict);
+        }
+        #[cfg(exact_core_no_std)]
+        let mut event = queued.event;
+        let input = if let Event::Shown {
+            revision,
+            generation,
+            input,
+        } = &mut event
+        {
+            let node = match **input {
+                Event::Press { node }
+                | Event::MousePress { node, .. }
+                | Event::Text { node, .. }
+                | Event::Field { node, .. } => node,
+                _ => return self.refuse_input(Verdict::Dropped, due_verdict),
+            };
+            let target = exact_scene::Target::new(*revision, node, *generation);
+            if !self.accepts_shown(target, input) {
+                return self.refuse_input(Verdict::Dropped, due_verdict);
+            }
+            input.as_mut()
+        } else {
+            &mut event
+        };
+        #[cfg(any(exact_native, exact_engine_development))]
+        let secure = queued.secure || self.secure(input);
+        // A masked key cannot reproduce the action when the test reopens this turn.
+        #[cfg(exact_engine_development)]
+        if secure && matches!(input, Event::Key { .. }) {
+            return self.refuse_input(Verdict::AppRefused, due_verdict);
+        }
+        #[cfg(exact_engine_development)]
+        let mut dev_aimed = self.dev_aim_input(input);
+        #[cfg(exact_back_fence_active)]
+        if let Some(want) = back_fence {
+            #[cfg(exact_native)]
+            let blocked = self.has_pending_dialog_show();
+            #[cfg(not(exact_native))]
+            let blocked = false;
+            if blocked || (ROUTES && want.is_some_and(|w| self.back_top_visit() != Some(w))) {
+                self.receiver.dispatched = Verdict::Dropped;
+                return self.refuse_input(Verdict::Dropped, due_verdict);
+            }
+        }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        let origin = {
+            // AppKit itself says whether a person is behind a call. It needs only the element.
+            let person = cfg!(exact_host_appkit)
+                || queued.captured && queued.order == clock_arm::PostedOrder::Arrival;
+            (person && !self.plan.modules.is_empty())
+                .then(|| self.person_behind(input))
+                .flatten()
+        };
+        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+        let issuer = self.issuing_action(input);
+        let mut writes = Vec::new();
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        let verdict = self.dispatch_event(
+            input,
+            &mut writes,
+            #[cfg(exact_engine_development)]
+            dev_aimed.as_mut().map(|(detail, _)| detail),
+        );
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = verdict;
+        }
+        #[cfg(not(exact_core_no_std))]
+        self.finish_timed_arrival(verdict == Verdict::Accepted);
+        #[cfg(any(exact_native, exact_engine_development))]
+        if secure {
+            let edit = input::mask(&mut event);
+            if const { input::fields::typed(SELECT) } {
+                let passwords = self.log.passwords.get_or_insert_default();
+                passwords.edit = Some(edit);
+                #[cfg(exact_engine_development)]
+                if let (input::SecureEdit::Text, Some((_, old))) = (edit, &dev_aimed) {
+                    passwords.records.extend(
+                        old.iter()
+                            .filter(|(name, value)| {
+                                value.starts_with('[') && writes.iter().any(|w| w.slot == *name)
+                            })
+                            .cloned(),
+                    );
+                }
+            } else {
+                for write in &mut writes {
+                    write.value = format!("\"{}\"", input::MASKED);
+                }
+            }
+        }
+        #[cfg(not(exact_core_no_std))]
+        let arrival = queued.arrival;
+        #[cfg(exact_core_no_std)]
+        let arrival = None;
+        let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if let Some(origin) = origin.filter(|_| verdict == Verdict::Accepted) {
+            let turn = self.log.turns.last().expect("recorded input");
+            self.calls
+                .activated
+                .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
+        }
+        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+        if let Some(name) = issuer.filter(|_| verdict == Verdict::Accepted) {
+            let released = &self.log.turns.last().expect("recorded input").released;
+            let named = released.iter().map(|&ticket| (ticket, name));
+            self.calls.issuers.extend(named);
+        }
+        #[cfg(exact_engine_development)]
+        if let Some((input, old)) = dev_aimed {
+            self.describe_last_turn(input, old, secure);
+        }
+        if due_verdict != Verdict::Accepted {
+            due_verdict
+        } else {
+            verdict
+        }
+    }
+
     /// Ends the turn of an input that is not dispatched. A failure of the work that was due
     /// before it is the turn's verdict.
     fn refuse_input(&mut self, refused: Verdict, due: Verdict) -> Verdict {
@@ -567,7 +770,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let window = make_window(used);
         let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
         let sites = publication::Sites::new(shared.clone(), used, links)?;
-        let view = PublicationState::new(scene, generation, sites, used);
+        let view = PublicationState::new(scene, generation, sites, plan, used);
         let log = TurnLog {
             #[cfg(any(exact_native, exact_engine_development))]
             passwords: match input::fields::typed(SELECT) && used.contains_key("prop.type") {
@@ -1045,187 +1248,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn run(&mut self) -> Verdict {
         self.sync_auth_fence();
-        #[cfg_attr(exact_core_no_std, allow(unused_mut))]
-        let Some(mut queued) = self.queue.pop_front() else {
+        let Some(queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
-        #[cfg(all(exact_native, exact_host_appkit))]
-        if let Event::Native {
-            kind: exact_scene::NativeEvent::Key,
-            ..
-        } = &queued.event
-        {
-            self.window.prevented_key = None;
-        }
-        #[cfg(exact_dispatch_receipt)]
-        {
-            self.receiver.dispatched = Verdict::Idle;
-        }
         #[cfg(exact_back_fence_active)]
         let back_fence = self.advance_back_fence_on_pop();
-        #[cfg(not(exact_core_no_std))]
-        if let Some((arm, end)) = queued.wake {
-            return self.fire_deadline(arm, end);
-        }
-        if self.session.is_none() && matches!(queued.event, Event::Clock { .. }) {
-            return Verdict::Ended;
-        }
-        #[cfg(not(exact_core_no_std))]
-        let due_verdict = if queued.arrival.is_some() {
-            self.settle_timed_arrival(&mut queued.arrival, queued.order)
-        } else {
-            Verdict::Accepted
-        };
-        #[cfg(exact_core_no_std)]
-        let due_verdict = Verdict::Accepted;
-        if DATA || const { SELECT & exact_core_plan::TIMERS != 0 } {
-            if let Some(arrival) = queued.arrival_ms {
-                self.live_due(arrival);
-            }
-            if let Event::Clock { by_ms } = queued.event {
-                if let Some(verdict) = self.clock_due(by_ms) {
-                    #[cfg(not(exact_core_no_std))]
-                    self.finish_timed_arrival(false);
-                    return verdict;
-                }
-            }
-        }
-        // The due work above can cover, disable or remove the input's target.
-        #[cfg(not(exact_core_no_std))]
-        let admitted = match queued.event {
-            #[cfg(exact_native)]
-            _ if queued.delivery == NativeDelivery::RetiredClose => Err(Verdict::Dropped),
-            #[cfg(exact_native)]
-            Event::Shown { input, .. }
-                if queued.delivery == NativeDelivery::Finish && self.finishes_use(&input) =>
-            {
-                Ok(*input)
-            }
-            event => self.admit_shown_input(event, queued.captured),
-        };
-        #[cfg(not(exact_core_no_std))]
-        let mut event = match admitted {
-            Ok(event) => event,
-            Err(verdict) => return self.refuse_input(verdict, due_verdict),
-        };
-        #[cfg(exact_core_no_std)]
-        let mut event = queued.event;
-        let input = if let Event::Shown {
-            revision,
-            generation,
-            input,
-        } = &mut event
-        {
-            let node = match **input {
-                Event::Press { node }
-                | Event::MousePress { node, .. }
-                | Event::Text { node, .. }
-                | Event::Field { node, .. } => node,
-                _ => return self.refuse_input(Verdict::Dropped, due_verdict),
-            };
-            let target = exact_scene::Target::new(*revision, node, *generation);
-            if !self.accepts_shown(target, input) {
-                return self.refuse_input(Verdict::Dropped, due_verdict);
-            }
-            input.as_mut()
-        } else {
-            &mut event
-        };
-        #[cfg(any(exact_native, exact_engine_development))]
-        let secure = queued.secure || self.secure(input);
-        // A masked key cannot reproduce the action when the test reopens this turn.
-        #[cfg(exact_engine_development)]
-        if secure && matches!(input, Event::Key { .. }) {
-            return self.refuse_input(Verdict::AppRefused, due_verdict);
-        }
-        #[cfg(exact_engine_development)]
-        let mut dev_aimed = self.dev_aim_input(input);
-        #[cfg(exact_back_fence_active)]
-        if let Some(want) = back_fence {
-            #[cfg(exact_native)]
-            let blocked = self.has_pending_dialog_show();
-            #[cfg(not(exact_native))]
-            let blocked = false;
-            if blocked || (ROUTES && want.is_some_and(|w| self.back_top_visit() != Some(w))) {
-                self.receiver.dispatched = Verdict::Dropped;
-                return self.refuse_input(Verdict::Dropped, due_verdict);
-            }
-        }
-        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        let origin = {
-            // AppKit itself says whether a person is behind a call. It needs only the element.
-            let person = cfg!(exact_host_appkit)
-                || queued.captured && queued.order == clock_arm::PostedOrder::Arrival;
-            (person && !self.plan.modules.is_empty())
-                .then(|| self.person_behind(input))
-                .flatten()
-        };
-        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
-        let issuer = self.issuing_action(input);
-        let mut writes = Vec::new();
-        #[cfg(any(exact_native, exact_engine_development))]
-        self.start_password_turn();
-        let verdict = self.dispatch_event(
-            input,
-            &mut writes,
-            #[cfg(exact_engine_development)]
-            dev_aimed.as_mut().map(|(detail, _)| detail),
-        );
-        #[cfg(exact_dispatch_receipt)]
-        {
-            self.receiver.dispatched = verdict;
-        }
-        #[cfg(not(exact_core_no_std))]
-        self.finish_timed_arrival(verdict == Verdict::Accepted);
-        #[cfg(any(exact_native, exact_engine_development))]
-        if secure {
-            let edit = input::mask(&mut event);
-            if const { input::fields::typed(SELECT) } {
-                let passwords = self.log.passwords.get_or_insert_default();
-                passwords.edit = Some(edit);
-                #[cfg(exact_engine_development)]
-                if let (input::SecureEdit::Text, Some((_, old))) = (edit, &dev_aimed) {
-                    passwords.records.extend(
-                        old.iter()
-                            .filter(|(name, value)| {
-                                value.starts_with('[') && writes.iter().any(|w| w.slot == *name)
-                            })
-                            .cloned(),
-                    );
-                }
-            } else {
-                for write in &mut writes {
-                    write.value = format!("\"{}\"", input::MASKED);
-                }
-            }
-        }
-        #[cfg(not(exact_core_no_std))]
-        let arrival = queued.arrival;
-        #[cfg(exact_core_no_std)]
-        let arrival = None;
-        let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
-        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        if let Some(origin) = origin.filter(|_| verdict == Verdict::Accepted) {
-            let turn = self.log.turns.last().expect("recorded input");
-            self.calls
-                .activated
-                .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
-        }
-        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
-        if let Some(name) = issuer.filter(|_| verdict == Verdict::Accepted) {
-            let released = &self.log.turns.last().expect("recorded input").released;
-            let named = released.iter().map(|&ticket| (ticket, name));
-            self.calls.issuers.extend(named);
-        }
-        #[cfg(exact_engine_development)]
-        if let Some((input, old)) = dev_aimed {
-            self.describe_last_turn(input, old, secure);
-        }
-        if due_verdict != Verdict::Accepted {
-            due_verdict
-        } else {
-            verdict
-        }
+        self.run_input(
+            queued,
+            #[cfg(exact_back_fence_active)]
+            back_fence,
+            #[cfg(not(exact_core_no_std))]
+            None,
+        )
     }
 
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {

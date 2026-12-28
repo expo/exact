@@ -11,6 +11,70 @@ use exact_plan::Value;
 pub(super) struct Sizes {
     epoch: Option<u64>,
     reported: BTreeMap<Mount, [f64; 2]>,
+    /// Whether each text that listens is cut.
+    cut: BTreeMap<Mount, bool>,
+}
+
+impl DevState {
+    pub(crate) fn page_regions<const DATA: bool, const SELECT: u32>(
+        &self,
+        session: &Session<DATA, SELECT>,
+        mut slot: SlotId,
+    ) -> Option<Rc<[exact_core_plan::ReservedRegion]>> {
+        if self.regions.is_empty() {
+            return None;
+        }
+        let reader = session.reader();
+        loop {
+            let row = reader.get(slot)?;
+            if row
+                .properties
+                .string(StringProperty::NavigationKey)
+                .is_some()
+            {
+                return self
+                    .regions
+                    .get(&mount(&row, &session.style_reader()))
+                    .cloned();
+            }
+            slot = row.layout?.parent?;
+        }
+    }
+}
+
+fn reserved_region(row: &str) -> Option<exact_core_plan::ReservedRegion> {
+    let mut words = row.split_whitespace();
+    let id = words.next()?.parse().ok()?;
+    let kind = match words.next()? {
+        "division" => 0,
+        "occlusion" => 1,
+        _ => return None,
+    };
+    let active = match words.next()? {
+        "inactive" => 0,
+        "active" => 1,
+        _ => return None,
+    };
+    let mut frame = [0.; 4];
+    let mut margins = [0.; 4];
+    for point in &mut frame {
+        *point = words.next()?.parse().ok()?;
+    }
+    if words.clone().next().is_some() {
+        for point in &mut margins {
+            *point = words.next()?.parse().ok()?;
+        }
+    }
+    words
+        .next()
+        .is_none()
+        .then_some(exact_core_plan::ReservedRegion {
+            id,
+            kind,
+            active,
+            frame,
+            margins,
+        })
 }
 
 fn aligned(
@@ -41,6 +105,61 @@ fn aligned(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub(super) fn test_reserved_regions(&mut self, target: &str, value: &str) -> Verdict {
+        let page = || {
+            let slot = self.test_target(target)?;
+            let session = self.session.as_ref()?;
+            let reader = session.reader();
+            let row = reader.get(slot)?;
+            row.layout?.parent?;
+            row.properties.string(StringProperty::NavigationKey)?;
+            Some(mount(&row, &session.style_reader()))
+        };
+        let Some(key) = page() else {
+            return Verdict::InvalidOwner;
+        };
+        let regions = match value {
+            "absent" => None,
+            "empty" => Some(Vec::new()),
+            _ => {
+                let Some(rows) = value
+                    .split(',')
+                    .map(reserved_region)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Verdict::AppRefused;
+                };
+                Some(rows)
+            }
+        };
+        if !regions
+            .as_deref()
+            .is_none_or(exact_core_plan::ReservedRegion::valid_list)
+        {
+            return Verdict::AppRefused;
+        }
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(Session::reads_native_chain)
+        {
+            return Verdict::Idle;
+        }
+        let Some(dev) = self.inspect.dev.as_mut() else {
+            return Verdict::AppRefused;
+        };
+        if dev.regions.get(&key).map(Rc::as_ref) == regions.as_deref() {
+            return Verdict::Idle;
+        }
+        if let Some(rows) = regions {
+            dev.regions.insert(key, rows.into());
+        } else {
+            dev.regions.remove(&key);
+        }
+        self.view.status.changed(false);
+        Verdict::Accepted
+    }
+
     /// An authored engine leaves editor and window focus requests in action
     /// order. Window opens, including links, have already become intents.
     pub fn unpresented_command(&self) -> Option<&str> {
@@ -132,18 +251,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let core = session.core();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
         let mut next = BTreeMap::new();
+        let mut cuts = BTreeMap::new();
         let mut changes = Vec::new();
         for (row, _) in reader.preorder(&self.view.sites.roots).flatten() {
             let id = row.id;
-            let Some(handler) = session.handler_row(id, EventKind::Resize) else {
-                continue;
-            };
-            if !self
-                .judge_wake(&reader, &shown, id)
-                .is_some_and(|r| r.eligible)
-            {
+            let handler = session.handler_row(id, EventKind::Resize);
+            let tells = session.handler(id, EventKind::Truncationchange).is_some();
+            if handler.is_none() && !tells {
                 continue;
             }
+            let displayed = self
+                .judge_wake(&reader, &shown, id)
+                .is_some_and(|r| r.eligible);
+            let target = mount(&row, &session.style_reader());
+            if tells {
+                let cut = displayed && core.layout_driver().is_some_and(|d| d.cuts_text(id));
+                cuts.insert(target, cut);
+                if sizes.cut.get(&target) != Some(&cut) {
+                    let args = vec![Value::Bool(cut)];
+                    changes.push((target, row.number, EventKind::Truncationchange, args));
+                }
+            }
+            let Some(handler) = handler.filter(|_| displayed) else {
+                continue;
+            };
             let [_, _, width, height] = row.frame().map(f64::from);
             let [t, r, b, l] = core
                 .layout_driver()
@@ -158,7 +289,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .map(|bits| f64::from(f32::from_bits(bits)));
             let w = (width - l - r - bl - br).max(0.);
             let h = (height - t - b - bt - bb).max(0.);
-            let target = mount(&row, &session.style_reader());
             let size = [w, h];
             next.insert(target, size);
             if sizes.reported.get(&target) == Some(&size) {
@@ -171,18 +301,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     [l, t, w, h, t, l + w, t + h, l].map(Value::Number).into(),
                 ));
             }
-            changes.push((target, row.number, args));
+            changes.push((target, row.number, EventKind::Resize, args));
         }
         sizes.epoch = Some(reader.epoch());
         sizes.reported = next;
+        sizes.cut = cuts;
         let changed = !changes.is_empty();
-        for ((id, generation), node, args) in changes {
+        for ((id, generation), node, event, args) in changes {
             // An earlier listener can remove or replace a later one.
             let session = self.session.as_ref().unwrap();
             if session.shown_target(&self.view.numbers, node, generation) != Some(id) {
                 continue;
             }
-            let verdict = self.deliver_action_args(id, EventKind::Resize, &args, writes);
+            let verdict = self.deliver_action_args(id, event, &args, writes);
             if verdict != Verdict::Accepted {
                 return Err(verdict);
             }

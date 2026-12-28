@@ -19,6 +19,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "ScrollDrags.class",
             "SwipeRows.class",
             "SnapChanges.class",
+            "PinchesKt.class",
             "PointerHold.class",
             "PointerCanvas.class",
             "PointerHit.class",
@@ -98,6 +99,15 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "LaunchingApplication.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
+        }
+        let activity = fs::read(host.join("ExactActivity.class")).unwrap();
+        for name in ["Collection.kt", "CollectionStub.kt"] {
+            let expected = selected && name == "Collection.kt";
+            assert_eq!(
+                activity.windows(name.len()).any(|w| w == name.as_bytes()),
+                expected,
+                "{name}"
+            );
         }
         let fields = fs::read(host.join("ExactFieldHost.class")).unwrap();
         let sync = b"syncCaret";

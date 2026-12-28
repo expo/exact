@@ -47,6 +47,7 @@ pub struct Node {
     pub windowed: bool,
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
+    pub snap_runs: Option<String>,
     pub snap_port: Option<(u8, u8, [f32; 4])>,
     pub snap_area: Option<(u32, [u8; 2], u8, [f32; 4])>,
     pub ax_value: u32,
@@ -56,6 +57,7 @@ pub struct Node {
     pub max_zoom: Option<f32>,
     pub background: u32,
     pub light_icons: Option<bool>,
+    pub glyph_shadow: Option<([f32; 4], u32)>,
     /// Whether each layer is inset, its lengths and its ink. The first layer is on top.
     pub shadows: Vec<(bool, [f32; 4], u32)>,
     /// One pattern tag a byte: the top side in the lowest, then clockwise.
@@ -111,6 +113,7 @@ pub struct Node {
     pub image_url: String,
     pub object_fit: u8,
     pub placeholder: String,
+    pub interest: u32,
     pub description: String,
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
@@ -148,6 +151,8 @@ pub struct Audio {
     pub flags: u32,
     pub volume: f32,
     pub rate: f32,
+    #[cfg(exact_media_seek)]
+    pub position: f32,
     pub src: String,
     #[cfg(exact_audio_level)]
     pub id: String,
@@ -391,6 +396,11 @@ impl Mirror {
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
                 node.snap_port = (geometry & 32 != 0)
                     .then(|| (r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
+                node.snap_runs = node.snap_port.as_mut().and_then(|(_, flags, _)| {
+                    let present = *flags & 2 != 0;
+                    *flags &= !2;
+                    present.then(|| r.string())
+                });
                 node.snap_area = (geometry & 64 != 0).then(|| {
                     let owner = r.u32();
                     let align = [r.u8(), r.u8()];
@@ -488,6 +498,12 @@ impl Mirror {
                     node.shadows.push((has_hints == 0x81, lengths, r.u32()));
                     has_hints = r.u8();
                 }
+                node.glyph_shadow = (has_hints == 0x82).then(|| {
+                    let lengths = std::array::from_fn(|_| r.f32());
+                    let color = r.u32();
+                    has_hints = r.u8();
+                    (lengths, color)
+                });
                 node.border_patterns = 0;
                 if has_hints == 0x21 {
                     node.border_patterns = r.u32();
@@ -539,6 +555,13 @@ impl Mirror {
                     has_hints = r.u8();
                     set
                 });
+                node.interest = if has_hints == 0x2d {
+                    let id = r.u32();
+                    has_hints = r.u8();
+                    id
+                } else {
+                    0
+                };
                 node.description = String::new();
                 if has_hints == 0x2c {
                     node.description = r.string();
@@ -796,6 +819,8 @@ impl Mirror {
                         flags: r.u32(),
                         volume: r.f32(),
                         rate: r.f32(),
+                        #[cfg(exact_media_seek)]
+                        position: r.f32(),
                         src: r.string(),
                         #[cfg(exact_audio_level)]
                         id: r.string(),

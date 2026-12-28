@@ -320,7 +320,7 @@ impl Selected {
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
-            && self.config.event_streams.is_empty()
+            && (!standalone || self.config.event_streams.is_empty())
             && !self.uses_local_provider(plan)
             && !self.config.uikit.field_decorations
             && !self.config.inline_atoms
@@ -335,6 +335,7 @@ impl Selected {
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::text_language(plan))
+            && !(per_app && exact_core_plan::text_size_limit(plan))
         {
             return Ok(());
         }
@@ -357,6 +358,8 @@ impl Selected {
         manifest: &serde_json::Value,
         (has_canvas, resident, origin): (bool, bool, bool),
     ) -> Result<()> {
+        reject_if!(has_canvas && self.watch_state.is_some() =>
+            "An iOS app with its own Canvas drawer cannot sync watch state. Remove watch.sync from app.json or remove the drawer.".into());
         super::native_views::configure(&mut self.packages, has_canvas, resident)?;
         if self.module_host {
             self.packages.enable_installed_abi();
@@ -371,6 +374,7 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
+        self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
@@ -608,6 +612,7 @@ impl Selected {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
+        self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
@@ -624,6 +629,7 @@ impl Selected {
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
+            self.config.uikit.pointer_samples = plan.names_samples();
             self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
@@ -656,6 +662,9 @@ impl Selected {
         header.clear();
         if self.is_tier2() {
             header.push_str(swift_hooks::TIER2_TEXT_C_HEADER);
+            if self.config.canonical {
+                header.push_str("#include \"Canonical.h\"\n");
+            }
             if self.has_tier2_stress_lab() {
                 header.push_str(swift_hooks::TIER2_STRESS_LAB_C_HEADER);
             }
@@ -744,6 +753,22 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,
             ..self.config.clone()
         }
+    }
+
+    /// The canonical renderer's object, for an app that chooses it.
+    pub(super) fn canonical_archive(
+        &self,
+        out: &Path,
+        options: Options,
+        (catalogue, target, piece): (&str, Option<&str>, &str),
+        minimum_os: &str,
+    ) -> Result<Option<PathBuf>> {
+        let Some(target) = target.filter(|_| self.config.canonical) else {
+            return Ok(None);
+        };
+        let plan = self.ios_plan(options.development, (catalogue, target, piece), false);
+        let release = !options.development;
+        super::canonical_archive(&plan, minimum_os, release, out).map(Some)
     }
 
     /// The archive the product links: its own session archive, built in its directory, or

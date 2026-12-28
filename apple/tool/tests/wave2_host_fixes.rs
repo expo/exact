@@ -233,6 +233,9 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
     include_str!("navigation/StyleCornerClip.swift"),
     include_str!("../../swift/SnapAreas.swift"),
+    include_str!("../../swift/SnapRests.swift"),
+    include_str!("../../list-placement/AppliedPlacement.swift"),
+    include_str!("../../list-placement/ListPlacement.swift"),
 );
 
 #[test]
@@ -524,6 +527,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../scroll-edge/ClearBar.swift",
         "LeadingTitle.swift",
         "../title/TitleView.swift",
+        "../controls/RepeatTap.swift",
         "../title/TitleSegments.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
@@ -963,6 +967,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
+        "panes/SidebarCount",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
@@ -1079,6 +1084,16 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
         .unwrap();
     let join_path = tmp.path().join("JoinLayout.swift");
     fs::write(&join_path, format!("{owner_report}\n{joins}\n")).unwrap();
+    let mount_path = tmp.path().join("Mount.swift");
+    let (_, placement) = include_str!("../../swift/ApplierMount.swift")
+        .split_once("  func placement(")
+        .unwrap();
+    let (_, stack) = include_str!("../../appearance/SessionAppearance.swift")
+        .split_once("  func stackLayer(")
+        .unwrap();
+    let (stack, _) = stack.split_once("\n  }").unwrap();
+    let mount = format!("import UIKit\nextension SessionView {{\n  func stackLayer({stack}\n  }}\n  func placement({placement}");
+    fs::write(&mount_path, &mount).unwrap();
     let bin = tmp.path().join("arrangement");
     compile_swift(
         &[
@@ -1086,10 +1101,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             &host_source,
             &pane_source,
             &join_path,
+            &mount_path,
             &clock,
             &probe,
         ],
-        &[],
+        &["NAVIGATION", "APPEARANCE"],
         &bin,
     );
     let Some(sim) = own_simulator::acquire_duo_or_ios_simulator() else {
@@ -1149,10 +1165,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
                 &host_source,
                 &pane_source,
                 &join_path,
+                &mount_path,
                 &clock,
                 &probe,
             ],
-            &[],
+            &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );
         let result = run_on_sim(&sim, &mutant);
@@ -1170,17 +1187,28 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             "retained arrangement snapped",
         ),
         (
+            "state.mount(host, pair.panes)",
+            "for child in children { host.mount(child) }",
+            "pane descendants",
+        ),
+        (
+            "arrangedParent(self, UInt32(at)) ?? ",
+            "",
+            "pane descendants",
+        ),
+        (
             "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        controller.view.frame = frame\n      }",
             "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        joinLayout(host) { controller.view.frame = frame }\n      }",
             "initial arrangement animated",
         ),
     ] {
-        assert_eq!(host_text.matches(from).count(), 1, "{from}");
+        assert_eq!(host_text.matches(from).count() + mount.matches(from).count(), 1, "{from}");
+        fs::write(&mount_path, mount.replace(from, to)).unwrap();
         fs::write(&host_seed, host_text.replace(from, to)).unwrap();
         let mutant = tmp.path().join("mutant_host");
         compile_swift(
-            &[&source, &host_seed, &pane_source, &join_path, &clock, &probe],
-            &[],
+            &[&source, &host_seed, &pane_source, &join_path, &mount_path, &clock, &probe],
+            &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );
         let result = run_on_sim(&sim, &mutant);

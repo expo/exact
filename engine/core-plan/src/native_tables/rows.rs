@@ -1,7 +1,7 @@
 use super::{BindingKind, Plan};
 use crate::sites::{node_bindings, BindingKey};
 use exact_core::scene_delta::{columns::Value, Properties};
-use exact_core::{style_ir::literal, CoreSession, SlotId};
+use exact_core::{style_ir::literal, SlotId};
 use exact_core_eval::native_props::string_property;
 use exact_scene::{
     field_capitalization as capitalization, field_keyboard as keyboard,
@@ -144,8 +144,15 @@ pub type Effect = fn(u32, Option<f32>, Option<bool>, bool, &mut Sides);
 
 pub type Dialog = fn(&Properties) -> Result<(u32, String, u32), String>;
 pub type Part = fn(&Properties) -> Result<(Option<u32>, bool), String>;
-pub type Snap =
-    fn(&CoreSession, SlotId, u32, u8, [f32; 4], Option<(u32, u8, bool, [f32; 2])>, &mut Sides);
+pub type Snap = fn(
+    &crate::paint::Reader<'_>,
+    SlotId,
+    u32,
+    u8,
+    [f32; 4],
+    Option<(u32, u8, bool, [f32; 2])>,
+    &mut Sides,
+);
 
 pub(super) fn dialog(props: &Properties) -> Result<(u32, String, u32), String> {
     let closes = closedby_value(
@@ -413,9 +420,14 @@ pub(super) fn viewport(
             Some(Value::Bool(true)) => 2,
             _ => 0,
         };
-        if style != 0 || visibility != 0 {
+        let deferred_edges = match set.get(PropId::DeferredGestureEdges as u16) {
+            Some(Value::Int(mask)) if (0..=15).contains(mask) => *mask as u32 + 1,
+            Some(_) => return Err("invalid system gesture edge mask".into()),
+            None => 0,
+        };
+        if style != 0 || visibility != 0 || deferred_edges != 0 {
             let fade = code(PropId::StatusBarAnimation, &["fade"]);
-            let row = SystemBars::new(node, style, visibility, fade);
+            let row = SystemBars::new(node, style, visibility, fade, deferred_edges);
             SystemBars::of_mut(sides).insert(row.key(), (row, String::new()));
         }
     }
@@ -460,7 +472,7 @@ pub(super) fn effect(
 }
 
 pub(super) fn snap(
-    core: &CoreSession,
+    core: &crate::paint::Reader<'_>,
     slot: SlotId,
     node: u32,
     snap: u8,
@@ -481,7 +493,12 @@ pub(super) fn snap(
             bottom,
             left,
         );
-        SnapPort::of_mut(sides).insert(row.key(), (row, String::new()));
+        let rows = core
+            .windows
+            .filter(|_| y)
+            .and_then(|windows| windows.snap_rows(core, slot))
+            .unwrap_or_default();
+        SnapPort::of_mut(sides).insert(row.key(), (row, rows));
     }
     let align = snap >> 4;
     if align == 0 {

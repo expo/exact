@@ -88,6 +88,7 @@ pub(crate) fn emit_router_and_href_links(
             r#"struct AppRouteOwners {
   @inline(__always) func fitChanged() {}
   @inline(__always) var hasMounts: Bool { false }
+  @inline(__always) var panes: [UInt32: NSView] { [:] }
   @inline(__always) func pane(_ id: UInt32, _ generation: UInt32) -> NSView? { nil }
   @inline(__always) func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint { .zero }
   @inline(__always) func retainMounted(_ snapshot: Snapshot) {}
@@ -113,6 +114,11 @@ extension SessionView {
 "#]);
 
     let hrefs = selected.hrefs && selected.native_hints;
+    if selected.drag_links && hrefs {
+        exact_apple_tool::build::emit_drag_files(swift, selected.drag_files, true);
+        swift_sources!(swift; selected.drag_files => [include_str!("../swift/LinkFiles.swift")]
+            else "@MainActor func linkFileWriters(_ photos: [LinkPhoto]) -> [NSPasteboardWriting] { [] }\n");
+    }
     swift_sources!(swift; selected.drag_links && hrefs => [
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift")

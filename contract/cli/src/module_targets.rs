@@ -48,7 +48,11 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         };
         Some((
             local::provider_interface(provider),
-            plan.str(view.tag),
+            if provider == local::MEDIA_PROVIDER {
+                local::media::VIEW
+            } else {
+                plan.str(view.tag)
+            },
             slice,
             digest.unwrap_or_default(),
         ))
@@ -208,7 +212,7 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
-    if map.is_none() && exact_core_plan::text_language(plan) {
+    if map.is_none() && exact_core_plan::declares_text_language(plan) {
         if let Some(error) = text_language_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
@@ -298,9 +302,6 @@ fn check_target_with(
             Span::default(),
         )]);
     }
-    if let Some(error) = map_user_refusal(plan, target, sources) {
-        return Err(vec![error]);
-    }
     if sources.is_none() && !can_bind_dialog(target) && binds_dialog(plan) {
         return Err(vec![dialog_bind_refusal(target, Span::default())]);
     }
@@ -321,6 +322,30 @@ fn check_target_with(
         error.file = Some(file.into());
         error
     };
+    let preview = plan
+        .views
+        .iter()
+        .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
+    if preview && target == "web" {
+        errors.push(at_use(
+            local::media::VIEW,
+            "contract-module-target-unsupported",
+            "Viewfinder from @exact/media needs iOS or Android. On the web remove the view and call takePhoto directly.".into(),
+        ));
+    }
+    if !preview
+        && matches!(target, "ios" | "android")
+        && plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::media::PACKAGE_ID
+                && plan.str(m.declared) == local::media::PHOTO
+        })
+    {
+        errors.push(at_use(
+            local::media::PHOTO,
+            "contract-module-target-unsupported",
+            "Place a Viewfinder from @exact/media to call takePhoto on the active camera.".into(),
+        ));
+    }
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.
     for (pkg, name, slice, digest) in

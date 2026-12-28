@@ -117,6 +117,7 @@ The web, Android and Linux draw the header in the page as you wrote it. Before a
 
 On these hosts the `header` is an ordinary box, so its title and buttons stand under each other until you lay them out. Write `display="flex" align-items="center"` on the `header` and `flex=1` on the title to put them in one row, as this app does. To keep a subtitle under the title, put both in a `column` with `flex=1`. With `viewport-fit="cover"` on the root, give the `header` `padding-top="var(--exact-safe-area-inset-top)"` to keep it clear of the status bar. On a screen that does not scroll, put this padding [on the route](pitfalls.md#a-safe-area-inset-is-zero-inside-a-route) instead, so that the content also starts below the bar on iOS.
 
+- On iOS, tapping the selected segment in the title runs that tab’s `press` again. Check whether the tab is already selected in your action to scroll its list back to the top.
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.
 - In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
@@ -527,13 +528,15 @@ column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "me
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android, Linux and Windows refuse it.
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On macOS, Android, Linux and Windows a page cannot set `navigationDetent`.
 
 Three other route options change the presentation.
 
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
 - `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
+
+On iOS, put `-exact-defer-system-gestures="bottom"` on a full-screen drawing page to let a stroke start at the bottom edge. A repeated swipe can still go Home. The home indicator keeps its usual visibility. Dismissing the page restores the presenter's preference. To request several edges, separate their names with spaces, as in `"left bottom"`. Use physical edges (`top`, `right`, `bottom`, `left`) or `"none"` to clear an ancestor's request.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 
@@ -547,6 +550,7 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
     column navigationKey=`${e.id}` navigationPresentation=(e.name == "add" ? "modal" : "") background-color="-exact-background" position="absolute" inset=0:
 ```
 
+- On iOS, a keyed page with `navigationPresentation="modal"` can set a literal `navigationDetent="large"`, `"fit-content"` or a list such as `"fit-content large"`. If the route declares `detents`, those heights take precedence. Otherwise, `navigationSelectedDetent` selects a height from the page’s list. For `fit-content`, leave out `height` and a full-height `min-height` such as `"100%"` or `"100vh"` so the children set the page’s height. Even with `position="absolute" inset=0` the page measures its content at the sheet’s width. The key must identify a stack entry for UIKit to present a sheet.
 - With an empty value, a page whose route line has no `modal` opens as an ordinary pushed screen.
 - On iOS, macOS and Android, a computed value works only inside a navigation root: put `navigationKey` on the app's outer root element, or `navigationBack` on an enclosing element. Outside one, the page opens in place.
 - The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.

@@ -28,6 +28,18 @@ pub(crate) struct AppleOnly {
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::multiple_dates,
+        site: |sites| sites.multiple_dates,
+        message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::gesture_edges,
+        site: |sites| sites.gesture_edges,
+        message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::list_only,
         site: |sites| sites.list_only,
         message: "cannot limit a date picker to listed days. Remove `-exact-list-only` and check the chosen day in the change action",
@@ -227,9 +239,10 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "ios" | "android" | "linux") && local::routed_reminders(plan)
+    let message = if !matches!(target, "ios" | "macos" | "android" | "linux")
+        && local::routed_reminders(plan)
     {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, Android and Linux open reminder paths.")
+        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");
@@ -357,8 +370,14 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     }
     let dragged = |path: &contract_lower::DragPath| {
         let text = path.text.as_str();
-        let below = text.strip_prefix("app:/data/");
-        if let Some(below) = below.filter(|_| target == "linux") {
+        let below = text.strip_prefix("app:/data/").or_else(|| {
+            if target == "linux" {
+                None
+            } else {
+                text.strip_prefix("app:/tmp/")
+            }
+        });
+        if let Some(below) = below {
             // What `exact_fs::open_granted_file` opens. The last part of a computed path is open.
             let mut parts = below.split('/');
             if !path.whole {
@@ -370,7 +389,8 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         if !path.whole {
             return text.starts_with("assets/")
                 || "assets/".starts_with(text)
-                || target == "linux" && "app:/data/".starts_with(text);
+                || "app:/data/".starts_with(text)
+                || target != "linux" && "app:/tmp/".starts_with(text);
         }
         let ext = text.rsplit_once('.').map_or("", |(_, ext)| ext);
         text.starts_with("assets/")
@@ -380,7 +400,7 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     };
     let works = match target {
         "linux" => "`files` takes JPEG and PNG pictures below `assets/`, and files below `app:/data/` by their exact path, without `..`, `%` or `\\`.",
-        _ => "`files` takes JPEG and PNG pictures below `assets/`. Only Linux drags the files that an app keeps in `app:/data/`.",
+        _ => "`files` takes JPEG and PNG pictures below `assets/`, temporary files below `app:/tmp/` and readable files below `app:/data/`. Use an exact path without `..`, `%` or `\\`.",
     };
     let refused = sites.drag_paths.iter().filter(|path| !dragged(path));
     let refused: BTreeMap<_, _> = refused.map(|path| (path.span, path)).collect();
@@ -394,28 +414,6 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
             )
         })
         .collect()
-}
-
-pub(crate) fn map_user_refusal(
-    plan: &Plan,
-    target: &str,
-    sources: Option<&Sources>,
-) -> Option<CompileError> {
-    if !matches!(target, "ios" | "macos" | "android") || !local::maps::Level::of(plan).has_user() {
-        return None;
-    }
-    let span = sources
-        .and_then(|s| s.map_view()?.map_user)
-        .unwrap_or_default();
-    let error = name_error(
-        "contract-view-prop",
-        format!("`map-user` needs the web. On `{target}`, show the position with a `map-marker`. Use `if page.platform == \"web\":` with the resource `page = exactPage()` to draw `map-user` only on the web."),
-        span,
-    );
-    Some(match sources {
-        Some(sources) => sources.resolve(error),
-        None => error,
-    })
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {
@@ -477,7 +475,7 @@ pub use exact_core_plan::{binds_dialog, closes_bound_dialog};
 pub(crate) fn can_bind_dialog(target: &str) -> bool {
     matches!(
         target,
-        "web" | "ios" | "macos" | "android" | "linux" | "windows"
+        "web" | "ios" | "macos" | "android" | "linux" | "windows" | "terminal"
     )
 }
 

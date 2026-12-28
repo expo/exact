@@ -110,6 +110,8 @@ pub struct Archive {
     pub run_room: bool,
     /// Carry the language of a text.
     pub text_language: bool,
+    /// Hold the text of a subtree below a text size category.
+    pub text_size_limit: bool,
     /// Resolve the colour roles that follow `accent-color`.
     pub accent_roles: bool,
     /// Show the design in the modes of its axes.
@@ -119,7 +121,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 20] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 21] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -138,6 +140,7 @@ impl Archive {
             (&mut self.shared_derives, SHARED_SUFFIX),
             (&mut self.run_room, "+run-room"),
             (&mut self.text_language, "+text-language"),
+            (&mut self.text_size_limit, "+text-size-limit"),
             (&mut self.accent_roles, "+accent-roles"),
             (&mut self.theme_modes, "+theme-modes"),
             (&mut self.dials, "+dials"),
@@ -163,12 +166,15 @@ impl Archive {
     /// Whether the archive has the code that `marker` selects in a fixed product.
     pub fn links(&self, marker: &str) -> bool {
         match marker {
+            // Mobile hosts refuse fixed boxes.
+            FIXED_BOXES => false,
             FULL_DATES => self.full_dates,
             FILE_SIZES => self.file_sizes,
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
             RUN_ROOM => self.run_room,
             TEXT_LANGUAGE => self.text_language,
+            TEXT_SIZE_LIMIT => self.text_size_limit,
             ACCENT_ROLES => self.accent_roles,
             THEME_MODES => self.theme_modes || self.dials,
             DIALS => self.dials,
@@ -237,8 +243,18 @@ pub const GRID_ROWS: &str = "// grid row templates\n";
 /// Fixed products only need the `order` cascade when a box declares one.
 pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
+/// Fixed products only need the boxes that hold a `position="fixed"` one when a box can be fixed.
+pub const FIXED_BOXES: &str = "// fixed boxes\n";
+
 /// The host reads the hours that a person chose only for a plan that writes or shows them.
 pub const FORMAT_HOURS: &str = "// format hours\n";
+
+/// Datetime and interval progress read the presentation clock.
+pub const LIVE_TIME: &str = "// live time\n";
+/// CSS and layout transitions share a parser.
+pub const TRANSITIONS: &str = "// transition parser\n";
+/// JSON and GraphQL sources encode their arguments in the request body.
+pub const REQUEST_BODIES: &str = "// HTTP request bodies\n";
 
 /// The week's first day needs the regions' table and the person's setting.
 pub const FIRST_DAY: &str = "// first day of the week\n";
@@ -252,6 +268,9 @@ pub const FACE_OPTIONS: &str = "// face options\n";
 
 /// Fixed products only carry a text's language when an element declares `lang`.
 pub const TEXT_LANGUAGE: &str = "// text language\n";
+
+/// Fixed products only limit text sizes when a style sets `-exact-max-text-size`.
+pub const TEXT_SIZE_LIMIT: &str = "// text size limits\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";

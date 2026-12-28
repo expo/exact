@@ -330,6 +330,10 @@ impl ObjectImpl for GroupData {}
 impl FixedImpl for GroupData {}
 // SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
 unsafe impl IsSubclassable<fading::FadingData> for Group {}
+// SAFETY: As above.
+unsafe impl IsSubclassable<lined::RowData> for Group {}
+// SAFETY: As above.
+unsafe impl IsSubclassable<lined::FadingRowData> for Group {}
 impl WidgetImpl for GroupData {
     #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
@@ -496,7 +500,10 @@ pub(super) mod content;
 mod fading;
 mod fields;
 mod hints;
+mod lined;
 mod pressable;
+#[cfg(feature = "commands")]
+pub(super) mod ranges;
 mod roles;
 mod rows;
 mod sets;
@@ -555,7 +562,8 @@ impl Native {
             && self.role == c.role
             && (!canvas && standalone_image(c)) == self.widget.is::<DrawingArea>()
             && self.parent == c.parent
-            && (c.fades && c.port.is_none()) == self.widget.is::<fading::Fading>()
+            && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
+            && lined::fits(&self.widget, c.row.is_some())
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
@@ -583,6 +591,8 @@ impl Native {
         let motion = tx.clone();
         #[cfg(feature = "context-menus")]
         let context = tx.clone();
+        #[cfg(feature = "commands")]
+        let contacts = tx.clone();
         let drag = (tx.clone(), serial);
         let scroll = c
             .port
@@ -598,7 +608,7 @@ impl Native {
             .as_ref()
             .map(|_| forms::picker::Field::new(target, tx.clone()));
         #[cfg(feature = "commands")]
-        let kept = forms::Kept::new(c.kind, target, &tx, &applying);
+        let kept = forms::Kept::new(c, &tx, &applying);
         #[cfg(feature = "providers")]
         let mut child = None;
         let fresh = revealed.is_none();
@@ -734,8 +744,11 @@ impl Native {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
-                let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
-                    revealed.map_or_else(|| mounts.button(), |w| w.downcast::<Button>().unwrap())
+                let button = if c.kind == Kind::Pressable
+                    && (c.row.is_some() || c.role == Role::Button && !c.group)
+                {
+                    let new = || mounts.button(c.row.is_some());
+                    revealed.map_or_else(new, |w| w.downcast::<Button>().unwrap())
                 } else {
                     Button::builder().has_frame(c.kind == Kind::Button).build()
                 };
@@ -797,6 +810,14 @@ impl Native {
             });
             widget.add_controller(controller);
         }
+        #[cfg(feature = "commands")]
+        if c.meta.pointer.any() {
+            let slider = match &kept {
+                Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
+                _ => None,
+            };
+            contacts::attach(&widget, target, c.meta.pointer, slider, contacts);
+        }
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
@@ -851,6 +872,9 @@ impl Native {
     #[allow(deprecated)]
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
+        if let Some(row) = c.row {
+            lined::set(w, row.line);
+        }
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
         }
@@ -860,7 +884,9 @@ impl Native {
             if !rows::plain(c) {
                 group.imp().bound.set(true);
             }
-            group.imp().passive.set(c.passive);
+            // What such an element holds can still tell it of the pointer.
+            let ignored = c.meta.pointer_ignored && layers::hears_pointer(&c.meta);
+            group.imp().passive.set(c.passive || ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
             w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {

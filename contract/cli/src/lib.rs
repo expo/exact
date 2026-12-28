@@ -24,8 +24,8 @@ pub use build_advice::{
     Advised,
 };
 pub use collection::{
-    compile_path_collection_mapped, compile_path_ported, compile_path_ported_for_target,
-    has_mounted_reorder, CompiledCollection, PortCompiled,
+    check_android_collection, compile_path_collection_mapped, compile_path_ported,
+    compile_path_ported_for_target, has_mounted_reorder, CompiledCollection, PortCompiled,
 };
 mod activities;
 pub use exact_plan_kernel_helpers::drags;
@@ -123,6 +123,7 @@ mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod placed;
 pub use placed::placed_widgets;
+mod pictures;
 mod share;
 mod symbols;
 mod termination;
@@ -157,7 +158,7 @@ pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
-pub use image_sources::uses_image_data;
+pub use image_sources::{needs_network_source, uses_image_data};
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
     AuthManifest, CapturedManifest, Configuration, EntityKind, EventStream, Manifest, Parameter,
@@ -434,17 +435,25 @@ fn vars(file: &mut contract_syntax::File) -> Result<Vec<CompileError>, CompileEr
     let warning = contract_lower::var_tokens::fallback_warning(&found.fallbacks);
     Ok(warning.map(CompileError::warning).into_iter().collect())
 }
-/// Compile one source text to a validated plan. A text has no path, so a
-/// `use … from "./file.contract"` in it cannot be resolved: compile a file
-/// that uses others with [`compile_path`].
-pub fn compile(src: &str) -> Result<Plan, CompileError> {
+/// Parse one source text and rewrite it as the loader does a file, before any pass checks it.
+fn prepared(
+    src: &str,
+    warned: &mut Vec<CompileError>,
+) -> Result<contract_syntax::File, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
     placed::name_kinds(&mut file).map_err(first)?;
     params(&mut file)?;
-    vars(&mut file)?;
+    warned.extend(vars(&mut file)?);
     sources::check_text_inputs(&file)?;
+    Ok(file)
+}
+/// Compile one source text to a validated plan. A text has no path, so a
+/// `use … from "./file.contract"` in it cannot be resolved: compile a file
+/// that uses others with [`compile_path`].
+pub fn compile(src: &str) -> Result<Plan, CompileError> {
+    let mut file = prepared(src, &mut Vec::new())?;
     if let Some(u) = file.uses.first() {
         return Err(CompileError {
             pass: "use",
@@ -471,11 +480,7 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
 
 /// [`compile`] at an explicit [`ComponentTier`] (`LLP 1243.002` D1).
 pub fn compile_at_tier(src: &str, tier: ComponentTier) -> Result<Plan, CompileError> {
-    let mut file = contract_syntax::parse(src)?;
-    contract_syntax::resolve_clock_timelines(&mut file)?;
-    params(&mut file)?;
-    vars(&mut file)?;
-    sources::check_text_inputs(&file)?;
+    let file = prepared(src, &mut Vec::new())?;
     check_text_profile(&file)?;
     contract_syntax::inline::or_shared(&file, |file| {
         let checked = contract_types::check(file, contract_lower::tags::style)?;
@@ -486,11 +491,7 @@ pub fn compile_at_tier(src: &str, tier: ComponentTier) -> Result<Plan, CompileEr
 
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.
 pub fn compile_inline(src: &str) -> Result<Plan, CompileError> {
-    let mut file = contract_syntax::parse(src)?;
-    contract_syntax::resolve_clock_timelines(&mut file)?;
-    params(&mut file)?;
-    vars(&mut file)?;
-    sources::check_text_inputs(&file)?;
+    let file = prepared(src, &mut Vec::new())?;
     check_text_profile(&file)?;
     compile_file_inline(
         &file,
@@ -506,36 +507,26 @@ pub fn compile_inline(src: &str) -> Result<Plan, CompileError> {
 /// one the text earns once it type-checks, whether it then compiled or not.
 pub fn compile_warned(src: &str) -> (Result<Plan, CompileError>, Vec<CompileError>) {
     let mut warned = Vec::new();
-    let result = contract_syntax::parse(src)
-        .map_err(CompileError::from)
-        .and_then(|mut file| {
-            contract_syntax::resolve_clock_timelines(&mut file)?;
-            params(&mut file)?;
-            warned.extend(vars(&mut file)?);
-            sources::check_text_inputs(&file)?;
-            check_text_profile(&file)?;
-            compile_file_warned(
-                &file,
-                None,
-                None,
-                CaptureSites::None,
-                contract_lower::Profile::Web,
-                &mut warned,
-            )
-            .map(|(plan, _)| plan)
-            .map_err(first)
-        });
+    let result = prepared(src, &mut warned).and_then(|file| {
+        check_text_profile(&file)?;
+        compile_file_warned(
+            &file,
+            None,
+            None,
+            CaptureSites::None,
+            contract_lower::Profile::Web,
+            &mut warned,
+        )
+        .map(|(plan, _)| plan)
+        .map_err(first)
+    });
     (result, warned)
 }
 /// [`compile`] for a terminal entry (LLP 1101): the terminal admission
 /// profile first, then the plan with the terminal's field sheet — what
 /// [`compile_path_terminal`] does for a file, for a test's source text.
 pub fn compile_terminal(src: &str) -> Result<Plan, CompileError> {
-    let mut file = contract_syntax::parse(src)?;
-    contract_syntax::resolve_clock_timelines(&mut file)?;
-    params(&mut file)?;
-    vars(&mut file)?;
-    sources::check_text_inputs(&file)?;
+    let file = prepared(src, &mut Vec::new())?;
     terminal::check(&file).map_err(first)?;
     picker::check_manifest(&file, &Manifest::default())
         .and(orientationlock::check_manifest(&file, &Manifest::default()))

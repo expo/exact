@@ -87,15 +87,27 @@ fn unplaced(value: &Expr) -> Expr {
     value
 }
 
-/// Whether `nodes` hold a `key` or `keycapture` handler, through `if`, `for`
-/// and `match`. The check runs on the expanded root, where a use and a slot's
-/// fill are already inlined; one met unexpanded is given the benefit of the
-/// doubt, as what it holds may handle the keys.
+/// Whether `nodes` hold a `keydown` or `keycapture` handler that can move the focus in the group
+/// around them, through `if`, `for` and `match`. A text field handles its own editing keys, unless
+/// `aria-activedescendant` says that the focus stays in it while it moves through the group. The
+/// check runs on the expanded root, where a use and a slot's fill are already inlined; one met
+/// unexpanded is given the benefit of the doubt, as what it holds may handle the keys.
 fn keyed(nodes: &[Node]) -> bool {
     nodes.iter().any(|node| match node {
         Node::Element {
-            attrs, children, ..
-        } => has(attrs, "keydown") || has(attrs, "keycapture") || keyed(children),
+            tag,
+            attrs,
+            children,
+            ..
+        } => {
+            let field = matches!(
+                super::names::kind(tag, attrs),
+                Some(("text field" | "textbox" | "searchbox", _))
+            );
+            (!field || has(attrs, "aria-activedescendant"))
+                && (has(attrs, "keydown") || has(attrs, "keycapture"))
+                || keyed(children)
+        }
         Node::Use { .. } | Node::Children { .. } => true,
         other => other.child_lists().any(keyed),
     })

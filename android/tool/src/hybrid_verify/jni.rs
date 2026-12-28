@@ -119,6 +119,7 @@ pub(super) fn bridges(
     let wall_clock = exact_core_link::plan_uses_android_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let sounds = exact_core_plan::sounds_required(plan);
+    let widgets = dex.contains(super::widgets::NATIVE);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);
@@ -142,6 +143,8 @@ pub(super) fn bridges(
         ("SpinbuttonStubKt", false, &[]),
         ("ButtonValueKt", exact_core_plan::button_value(plan), &[]),
         ("ButtonValueStubKt", false, &[]),
+        ("InterestKt", exact_core_plan::interest_hints(plan), &[]),
+        ("InterestStubKt", false, &[]),
         ("DescriptionKt", exact_core_plan::descriptions(plan), &[]),
         ("DescriptionStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
@@ -188,6 +191,7 @@ pub(super) fn bridges(
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
+        ("VideoPartStubKt", false, &[]),
         ("PictureNative", picture, &["unavailable"]),
         ("VideoPictureStubKt", false, &[]),
         ("VideoPosterStubKt", false, &[]),
@@ -211,6 +215,8 @@ pub(super) fn bridges(
         ("SoundNative", sounds, &["take", "files"]),
         ("SoundOutput", sounds, &[]),
         ("SoundsStubKt", false, &[]),
+        ("WidgetValuesNative", widgets, &["read"]),
+        ("WidgetValuesStubKt", false, &[]),
         (
             "OpenUrlNative",
             open_url_required(plan) || share_required(plan),

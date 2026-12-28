@@ -10,6 +10,8 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
+pub const DROP_REPAIR: &str = "On Linux, `dropAccept` is one type of your app, such as `x-exact/card`. It takes no list. Give a drag source in the same app that type. A window takes no files, text or links from other apps.";
+
 /// These windows take only the commands of their game or their activities.
 pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     if exact_core_link::plan_closes_window(plan) {
@@ -18,10 +20,21 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust modules or queries, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+
+/// Whether an element handles a pointer event.
+pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
+    events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
+}
+
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
+
+pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
@@ -35,6 +48,16 @@ pub const READER_REPAIR: &str =
 pub const CLOCK: &str = "+clock";
 
 pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
+
+/// Ends the protocol of a presenter that links context menus.
+pub const CONTEXT: &str = "+context";
+
+pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
+
+/// Whether context menus are an optional part of the app's presenter.
+pub fn context_part(app: &App, plan: &Plan) -> bool {
+    app.provider(plan).queries() && context_menus(plan)
+}
 
 /// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
 /// clock has a presenter of its own.
@@ -57,6 +80,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
@@ -76,8 +100,19 @@ pub(super) struct Commands {
     pub open_window: bool,
 }
 
+/// Whether an action hears from the window's own editors.
+pub(super) fn editor_answers(plan: &Plan) -> bool {
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            name.starts_with(exact_plan::SELECTION_THEN)
+        })
+}
+
 pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands::default();
+    let mut found = Commands {
+        editor: exact_core_plan::uses_range_frame(plan),
+        ..Default::default()
+    };
     exact_core_plan::any_command(plan, |name, _| {
         found.editor |= exact_core_plan::text_method(name).is_some();
         found.open_window |= name == "openWindow";
@@ -103,11 +138,17 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider != Provider::Plain && commands(plan).editor {
         protocol.push_str("-editor");
     }
+    if editor_answers(plan) {
+        protocol.push_str("-answers");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
+    }
+    if exact_core_plan::pointer_events(plan) {
+        protocol.push_str("-pointers");
     }
     if clock(app, plan) {
         protocol.push_str("-clock");
@@ -225,6 +266,8 @@ pub enum DataWindow {
     Local,
     Reads,
     Sends,
+    #[cfg(feature = "script")]
+    Script,
     /// An app.ts that sends requests, whose replies can be files of the app.
     #[cfg(feature = "script")]
     ScriptHttp,
@@ -247,6 +290,12 @@ impl DataWindow {
                 MotionWindow::Sends,
                 "sends-transfer-v3",
                 "exact-linux-sends-transfer",
+            ),
+            #[cfg(feature = "script")]
+            Self::Script => (
+                MotionWindow::Script,
+                "script-transfer-v1",
+                "exact-linux-script-transfer",
             ),
             #[cfg(feature = "script")]
             Self::ScriptHttp => (
@@ -337,8 +386,24 @@ impl Provider {
         )
     }
 
-    /// Whether this presenter opens context menus, and puts status items in a panel.
+    /// Whether this presenter answers the resources of an app with its Rust crate.
+    pub(super) fn queries(self) -> bool {
+        match self {
+            #[cfg(feature = "queries")]
+            Self::Queries => true,
+            #[cfg(feature = "query-clock")]
+            Self::TimedQueries => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn context_menus(self) -> bool {
+        self.queries() || self.status_items()
+    }
+
+    /// Whether this presenter puts status items in a panel. Each such presenter also opens
+    /// context menus.
+    pub(super) fn status_items(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
@@ -349,6 +414,18 @@ impl Provider {
         }
         match self.base() {
             Self::Commands => true,
+            #[cfg(feature = "script")]
+            Self::Script | Self::Documents => true,
+            base => base.data_commands(),
+        }
+    }
+
+    /// Whether this presenter links the pointer events.
+    pub(super) fn sends_pointers(self) -> bool {
+        match self.base() {
+            Self::Commands => true,
+            #[cfg(feature = "wall-clock")]
+            _ if self == Self::TimedCommands => true,
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
             base => base.data_commands(),
@@ -545,11 +622,12 @@ impl App {
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
                 let motion = interactions(plan, false).motion;
-                if !super::script::sends(module) {
-                    return MotionWindow::Script.presenter(motion);
-                }
+                let window = match super::script::sends(module) {
+                    true => DataWindow::ScriptHttp,
+                    false => DataWindow::Script,
+                };
                 let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
-                return DataWindow::ScriptHttp.presenter(motion, transfer);
+                return window.presenter(motion, transfer);
             }
             #[cfg(feature = "script")]
             Some(Payload::Documents(..)) => {

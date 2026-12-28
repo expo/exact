@@ -262,7 +262,16 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         swift.push_str("@inline(__always) func drainEventStreams(_: SessionView) {}\n@inline(__always) func closeEventStreams(_: SessionView) {}\n");
     } else {
         let rows = &selected.archive_plan.event_streams;
-        exact_apple_tool::build::streams::register(prefix, rows, header, swift);
+        exact_apple_tool::build::streams::register(
+            if selected.account.is_some() {
+                "exact_account_view_"
+            } else {
+                prefix
+            },
+            rows,
+            header,
+            swift,
+        );
     }
     if selected.haptic_commands {
         let prefix = if selected.account.is_some() {
@@ -750,10 +759,11 @@ fn emit_form_control_links(selected: &SelectedPlan, header: &mut String, swift: 
 typealias MacSelectPicks = Set<UInt32>
 
 extension SessionView {
-  func finishSelectPicks() {
+  /// The app declines every pending pick of a refused turn.
+  func finishSelectPicks(refused: Bool = false) {
     guard !selectPicks.isEmpty, let snapshot else { return }
     for id in selectPicks {
-      if let node = snapshot.node(id), !macFieldSettled(self, node) { continue }
+      if !refused, let node = snapshot.node(id), !macFieldSettled(self, node) { continue }
       selectPicks.remove(id)
       (views[id] as? SceneSelectView)?.updateChoices(snapshot)
     }
@@ -764,7 +774,7 @@ struct MacSelectPicks {
   @inline(__always) func contains(_: UInt32) -> Bool { false }
   @inline(__always) func insert(_: UInt32) {}
 }
-extension SessionView { @inline(__always) func finishSelectPicks() {} }
+extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool = false) {} }
 "#);
     if selected.form_controls && selected.native_hints {
         swift_sources! { swift;

@@ -961,20 +961,34 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         ))
         .unwrap();
         let mut links = String::new();
-        SwiftHooks {
+        let mut hooks = SwiftHooks {
             images: true,
-            image_edges: crate::build::images::uses_edges(&plan),
-            symbol_paint: crate::build::images::uses_symbol_paint(&plan),
-            ..SwiftHooks::default()
+            ..Default::default()
+        };
+        hooks.select_image_readers(&plan, false);
+        hooks.emit(&mut links);
+        for boxes in [false, true] {
+            let mut swift = links.clone();
+            let config = crate::build::CoreArchivePlan {
+                box_edges: boxes,
+                ..Default::default()
+            };
+            hooks
+                .link_images(&config, false, false, &mut String::new(), &mut swift)
+                .unwrap();
+            assert_eq!(
+                swift.matches("func bindEdgeBands(").count(),
+                usize::from(boxes || attr.contains("extend"))
+            );
+            assert_eq!(swift.contains("class BoxMirror"), boxes);
+            assert_eq!(
+                swift.contains("UIBackgroundExtensionView()"),
+                attr.contains("extend")
+            );
         }
-        .emit(&mut links);
         assert_eq!(
             links.contains("nativeSymbolInk"),
             attr.contains("symbol-rendering")
-        );
-        assert_eq!(
-            links.contains("UIBackgroundExtensionView()"),
-            attr.contains("extend")
         );
     }
 }

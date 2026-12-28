@@ -342,9 +342,11 @@ impl Model {
     fn hold_page(&mut self) {
         let (w, h) = (self.viewport.0 as i32, self.viewport.1 as i32);
         let free = |p: &&Placed| {
-            self.lineage(p).skip(1).all(|p| {
-                let c = &self.frame.controls[p.index];
-                c.port.is_none() && c.inner.as_ref().is_none_or(|i| i.clip.is_none())
+            self.lineage(p).all(|ancestor| {
+                let c = &self.frame.controls[ancestor.index];
+                !c.pinned
+                    && (ancestor.index == p.index
+                        || c.port.is_none() && c.inner.as_ref().is_none_or(|i| i.clip.is_none()))
             })
         };
         let bottoms = self.placed.iter().filter(free);
@@ -926,8 +928,13 @@ impl Model {
             inside(p.clip, x, y) && (!c.passive || c.port.is_some()) && !c.meta.pointer_ignored
         };
         let top = self.placed.iter().rev().find(under)?;
-        let (target, to) = self.lineage(top).find_map(|p| {
+        // A pinned box sits beside the page. Give the page any wheel input it cannot use.
+        let ports = |p: &Placed| {
             let c = &self.frame.controls[p.index];
+            let page = (c.pinned && p.index != 0).then(|| &self.frame.controls[0]);
+            std::iter::once(c).chain(page)
+        };
+        let (target, to) = self.lineage(top).flat_map(ports).find_map(|c| {
             let port = c.port.as_ref()?;
             let delta = match amount {
                 Amount::Pixels(dy) => f64::from(dy),

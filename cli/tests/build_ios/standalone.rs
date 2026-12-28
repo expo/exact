@@ -89,17 +89,16 @@ fn a_strict_standalone_build_refuses_its_options_before_the_warnings_of_the_app(
     let app = TempDir::new().unwrap();
     let dir = app.path();
     frame_health_app(dir, "core");
-    let image = "image \"https://example.com/harbour.png\" width=48 height=48";
     fs::write(
         dir.join("app.contract"),
-        format!("component App:\n  view:\n    {image}\n"),
+        "component App:\n  view:\n    button \"One\"\n",
     )
     .unwrap();
     for (option, said) in [
         ("--dmg", "app.json identity"),
         ("--version 2", "app.json identity"),
         ("--sdk watch", "watch"),
-        ("", "[lower-image-unnamed]"),
+        ("", "[lower-idle-button]"),
     ] {
         let sdk = if option.contains("sdk") {
             ""
@@ -798,5 +797,62 @@ component App:
                 && why.contains("--sdk device --unsigned"),
             "{why}"
         );
+    }
+}
+
+#[test]
+fn account_streams_require_both_auth_and_an_account_partition() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+source updates() -> string:
+  url "https://example.test/updates"
+component App:
+  resource value = updates() as shape string else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    column:
+      text `${count} ${value}`
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#;
+    fs::write(dir.join("app.contract"), source).unwrap();
+
+    let notes: serde_json::Value =
+        serde_json::from_str(include_str!("../../../apps/notes/release/app.json")).unwrap();
+    for auth in [serde_json::Value::Null, notes["auth"].clone()] {
+        let manifest = serde_json::json!({
+            "app": {"id": "dev.exact.live", "name": "Live"},
+            "auth": auth,
+            "event_streams": {"value": {"on_event": "record"}}
+        });
+        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        for (command, why) in [
+            ("check ios", "requires an account partition"),
+            (
+                "build ios --plan --sdk simulator",
+                "requires an account partition",
+            ),
+            ("check macos", "event_streams needs"),
+            ("build macos --plan", "event_streams needs"),
+        ] {
+            let run = mobile(dir, command, false);
+            let why = if auth.is_null() {
+                "auth must be an object"
+            } else {
+                why
+            };
+            assert_eq!(run["exit_code"], 1, "{command}: {run}");
+            assert!(
+                run["findings"].to_string().contains(why),
+                "{command}: {run}"
+            );
+        }
     }
 }

@@ -141,6 +141,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
@@ -1054,18 +1055,20 @@ fn image_attributes(
     out
 }
 
-/// Record up to 2 visible literal `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// Record up to 2 visible `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// A `fixed` one is literal: a build cannot know an address that state or an answer gives.
 pub(crate) fn record_hero_preload(
     plan: &Plan,
     site: usize,
     tag: &str,
     node: &exact_core_engine::SsrNode<'_>,
+    fixed: bool,
     preloads: &mut Vec<String>,
 ) {
     if tag != "img"
         || preloads.len() >= 2
         || node.props.str(PropId::Fetchpriority) != Some("high")
-        || literal(plan, site, PropId::ImageSource).is_none()
+        || fixed && literal(plan, site, PropId::ImageSource).is_none()
     {
         return;
     }
@@ -1285,14 +1288,27 @@ pub(crate) fn attribute_at(
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::image_runtime_js, "$imageAssets")
+    let blob = plan.facts.modules.enabled() || plan.has_pictures();
+    asset_runtime(
+        plan,
+        crate::sanitize::image_runtime_js,
+        "$imageAssets",
+        blob,
+    )
 }
 pub(crate) fn media_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::media_runtime_js, "$mediaAssets")
+    let blob = plan.facts.modules.enabled();
+    asset_runtime(
+        plan,
+        crate::sanitize::media_runtime_js,
+        "$mediaAssets",
+        blob,
+    )
 }
-/// A web module can create object URLs for picked files and media streams.
-fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> String {
-    let base = guard(pick(plan.facts.modules.enabled(), &["blob"]));
+/// `blob` lets object URLs through: a web module can create them for picked files and media
+/// streams, and the page for the pictures of sources.
+fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bool) -> String {
+    let base = guard(pick(blob, &["blob"]));
     if plan.facts.asset_urls.is_empty() {
         return base;
     }

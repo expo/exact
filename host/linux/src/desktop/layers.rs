@@ -27,6 +27,8 @@ impl Command {
         } else {
             0
         };
+        // A new caption keeps the button's widget and the presses that are on their way.
+        let binding = binding.unnamed();
         Some(Box::new(Self { binding, serial }))
     }
 }
@@ -75,6 +77,17 @@ impl Stack {
     }
 }
 
+/// Whether an element handles a pointer event.
+pub(super) fn hears_pointer(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "commands")]
+    return meta.pointer.any();
+    #[cfg(not(feature = "commands"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Whether an element answers a secondary click.
 pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
     #[cfg(feature = "context-menus")]
@@ -120,11 +133,25 @@ pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &S
         let window = widget.root().unwrap();
         let point = graphene::Point::new(x as f32, y as f32);
         let at = widget.compute_point(&window, &point);
-        let owned = owns(&widget, widget.pick(x, y, gtk4::PickFlags::DEFAULT));
+        let picked = widget.pick(x, y, gtk4::PickFlags::DEFAULT);
+        let label = picked.clone().and_downcast::<Label>();
+        let owned = owns(&widget, picked);
         if let Some(p) = at.filter(|_| owned) {
             click.set_state(gtk4::EventSequenceState::Claimed);
             let at = [p.x().round() as i32, p.y().round() as i32, 0, 0];
-            let _ = send.send(Action::Context(target, at));
+            let text = label.filter(|l| l.is_selectable()).map(|label| {
+                let (answer, free) = futures_channel::oneshot::channel();
+                let place = widget.compute_point(&label, &point).unwrap_or(point);
+                let label = label.downgrade();
+                glib::spawn_future_local(async move {
+                    let free = free.await.unwrap_or(false);
+                    if let Some(label) = label.upgrade().filter(|l| free && l.is_mapped()) {
+                        open_text_menu(&label, place);
+                    }
+                });
+                answer
+            });
+            let _ = send.send(Action::Context(target, at, text));
         }
     });
     watch(click.upcast_ref());
@@ -143,13 +170,25 @@ pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &S
         let Some(anchor) = anchor else {
             return glib::Propagation::Proceed;
         };
-        let _ = send.send(Action::Context(target, anchor));
+        let _ = send.send(Action::Context(target, anchor, None));
         glib::Propagation::Stop
     });
     watch(keys.upcast_ref());
 }
 
-fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
+/// Open the menu that GTK gives a selectable label, at a place in the label. GTK's own
+/// action opens it where the selection is.
+#[cfg(feature = "context-menus")]
+fn open_text_menu(label: &Label, place: graphene::Point) {
+    let _ = label.activate_action("menu.popup", None);
+    let mut parts = std::iter::successors(label.first_child(), |w| w.next_sibling());
+    if let Some(menu) = parts.find_map(|w| w.downcast::<gtk4::PopoverMenu>().ok()) {
+        let (x, y) = (place.x() as i32, place.y() as i32);
+        menu.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+    }
+}
+
+pub(in crate::desktop) fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
     let b = widget.compute_bounds(within)?;
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
 }

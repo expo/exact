@@ -322,7 +322,7 @@ fn caption_window(output: &str, routes: &str, root: &str) {
   view:
     {root}
           button press=toggle testId="badge" aria-label=(open ? "Close" : "Badges") width=64 height=46:
-            image (open ? "symbol:close" : "symbol:sf/hexagon.fill") font-size=19 font-weight=500
+            image (open ? "symbol:close" : "symbol:sf/hexagon.fill") font-size=19 font-weight=500 -exact-tint-color="light-dark(#102030, #d0e0f0)" -exact-symbol-effect="replace"
           button press=toggle testId="trail" width=180 height=48:
             image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=22 font-weight=700 -exact-tint-color="light-dark(#ff0055, #00ff55)"
             text "Trail" font-size=14 font-weight=400
@@ -345,7 +345,12 @@ fn caption_window(output: &str, routes: &str, root: &str) {
               image "symbol:sf/map.fill" font-size=18
               text "Trail" font-size=14
           row:
-            image "symbol:select-fill" testId="standalone" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="white light-dark(red, blue)"
+            image (open ? "symbol:pause-fill" : "symbol:play-fill") testId="player" alt="" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="light-dark(red, blue)" -exact-symbol-effect="replace"
+            image (open ? "symbol:pause-fill" : "symbol:play-fill") testId="edged" alt="" width=40 height=40 -exact-safe-area-extend="top" -exact-symbol-effect="replace"
+            button press=toggle testId="titled" aria-label=(open ? "Pause" : "Play"):
+              image (open ? "symbol:pause-fill" : "symbol:play-fill") font-size=18 -exact-symbol-effect="replace"
+              text (open ? "Pause" : "") font-size=14
+            image "symbol:select-fill" alt="Picture" testId="standalone" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="white light-dark(red, blue)"
             button press=toggle testId="unavailable":
               image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=18
               text "Trail" font-size=14
@@ -445,6 +450,56 @@ fn appkit_symbol_captions_on_worker() {
         include_str!("ListButtonWindow.swift"),
         false,
     );
+}
+
+#[test]
+#[ignore = "drives live scroll notifications in an AppKit window"]
+fn only_the_tracking_scroll_view_starts_a_drag() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state trace = ""
+  action grab(which: string):
+    trace = trace + which
+  action moved(x: number, y: number):
+    trace = trace + "M"
+  action more:
+    scrollIntoView("last", behavior="instant")
+  view:
+    column width=300:
+      text `Events${trace}` testId="report"
+      button "More" testId="more" press=more
+      scroll height=160 testId="page" scrolldragstart=grab("P") scroll=moved:
+        list virtualized=true height=100 flex-shrink=0 testId="notes" scrolldragstart=grab("N") scroll=moved:
+          for n in range(20) key=n:
+            text `Row ${n}` height=50
+        view height=300 flex-shrink=0
+        text "End" id="last"
+"#,
+    )
+    .unwrap();
+    for worker in [false, true] {
+        fs::write(
+            app.path().join("app.json"),
+            serde_json::json!({
+                "app":{"name":"Drags","id":"org.example.drags"},
+                "host":{"macos":{"workerEngine":worker}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join(format!("target/macos-scroll-drag-{worker}")),
+            "Drags",
+            &format!(
+                "private let expectsWorker = {worker}\n{}",
+                include_str!("ScrollDrag.swift")
+            ),
+            false,
+        );
+    }
 }
 
 #[test]
@@ -858,12 +913,12 @@ fn a_row_reads_its_title_before_the_label_drawn_above_it() {
         r#"{"app":{"name":"TitleFirst","id":"org.example.title-first"},"host":{"macos":{"workerEngine":false}}}"#,
     )
     .unwrap();
-    // An unnamed sheet exposes no group, so its window sorts these texts.
+    // A sheet whose name is empty exposes no group, so its window sorts these texts.
     let rest = r#"      column aria-hidden=true height=0 overflow="hidden":
         for i in range(3000) key=i:
           text "Row"
       button "Details" commandfor="details" command="show-modal"
-      dialog id="details":
+      dialog id="details" aria-label=("".trim()):
         column width=300 height=200:
           text "Tide tables for June"
           text "Harbour News, page 4" order=-1

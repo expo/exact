@@ -214,11 +214,15 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
+        #[cfg(not(exact_core_product))]
+        "style.transform" if host != crate::AdmissionHost::Gtk => Some(Metadata),
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-        "handlers.event.resize" if !(appkit || canvas || host == crate::AdmissionHost::UIKit) => {
+        "handlers.event.resize" | "handlers.event.truncationchange"
+            if !(appkit || canvas || host == crate::AdmissionHost::UIKit) =>
+        {
             None
         }
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
@@ -231,6 +235,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             None
         }
         "command.showPopover" | "command.hidePopover" if !apple => None,
+        "style.symbol_effect" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"
@@ -238,6 +243,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
+        // The text of a Mac app does not follow a size of the reader, so no limit is reached there.
+        "style.max_text_size" if appkit => Some(Metadata),
+        "style.max_text_size" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips))]
@@ -270,7 +278,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
-        "style.scroll_snap_stop" if !uikit && !canvas => None,
+        "style.scroll_snap_stop" if !apple_canvas => None,
         "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),
     }

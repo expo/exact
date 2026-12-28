@@ -5,7 +5,7 @@ mod details;
 mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
-#[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
+#[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
@@ -13,6 +13,7 @@ pub use documents::run as run_documents;
 pub use script::run as run_script;
 #[cfg(feature = "activities")]
 pub mod activity;
+mod announce;
 mod appearance;
 mod backend;
 #[cfg(feature = "camera")]
@@ -24,6 +25,8 @@ pub mod canvas;
 mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
+#[cfg(feature = "commands")]
+mod contacts;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
 pub mod data;
 #[cfg(feature = "wayland-desktop")]
@@ -34,6 +37,7 @@ mod drag;
 pub mod editor;
 #[cfg(feature = "facts")]
 mod facts;
+mod folders;
 mod fonts;
 #[cfg(feature = "commands")]
 mod forms;
@@ -92,8 +96,10 @@ mod workspace;
 #[path = "../trials/gtk/world_backend.rs"]
 pub mod world;
 use crate::{settings, Http};
+use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
+pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
     future::{select, Either},
@@ -105,6 +111,7 @@ use gtk4::{
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
+use scroll::place;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -131,25 +138,6 @@ fn drawing_area(widget: &Widget) -> DrawingArea {
             })
     } else {
         widget.clone().downcast::<DrawingArea>().unwrap()
-    }
-}
-
-/// Ask the screen reader to say `message`. A window that no screen reader can reach says nothing.
-fn announce(
-    from: &impl IsA<gtk4::Accessible>,
-    message: &str,
-    priority: gtk4::AccessibleAnnouncementPriority,
-) {
-    use glib::translate::{from_glib_full, ToGlibPtr};
-    // `at_context` does not allow for the null that GTK returns with `GTK_A11Y=none`.
-    let context: Option<gtk4::ATContext> = unsafe {
-        let from = from.as_ref().to_glib_none();
-        from_glib_full(gtk4::ffi::gtk_accessible_get_at_context(from.0))
-    };
-    // Without an accessibility bus GTK uses its test context, whose class has no `announce`.
-    // GTK calls the missing function (4.14 to 4.20).
-    if context.is_some_and(|context| context.type_().name() != "GtkTestATContext") {
-        from.announce(message, priority);
     }
 }
 
@@ -196,6 +184,7 @@ struct WindowState {
     #[cfg(feature = "world-trial")]
     game_output: Option<world::Output>,
     fixed: Fixed,
+    pins: Rc<scroll::Pins>,
     layers: layers::Display,
     editors: Rc<native::Editors>,
     body: gtk4::ScrolledWindow,
@@ -216,19 +205,6 @@ struct WindowState {
     #[cfg(feature = "providers")]
     views: views::Registry,
     input: Sender<Action>,
-}
-
-fn place(container: &Fixed, widget: &Widget, rect: crate::Rect) {
-    // A gesture or sticky header can have moved the child since its last layout.
-    let at = (rect.x as f32, rect.y as f32);
-    use gsk::TransformCategory::{_2dTranslate, Identity};
-    let transform = container.child_transform(widget);
-    let placed = transform.map_or(at == (0., 0.), |t| {
-        matches!(t.category(), _2dTranslate | Identity) && t.to_translate() == at
-    });
-    if !placed {
-        container.move_(widget, f64::from(rect.x), f64::from(rect.y));
-    }
 }
 
 impl WindowState {
@@ -338,6 +314,9 @@ impl WindowState {
         if frame.watch_focus {
             native::hover::follow_focus(self.window.upcast_ref());
         }
+        if frame.observed && !self.ground.imp().follows.replace(true) {
+            scroll::follow_page(&self.body, &self.input);
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -372,6 +351,10 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            match &self.motion {
+                Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
+                _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
+            }
         }
         let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
         self.veil.set(&self.layers.root, &self.body, veil);
@@ -421,10 +404,14 @@ impl WindowState {
         } else {
             controls
         };
-        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some());
+        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
+        self.pins.clear();
         while let Some(mut c) = controls.next() {
+            if c.pinned {
+                self.pins.shift(&mut c.rect);
+            }
             if let Some(handle) = &mut c.handle {
                 handle.deliveries = frame.receipt.deliveries;
             }
@@ -601,7 +588,9 @@ impl WindowState {
                     headers.push(native.widget.clone());
                 }
             }
-            if !c.modal && c.parent.is_none() {
+            if c.pinned {
+                self.pins.add(&native.widget);
+            } else if !c.modal && c.parent.is_none() {
                 extent.0 = extent.0.max(c.rect.x.saturating_add(c.rect.w));
                 extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
             }
@@ -674,6 +663,9 @@ impl WindowState {
         self.parked = old
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
             .collect();
+        if let Some(motion) = self.motion.as_ref().filter(|_| !frame.lost.is_empty()) {
+            motion.lose(&frame.lost);
+        }
         self.leave(&mut old, frame.visits, &folded);
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
@@ -737,6 +729,7 @@ impl WindowState {
             &self.editors,
             aim,
             frame.edit,
+            &self.input,
         ));
         if let Some(update) = &self.reorder {
             update(mounts, order, frame.receipt);
@@ -1199,6 +1192,7 @@ async fn session(
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
+        pins: scroll::Pins::watch(&scroll),
         layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
         body: scroll,
@@ -1365,6 +1359,19 @@ async fn session(
             window.close();
             continue;
         }
+        #[cfg(feature = "commands")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    ranges: Some(ask), ..
+                })),
+                _,
+            )) => {
+                ask.answer(&state.widgets);
+                continue;
+            }
+            event => event,
+        };
         #[cfg(feature = "surfaces")]
         let event = match event {
             Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {
@@ -1488,28 +1495,4 @@ async fn session(
         return Err(message);
     }
     result
-}
-
-pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
-    app_dir(&app.id, app.dev)
-}
-
-fn app_dir(id: &str, dev: bool) -> Result<std::path::PathBuf, String> {
-    let space = if dev { "dev" } else { "apps" };
-    Ok(data_root()?.join(space).join(id))
-}
-
-fn data_root() -> Result<std::path::PathBuf, String> {
-    use std::path::PathBuf;
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".local/share"))
-        })
-        .ok_or("set HOME or XDG_DATA_HOME to an absolute path")?;
-    Ok(base.join("exact"))
 }
