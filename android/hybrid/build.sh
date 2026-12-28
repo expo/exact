@@ -268,27 +268,6 @@ ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 require_build_tools
 require_kotlin
 
-# Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
-host_tool exact-android-tool \
-    gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
-
-world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
-world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
-has_surfaces=$(awk -F= '$1=="surfaces"{print $2}' "$stage/world-table.meta")
-has_canonical=$(awk -F= '$1=="canonical"{print $2}' "$stage/world-table.meta")
-# What libexact_surface.so draws. Most apps have no such library.
-drawn=""
-if [ "$has_surfaces" = 1 ]; then
-    drawn="the app's surfaces"
-elif [ -n "$world_game" ]; then
-    drawn="world=$world_game ($world_crate)"
-fi
-world_cfgs=$(awk -F= '$1=="world_multi_touch" && $2==1{print " --cfg exact_game_two_contacts --cfg exact_game_multi_touch"}' "$stage/world-table.meta")
-if [ -n "$export_kit" ] && [ "$use_core:$drawn:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
-    echo "Export a core APK without worlds, surfaces or Cargo target directory overrides." >&2
-    exit 2
-fi
-
 r8_jar="${R8_JAR:-/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar}"
 if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
     r8_jar="$sdk/cmdline-tools/latest/lib/r8.jar"
@@ -303,6 +282,29 @@ if ! host_tool contract \
     cat "$stage/contract.json" >&2
     exit 1
 fi
+# The crate of the one world of app.json (LLP 1225.001 D2), or of the app's surfaces and shader
+# canvases (LLP 1009, LLP 1181).
+host_tool exact-android-tool \
+    gen-world-table "$app_dir" "$stage/assets/app.plan" "$stage/world-table" > "$stage/world-table.meta"
+
+world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
+world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+has_surfaces=$(awk -F= '$1=="surfaces"{print $2}' "$stage/world-table.meta")
+vulkan_optional=$(awk -F= '$1=="vulkan_optional"{print $2}' "$stage/world-table.meta")
+has_canonical=$(awk -F= '$1=="canonical"{print $2}' "$stage/world-table.meta")
+# What libexact_surface.so draws. Most apps have no such library.
+drawn=""
+if [ "$has_surfaces" = 1 ]; then
+    drawn="the app's surfaces"
+elif [ -n "$world_game" ]; then
+    drawn="world=$world_game ($world_crate)"
+fi
+world_cfgs=$(awk -F= '$1=="world_multi_touch" && $2==1{print " --cfg exact_game_two_contacts --cfg exact_game_multi_touch"}' "$stage/world-table.meta")
+if [ -n "$export_kit" ] && [ "$use_core:$drawn:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
+    echo "Export a core APK without worlds, surfaces or Cargo target directory overrides." >&2
+    exit 2
+fi
+
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi

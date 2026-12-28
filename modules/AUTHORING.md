@@ -3851,6 +3851,34 @@ the widget out of the Tab order.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
+**Let a short card bounce after reveal**
+
+In a standalone iOS app, a hatch can change the mounted scroll view inside a horizontal pager. Add `"hatches":{"card":["ios"]}` and `"data":["phase"]` to `app.json`. Keep the hatch on the inner view as the answer changes.
+
+```contract
+scroll hatch="card" data-phase=(revealed ? "always" : "fit"):
+  text question
+  if revealed:
+    text answer
+```
+
+In `modules/apple/Card.swift`, leave keyboard dismissal and pull to refresh in charge of bounce on views that use them. UIKit still scrolls long content in either state and the pager handles horizontal swipes.
+
+```swift
+import UIKit
+
+@MainActor let exactModule: ExactModule.Type = Card.self
+
+final class Card: ExactModule, ExactHatchProvider {
+  func updateHatch(_ name: String, view: UIView, data: [String: String]) {
+    guard name == "card", let scroll = view as? UIScrollView,
+      scroll.keyboardDismissMode == .none, scroll.refreshControl == nil
+    else { return }
+    scroll.alwaysBounceVertical = data["phase"] == "always"
+  }
+}
+```
+
 ### Put the AirPlay button beside a player
 
 On iPhone, put an [AVRoutePickerView](https://developer.apple.com/documentation/avkit/avroutepickerview)
@@ -5187,6 +5215,14 @@ limit the legacy permission in the module's `android/AndroidManifest.xml`.
 Approve the permission by name in `android.permissions`. The limit also
 applies if another module requests the same permission without a limit.
 On newer Android versions, declare and request the media permissions you use.
+
+For a Swift provider that uses Private Cloud Compute on iOS, declare
+`requires device.private-cloud-compute` in the module and add
+`"device.private-cloud-compute"` to the app's grants. When the app links
+the provider, Exact requests the
+[Private Cloud Compute entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.private-cloud-compute).
+Request access from Apple
+and sign with a provisioning profile that includes the capability.
 
 For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
 in the provider's `module.contract` and add `"signin.apple"` to `grants`

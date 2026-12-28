@@ -255,7 +255,7 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
         main_symbols.push(sym);
         chosen_packages.push(schema.package_id.clone());
     }
-    // `@exact/shader` draws on the web only, and `@exact/app-icon` runs on Android.
+    // `@exact/shader` and `@exact/app-icon` have no iOS provider.
     assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 2);
 
     let plan = AppModulePlan {

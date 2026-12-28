@@ -117,7 +117,7 @@ pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(
     let for_driver = shaper.clone();
     #[cfg(feature = "canonical")]
     let for_driver = {
-        let inter = exact_canonical_text::InterShaper::with_platform(shaper.clone());
+        let inter = exact_canonical_text::BundledShaper::with_platform(shaper.clone());
         Rc::new(RefCell::new(inter))
     };
     let ops: Box<dyn Tier2SessionOps> = Box::new(Tier2HostState {

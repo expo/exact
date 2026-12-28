@@ -73,6 +73,34 @@ cmp "$stage/taken/libexact_sound.so" "$stage/libexact_sound.so"
 
 #[cfg(unix)]
 #[test]
+fn only_an_app_that_can_do_without_vulkan_installs_without_it() {
+    let script = include_str!("../package-apk.sh");
+    let (_, edit) = script.split_once("<<'PYEOF'\n").unwrap();
+    let (edit, _) = edit.split_once("\nPYEOF\n").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let out = out.path().join("AndroidManifest.xml");
+    let manifest = |drawn, optional| {
+        let source = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/app/src/main/AndroidManifest.xml"
+        );
+        let status = std::process::Command::new("python3")
+            .args(["-c", edit, source])
+            .arg(&out)
+            .args(["org.example", "Fog", drawn, "", "29", "", "", optional])
+            .status();
+        assert!(status.unwrap().success());
+        std::fs::read_to_string(&out).unwrap()
+    };
+    let feature = |required| {
+        format!("android:name=\"android.hardware.vulkan.version\" android:version=\"0x401000\" android:required=\"{required}\"")
+    };
+    assert!(manifest("the app's surfaces", "").contains(&feature("true")));
+    assert!(manifest("the app's surfaces", "1").contains(&feature("false")));
+    assert!(!manifest("", "").contains("vulkan"));
+}
+
+#[test]
 fn an_installed_toolchain_packages_its_sound_library() {
     let delivery = include_str!("../delivery.sh");
     let strip = &delivery[delivery.find("strip_library() {").unwrap()..];

@@ -280,6 +280,7 @@ grow = [
   [1, "The core cost bounds now have a measured time, so their row counts as a shared writer."],
   [1, "The canonical renderer's Metal pages build in their own workspace."],
   [1, "The surface bake test compiles its shader baker beside the crate of a temporary app."],
+  [1, "The shader canvas row builds the web compiler and the Android build tool in the shared build directory."],
 ]
 
 [measured_seconds]

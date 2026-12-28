@@ -363,6 +363,39 @@ const REST: &str = r#"component Rest
 "#;
 
 #[test]
+fn a_shader_that_android_cannot_draw_is_refused_at_its_canvas() {
+    let app = tempfile::TempDir::new().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app": {"id": "org.example.fog", "name": "Fog"}, "packages": ["@exact/shader"]}"#,
+    );
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    write(
+        "assets/fog.wgsl",
+        "struct Uniforms { tint: vec3f }\n@group(0) @binding(0) var<uniform> u: Uniforms;\n@fragment fn fog() -> @location(0) vec4f { return vec4f(u.tint, 1); }\n",
+    );
+    let check = |tint: &str| {
+        write(
+            "app.contract",
+            &format!("use shader from \"@exact/shader\"\ncomponent Fog\n  view\n    canvas surface=shader(src=\"assets/fog.wgsl\", tint={tint}) height=80\n"),
+        );
+        crate::run(&["check", "android"].map(str::to_string), app.path()).findings
+    };
+    let findings = check("[1, 0, 0]");
+    assert!(findings.is_empty(), "{findings:?}");
+    let findings = check("[1, 0]");
+    let [refused] = &findings[..] else {
+        panic!("{findings:?}")
+    };
+    assert_eq!(
+        refused.message,
+        "shader: `tint: vec3f` takes a list of 3 numbers"
+    );
+    assert_eq!(refused.range.as_ref().unwrap().line, 4);
+}
+
+#[test]
 fn an_empty_widget_bundle_is_refused_by_the_check() {
     let app = tempfile::TempDir::new().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();

@@ -99,6 +99,7 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     /// Named scroll view and signed x/y distances as finite float bits. An empty name is the
     /// document scroller of the page in front.
     ScrollBy(Id, [u32; 2]),
+    FlashScrollIndicators(Id),
     /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
     SeekMedia(Id, u64),
@@ -320,6 +321,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         )),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         ("requestPictureInPicture", []) => Some(FloatVideo(Some(id))),
+        ("flashScrollIndicators", []) => Some(FlashScrollIndicators(id)),
         ("scrollBy", delta) => Some(ScrollBy(id, scroll_delta(delta)?)),
         _ => None,
     }
@@ -605,6 +607,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
+            "flashScrollIndicators" => apple && n == 1,
             "scrollBy" => Self::HOST_REVEALS && (n == 3 || !apple),
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
@@ -1121,6 +1124,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     page.map(|n| ScrollBy(n, delta))
                 }
+                FlashScrollIndicators(id) => node(&id).map(FlashScrollIndicators),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
