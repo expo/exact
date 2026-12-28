@@ -350,12 +350,12 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     let mut java = walk(&hybrid.join("../shell/java"), "java");
     java.extend(walk(&hybrid.join("tests/jvm/webkit_stubs"), "java"));
     javac(&[&android], &shell, &java);
-    // The host with updates and every other optional part.
+    // The host with updates.
     let mut kt = walk(Path::new(HOST), "kt");
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
     // Markdown without pills has its own copy of what `Atoms.kt` declares.
     kt.retain(|path| !path.ends_with("RustSources.kt") && !path.ends_with("MarkdownLabels.kt"));
-    // The build writes the list of an app's widgets that these files read.
+    // A signed update cannot replace widget plans, so widgets.sh selects the stub.
     kt.retain(|path| !path.parent().unwrap().ends_with("android/widget"));
     kt.push(Path::new(HOST).join("WidgetValuesStub.kt"));
     kt.retain(|path| {
@@ -367,7 +367,6 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
     kt.push(hybrid.join("tests/jvm/capture/CaptureGrants.kt"));
     kt.push(hybrid.join("tests/jvm/SoundSession.kt"));
-    kt.push(hybrid.join("tests/jvm/DeclaredWidgets.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
     assert!(!host.join("exact/android/RustSources.class").exists());
 
