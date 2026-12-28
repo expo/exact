@@ -518,6 +518,8 @@ pub enum BundleContribution {
     AndroidPermission {
         name: String,
     },
+    /// Qualifies an approved scan permission without granting it.
+    AndroidBluetoothScanNeverForLocation,
     AndroidFeature {
         name: String,
         required: bool,

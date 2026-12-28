@@ -48,6 +48,8 @@ mod kept_secrets;
 mod orientation;
 #[path = "jvm/pan.rs"]
 mod pan;
+#[path = "jvm/quiet.rs"]
+mod quiet;
 #[path = "jvm/steps.rs"]
 mod steps;
 use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
