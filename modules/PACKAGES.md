@@ -10,10 +10,8 @@ before adding a package to
 ## Where packages run
 
 On **iOS, Android, macOS and Linux**, Contract can call
-`writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
-it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
-it with collections. Linux refuses it in the same apps as
-[`copyText`](BUILTINS.md#copy-text), such as apps with an account collection.
+`writeText(text=value)` from `@exact/clipboard` as a statement. Check the
+[clipboard limits by host](#clipboard-limits-by-host).
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -46,8 +44,8 @@ a host that cannot link these providers.
 - Standalone iOS apps without collections or Canvas drawers in `data/`
   can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- The same iOS apps, standalone macOS apps without collections and web apps
-  can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
+- The same iOS apps, standalone macOS apps without collections, Linux apps and installed
+  web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
 - Standalone iOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -61,7 +59,7 @@ a host that cannot link these providers.
   [`@exact/dictionary`](#exactdictionary).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
-  `subscribePush` and `unsubscribePush`.
+  `subscribePush` and `unsubscribePush`, and read `pushEvents`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -110,8 +108,8 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
@@ -122,7 +120,7 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
-`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS and Android
+`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the web
@@ -544,11 +542,8 @@ web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
 On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
-be present and it has no effect. On macOS, an app with collections cannot
-use this package. On Linux, an app with an account collection cannot use this
-package. An app with a device-local collection can use every call, but then it
-can use no other package except `@exact/notifications`, and no network requests
-or remote images.
+be present and it has no effect. For other restrictions, see
+[clipboard limits by host](#clipboard-limits-by-host).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -791,6 +786,24 @@ component App:
 The web refuses it, because a page can learn what the clipboard holds only
 by asking to read it. In a test, answer it with
 `answer events "kinds" with [at 0 {"text":true,"url":false,"html":false,"image":false}]`.
+
+#### Clipboard limits by host
+
+- On a web page with account sign-in, use `copyText`, `writeText` or
+  `writeHtml`. The page cannot read the clipboard or write a URL or PNG.
+- On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
+  cannot use `writeText` or `copyText`. Without collections, it can use
+  `readText`, `writeHtml`, `writeUrl` and `clipboardKinds` when built
+  [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
+- On macOS, omit collections.
+- On Linux, omit account collections. With `app.ts` or a device-local
+  collection, omit network requests and remote images. With a collection,
+  use a press to read text or call `copyText` or `writeText`. The only other
+  package the app can use is `@exact/notifications`.
+- A Linux app with [reminders](#exactnotifications) can use `readText`,
+  `writeHtml`, `writeUrl` and `clipboardKinds`, even with a device-local
+  collection or `app.ts`. It cannot use `writeText` or `copyText`. The
+  [limits on copying text](BUILTINS.md#copy-text) apply to both calls.
 
 #### Test clipboard calls
 
@@ -1601,25 +1614,28 @@ rate](#record-video-on-android).
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
 width: number?, height: number?, frameRate: number?, size: number? }`. A video
 recorded on Android fills the last four. They are `none` on iOS and for sound.
-On iOS and the web, and for a video on Android, match `result.path` and pass the
-string in `some(path)` to a `local/` provider. Each finished clip has its own `app:/tmp/` file.
-Cancelling before the microphone opens yields no file.
+Each finished video has its own `app:/tmp/` file. So does each voice note
+on iOS, macOS and the web. Match `result.path` and pass the string in
+`some(path)` to a `local/` provider. Cancelling before the microphone opens
+yields no file.
 
 Declare `requires fs.read` in the provider's `module.contract` and add
-`"fs.read app:/tmp"` to the app's `grants`. To discard a clip, declare `requires fs.write` and
-grant `"fs.write app:/tmp"`. Each read returns a fresh copy. The session
-deletes any remaining clips when it ends.
+`"fs.read app:/tmp"` to the app's `grants`. Each read returns a fresh copy.
+You can retry with the same path. The session deletes its clips when it
+ends. On iOS, Android and the web, you can discard a clip sooner with
+`requires fs.write` and the `"fs.write app:/tmp"` grant.
 
-- On iOS, add `apple.permissions.NSMicrophoneUsageDescription` to
-  `app.json` and start recording from a foreground user action. Capture
-  stops after ten minutes or when iOS interrupts it. Call
+- On iOS and macOS, add `apple.permissions.NSMicrophoneUsageDescription`
+  to `app.json` and start recording from a foreground user action.
+  In the Swift provider, read the bytes with
+  `try await self.context.readFile(path, for: call)`. Pass the operation's
+  `CallContext` as `call`. On iOS, you can discard the clip with
+  `try await self.context.removeFile(path, for: call)`.
+- On iOS and macOS, capture stops after ten minutes. Call
   `stopAudioRecording()` to finish early or collect the finished clip
-  before starting another. Its duration comes from the audio frames.
-  An interruption can leave a shorter clip. If the encoder fails or
-  the file has no frames, the call fails.
-  In the Swift provider, use `try await self.context.readFile(path, for: call)`
-  for the bytes and `try await self.context.removeFile(path, for: call)`
-  to discard them. Pass the operation's `CallContext` as `call`.
+  before starting another. Its duration comes from the audio frames. If
+  the encoder fails or the file has no frames, the call fails. iOS can
+  also interrupt a recording and leave a shorter clip.
 - On Android, explain the microphone use in
   `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
   person refuses the microphone, `startAudioRecording` fails with
@@ -1630,47 +1646,92 @@ deletes any remaining clips when it ends.
   `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
-On the web, `takePhoto` returns a `blob:` URL for the photo. It fails with
-`PermissionDenied` when the person or the browser refuses the camera, and with
-`CameraUnavailable` when there is none or it gives no picture.
+#### Take a photo on iOS, Android and the web
 
-#### Take a photo on iOS and Android
-
-Put one `Viewfinder` on screen. Grant `media.camera`, explain
-`NSCameraUsageDescription` under `apple.permissions` and
-`android.permission.CAMERA` under `permissions`. The view asks for access
-when it first becomes active. It uses the back camera (`"environment"`)
-unless you set `facing="user"` for a mirrored front camera.
-
-`takePhoto()` takes a frame of the live preview. Pass the returned string
-to the same view's `src` to review the picture with the same crop. The
-camera stops during review and when the app enters the background.
-Keep any overlay in the page. It stays separate from the image.
-
-The string identifies one picture in memory. You can set `active=false`
-and `src` together to review it. Stopping the preview without setting
-`src` discards the picture. Clearing `src` after review discards it too
-and restarts the preview if the view is active. Removing the view always
-discards the picture. No file goes to the photo library and the app needs
-no microphone access.
-
-The [camera example](packages/media/tests/still/app.contract) gives the
-view a tag with `use Viewfinder as camera-preview, takePhoto from "@exact/media"`.
-It keeps a crosshair over the same view during review.
+Use `Viewfinder` to put a frame or a countdown over the live picture.
+Give the view a tag with `as`. The [camera example](packages/media/tests/still/app.contract)
+shows the photo in the same view until the person takes another or discards it.
 
 ```contract
-camera-preview(active=running, facing=(front ? "user" : "environment"), src=photo, unavailable=refused, width="100%", height=320)
+use Viewfinder as camera-view, takePhoto from "@exact/media"
+
+component Scan:
+  state running = false
+  state photo = ""
+  state reason = ""
+  mutation shot as shape string then review
+  action start:
+    reason = ""
+    running = true
+  action snap:
+    send shot = takePhoto()
+  action review:
+    photo = shot ?? ""
+  action retake:
+    photo = ""
+  action refused(code: string):
+    running = false
+    reason = code
+  view:
+    column gap=12:
+      box position="relative" width="100%" height=320:
+        camera-view active=running src=photo facingMode="environment" unavailable=refused width="100%" height="100%" aria-label="Camera"
+        if running:
+          box position="absolute" inset="20% 10%" border="2px solid white" border-radius=16
+      if !running:
+        if reason == "denied":
+          text "Allow camera access in settings, then try again." role="alert"
+        elif reason != "":
+          text "No picture available. Try again." role="alert"
+        button "Start camera" press=start
+      elif photo == "":
+        button "Take photo" disabled=pending(shot) press=snap
+      else:
+        button "Retake" press=retake
 ```
 
-The argument to `refused` is `"denied"` for a refused
-permission, `"missing"` for a missing lens, `"busy"` for a second preview,
-`"failed"` if the camera fails, or `"expired"` for an invalid picture.
-A second preview starts automatically when the first stops or fails.
-To retry a missing or failed camera, turn `active` off and back on.
-Wait for a live picture before pressing the shutter. A refused permission
-gives the mutation `PermissionDenied` on both hosts. Use the view’s event
-for the reason a picture is unavailable. Android reports `CameraUnavailable`
-on the mutation, while iOS keeps the provider’s custom code private.
+List `@exact/media` in `packages` and grant `media.camera` in `app.json`.
+Explain `NSCameraUsageDescription` under `apple.permissions` on iOS and
+`android.permission.CAMERA` under `permissions` on Android. On the web,
+serve the page over HTTPS or on localhost. A page that opens with the view
+waits for a press or a photo before it asks for permission.
+
+The view runs while visible and active. Both `active` and the back camera
+are on by default. Set `facingMode="user"` for the front camera or
+`facingMode="environment"` for the back. The front camera appears as a
+mirror. The photo keeps the original direction. Content after the view
+can take presses above the picture and stays out of the photo.
+
+Wait for a live picture, then call `takePhoto()`. Pass the returned string
+to the same view's `src` to review the picture. The camera stops during
+review and in the background. Setting `active=false` and `src` together
+also works. Stopping the preview without selecting the picture, clearing
+`src` after review or removing the view discards the picture. Clear `src`
+while active to resume the preview. No file goes to the photo library and
+the app needs no microphone access.
+
+The `unavailable` event reports `"denied"` for a refused permission,
+`"missing"` for a missing camera, `"busy"` for a camera in use,
+`"failed"` if capture fails, or `"expired"` for an invalid picture.
+A second preview waits for the first to stop or fail. Turn `active` off and
+back on to retry. A refused permission gives the mutation `PermissionDenied`.
+For other failures, read the view's event. Android and the web report
+`CameraUnavailable` on the mutation. iOS keeps the provider’s custom code private.
+
+On the web, the result is a `blob:` URL. With no view mounted, `takePhoto()`
+opens a camera for one photo and releases it. A page that only does this
+loads no preview code. On iOS and Android the call needs a `Viewfinder`.
+
+Two framing properties work on the web only.
+
+| Property | What it does |
+|---|---|
+| `object-fit` | `"cover"` fills the view and crops the picture to fit. This is the default. `"contain"` shows the whole picture. |
+| `zoom` | Magnify the preview and the photo around the center, from 1 (the default) to 20. |
+
+The web camera stops when another route covers the view, it scrolls off
+screen, has no area, inherits `visibility: hidden`, or the page is hidden.
+A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 
@@ -1997,8 +2058,8 @@ also shows while the app is in front.
 `exact check` refuses `at` and `daily` for Linux and the web, where a reminder
 shows when the call runs. Windows has no `scheduleLocal`. An app that also ships
 for one of them makes the call under
-`if page.platform == "ios" || page.platform == "android":`, as
-[Call a package on some platforms only](#call-a-package-on-some-platforms-only)
+`if page.platform == "ios" || page.platform == "macos" || page.platform == "android":`,
+as [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
 shows.
 
 For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
@@ -2132,14 +2193,17 @@ from the same package and call `cancelLocal(id="review")`. It uses the same
 grant and removes a reminder that waits or shows. On Android it also removes a
 reminder that an earlier run of the app posted, and on iOS and macOS one [with
 a time](#remind-at-a-set-time). A reminder without a time belongs there to the
-window that posted it. On Linux it withdraws only the current session's post. An unknown or already withdrawn id has no effect. The app can
-reuse the id to post again.
+window that posted it. On Linux it withdraws only the current session's post.
+An unknown or already withdrawn id has no effect. The app can reuse the id to
+post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
 `scheduleLocal`, `setAppBadge` or `clearAppBadge`. Put the preference above the
-first test to set a default for the file. A denial fails the call with
-`PermissionDenied`. You can also supply a reply with `answer call "scheduleLocal" with null` or
+first test to set a default for the file. The `denied` preference fails
+`scheduleLocal` and `setAppBadge` with `PermissionDenied`, while
+`clearAppBadge` succeeds. You can also supply a reply with
+`answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app makes one of these calls.
 
@@ -2290,8 +2354,8 @@ on phones with Google Play services. Add the app to a Firebase project under
 its package name, which is `host.android.applicationId` or `app.id`. Save the
 `google-services.json` that Firebase gives you beside `app.json`, and explain
 `android.permission.POST_NOTIFICATIONS` under `permissions`. The build needs
-Gradle on `PATH` and downloads Firebase once. Only an app that calls
-`subscribePush` or `unsubscribePush` contains it.
+Gradle on `PATH` and downloads Firebase once. It links Firebase only if the
+app calls `subscribePush` or `unsubscribePush` or reads `pushEvents`.
 
 `subscribePush()` asks for permission if needed and returns the registration
 token of this phone. Firebase can

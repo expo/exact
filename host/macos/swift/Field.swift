@@ -438,6 +438,7 @@ extension MacSingleLine {
     composition.stop()
     let range = editor.selectedRange()
     validateEditing()
+    paintMacLine(self, clear: true)
     interruptedSelection = range
     forgetSecret()
   }
@@ -453,6 +454,7 @@ extension MacSingleLine {
     // Undo takes back what was typed in one visit, not in an earlier one.
     activeEditor?.breakUndoCoalescing()
     composition.focus(self, activeEditor)
+    paintMacLine(self)
     selectionWatch.focus(host, nodeId, self, activeEditor)
     watchMacChoices(self)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
@@ -500,6 +502,7 @@ extension MacSingleLine {
   func lineEnded() {
     stopChoices()
     confirmMarkedText(currentEditor() as? NSTextView)
+    paintMacLine(self, clear: true)
     leavingFocus = true
     finishDraft(stringValue)
     leavingFocus = false

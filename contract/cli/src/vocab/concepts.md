@@ -588,10 +588,10 @@ component App
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
   record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
-  web) is not saved, and only the log says so: bound a list. Keep data that must survive in
-  a source (`contract vocab files-and-grants`). Only the root's state persists. A test's
-  `reload` relaunches on the same store; so does a drive with `--storage s1` (on the web,
-  with `--keep-storage` too).
+  web) is not saved; only the log says so. Bound lists. Keep data that must survive in a
+  source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
+  keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
+- The action statement `forget units` removes it (web, Linux).
 
 More: `contract vocab persisted-setting`
 
@@ -2184,6 +2184,9 @@ Contract has no camera tag. A camera is a view of a package.
   Its `shutter` command holds a picture in the view for review. `retake` discards it
   and resumes the preview. On Android, approve `android.permission.CAMERA` in
   `android.permissions`.
+- To show the camera and take a photo on iOS, Android or the web, list `@exact/media` in
+  `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
+  Set `facingMode="user"` for the front camera.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.

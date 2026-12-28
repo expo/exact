@@ -97,7 +97,7 @@ pub mod strings;
 pub mod url;
 mod uses;
 mod vnext;
-pub use vnext::visit_scoped;
+pub use vnext::{visit_commands, visit_scoped};
 
 use checks::check_shape_cycles;
 use contract_syntax::{

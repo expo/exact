@@ -92,7 +92,7 @@ private class Finder(
         active = props["active"] != "false"
         if (!active) denied = false
         val previous = facing
-        facing = props["facing"] ?: "environment"
+        facing = props["facingMode"] ?: "environment"
         val src = props["src"].orEmpty()
         val image = photo?.takeIf { it.first == src }
         val expired = src.isNotEmpty() && image == null

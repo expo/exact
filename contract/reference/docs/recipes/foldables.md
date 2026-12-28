@@ -11,8 +11,10 @@ Let the host choose card spacing by omitting `cardInset` or writing
 `cardInset="automatic"` on an inset-grouped list.
 
 In a routed iOS app, declare `"hatches": {"arranged-panes": ["ios"]}` in
-`app.json`. Put two direct `scroll` children in a `column hatch="arranged-panes"`.
-Give each scroll view `flex=1 min-height=0 min-width=0` for the fallback layout.
+`app.json`. Put two direct children in a `column hatch="arranged-panes"`.
+Each can be a fixed box (`column`, `row` or `view`) or a `scroll`. Use a fixed box
+for a drawing surface so no scroll wrapper competes for its drags.
+Give each pane `flex=1 min-height=0 min-width=0` for the fallback layout.
 Build with Xcode 27.1 or later; an older iOS SDK lacks the system split.
 When `exactViewport().arrangementAvailable` is true (iOS 27.1 or later),
 UIKit chooses the split direction and the navigation bar’s safe-area adjustment.
@@ -33,7 +35,8 @@ on the column.
 | `css` | Your own layout. |
 
 `exact check ios` and `exact build ios` warn if the layout name is unknown,
-a direct child is something other than a `scroll`, or the box cannot have
+a child is neither a box nor a `scroll`, the second pane is fixed under
+`split fit` or `vertical-fit`, or the box cannot have
 exactly two panes. In those cases iOS uses your layout. On a flat display
 the difference can be hard to see.
 
