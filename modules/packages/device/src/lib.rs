@@ -185,10 +185,9 @@ fn refusal(target: Target) -> Option<&'static str> {
         Target::Web => {
             Some("exitReasons works on Android. A browser keeps no such record for an app.")
         }
-        Target::Linux | Target::Windows => Some(
-            "Read the device and its network on iOS, Android, macOS or the web. exitReasons works on Android; this platform keeps no such record for an app.",
-        ),
-        Target::Tvos => Some("Read the device and its network on iOS, Android, macOS or the web."),
+        Target::Linux | Target::Windows | Target::Tvos => {
+            Some("Read the device and its network on iOS, Android, macOS or the web.")
+        }
     }
 }
 

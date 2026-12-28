@@ -250,6 +250,18 @@ component App:
 }
 
 #[test]
+fn a_plan_that_sends_a_read_is_refused() {
+    let exits = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/device/tests/exits");
+    let mut plan = android_plan(&exits);
+    let dir = tempfile::tempdir().unwrap();
+    plan.modules[0].send = true;
+    let out = dir.path().join("exits");
+    let refusal = crate::stage_android_native_views(&plan, &exits, &out).unwrap_err();
+    assert!(refusal.contains("Recompile"), "{refusal}");
+}
+
+#[test]
 fn an_app_links_only_the_clipboard_calls_that_it_makes() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/clipboard/tests/paste");

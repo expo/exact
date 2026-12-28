@@ -991,7 +991,7 @@ component App:
 | `at` | When the process ended, in milliseconds since 1970 |
 | `reason` | One of the reasons below |
 | `foreground` | Whether the app was in the foreground, or none if the system does not say |
-| `version` | The app's version name, or `""` for a process that ended before the installed version was installed. Android does not record the version. |
+| `version` | The app's version name, or `""` if it is not known. Android does not record it, so a process that ended before the installed version was installed has none. Before Android 14, a process with the reason `"user"` has none. |
 | `detail` | Android's own code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
 
 | `reason` | The process ended because |

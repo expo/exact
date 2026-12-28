@@ -28,8 +28,10 @@ internal suspend fun exitReasons(context: ExactModuleContext): List<ExitReason> 
         .map { exit ->
             val (reason, detail) = ended(exit.reason, exit.status)
             // An update ends the version that it replaces, sometimes after its install time.
-            val current = exit.timestamp >= installed.lastUpdateTime &&
-                exit.reason != ApplicationExitInfo.REASON_PACKAGE_UPDATED
+            // Before API 34 it has the same reason as a swipe.
+            val update = if (Build.VERSION.SDK_INT < 34) ApplicationExitInfo.REASON_USER_REQUESTED
+                else ApplicationExitInfo.REASON_PACKAGE_UPDATED
+            val current = exit.timestamp >= installed.lastUpdateTime && exit.reason != update
             ExitReason(
                 at = exit.timestamp,
                 reason = reason,
@@ -46,7 +48,8 @@ private fun ended(reason: Int, status: Int): Pair<String, String> = when (reason
     // The system's low-memory killer also sends SIGKILL on a device that cannot report it.
     ApplicationExitInfo.REASON_SIGNALED -> {
         val name = signal(status) ?: "REASON_SIGNALED"
-        (if (name == "SIGKILL" || name == "SIGTERM") "system" else "native-crash") to name
+        // A fault does not raise these. It raises every other signal that `signal` names.
+        (if (name in setOf("SIGQUIT", "SIGKILL", "SIGTERM", "REASON_SIGNALED")) "system" else "native-crash") to name
     }
     ApplicationExitInfo.REASON_LOW_MEMORY -> "memory" to "REASON_LOW_MEMORY"
     ApplicationExitInfo.REASON_CRASH -> "crash" to "REASON_CRASH"

@@ -392,10 +392,13 @@ fn check_target_with(
                 } else if pkg == local::NOTIFICATIONS && package_reason.is_none() && matches!(slice, "badge" | "push") {
                     format!("Remove `{name}` from `{pkg}` on `{target}`. {why}")
                 } else if package_reason.is_some() {
-                    let names = reached(plan)
-                        .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
-                        .map(|(_, name, _, _)| name);
-                    let usage = package_usage(pkg, names);
+                    let names = || {
+                        reached(plan)
+                            .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
+                            .map(|(_, name, _, _)| name)
+                    };
+                    let usage = package_usage(pkg, names());
+                    let why = refusal_for_calls(pkg, names(), why);
                     format!("{usage} is not supported on `{target}`: {why}")
                 } else {
                     format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}")

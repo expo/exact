@@ -974,6 +974,42 @@ component App:
 }
 
 #[test]
+fn a_refused_device_app_reads_only_about_the_calls_it_makes() {
+    let app = App::new();
+    let network = r#"use networkChanges, NetworkState from "@exact/device"
+component App:
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${link.connection}`
+"#;
+    let both = r#"use exitReasons, networkChanges, ExitReason, NetworkState from "@exact/device"
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${exits.length} ${link.connection}`
+"#;
+    app.manifest(&json!({
+        "app": {"id": "example.exits", "name": "Exits"},
+        "packages": ["@exact/device"],
+        "permissions": {"android.permission.ACCESS_NETWORK_STATE": "Sends edits again."}
+    }));
+    for host in ["linux", "windows"] {
+        for (source, exits) in [(network, false), (both, true)] {
+            app.write("app.contract", source);
+            let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+            assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+            let remedy = &errors[0].remedy;
+            assert!(
+                remedy.contains("Read the device and its network on iOS"),
+                "{remedy}"
+            );
+            assert_eq!(remedy.contains("exitReasons works on"), exits, "{remedy}");
+        }
+    }
+}
+
+#[test]
 fn a_search_names_a_service_type_that_the_app_grants() {
     let app = App::new();
     let page = |ty: &str| {

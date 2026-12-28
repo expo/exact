@@ -791,6 +791,11 @@ impl ModuleRequirements {
                         name,
                         package.operations.keys().copied(),
                     );
+                    let reason = crate::module_targets::refusal_for_calls(
+                        name,
+                        package.operations.keys().copied(),
+                        reason,
+                    );
                     let reason = reason.trim_end_matches('.');
                     format!("Remove {usage} for `{target}` or choose a supported target. {reason}.")
                 };

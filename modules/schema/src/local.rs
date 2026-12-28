@@ -1397,7 +1397,7 @@ fn linked_slice(
             .iter()
             .any(|op| op.slice == slice && op.name == name && op.read_only);
         if row.live != live
-            || row.send == live && !reads
+            || row.send == (live || reads)
             || plan.str(row.request) != format!("schema:{slice}:{digest:x}")
         {
             return Err(format!("Recompile {id} with the installed {slice} schema"));

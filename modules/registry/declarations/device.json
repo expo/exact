@@ -219,9 +219,9 @@
     }
   },
   "targetRefusals": {
-    "linux": "Read the device and its network on iOS, Android, macOS or the web. exitReasons works on Android; this platform keeps no such record for an app.",
+    "linux": "Read the device and its network on iOS, Android, macOS or the web.",
     "tvos": "Read the device and its network on iOS, Android, macOS or the web.",
-    "windows": "Read the device and its network on iOS, Android, macOS or the web. exitReasons works on Android; this platform keeps no such record for an app."
+    "windows": "Read the device and its network on iOS, Android, macOS or the web."
   },
   "version": "0.1.0",
   "views": {}

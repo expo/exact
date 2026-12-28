@@ -44,7 +44,7 @@ fun main() {
 
     // Every reason, at the number that the system writes, and one that is not known.
     val reasons = listOf(
-        "other" to "REASON_UNKNOWN", "other" to "REASON_EXIT_SELF", "native-crash" to "REASON_SIGNALED",
+        "other" to "REASON_UNKNOWN", "other" to "REASON_EXIT_SELF", "system" to "REASON_SIGNALED",
         "memory" to "REASON_LOW_MEMORY", "crash" to "REASON_CRASH", "native-crash" to "REASON_CRASH_NATIVE",
         "not-responding" to "REASON_ANR", "system" to "REASON_INITIALIZATION_FAILURE",
         "system" to "REASON_PERMISSION_CHANGE", "system" to "REASON_EXCESSIVE_RESOURCE_USAGE",
@@ -59,7 +59,12 @@ fun main() {
         // An update ends the version before the installed one.
         expect(Exit(2_000, ended.first, ended.second, version = if (number == 16) "" else "1.2.0"))
     }
-    for ((status, ended) in mapOf(6 to ("native-crash" to "SIGABRT"), 11 to ("native-crash" to "SIGSEGV"), 9 to ("system" to "SIGKILL"))) {
+    // Only a signal that a fault raises is a crash. The provider does not name signal 1.
+    val signals = mapOf(
+        1 to ("system" to "REASON_SIGNALED"), 3 to ("system" to "SIGQUIT"), 6 to ("native-crash" to "SIGABRT"),
+        9 to ("system" to "SIGKILL"), 11 to ("native-crash" to "SIGSEGV"),
+    )
+    for ((status, ended) in signals) {
         exits.clear()
         exits.add(ApplicationExitInfo(2_000, ApplicationExitInfo.REASON_SIGNALED, status))
         expect(Exit(2_000, ended.first, ended.second))
@@ -75,6 +80,16 @@ fun main() {
     )
     android.packageManager.installed = PackageInfo(null, 1_000)
     check(read(android).all { it.version == "" })
+
+    // Before Android 14 the end of the replaced version can look like a swipe after the install.
+    android.packageManager.installed = PackageInfo("1.2.0", 1_000)
+    exits.clear()
+    exits.add(ApplicationExitInfo(1_001, ApplicationExitInfo.REASON_USER_REQUESTED))
+    exits.add(ApplicationExitInfo(1_000, ApplicationExitInfo.REASON_CRASH))
+    for ((sdk, version) in mapOf(33 to "", 34 to "1.2.0")) {
+        Build.VERSION.SDK_INT = sdk
+        expect(Exit(1_001, "user", "REASON_USER_REQUESTED", version = version), Exit(1_000, "crash", "REASON_CRASH"))
+    }
 
     // A second process of the app takes no place among the 16.
     exits.clear()
