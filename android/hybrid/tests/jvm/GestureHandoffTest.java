@@ -168,6 +168,7 @@ public final class GestureHandoffTest {
     public static void main(String[] args) throws ReflectiveOperationException {
         WindowBarsTest.run();
         DisplayCornerTest.run();
+        ScreenTurnTest.run();
         movingCanvas();
         changedCues();
         measuredWidth();

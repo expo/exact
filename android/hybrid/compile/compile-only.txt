@@ -78,6 +78,7 @@ OffsetWakeStubKt.class
 OpenUrlStubKt.class
 OptionGroupsStubKt.class
 OptionLinesStubKt.class
+PageKeyframesStubKt.class
 PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
@@ -96,6 +97,7 @@ RouteSheetsStubKt.class
 RouteZoomStubKt.class
 RustSourcesStubKt.class
 SceneOverflowStubKt.class
+ScreenTurnStubKt.class
 ScrollClipStubKt.class
 ScrollDragsStubKt.class
 ScrollSnapStubKt.class

@@ -157,6 +157,36 @@ export function sharedElements(build, visit, cli) {
     }, source, script => script, dev);
   });
 
+  const entering = source.replace('component App:', `keyframes appear:
+  from opacity=0
+style Photo:
+  ::view-transition-new:
+    animation="appear 400ms linear both"
+
+component App:`)
+    .replace(' padding-top=20', ' class=Photo padding-top=20');
+
+  test('route slide keeps the route blocks when capturing a shared element again', async () => {
+    await open('shared-blocks', async page => {
+      await press(page, 'Open 2');
+      await held(page);
+      expect(await page.evaluate(() => [...window.trip.types])).toEqual(['exact-enter']);
+      expect(await page.evaluate(() => document.querySelectorAll('[style*=view-transition-name]').length)).toBe(1);
+      expect(await settle(page)).toBe(0);
+      await press(page, 'Close');
+      await page.waitForFunction(() => !!window.trip);
+      expect(await page.evaluate(() => window.trip.ready.then(() => true, () => false))).toBe(false);
+      expect(await settle(page)).toBe(0);
+    }, entering);
+    await open('shared-cut', async page => {
+      await press(page, 'Open 2');
+      await page.waitForFunction(() => !!window.trip);
+      expect(await page.evaluate(() => window.trip.ready.then(() => true, () => false))).toBe(false);
+      expect(await settle(page)).toBe(0);
+      expect(await painted(page, RED)).toEqual(whole(large));
+    }, entering.replace('appear 400ms linear both', 'none'));
+  });
+
   test('route slide keeps a shared element on its page when the page beneath has scrolled away', async () => {
     const flowing = source.replaceAll('position="absolute" inset=0', 'min-height=600');
     await open('shared-flow', async page => {
@@ -332,9 +362,12 @@ component Large(id: string):
       text id
 `;
     const still = {'app.json': JSON.stringify({app: {id: 'dev.exact.photos', name: 'Photos'}})};
+    const blocksOnly = JSON.parse(manifest['app.json']);
+    delete blocksOnly.web_routes.transition;
     for (const [name, contract, inputs, why] of [
       ['shared-outside', outside, manifest, 'only between two pages of a stack'],
       ['shared-both', both, manifest, 'only between two pages of a stack'],
+      ['shared-blocks-only', entering, {'app.json': JSON.stringify(blocksOnly)}, 'only while pages slide'],
       ['shared-still', source, still, 'only while pages slide'],
     ]) {
       const {result, out} = build(name, contract, false, inputs);

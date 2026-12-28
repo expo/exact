@@ -728,6 +728,10 @@
   {
    "property": "deferredGestureEdges",
    "reason": "Remove `-exact-defer-system-gestures` outside iOS."
+  },
+  {
+   "property": "barAxis",
+   "reason": "Remove `-exact-bar-axis` outside iOS."
   }
  ],
  "View": {

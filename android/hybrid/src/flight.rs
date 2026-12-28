@@ -394,6 +394,14 @@ impl Session {
                     {
                         self.leaving = leaving;
                     }
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_page_keyframes, not(target_os = "android"))
+                    ))]
+                    {
+                        self.snapshot_page_motion =
+                            crate::page_motion::read(&self.snapshot, &self.engine);
+                    }
                     #[cfg(any(exact_back_fence, not(target_os = "android")))]
                     if !self.snapshot.entries().is_empty() {
                         self.snapshot_back_top = self.engine.back_top_visit();

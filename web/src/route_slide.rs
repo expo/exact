@@ -1,6 +1,6 @@
 use crate::{diagnostic::unsupported, plan::Plan};
 use exact_kernel_style::PropId;
-use exact_plan::{EventKind, HandlersRow, NodesId, Opcode, RoutePresentation, Stdlib};
+use exact_plan::{EventKind, HandlersRow, NodesId, Opcode, Stdlib};
 
 pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
     if !plan.facts.route_options.slide {
@@ -10,11 +10,8 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
         || !plan.facts.route_options.client_shell
         || super::multiple_roots(plan)
         || super::split::selected(plan)
-        || super::split::has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.tab || r.presentation != RoutePresentation::Push)
+        || crate::page_motion::presents(plan)
+        || plan.routes.iter().any(|r| r.tab)
     {
         return Err(unsupported(
             "web_routes.transition needs one web client stack",
@@ -38,7 +35,7 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
 
 /// Whether the slide also moves an element from page to page (LLP 1013.000 D8).
 pub(crate) fn shared(plan: &Plan) -> bool {
-    plan.facts.route_options.slide
+    plan.facts.route_options.page_slide
         && plan
             .view_bindings()
             .any(|b| crate::grouped::is_prop(&b, PropId::SharedElement))
@@ -51,7 +48,7 @@ pub(crate) fn names_page(plan: &Plan, site: usize) -> bool {
 
 /// Why the web would leave a `sharedElement` on this node where it is, and the fix.
 pub(crate) fn shared_refusal(plan: &Plan, site: NodesId) -> Option<[&'static str; 2]> {
-    if !plan.facts.route_options.slide {
+    if !plan.facts.route_options.page_slide {
         return Some([
             "The web moves a `sharedElement` only while pages slide",
             "Set web_routes.client_shell to true and web_routes.transition to \"slide\" in app.json, or leave `sharedElement` out on the web",

@@ -3,6 +3,7 @@ use super::*;
 mod event_decoder;
 #[cfg(exact_live_streams)]
 pub(crate) mod events;
+mod kept_store;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
@@ -170,7 +171,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         for mut issued in work {
             let mut cap = self.capability(issued.capability);
             cap.picture = issued.work.picture();
-            if !issued.work.forced {
+            if !issued.work.forced && issued.work.request.method == "GET" {
                 self.attach_validators(&cap, &mut issued.work.request.headers);
             }
             out.push(Work {
@@ -1006,41 +1007,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
-    fn attach_validators(&mut self, cap: &Capability, headers: &mut Vec<(String, String)>) {
-        let (Some(session), Some(store)) = (&self.session, &mut self.kept) else {
-            return;
-        };
-        let Some(WorkTarget::Resource(i)) = session.work_target(cap.record) else {
-            return;
-        };
-        if session.is_resource_current(i)
-            || headers.iter().any(|(name, _)| {
-                name.eq_ignore_ascii_case("if-none-match")
-                    || name.eq_ignore_ascii_case("if-modified-since")
-            })
-        {
-            return;
-        }
-        let Some(entry) = session
-            .resource_asked(i)
-            .and_then(|args| store.image.match_entry(&self.plan, i, args))
-        else {
-            return;
-        };
-        let before = headers.len();
-        for (name, value) in [
-            ("If-None-Match", &entry.etag),
-            ("If-Modified-Since", &entry.last_modified),
-        ] {
-            if let Some(value) = value {
-                headers.push((name.into(), value.clone()));
-            }
-        }
-        if headers.len() != before {
-            store.conditional.insert(cap.info.ticket, (i, entry.key));
-        }
-    }
-
     pub(super) fn land_reply(
         &mut self,
         cap: &Capability,
@@ -1083,6 +1049,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .as_deref_mut()
             .filter(|_| http)
             .and_then(|s| s.conditional.remove(&cap.info.ticket));
+        if http {
+            kept_store::hear(&self.plan, &mut self.kept, session, target, reply.as_ref());
+        }
         #[cfg(exact_live_reads)]
         let mut clock = || sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
         #[cfg(exact_live_reads)]
@@ -1262,15 +1231,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             session.heard(target, exact_core_plan::Heard::Answer(false, None));
         }
         if let Some((i, args)) = asked_for_kept {
-            if refused || forbids_keep && committed.is_some() {
-                // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).
-                if let Some(store) = &mut self.kept {
-                    store.sizes.remove(&i);
-                    store.dirty |= store.image.remove_resource(&self.plan, i);
-                }
-                if refused {
-                    session.drop_kept(i);
-                }
+            if refused {
+                session.drop_kept(i);
+            } else if forbids_keep && committed.is_some() {
+                kept_store::scrub(&self.plan, &mut self.kept, session, i);
             } else if let Some(key) = resolved_from_304.filter(|_| committed.is_some()) {
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store
@@ -1290,6 +1254,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         etag,
                         last_modified,
                     };
+                    session.drop_seed(i);
                     let store = self.kept.get_or_insert_with(Default::default);
                     store.dirty |= store.image.record_entry(
                         &self.plan,

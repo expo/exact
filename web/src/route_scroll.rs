@@ -543,8 +543,8 @@ pub(crate) fn scroll_session(
     let commit = select_template(commit, "tabs", crate::routes::expanded(plan));
     let slide = plan.facts.route_options.slide;
     let shared = crate::routes::slide::shared(plan);
-    let slide_script = pick(slide, include_str!("route-slide.js"));
-    let slide_script = select_template(slide_script, "shared", shared);
+    let slide_script = crate::page_motion::script(plan);
+    let slide_script = select_template(&slide_script, "shared", shared);
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &crate::routes::session_template()?),

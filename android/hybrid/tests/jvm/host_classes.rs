@@ -92,6 +92,9 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "MotionNative.class",
             "CornerNative.class",
             "CornerInsets.class",
+            "ScreenTurnNative.class",
+            "TurnWatch.class",
+            "TurnInsets.class",
             "MotionActivity.class",
             "WindowScheme.class",
             "ExactDocumentActivity.class",
@@ -157,6 +160,11 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             .find(|s| s.contains("long createWithKept"))
             .unwrap();
         assert!(standalone.ends_with("TextMeasurer);"), "{standalone}");
+        let preferences = if selected { "int" } else { "boolean" };
+        assert!(
+            standalone.contains(&format!("{preferences}, exact.android.TextMeasurer")),
+            "{standalone}"
+        );
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));

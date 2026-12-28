@@ -240,10 +240,12 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_wall_clock)',
   'cfg(exact_localized)',
   'cfg(exact_page)',
+  'cfg(exact_page_keyframes)',
   'cfg(exact_frame_counts)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
   'cfg(exact_display_corner)',
+  'cfg(exact_screen_turn)',
   'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

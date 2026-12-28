@@ -147,6 +147,11 @@ macro_rules! window_constructor {
     (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
 }
 
+#[cfg(any(test, exact_screen_turn))]
+pub(super) fn screen_bits(turn: u32) -> u32 {
+    exact_plan::orientation::screen(turn, turn & 4 != 0)
+}
+
 impl Session {
     /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
     /// so the next report tries again. Returns whether the owner must drain.
@@ -168,6 +173,13 @@ impl Session {
             exact_engine_api::Verdict::Accepted => self.pump_loader(now_ms),
             verdict => self.error = format!("display corner refused: {verdict:?} {radius:?}"),
         }
+    }
+
+    /// Take the position of the screen for the next resize, so that one commit carries both.
+    /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
+    #[cfg(any(test, exact_screen_turn))]
+    pub(crate) fn set_screen_turn(&mut self, turn: u32) {
+        self.screen_turn = screen_bits(turn);
     }
 
     // A reused task can receive its URL while the activity is still stopped.
@@ -224,6 +236,11 @@ impl Session {
         sample.font = viewport.font;
         sample.safe_area = edges;
         sample.keyboard_height = keyboard;
+        #[cfg(any(test, exact_screen_turn))]
+        {
+            sample.preferences &= !exact_plan::orientation::SCREEN;
+            sample.preferences |= self.screen_turn;
+        }
         // Without a policy, the page or its bottom safe area already ends at the keyboard.
         let gap = if safe || policy.is_none() {
             bottom

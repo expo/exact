@@ -47,7 +47,7 @@ function sharedPairs(){
 }
 // The names of an opening page are known only after its commit. The page beneath is still mounted
 // then, so show it alone once more and capture it with the names that have a pair.
-function sharedPush(under,before){
+function sharedPush(under,before,types){
   const pairs=sharedPairs(),top=sharedPage(nav.stack.at(-1)),named=sharedNamed.length;
   if(!pairs.length&&!named)return;
   if(!top){
@@ -77,7 +77,7 @@ function sharedPush(under,before){
   let trip;
   try{trip=slideAnimation=document.startViewTransition(show);}
   catch{show();sharedName([]);return;}
-  trip.types.add('exact-push');
+  for(const type of types)trip.types.add(type);
   trip.ready.catch(()=>{});
   const finish=()=>{
     show();

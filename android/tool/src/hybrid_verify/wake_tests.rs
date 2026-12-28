@@ -456,22 +456,28 @@ fn seeded_player_bridge_must_match_the_handlers_of_a_player() {
 }
 
 #[test]
-fn seeded_motion_bridge_matches_the_viewport_fields() {
-    let dex = ["exact.android.MotionNative".to_owned()].into();
-    let symbol = "00000100 T Java_exact_android_MotionNative_set";
-    for (field, required) in [
-        ("width: number", false),
-        ("prefersReducedMotion: bool", true),
+fn seeded_viewport_bridges_match_their_fields() {
+    for (class, fields) in [
+        ("MotionNative", &["prefersReducedMotion: bool"][..]),
+        (
+            "ScreenTurnNative",
+            &["orientationType: string", "orientationAngle: number"],
+        ),
     ] {
-        let plan = contract::compile(&format!(
-            "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
-        ))
-        .unwrap();
-        let empty = Default::default();
-        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
-        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
-        assert!(verify(&plan, false, &dex, "").is_err());
-        assert!(verify(&plan, false, &empty, symbol).is_err());
+        let dex = [format!("exact.android.{class}")].into();
+        let symbol = format!("00000100 T Java_exact_android_{class}_set");
+        for field in ["width: number"].iter().chain(fields) {
+            let required = fields.contains(field);
+            let plan = contract::compile(&format!(
+                "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
+            ))
+            .unwrap();
+            let empty = Default::default();
+            assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+            assert_eq!(verify(&plan, false, &dex, &symbol).is_ok(), required);
+            assert!(verify(&plan, false, &dex, "").is_err());
+            assert!(verify(&plan, false, &empty, &symbol).is_err());
+        }
     }
 }
 
